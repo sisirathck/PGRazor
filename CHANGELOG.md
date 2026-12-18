@@ -4,6 +4,8 @@
 
 ### New features
 
+- **Always-on display** shows trainer XP gains, a route line and a recent movement trail. Tap the map for a detour or select a Pokémon to inspect or catch it.
+
 - **PokéStop Spin Manager & cooldown routine** (Automation > One-shot tasks & Quick menu > Automation): Track PokéStops spun in a rolling 24-hour window (`1h / 6h / 12h / 24h` log), pause spinning (and optionally Pokémon catching or manual Quick spin / Area spin) at a configurable spin limit (default `1,150`), and resume automatically once a configured roll-forward batch (default `100`, e.g., down to `1,050`) and any minimum wait expire. Waits for any active cooldown battle (Auto-Raid, Auto Rocket, Auto Max, Auto Gym) to finish completely before resuming PokéStop spins, and lets you toggle the on-screen 24h PokéStop counter directly from the manager.
 - **PokéStop spin counter** (Location & Map, Automation > PokéStop Spin Manager, Settings header): Shows your rolling 24-hour PokéStop count alongside the PGRazor title (`PokéStops` out of your configured limit or 1,200) and on an optional draggable map badge with active spin cooldown remaining time.
 - **Session stats Reset & Backup** (Settings > Session stats, Accounts & Backup): Added a **Reset** action on the Last hour card to measure gains from a chosen moment without erasing the rolling history (with a **Rolling** toggle to return to the rolling 1-hour view), persists `SessionStats` rolling history every 1 minute when updated, and includes rolling `SessionStats` history in **Export / import settings** so 24-hour spin and encounter counts survive reinstalls.

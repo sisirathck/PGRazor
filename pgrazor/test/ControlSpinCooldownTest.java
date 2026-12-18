@@ -115,10 +115,10 @@ public final class ControlSpinCooldownTest {
         // Screen blank (AMOLED blackout): optional, activates dark render scale in B2, and clears on disable/background.
         String original=Control.batteryConfig();
         Control.setPowerMode(1);
-        check(Control.batteryConfig().equals("B2|1|1|1|0"),"Ultra Low 3D");
+        check(Control.batteryConfig().equals("B2|1|1|1|0|0"),"Ultra Low 3D");
         for(int mode:new int[]{2,3}){
             Control.setPowerMode(mode);
-            check(Control.screenBlankActive()&&Control.batteryConfig().equals("B2|1|1|1|1"),"dashboard mode");
+            check(Control.screenBlankActive()&&Control.batteryConfig().equals("B2|1|1|1|1|1"),"dashboard mode");
             Control.setScreenBlankActive(false);
             check(Control.powerMode()==0&&Control.batteryConfig().equals(original),"return restores graphics");
         }

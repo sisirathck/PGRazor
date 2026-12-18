@@ -639,7 +639,7 @@ export const featureGuides = [
       'Each battery option returns to the game’s own setting when you switch it off.',
       'The three battery options are independent; combine them for the largest saving.',
       'The clock follows your spoofed location, not your phone’s time zone.',
-      'Unreleased: Under Display & Performance > Matte black screen (AMOLED), add an optional draggable icon-only button on the screen (or tap Turn screen matte black now) that opens a pure-black Always-On display with current time, day/date, live current-session stats since activation, and a Return to game button while lowering render load during charging.',
+      'Unreleased: Open Display & Performance > Matte black screen (AMOLED) to see session stats and trainer XP. Switch between Text and Map. Tap a location to walk there, then choose Resume AutoWalk to continue your route. Tap a Pokémon to inspect available level and IV details, catch it or choose Catch & keep to skip automatic transfer for that catch.',
     ],
   },
   {
