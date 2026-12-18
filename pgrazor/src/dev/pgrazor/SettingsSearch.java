@@ -258,6 +258,8 @@ final class SettingsSearch {
         put(DESCRIPTIONS, "Lower resolution", "Draw the map and Pokémon at half resolution.");
         put(DESCRIPTIONS, "Limit to 20 FPS", "Cap the game at 20 frames per second.");
         put(DESCRIPTIONS, "Low graphics quality", "Turn off shadows, fog, reflections and other heavy effects.");
+        put(DESCRIPTIONS, "Extreme Power Saving", "Turn on the optional pure-black AMOLED overlay showing time, day, live session stats and a Return to game button while reducing heat.");
+        put(DESCRIPTIONS, "Show AMOLED shortcut on screen", "Show a draggable matte black icon button on the game screen.");
         put(DESCRIPTIONS, "Accounts", "Switch, add or manage game accounts.");
         put(DESCRIPTIONS, "Export / import settings", "Back up or restore every saved setting.");
         put(DESCRIPTIONS, "Run log / export", "Open the run log and export it as text.");
@@ -325,6 +327,8 @@ final class SettingsSearch {
         put(SYNONYMS, "Lower resolution", "resolution battery performance graphics");
         put(SYNONYMS, "Low graphics quality", "graphics quality battery performance shadows");
         put(SYNONYMS, "Proximity pocket mode", "pocket proximity sensor screen off blackout battery");
+        put(SYNONYMS, "Extreme Power Saving", "screen blank blackout matte black amoled oled always on display aod overheat charging sleep session stats");
+        put(SYNONYMS, "Show AMOLED shortcut on screen", "screen blank matte black icon overlay floating button on screen overlap");
         put(SYNONYMS, "Export / import settings", "backup restore settings");
         put(SYNONYMS, "Run log / export", "log txt diagnostics export");
         put(SYNONYMS, "Export owned Pokemon", "dump storage pvpoke csv json backup");

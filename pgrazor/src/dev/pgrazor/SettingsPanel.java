@@ -79,8 +79,8 @@ final class SettingsPanel {
     private Switch skipTeleportSwitch;
     private Switch idleWalkSwitch, locationSwitch, vgpSwitch, joystickSwitch, cooldownSwitch, localTimeSwitch, encounterCounterSwitch, encounterOverlaySwitch, spinCounterSwitch, spinOverlaySwitch, spawnSwitch, autoTransferSwitch,
         quickSpinSwitch, bulkTransferSwitch, radiusSpinSwitch, showRewardsSwitch, berrySwitch, quickSummarySwitch, catchPreviewSwitch, luckyEggSwitch, starPieceSwitch, curveSwitch, alwaysHitSwitch, arSwitch, blockNonShinySwitch, transferOverlaySwitch, catchChanceSwitch, autoBallSwitch, autoThrowSwitch, autoThrowMapSwitch, skipCutscenesSwitch, friendEggSwitch, concealUsernameSwitch, routeGiftSwitch,
-        batteryResSwitch, batteryFpsSwitch, batteryQualitySwitch, proximityPocketSwitch;
-    private Button spinCooldownBtn;
+        batteryResSwitch, batteryFpsSwitch, batteryQualitySwitch, proximityPocketSwitch, screenBlankOverlaySwitch;
+    private Button spinCooldownBtn,powerModeButton;
     private Button autoBallTarget, berryPriority, areaCatch;
     // Transfer keep-IV cutoff: a slider and a number field that mirror each other.
     private LinearLayout transferKeepIvRow;
@@ -353,7 +353,7 @@ final class SettingsPanel {
         home.setVisibility(index<0?View.VISIBLE:View.GONE);
         for(int i=0;i<pages.size();i++)pages.get(i).setVisibility(i==index?View.VISIBLE:View.GONE);
         searchBar.setVisibility(index<0?View.VISIBLE:View.GONE);
-        set(title,index<0?SpinCounter.headerTitle():pageTitles.get(index));
+        set(title,index<0?"PGRazor":pageTitles.get(index));
         backIcon.setVisibility(index<0?View.GONE:View.VISIBLE);
         // The theme toggle and version make room for the longer page titles; theme is also under Display & Performance.
         themeIcon.setVisibility(index<0?View.VISIBLE:View.GONE);versionLabel.setVisibility(index<0&&!shortWindow?View.VISIBLE:View.GONE);
@@ -1060,6 +1060,27 @@ final class SettingsPanel {
         concealUsernameValue.setOnClickListener(v -> editConcealUsernameText());
         concealUsernameValue.setEnabled(Control.concealUsername());  // dependent row: grayed out while the switch is off
 
+        LinearLayout power = group(page,"Extreme Power Saving");
+        caption(power,"Session only. Both views use 25% render scale and a 20 FPS cap. Tap the map to inspect nearby objects. Return to game restores your settings.");
+        powerModeButton=button(Control.powerName());Button mode=powerModeButton;power.addView(mode);
+        mode.setOnClickListener(v->new AlertDialog.Builder(dialogContext()).setTitle("Extreme Power Saving")
+            .setSingleChoiceItems(new String[]{"Standard","Minimal 2D Map","AMOLED Text Only"},Math.max(0,Control.powerMode()-1),(d,index)->{
+                int i=index==0?0:index+1;
+                d.dismiss();Control.setPowerMode(i);mode.setText(Control.powerName());
+                if(i!=0)hide();
+                host.refresh();
+            }).setNegativeButton("Cancel",null).show());
+        power.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
+            public void onViewAttachedToWindow(View v){mode.setText(Control.powerName());}
+            public void onViewDetachedFromWindow(View v){}
+        });
+        screenBlankOverlaySwitch = switchRow(power, "Show AMOLED shortcut on screen");
+        screenBlankOverlaySwitch.setOnCheckedChangeListener((v,on)->{
+            if(on&&!Control.screenBlankEnabled())Control.setScreenBlankEnabled(true);
+            if(on!=Control.screenBlankOverlay())Control.setScreenBlankOverlay(on);
+            host.refresh();
+        });
+
         LinearLayout battery = group(page, "Battery usage");
         caption(battery, "Lower graphics to save battery and keep the phone cooler. Each turns back to the game's own setting when switched off.");
         batteryResSwitch = switchRow(battery, "Lower resolution"); batteryResSwitch.setChecked(Control.batteryLowRes());
@@ -1177,7 +1198,7 @@ final class SettingsPanel {
         summary(5,active("Buddy engine",BuddyEmotionSettings.enabled(),"Auto incubate",Control.autoIncubate(),"Egg Preview",Control.eggPreview(),"Open gifts",(Control.giftOptions()&1)!=0,"Send gifts",(Control.giftOptions()&2)!=0,"Vivillon postcards",GiftBatchSettings.pinPostcardsDefault()));
         summary(6,EzDailies.running()?"EZ Button Dailies running":Trade.running()?"Trade running":AutoRaid.running()?"Auto-Raid running":AutoRocket.running()?"Auto Rocket running":AutoMax.running()?"Auto Max running":AutoGym.running()?"Auto Gym running":StampRally.running()?"PokéStop Tour running":ShundoSniper.active()?"Shiny Sniper running":ShinyScanner.enabled()?"Shiny Scanner on":"Dailies, shundo, shiny scan, raids, Rocket, Max Battles, gyms, PokéStop tours, incense, gifts, trade, evolve, research");
         summary(7,"Halloween · Go Wild");
-        summary(8,"UI "+Control.uiScalePercent()+"% · "+(Control.darkTheme()?"Dark":"Light")+" theme"+(Control.skipCutscenes()?" · Skip cutscenes":"")+(Control.concealUsername()?" · Conceal username":""));
+        summary(8,"UI "+Control.uiScalePercent()+"% · "+(Control.darkTheme()?"Dark":"Light")+" theme"+(Control.skipCutscenes()?" · Skip cutscenes":"")+(Control.concealUsername()?" · Conceal username":"")+(Control.screenBlankOverlay()?" · AMOLED shortcut":""));
         summary(9,"Accounts, export / import, run log, diagnostics");
     }
 
@@ -1472,7 +1493,9 @@ final class SettingsPanel {
         skipCutscenesSwitch.setChecked(Control.skipCutscenes());friendEggSwitch.setChecked(Control.friendLevelUpLuckyEgg());concealUsernameSwitch.setChecked(Control.concealUsername());if(bulkTransferSwitch!=null)bulkTransferSwitch.setChecked(Control.bulkTransferSpecials());
         if(concealUsernameValue!=null)set(concealUsernameValue,"Replacement name: "+Control.concealUsernameText());if(concealUsernameValue!=null)concealUsernameValue.setEnabled(Control.concealUsername());
         routeGiftSwitch.setChecked(Control.routeGiftExchange());
+        set(powerModeButton,Control.powerName());
         batteryResSwitch.setChecked(Control.batteryLowRes());batteryFpsSwitch.setChecked(Control.batteryFps20());batteryQualitySwitch.setChecked(Control.batteryLowQuality());proximityPocketSwitch.setChecked(Control.proximityPocketMode());
+        screenBlankOverlaySwitch.setChecked(Control.screenBlankEnabled()&&Control.screenBlankOverlay());
         status(cutsceneStatus,Control.cutsceneSkipStatus());
         refreshHealing();
         refreshSmartBattle();
@@ -1645,7 +1668,7 @@ final class SettingsPanel {
         SettingsUi.enabled(encounterOverlaySwitch,Control.encounterCounter());
         spinCounterSwitch.setChecked(Control.spinCounter());spinOverlaySwitch.setChecked(Control.spinOverlay());
         SettingsUi.enabled(spinOverlaySwitch,Control.spinCounter());
-        if(current<0)set(title,SpinCounter.headerTitle());
+        if(current<0)set(title,"PGRazor");
     }
 
     // Indexed by IV mode: 0 off, 1 level and attack/defense/stamina, 2 level and percent, 3 all three.

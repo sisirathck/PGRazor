@@ -135,6 +135,7 @@ public final class SpinCooldownCoordinator {
         }
     }
     static void tick(boolean manualJoystick) {
+        if(MapWalkDetour.canResume()&&!manualJoystick)return;
         boolean armed=Control.spinArmed();
         boolean cooling=SpinCooldownController.tick(armed);
         SpinCooldownPreferences prefs=SpinCooldownController.preferences();
@@ -198,6 +199,9 @@ public final class SpinCooldownCoordinator {
             Control.leaseMapPoi();
             preparingNearbyWalk=true;prepareNearbyAtMono=nowMono;
         }
+    }
+    static void rebindWalk(long previous,long current){
+        synchronized(LOCK){if(activeKind==ACT_WALK&&ownWalkToken==previous)ownWalkToken=current;}
     }
 
     static void reset() {

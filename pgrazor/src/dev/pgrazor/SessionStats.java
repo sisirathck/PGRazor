@@ -26,6 +26,7 @@ public final class SessionStats {
     private static long resetAt;
     private static double[] resetValues;
     private static boolean pendingReset;
+    private static int liveTrainerLevel;
 
     private static String key() {
         String id = AccountProfiles.currentId();
@@ -47,6 +48,7 @@ public final class SessionStats {
         if (current.equals(account)) return;
         if (store != null && !account.isEmpty() && dirty) store.edit().putString(account, history.save()).apply();
         account = current;
+        liveTrainerLevel = 0;
         history.load(store == null ? "" : store.getString(current, ""), now);
         loadResetLocked();
         version++;
@@ -78,10 +80,12 @@ public final class SessionStats {
     static void publish(String detail) {
         double[] values = new double[SessionStatsHistory.READ_COUNT];
         double catchDust = -1;
+        int level = 0;
         try {
             JSONObject o = new JSONObject(detail);
             if (!o.has("xp")) return;
             values[SessionStatsHistory.XP] = o.getDouble("xp");
+            level = o.optInt("level", 0);
             values[SessionStatsHistory.CAUGHT] = o.getDouble("caught");
             values[SessionStatsHistory.SEEN] = o.getDouble("seen");
             values[SessionStatsHistory.STOPS] = o.getDouble("stops");
@@ -93,6 +97,7 @@ public final class SessionStats {
         long now = System.currentTimeMillis();
         synchronized (LOCK) {
             follow(now);
+            liveTrainerLevel = level;
             if (!history.record(now, values, catchDust)) return;
             if (pendingReset) {
                 resetAt = history.latestTime();
@@ -105,6 +110,15 @@ public final class SessionStats {
             version++;
             dirty = true;
             if (store != null && now - savedAt >= SAVE_MS) { store.edit().putString(account, history.save()).apply(); savedAt = now; dirty = false; }
+        }
+    }
+    /** A coherent live reading for the AOD. Null until the current account reports its level. */
+    static TrainerXpProgress trainerProgress() {
+        synchronized (LOCK) {
+            follow(System.currentTimeMillis());
+            double[] sample = history.snapshotLatest();
+            if (liveTrainerLevel < 1 || sample == null) return null;
+            return TrainerXpProgress.of(liveTrainerLevel, Math.round(sample[SessionStatsHistory.XP]));
         }
     }
     /** The change over the last {@code windowMs} for the signed-in account, or null before the first reading. */

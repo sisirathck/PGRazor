@@ -67,6 +67,17 @@ public final class ControlSpinCooldownTest {
         check(SpinCounter.label().startsWith("PokéStops: 1,150 / 1,150"), "SpinCounter map pill formatted: " + SpinCounter.label());
         check(SpinCounter.headerTitle().contains("1,150/1,150"), "header title contains spin counter: " + SpinCounter.headerTitle());
 
+        SpinCooldownCoordinator.held=true;
+        SpinCooldownCoordinator.traveling=true;
+        check(!Control.autopilotOn() && Control.vgpRunningLanes()==1,"walking runs only the catch lane");
+        AutoRaid.raidActive=true;
+        check(Control.vgpRunningLanes()==1,"raid travel allows catching without spinning");
+        SpinCooldownCoordinator.traveling=false;
+        check(Control.vgpRunningLanes()==0,"arrival disables catching");
+        SpinCooldownCoordinator.held=false;
+        check(Control.vgpRunningLanes()==0,"regular raid still blocks Autopilot");
+        AutoRaid.raidActive=false;
+
         // Switching catchPokemon=false and powerSpots=false pauses all VGP lanes cleanly while keeping vgpEnabled=true.
         prefs.catchPokemon = false;
         prefs.powerSpots = false;
@@ -101,6 +112,32 @@ public final class ControlSpinCooldownTest {
         Control.setVgpEnabled(false);
         check(SpinCooldownCoordinator.stopCalled, "coordinator notified on VGP disable");
 
-        System.out.println("PASS: real Control spin cooldown policy, lane control and auto-resume");
+        // Screen blank (AMOLED blackout): optional, activates dark render scale in B2, and clears on disable/background.
+        String original=Control.batteryConfig();
+        Control.setPowerMode(1);
+        check(Control.batteryConfig().equals("B2|1|1|1|0|0"),"Ultra Low 3D");
+        for(int mode:new int[]{2,3}){
+            Control.setPowerMode(mode);
+            check(Control.screenBlankActive()&&Control.batteryConfig().equals("B2|1|1|1|1|1"),"dashboard mode");
+            Control.setScreenBlankActive(false);
+            check(Control.powerMode()==0&&Control.batteryConfig().equals(original),"return restores graphics");
+        }
+        Control.setScreenBlankEnabled(false);
+        Control.setScreenBlankOverlay(true);
+        check(!Control.screenBlankOverlayVisible(), "overlay button stays hidden when screen blank master is off");
+        Control.setScreenBlankActive(true);
+        check(!Control.screenBlankActive(), "screen blank refused while disabled");
+        Control.setScreenBlankEnabled(true);
+        check(Control.screenBlankOverlayVisible(), "overlay button visible when both master and overlay switches on");
+        Control.setScreenBlankActive(true);
+        check(Control.screenBlankActive() && Control.batteryConfig().endsWith("|1"), "screen blank active sets B2 blackScreen=1");
+        Control.setScreenBlankEnabled(false);
+        check(!Control.screenBlankActive() && Control.batteryConfig().endsWith("|0"), "disabling screen blank clears active state and B2 flag");
+        Control.setScreenBlankEnabled(true);
+        Control.setScreenBlankActive(true);
+        Control.suspendForBackground();
+        check(!Control.screenBlankActive(), "backgrounding clears active screen blank");
+
+        System.out.println("PASS: real Control spin cooldown policy, lane control, screen blank and auto-resume");
     }
 }

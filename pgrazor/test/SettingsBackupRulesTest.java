@@ -281,9 +281,12 @@ public class SettingsBackupRulesTest {
         v=valid();v.getJSONObject("settings").put("fastBall","true");rejects(v);
         v=valid();v.getJSONObject("settings").put("researchCatch","yes");rejects(v);
         // Every draggable overlay's position is kept.
-        v=valid();for(String key:new String[]{"automation","buddy-emotion","catch-chance","encounters","spin","game-routes","shiny","shundo"})
+        v=valid();for(String key:new String[]{"automation","buddy-emotion","catch-chance","encounters","spin","screen-blank","game-routes","shiny","shundo"})
             v.getJSONObject("preferences").getJSONObject("pgrazor-overlays").put(key+".fx",0.4).put(key+".fy",0.6);
         SettingsBackupRules.validate(v);
+        v=valid();v.getJSONObject("settings").put("screenBlankEnabled","true").put("screenBlankOverlay","true");SettingsBackupRules.validate(v);
+        v=valid();v.getJSONObject("settings").put("screenBlankEnabled","yes");rejects(v);
+        v=valid();v.getJSONObject("settings").put("screenBlankOverlay","1");rejects(v);
         v=valid();v.getJSONObject("preferences").getJSONObject("pgrazor-overlays").put("shiny.fx",1.5);rejects(v);
 
         // Rolling 24h spin counter & spin cooldown preferences + validation bounds.

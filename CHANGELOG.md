@@ -4,6 +4,7 @@
 
 ### New features
 
+- **Always-on display** adds a black text view and an interactive map under Extreme Power Saving. Both show session stats and trainer XP. Tap the map to take a detour, inspect a Pokémon or request a catch.
 - **Full-bag priority** pauses spins while Autopilot uses balls above your chosen reserves. Catching can continue during refills.
 - **PokéStop Spin Manager** adds a start/stop badge, paired pause/resume controls and a configurable nearby walk. The default limit is 1,200 spins per rolling day. Repeated range errors can produce a correctable estimate.
 

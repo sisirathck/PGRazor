@@ -639,6 +639,7 @@ export const featureGuides = [
       'Each battery option returns to the game’s own setting when you switch it off.',
       'The three battery options are independent; combine them for the largest saving.',
       'The clock follows your spoofed location, not your phone’s time zone.',
+      'Unreleased: Open Display & Performance > Extreme Power Saving to see session stats and trainer XP. Switch between Text and Map. Tap a location to walk there, then choose Resume AutoWalk to continue your route. Tap a Pokémon to inspect available level and IV details, catch it or choose Catch & keep to skip automatic transfer for that catch.',
       'Unreleased: In PokéStop Spin Manager, enable Prioritise catching Pokémon when the item bag is full. Spinning pauses until each ball type reaches its reserve. Zero allows all balls of that type to be used. Catching can continue above the reserves while spins refill the bag.',
     ],
   },

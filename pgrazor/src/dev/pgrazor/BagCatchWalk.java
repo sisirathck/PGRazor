@@ -27,7 +27,7 @@ final class BagCatchWalk {
         }
         if(owned!=0&&routePhase!=phase){Control.engine.stopRoute(owned);owned=0;}
         // Leave a user or another automation's route intact. Catching continues along it.
-        if(Control.engine.walking||SpinCooldownCoordinator.busy()||Control.gameRoutesRunning())return;
+        if(Control.engine.walking||MapWalkDetour.canResume()||SpinCooldownCoordinator.busy()||Control.gameRoutesRunning())return;
         long now=SystemClock.elapsedRealtime();
         Control.nearby.touch();
         Control.nearby.observe(AccountProfiles.currentId(),Control.engine.latitude,Control.engine.longitude);
