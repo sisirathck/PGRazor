@@ -295,8 +295,10 @@ public class SettingsBackupRulesTest {
             .put("spinCooldownAutoGym","true").put("spinCooldownGameRoutes","true").put("spinCooldownAutoWalk","true")
             .put("spinCooldownAutoWalkMode","1").put("spinCooldownAutoWalkRouteId","12345678-1234-1234-1234-1234567890ab")
             .put("spinCooldownAutoWalkRouteName","Downtown Loop").put("spinCooldownBlockManualSpin","true");
+        spinCd.getJSONObject("settings").put("bagCatchPriority","true").put("bagReservePoke","0")
+            .put("bagReserveGreat","10").put("bagReserveUltra","20");
         SettingsBackupRules.validate(spinCd);
-        for(String[] badSpin:new String[][]{{"spinCounter","yes"},{"spinOverlay","1"},{"spinCooldownEnabled","maybe"},
+        for(String[] badSpin:new String[][]{{"bagCatchPriority","1"},{"bagReservePoke","-1"},{"bagReserveUltra","100001"},{"spinCounter","yes"},{"spinOverlay","1"},{"spinCooldownEnabled","maybe"},
                 {"spinCooldownLimit","0"},{"spinCooldownLimit","100001"},{"spinCooldownRotation","-1"},{"spinCooldownMinMinutes","1441"},
                 {"spinCooldownAutoWalkMode","2"},{"spinCooldownAutoWalkRouteId","bad-id"},{"spinCooldownBlockManualSpin","yes"}}){
             JSONObject bad=valid();bad.getJSONObject("settings").put(badSpin[0],badSpin[1]);rejects(bad);

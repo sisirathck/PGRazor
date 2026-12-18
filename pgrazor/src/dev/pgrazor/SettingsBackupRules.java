@@ -54,7 +54,7 @@ public final class SettingsBackupRules {
     private static final Set<String> ALLOWED=new HashSet<>(Arrays.asList(SETTINGS));
     private static void setting(String key,Object raw)throws JSONException{
         require(ALLOWED.contains(key),"Unknown setting: "+key);require(raw instanceof String,"Invalid setting: "+key);String value=(String)raw;
-        if(BOOLEANS.contains(key)){require(value.equals("true")||value.equals("false"),"Invalid "+key);return;}
+        if(key.equals("bagCatchPriority")||BOOLEANS.contains(key)){require(value.equals("true")||value.equals("false"),"Invalid "+key);return;}
         if(key.equals("buddyEmotionBerries")){require(BuddyEmotionPreferences.validBerries(value),"Invalid buddy berry priority");return;}
         if(key.equals("itemRules")||key.equals("itemLimits")){itemRules(value);return;}
         if(key.equals("transferKeepSpecies")||key.equals("evolveTransferSpecies")){keepSpecies(value);return;}
@@ -121,6 +121,7 @@ public final class SettingsBackupRules {
         if(key.equals("autoBallTarget")||key.equals("smartCatchAutoBallTarget")){require(n>=1&&n<=99,"Invalid auto ball target");return;}
         if(key.equals("vgpTriggerMetric")){require(n>=0&&n<=2,"Invalid Autopilot trigger count");return;}
         if(key.equals("vgpTriggerWindow")){require(n==0||n==1,"Invalid Autopilot trigger period");return;}
+        if(key.equals("bagReservePoke")||key.equals("bagReserveGreat")||key.equals("bagReserveUltra")){require(n>=0&&n<=100000,"Invalid ball reserve");return;}
         if(key.equals("spinCooldownLimit")){require(n>=1&&n<=SpinCooldownPreferences.MAX_LIMIT,"Invalid spin cooldown limit");return;}
         if(key.equals("spinCooldownRotation")){require(n>=0&&n<=SpinCooldownPreferences.MAX_LIMIT,"Invalid spin cooldown rotation");return;}
         if(key.equals("spinCooldownMinMinutes")){require(n>=0&&n<=SpinCooldownPreferences.MAX_MIN_MINUTES,"Invalid spin cooldown wait");return;}
