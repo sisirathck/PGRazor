@@ -4,6 +4,8 @@
 
 ### New features
 
+- **Auto Gym on the AOD map** uses saved settings for the selected gym only. An interrupted AutoWalk resumes after normal completion.
+
 - **Full-bag priority** pauses spins while Autopilot uses balls above your chosen reserves. Catching can continue during refills.
 
 - **Always-on display** shows trainer XP gains, a route line and a recent movement trail. Tap the map for a detour or select a Pokémon to inspect or catch it.

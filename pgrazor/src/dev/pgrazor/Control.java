@@ -1542,8 +1542,10 @@ public final class Control {
         AutoGym.tick(joystickHeld);
         StampRally.tick(joystickHeld);
         EzDailies.tick(joystickHeld);
-        SpinCooldownCoordinator.tick(joystickHeld);
-        BagCatchWalk.tick(joystickHeld);
+        if(!AutoGym.selectedActive()){
+            SpinCooldownCoordinator.tick(joystickHeld);
+            BagCatchWalk.tick(joystickHeld);
+        }
         MultiAccount.tick();
         LiveShare.tick();
         engine.setIdleWalkingAllowed(!SpinCooldownCoordinator.held&&!SpinCooldownCoordinator.paused&&hostLive()&&desiredEnabled&&!joystickHeld&&!OneShotAutomation.idleBlocked()&&!AutoRaid.running()&&!AutoRocket.running()&&!AutoMax.running()&&!AutoGym.running()&&!StampRally.running()

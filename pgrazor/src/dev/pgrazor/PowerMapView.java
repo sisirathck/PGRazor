@@ -45,6 +45,7 @@ final class PowerMapView extends View {
         return out.toString();
     }
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final java.util.Map<double[],String> gymIds=new java.util.IdentityHashMap<>();
     private final List<double[]> forts=new ArrayList<>();
     private List<NearbyData.NativeRow> wild=new ArrayList<>();
     private final java.util.ArrayDeque<double[]> trail=new java.util.ArrayDeque<>();
@@ -76,7 +77,7 @@ final class PowerMapView extends View {
         wild=Control.nearby.nativeRows();
         String raw=Control.mapPoiSnapshot();
         if(!previous.equals(raw)){
-            previous=raw;forts.clear();
+            previous=raw;forts.clear();gymIds.clear();
             if(!raw.isEmpty())try{
                 JSONArray points=new JSONObject(raw).optJSONArray("points");
                 for(int i=0;points!=null&&i<points.length();i++){
@@ -93,9 +94,10 @@ final class PowerMapView extends View {
                             double[] marker=new double[]{a,b,"gym".equals(kind)?1:0,color,
                                 incident>=1&&incident<=4?point.optLong("incidentEnd"):0};
                             forts.add(marker);
+                            if(marker[2]==1)gymIds.put(marker,point.optString("id",""));
                         }
                 }
-            }catch(JSONException ignored){forts.clear();}
+            }catch(JSONException ignored){forts.clear();gymIds.clear();}
         }
         invalidate();
     }
@@ -117,9 +119,10 @@ final class PowerMapView extends View {
             selection="";
             double chosenLat=lat-(tapY-cy)/scale/111320;
             double chosenLon=lon+(tapX-cx)/scale/(111320*Math.cos(Math.toRadians(lat)));
+            double[] selectedFort=null;
             for(double[] f:forts){
                 double dist=Math.hypot(x(f[1])-tapX,y(f[0])-tapY);
-                if(dist<best){best=dist;chosenLat=f[0];chosenLon=f[1];selection=(f[2]==0?(f[4]>System.currentTimeMillis()?"Rocket PokéStop":"PokéStop"):"Gym")+"  ·  "+distance(f[0],f[1]);}
+                if(dist<best){selectedFort=f;best=dist;chosenLat=f[0];chosenLon=f[1];selection=(f[2]==0?(f[4]>System.currentTimeMillis()?"Rocket PokéStop":"PokéStop"):"Gym")+"  ·  "+distance(f[0],f[1]);}
             }
             NearbyData.NativeRow selected=null;
             for(NearbyData.NativeRow r:wild){
@@ -131,7 +134,8 @@ final class PowerMapView extends View {
                 selectionAt=0;
                 showPokemon(selected);
             }else if(NearbyData.validPosition(chosenLat,chosenLon)&&tapY>=48*dp&&tapY<hBottom()){
-                showWalk(chosenLat,chosenLon);
+                if(selectedFort!=null&&selectedFort[2]==1)showGym(selectedFort);
+                else showWalk(chosenLat,chosenLon);
             }
         }
         invalidate();
@@ -142,6 +146,25 @@ final class PowerMapView extends View {
         catch(IllegalArgumentException e){android.widget.Toast.makeText(getContext(),e.getMessage(),android.widget.Toast.LENGTH_SHORT).show();}
         invalidate();
     }
+    private void showGym(double[] gym){
+        String team=gym[3]==0xffff505b?"Valor":gym[3]==0xffffd44a?"Instinct":
+            gym[3]==0xff3899ff?"Mystic":"Neutral or unknown";
+        String id=gymIds.get(gym);
+        AutoGymPreferences settings=AutoGym.preferences();
+        new AlertDialog.Builder(Theme.wrap(getContext())).setTitle("Gym")
+            .setMessage(team+" · "+distance(gym[0],gym[1])
+                +"\nAuto Gym · "+(settings.walk?"Walk":"Teleport")+" · "+AutoGymPreferences.radiusSummary(settings.radiusM)
+                +"\nPlace defender: "+(settings.deploy?"On":"Off")+" · Feed berries: "+(settings.feed?"On":"Off"))
+            .setNeutralButton("Auto Gym",(dialog,which)->{
+                try{AutoGym.startSelected(id,gym[0],gym[1]);}
+                catch(IllegalArgumentException|IllegalStateException e){
+                    android.widget.Toast.makeText(getContext(),e.getMessage(),android.widget.Toast.LENGTH_LONG).show();
+                }
+            })
+            .setPositiveButton("Walk to gym",(dialog,which)->walkHere(gym[0],gym[1]))
+            .setNegativeButton("Close",null).show();
+    }
+
     private void showWalk(double a,double b){
         new AlertDialog.Builder(Theme.wrap(getContext())).setTitle(selection.isEmpty()?"Map location":selection)
             .setMessage(distance(a,b)).setNegativeButton("Close",null)
