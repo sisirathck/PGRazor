@@ -2,7 +2,11 @@ package dev.pgrazor;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.app.AlertDialog;
+import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
@@ -13,6 +17,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.Button;
+import android.widget.SeekBar;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -36,12 +41,17 @@ final class ScreenBlankOverlay {
     private final Runnable onReturn;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private PowerMapView map;
+    private Button resumeWalk;
     private Dialog dialog;
     private LinearLayout content;
     private TextView timeView;
     private TextView dateView;
     private TextView sessionVal, xpVal, dustVal, caughtVal, stopsVal, kmVal;
     private TextView spinCount, slotLabel, countdown, slotTime, cycle, action, planned, completed, pilot, restart;
+    private TextView levelTitle, levelNumbers, xpGain;
+    private XpBar levelBar;
+    private long previousXp=-1, gain, gainUntil;
+    private String xpAccount="";
     private static final int MINT = 0xFF5ED6AE, SOFT = 0xFFA8A8A8, WHITE = 0xFFEAEAEA;
     private boolean closed;
     private boolean showing;
@@ -130,7 +140,28 @@ final class ScreenBlankOverlay {
         center.setPadding(pad,pad,pad,pad);
         LinearLayout stack=new LinearLayout(activity);
         stack.setOrientation(LinearLayout.VERTICAL);
-        root.addView(stack,new FrameLayout.LayoutParams(-1,-1));
+        FrameLayout.LayoutParams stackParams=new FrameLayout.LayoutParams(-1,-1);
+        stackParams.topMargin=dp(44);
+        root.addView(stack,stackParams);
+        LinearLayout tools=new LinearLayout(activity);
+        tools.setGravity(Gravity.CENTER_VERTICAL);
+        FrameLayout.LayoutParams toolsParams=new FrameLayout.LayoutParams(-2,dp(44),Gravity.TOP|Gravity.END);
+        toolsParams.rightMargin=dp(8);
+        root.addView(tools,toolsParams);
+        Button brightness=new Button(activity);
+        brightness.setText("☼");brightness.setContentDescription("AOD brightness");
+        brightness.setMinWidth(0);brightness.setMinimumWidth(0);brightness.setPadding(dp(8),0,dp(8),0);
+        brightness.setBackgroundColor(Color.BLACK);brightness.setTextColor(SOFT);
+        tools.addView(brightness,new LinearLayout.LayoutParams(dp(44),-1));
+        brightness.setOnClickListener(v->showBrightness());
+        Button switchView=new Button(activity);
+        switchView.setText(split?"▤  Text":"▧  Map");
+        switchView.setAllCaps(false);
+        switchView.setTextColor(WHITE);
+        switchView.setTextSize(18);
+        switchView.setContentDescription(split?"Switch to text AOD":"Switch to map AOD");
+        tools.addView(switchView,new LinearLayout.LayoutParams(dp(108),-1));
+        switchView.setOnClickListener(v->switchMode(split?3:2));
         if(split){
             map=new PowerMapView(activity);
             stack.addView(map,new LinearLayout.LayoutParams(-1,0,1));
@@ -157,6 +188,24 @@ final class ScreenBlankOverlay {
         TextView cVal=statRow(right,split?"Caught":"Pokémon caught",WHITE,false,split?0:dp(gap));
         TextView pVal=statRow(right,split?"Stops":"PokéStops visited",WHITE,false,dp(gap));
         TextView kVal=statRow(right,split?"Walked":"Distance walked",WHITE,false,dp(gap));
+        LinearLayout levelBox=card(center,-1,split?5:10);
+        LinearLayout levelRow=new LinearLayout(activity);
+        levelRow.setGravity(Gravity.CENTER_VERTICAL);
+        levelBox.addView(levelRow,new LinearLayout.LayoutParams(-1,-2));
+        levelTitle=new TextView(activity);
+        levelTitle.setTextColor(SOFT);
+        levelTitle.setTextSize(14);
+        levelRow.addView(levelTitle,new LinearLayout.LayoutParams(0,-2,1));
+        xpGain=new TextView(activity);
+        xpGain.setTextColor(MINT);
+        xpGain.setTextSize(14);
+        xpGain.setFontFeatureSettings("tnum");
+        levelRow.addView(xpGain,new LinearLayout.LayoutParams(-2,-2));
+        levelBar=new XpBar();
+        LinearLayout.LayoutParams barParams=new LinearLayout.LayoutParams(-1,Math.max(1,dp(4)));
+        barParams.topMargin=dp(6);
+        levelBox.addView(levelBar,barParams);
+        levelNumbers=line(levelBox,12,SOFT,4);
         LinearLayout live=card(center,-1,split?5:14);
         spinCount=statRow(live,"PokéStops · 24h",WHITE,true,0);
         LinearLayout timing=new LinearLayout(activity);
@@ -212,6 +261,13 @@ final class ScreenBlankOverlay {
             lower.setOrientation(LinearLayout.VERTICAL);
             stack.addView(lower,new LinearLayout.LayoutParams(-1,0,1));
             lower.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+            resumeWalk=new Button(activity);resumeWalk.setAllCaps(false);resumeWalk.setText("Resume AutoWalk");
+            resumeWalk.setVisibility(MapWalkDetour.canResume()?View.VISIBLE:View.GONE);
+            resumeWalk.setOnClickListener(v->{try{MapWalkDetour.resume();}
+                catch(IllegalArgumentException e){android.widget.Toast.makeText(activity,e.getMessage(),0).show();}
+                resumeWalk.setVisibility(MapWalkDetour.canResume()?View.VISIBLE:View.GONE);
+            });
+            lower.addView(resumeWalk,new LinearLayout.LayoutParams(-2,-2));
             lower.addView(returnBtn,btnParams);
         }else{
             center.setGravity(Gravity.CENTER);
@@ -224,6 +280,7 @@ final class ScreenBlankOverlay {
         Window window = d.getWindow();
         if (window != null) {
             ProximityPocketMode.configureBlackoutWindow(d, window);
+            applyBrightness(window,brightnessPrefs().getInt("percent",5));
         }
 
         this.dialog = d;
@@ -245,6 +302,51 @@ final class ScreenBlankOverlay {
         if (window != null) {
             ProximityPocketMode.hideSystemBars(window);
         }
+    }
+
+    private SharedPreferences brightnessPrefs(){
+        return activity.getSharedPreferences("aod-display",0);
+    }
+    private void applyBrightness(Window window,int percent){
+        if(window==null)return;
+        android.view.WindowManager.LayoutParams attrs=window.getAttributes();
+        attrs.screenBrightness=percent<0?-1f:Math.max(1,Math.min(100,percent))/100f;
+        window.setAttributes(attrs);
+    }
+    private void showBrightness(){
+        LinearLayout box=new LinearLayout(activity);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20),dp(12),dp(20),dp(12));
+        TextView value=new TextView(activity);box.addView(value);
+        SeekBar slider=new SeekBar(activity);box.addView(slider);
+        int saved=brightnessPrefs().getInt("percent",5);
+        slider.setMax(99);slider.setProgress(saved<0?49:Math.max(0,saved-1));
+        value.setText(saved<0?"System brightness":saved+"%");
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onStartTrackingTouch(SeekBar b){}
+            public void onStopTrackingTouch(SeekBar b){}
+            public void onProgressChanged(SeekBar b,int progress,boolean user){
+                if(!user)return;
+                int percent=progress+1;value.setText(percent+"%");
+                brightnessPrefs().edit().putInt("percent",percent).apply();
+                if(dialog!=null)applyBrightness(dialog.getWindow(),percent);
+            }
+        });
+        AlertDialog d=new AlertDialog.Builder(activity).setTitle("AOD brightness").setView(box)
+            .setNeutralButton("System default",(w,i)->{
+                brightnessPrefs().edit().putInt("percent",-1).apply();
+                if(dialog!=null)applyBrightness(dialog.getWindow(),-1);
+            }).setPositiveButton("Done",null).create();
+        d.show();
+    }
+    private void switchMode(int mode){
+        try{
+            org.json.JSONObject state=new org.json.JSONObject();
+            saveBaseline(state);restored=state;
+        }catch(org.json.JSONException ignored){}
+        dismiss();
+        Control.setPowerMode(mode);
+        show();
     }
 
     private void enlarge(View view,float unit){
@@ -363,7 +465,9 @@ final class ScreenBlankOverlay {
             dateView.setText(new SimpleDateFormat("EEEE, MMM d", Locale.getDefault()).format(now));
         }
         if(map!=null)map.refresh();
+        if(resumeWalk!=null)resumeWalk.setVisibility(MapWalkDetour.canResume()?View.VISIBLE:View.GONE);
         updateSessionStatsRows(nowMs);
+        updateLevel();
         updateActivity(nowMs);
         long currentMinute = nowMs / 60_000L;
         if (map==null && content != null && currentMinute != lastShiftMinute) {
@@ -374,6 +478,56 @@ final class ScreenBlankOverlay {
             shiftStep = (shiftStep + 1) % SHIFT_DP.length;
         }
         handler.postDelayed(refreshTick, REFRESH_MS);
+    }
+
+    // No animation or continuous drawing. Only the changed fill is invalidated.
+    private final class XpBar extends View {
+        private final Paint paint=new Paint();
+        private float fraction=-1;
+        XpBar(){super(activity);setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);}
+        void fraction(float value){
+            if(Float.compare(fraction,value)==0)return;
+            fraction=value;invalidate();
+        }
+        @Override protected void onDraw(Canvas canvas){
+            float radius=getHeight()/2f;
+            paint.setColor(0xFF242424);
+            canvas.drawRoundRect(0,0,getWidth(),getHeight(),radius,radius,paint);
+            if(fraction>0){
+                paint.setColor(0xFF4A9B80);
+                canvas.drawRoundRect(0,0,getWidth()*fraction,getHeight(),radius,radius,paint);
+            }
+        }
+    }
+    private static void textIfChanged(TextView view,String text){
+        if(!text.contentEquals(view.getText()))view.setText(text);
+    }
+    private void updateLevel(){
+        if(levelBar==null)return;
+        TrainerXpProgress p=SessionStats.trainerProgress();
+        String account=AccountProfiles.currentId();
+        long now=android.os.SystemClock.elapsedRealtime();
+        if(p==null||!xpAccount.equals(account)){
+            xpAccount=account;previousXp=-1;gain=0;gainUntil=0;
+        }
+        if(p==null){
+            textIfChanged(levelTitle,"Trainer level · —");
+            textIfChanged(levelNumbers,"Waiting for game data");
+            textIfChanged(xpGain,"");
+            levelBar.fraction(0);
+            return;
+        }
+        if(previousXp>=0&&p.totalXp>previousXp){
+            long delta=p.totalXp-previousXp;
+            gain=now<gainUntil?gain+delta:delta;
+            gainUntil=now+5000;
+        }else if(previousXp>=0&&p.totalXp<previousXp){gain=0;gainUntil=0;}
+        previousXp=p.totalXp;
+        textIfChanged(levelTitle,"Trainer level "+p.level);
+        textIfChanged(xpGain,now<gainUntil?String.format(Locale.US,"+%,d XP",gain):"");
+        textIfChanged(levelNumbers,p.max?String.format(Locale.US,"Max level · %,d XP",p.totalXp):
+            String.format(Locale.US,"%,d / %,d XP",p.current,p.required));
+        levelBar.fraction(p.fraction());
     }
 
     private void updateSessionStatsRows(long nowMs) {
@@ -465,6 +619,9 @@ final class ScreenBlankOverlay {
         baselineValues = null;
         baselineDustBalance = -1.0;
         map=null;
+        resumeWalk=null;
+        levelTitle=levelNumbers=xpGain=null;levelBar=null;
+        previousXp=-1;gain=gainUntil=0;xpAccount="";
         spinCount = slotLabel = countdown = slotTime = cycle = action = completed = pilot = restart = null;
         if (d != null && d.isShowing()) {
             try { d.dismiss(); }
