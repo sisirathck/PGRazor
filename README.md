@@ -16,7 +16,8 @@ The feature list and how-to guides live on the website, so there is one place to
 - **[Feature guides](https://jpitty03.github.io/PGRazor/?guide=all)**: where each feature is in the app and how to use it.
 - **[Changelog](CHANGELOG.md)** and [release notes](https://github.com/jpitty03/PGRazor/releases): what each version added.
 
-**Unreleased:** In **Automation → Auto Gym → Gym list**, paste one `lat,lon[,name]` per line. Choose a gym to see the distance and estimated cooldown before walking or teleporting. Settings backups include gym coordinates.
+- **Unreleased** — Open **Automation → PokéStop Spin Manager** to set a rolling 24-hour limit. The default is 1,200 spins. Two nearby stops reporting range errors can trigger an estimate, which you can correct in the manager. Use the badge to start or stop Autopilot. Nearby Auto-walk defaults to 100 points of interest. Select **All** to save the maximum immediately.
+- **Unreleased** — In **PokéStop Spin Manager**, enable **Prioritise catching Pokémon when the item bag is full**. Spinning pauses until each ball type reaches its reserve. Zero allows all balls of that type to be used. Catching can continue above the reserves while spins refill the bag.
 
 ## Install
 

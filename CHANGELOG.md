@@ -4,6 +4,11 @@
 
 ### New features
 
+- **Full-bag priority** pauses spins while Autopilot uses balls above your chosen reserves. Catching can continue during refills.
+
+
+- **PokéStop Spin Manager** adds a start/stop badge, paired pause/resume controls and a configurable nearby walk. The default limit is 1,200 spins per rolling day. Repeated range errors can produce a correctable estimate.
+
 - **Multi-account automation:** Auto-Raid, Auto Gym, Auto Rocket, Auto Max and EZ Button Dailies can run on several saved accounts in turn, then switch back to the first. Needs Sync location; waits for or skips an account's cooldown.
 - **Shiny sparkles in storage:** shiny Pokémon show sparkles behind them in the storage list while storage IVs are on, in place of the game's small shiny mark. Where a location background is drawn in a cell, the game's small background badge is hidden too.
 - **Autopilot auto-off timer** (Autopilot): switches Autopilot off 15 minutes to 4 hours after you turn it on, such as when an event ends. The status shows the minutes left.

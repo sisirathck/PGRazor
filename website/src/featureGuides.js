@@ -253,6 +253,7 @@ export const featureGuides = [
       'Premium rules take priority over candy rules. Empty selected stock falls back to available regular balls or skips the berry; Master Balls are never used.',
       'Turn off Autopilot status to hide the label under the button; it still appears while Autopilot is paused, for example by a cooldown.',
       'Catching, transfer, and protection rules follow your existing settings, and ratings do not guarantee a catch.',
+      'Unreleased: Open Automation > PokéStop Spin Manager to set a rolling 24-hour limit. The default is 1,200 spins. Two nearby stops reporting range errors can trigger an estimate, which you can correct in the manager. Use the badge to start or stop Autopilot. Nearby Auto-walk defaults to 100 points of interest. Select All to save the maximum immediately.',
     ],
   },
   {
@@ -638,6 +639,7 @@ export const featureGuides = [
       'Each battery option returns to the game’s own setting when you switch it off.',
       'The three battery options are independent; combine them for the largest saving.',
       'The clock follows your spoofed location, not your phone’s time zone.',
+      'Unreleased: In PokéStop Spin Manager, enable Prioritise catching Pokémon when the item bag is full. Spinning pauses until each ball type reaches its reserve. Zero allows all balls of that type to be used. Catching can continue above the reserves while spins refill the bag.',
     ],
   },
   {
