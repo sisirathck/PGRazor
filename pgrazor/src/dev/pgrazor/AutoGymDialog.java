@@ -96,7 +96,7 @@ public final class AutoGymDialog {
             catch (IllegalArgumentException | IllegalStateException refused) { toast(activity, refused.getMessage()); }
             update.run();
         });
-        stop.setOnClickListener(v -> { multi.stop(AutoGym::stop); update.run(); });
+        stop.setOnClickListener(v -> { SpinCooldownCoordinator.manual(8); multi.stop(AutoGym::stop); update.run(); });
 
         update.run();
         ScrollView scroll = new ScrollView(ui); scroll.addView(body);

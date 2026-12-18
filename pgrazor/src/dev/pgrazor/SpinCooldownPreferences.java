@@ -9,8 +9,8 @@ import java.util.regex.Pattern;
  */
 public final class SpinCooldownPreferences {
     public static final int MAX_LIMIT = 100000;
-    public static final int DEFAULT_LIMIT = 1150;
-    public static final int DEFAULT_ROTATION = 100;
+    public static final int DEFAULT_LIMIT = 1140;
+    public static final int DEFAULT_ROTATION = 1;
     public static final int MAX_MIN_MINUTES = 1440;
     public static final int DEFAULT_MIN_MINUTES = 0;
 
@@ -20,6 +20,38 @@ public final class SpinCooldownPreferences {
     private static final Pattern ROUTE_ID = Pattern.compile("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
 
     public boolean enabled = false;
+    public int[] order={2,8,16,32,1,4,64};
+    public int[] limits={1,1,1,1,1,10,1};
+    public int cycles=1, catches, throwsMax;
+    public int[] reserve={0,0,0};
+    public boolean gifts, waitOnly;
+    void planFrom(SpinCooldownPreferences src){
+        order=src.order.clone(); limits=src.limits.clone(); reserve=src.reserve.clone();
+        cycles=src.cycles; catches=src.catches; throwsMax=src.throwsMax;
+        gifts=src.gifts; waitOnly=src.waitOnly;
+    }
+    String plan(){
+        StringBuilder b=new StringBuilder();
+        for(int[] a:new int[][]{order,limits,reserve}) for(int v:a)b.append(v).append(",");
+        return b.toString()+cycles+","+catches+","+throwsMax+","+(gifts?1:0)+","+(waitOnly?1:0);
+    }
+    static SpinCooldownPreferences parsePlan(String encoded){
+        SpinCooldownPreferences p=new SpinCooldownPreferences();
+        String[] f=encoded.split(",",-1);
+        if(f.length!=22)throw new IllegalArgumentException("Invalid sequence");
+        int i=0,mask=0;
+        for(int[] a:new int[][]{p.order,p.limits,p.reserve})for(int j=0;j<a.length;j++){
+            int n=Integer.parseInt(f[i++]);
+            if(n<(a==p.reserve?0:1)||n>100000)throw new IllegalArgumentException("Invalid count");
+            if(a==p.order){if(Integer.bitCount(n)!=1||n>64)throw new IllegalArgumentException();mask|=n;}
+            a[j]=n;
+        }
+        if(mask!=127)throw new IllegalArgumentException("Duplicate activity");
+        p.cycles=Integer.parseInt(f[i++]);p.catches=Integer.parseInt(f[i++]);p.throwsMax=Integer.parseInt(f[i++]);
+        p.gifts=f[i++].equals("1");p.waitOnly=f[i].equals("1");
+        if(p.cycles<0||p.catches<0||p.throwsMax<0||!encoded.equals(p.plan()))throw new IllegalArgumentException();
+        return p;
+    }
     public int limit = DEFAULT_LIMIT;
     public int rotation = DEFAULT_ROTATION;
     public int minWaitMinutes = DEFAULT_MIN_MINUTES;
@@ -38,7 +70,7 @@ public final class SpinCooldownPreferences {
 
     public synchronized SpinCooldownPreferences copy() {
         SpinCooldownPreferences c = new SpinCooldownPreferences();
-        c.enabled = enabled;
+        c.planFrom(this); c.enabled = enabled;
         c.limit = limit;
         c.rotation = rotation;
         c.minWaitMinutes = minWaitMinutes;
@@ -59,8 +91,13 @@ public final class SpinCooldownPreferences {
 
     public synchronized int resumeTarget() { return Math.max(0, limit - rotation); }
     public synchronized long minWaitMs() { return Math.max(0, minWaitMinutes) * 60_000L; }
+    boolean catchOnTravel(int activity,boolean walking,boolean held,boolean paused,boolean parking){
+        int travel=ACT_WALK|ACT_ROUTES|ACT_GYM|ACT_RAID|ACT_ROCKET|ACT_MAX;
+        return enabled && catchPokemon && held && !paused && walking && !parking
+            && Integer.bitCount(activity)==1 && (activity & travel & travelActivityMask())!=0;
+    }
     public synchronized int travelActivityMask() {
-        int mask = 0;
+        if(waitOnly)return 0; int mask = gifts?64:0;
         if (autoRaid) mask |= ACT_RAID;
         if (autoRocket) mask |= ACT_ROCKET;
         if (autoMax) mask |= ACT_MAX;
@@ -69,8 +106,21 @@ public final class SpinCooldownPreferences {
         if (autoWalk) mask |= ACT_WALK;
         return mask;
     }
+    // A unit is committed only on completion. A refill never advances this cursor.
+    static final int REPEAT=-1, WAIT=0;
+    int next(int[] done,int cycle,long[] backoff,long now){
+        int mask=travelActivityMask();
+        boolean pending=false;
+        for(int kind:order){
+            int i=Integer.numberOfTrailingZeros(kind);
+            if((mask&kind)==0||done[i]>=limits[i])continue;
+            pending=true;
+            if(now>=backoff[kind])return kind;
+        }
+        return !pending&&mask!=0&&(cycles==0||cycle<cycles)?REPEAT:WAIT;
+    }
     public synchronized String key() {
-        return enabled + "|" + limit + "|" + rotation + "|" + minWaitMinutes + "|" + catchPokemon + "|"
+        return plan()+"|"+enabled + "|" + limit + "|" + rotation + "|" + minWaitMinutes + "|" + catchPokemon + "|"
             + powerSpots + "|" + travelActivityMask() + "|" + autoWalkMode + "|" + autoWalkRouteId + "|" + blockManualSpin;
     }
 
@@ -86,6 +136,7 @@ public final class SpinCooldownPreferences {
     }
 
     public synchronized void validate() {
+        for(int n:limits)if(n<1||n>100000)throw new IllegalArgumentException("Choose at least one unit.");
         if (limit < 1 || limit > MAX_LIMIT)
             throw new IllegalArgumentException("Enter a 24-hour spin limit from 1 to " + MAX_LIMIT + ".");
         if (rotation < 0 || rotation > limit)
@@ -108,6 +159,7 @@ public final class SpinCooldownPreferences {
     }
 
     public synchronized void read(Properties p) {
+        try{planFrom(parsePlan(p.getProperty("spinCooldownPlan","")));}catch(IllegalArgumentException invalid){planFrom(new SpinCooldownPreferences());}
         enabled = flag(p, "Enabled", false);
         limit = number(p, "Limit", DEFAULT_LIMIT, 1, MAX_LIMIT);
         rotation = Math.min(limit, number(p, "Rotation", Math.min(DEFAULT_ROTATION, limit), 0, MAX_LIMIT));
@@ -129,6 +181,7 @@ public final class SpinCooldownPreferences {
     }
 
     public synchronized void write(Properties p) {
+        p.setProperty("spinCooldownPlan",plan());
         p.setProperty("spinCooldownEnabled", String.valueOf(enabled));
         p.setProperty("spinCooldownLimit", String.valueOf(limit));
         p.setProperty("spinCooldownRotation", String.valueOf(rotation));

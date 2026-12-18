@@ -577,13 +577,13 @@ final class SettingsPanel {
         encounterCounterSwitch.setOnCheckedChangeListener((v,checked) -> { if(checked==Control.encounterCounter())return; Control.setEncounterCounter(encounterCounterSwitch.isChecked()); host.refresh(); });
         encounterOverlaySwitch = switchRow(encounters, "Show the count on the map"); encounterOverlaySwitch.setChecked(Control.encounterOverlay());
         encounterOverlaySwitch.setOnCheckedChangeListener((v,checked) -> { if(checked==Control.encounterOverlay())return; Control.setEncounterOverlay(encounterOverlaySwitch.isChecked()); host.refresh(); });
-        caption(encounters, "Pokémon this account has encountered in the last 24 hours, shown next to the PGRazor title: the game's own count, the same as Seen in Session stats. Every encounter counts, including raids, research, lures, Rocket battles and play on other devices. Until PGRazor has run for 24 hours it counts from when it started.");
+        caption(encounters, "Pokémon this account has encountered in the last 24 hours, using the game's own count, the same as Seen in Session stats. Every encounter counts, including raids, research, lures, Rocket battles and play on other devices. Until PGRazor has run for 24 hours it counts from when it started.");
         LinearLayout spins = group(loc, "PokéStop spin counter");
         spinCounterSwitch = switchRow(spins, "Count 24h PokéStop spins"); spinCounterSwitch.setChecked(Control.spinCounter());
         spinCounterSwitch.setOnCheckedChangeListener((v,checked) -> { if(checked==Control.spinCounter())return; Control.setSpinCounter(spinCounterSwitch.isChecked()); host.refresh(); });
         spinOverlaySwitch = switchRow(spins, "Show spin count on the map"); spinOverlaySwitch.setChecked(Control.spinOverlay());
         spinOverlaySwitch.setOnCheckedChangeListener((v,checked) -> { if(checked==Control.spinOverlay())return; Control.setSpinOverlay(spinOverlaySwitch.isChecked()); host.refresh(); });
-        caption(spins, "PokéStops spun by this account in the rolling last 24 hours, shown next to the PGRazor title and on the map as PokéStops: X / Y. Reads the game's own PokéStop counter, so it includes manual play and play on other devices.");
+        caption(spins, "PokéStops spun by this account in the rolling last 24 hours, optionally shown on the map as PokéStops: X / Y. Reads the game's own PokéStop counter, so it includes manual play and play on other devices.");
     }
 
     private void buildCatchingPage() {

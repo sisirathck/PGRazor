@@ -345,7 +345,7 @@ public final class AutoWalkDialog {
         private void stop() {
             if (closed) return;
             if (!Control.engine.routeProgress().active) { updateRunning(); return; }
-            Control.engine.stop();
+            SpinCooldownCoordinator.manual(32); Control.engine.stop();
             Control.saveState();
             Control.event("autowalk-stopped", "User stopped the active route from Auto-walk");
             updateRunning();
@@ -365,7 +365,8 @@ public final class AutoWalkDialog {
     }
 
     /** Null means a parse error or an explicit error snapshot; an empty array means no points yet. */
-    static double[][] parse(String snapshot) {
+    static double[][] parse(String snapshot) {return parse(snapshot,false);}
+    static double[][] parse(String snapshot,boolean stopsOnly) {
         try {
             JSONObject root = new JSONObject(snapshot);
             if (root.has("error")) return null;
@@ -374,7 +375,7 @@ public final class AutoWalkDialog {
             List<double[]> points = new ArrayList<>();
             for (int i = 0; i < array.length(); i++) {
                 JSONObject point = array.optJSONObject(i);
-                if (point == null || "station".equals(point.optString("kind"))) continue;
+                if (point == null || (stopsOnly && "gym".equals(point.optString("kind"))) || "station".equals(point.optString("kind"))) continue;
                 points.add(new double[]{point.optDouble("lat", Double.NaN), point.optDouble("lon", Double.NaN)});
             }
             return points.toArray(new double[points.size()][]);

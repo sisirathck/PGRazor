@@ -108,8 +108,19 @@ public final class SessionStats {
         }
     }
     /** The change over the last {@code windowMs} for the signed-in account, or null before the first reading. */
+    static void correctSpins(int count){
+        synchronized(LOCK){
+            long now=System.currentTimeMillis();
+            follow(now);
+            if(history.latestTime()==0)return;
+            history.correct(now,count);
+            version++;
+            if(store!=null)store.edit().putString(account,history.save()).apply();
+        }
+        Control.event("spin-adjust",count<0?"Restored recorded history":"Corrected rolling count to "+count);
+    }
     static SessionStatsHistory.Change change(long windowMs) {
-        synchronized (LOCK) { follow(System.currentTimeMillis()); return history.change(windowMs); }
+        synchronized (LOCK) { follow(System.currentTimeMillis()); return history.change(windowMs, System.currentTimeMillis()); }
     }
     /** Sets the custom session-card baseline to the latest reading (or the next arriving reading). */
     static void resetHourBaseline() {
@@ -155,7 +166,7 @@ public final class SessionStats {
     }
     /** Prediction for when rolling 24-hour PokéStop spins drop to {@code targetCount}. */
     static SessionStatsHistory.SpinRefreshEstimate stopsRefreshEstimate(int targetCount) {
-        synchronized (LOCK) { follow(System.currentTimeMillis()); return history.stopsRefreshEstimate(targetCount); }
+        synchronized (LOCK) { follow(System.currentTimeMillis()); return history.stopsRefreshEstimate(targetCount, System.currentTimeMillis()); }
     }
     /** Copy of the latest recorded game counter sample, or null before any reading. */
     static double[] snapshotLatest() {

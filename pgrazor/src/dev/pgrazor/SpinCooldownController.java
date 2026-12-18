@@ -25,6 +25,25 @@ public final class SpinCooldownController {
     private static final SpinCooldownState state = new SpinCooldownState();
 
     private static long checkedAt;
+    private static volatile long lastSpin,lastCatch;
+    private static double observedMinimum=-1;
+    static void completed(String action){
+        long now=System.currentTimeMillis();
+        if("catch".equals(action)){lastCatch=now;return;}
+        if(!"spin".equals(action))return;
+        lastSpin=now;
+        double stops=SessionStats.latestStops();
+        synchronized(LOCK){
+            if(prefs.enabled&&stops>=0){
+                observedMinimum=Math.max(observedMinimum,stops)+1;
+                checkedAt=0;
+            }
+        }
+    }
+    static String diagnostics(){
+        return "Last catch "+(lastCatch==0?"—":formatTime(lastCatch))+" · Last spin "+(lastSpin==0?"—":formatTime(lastSpin))
+            +"\n"+Control.vgpStatus();
+    }
     private static long checkedStatsVersion = -1L;
     private static String checkedKey = "";
     private static boolean lastCoolingDown;
@@ -45,7 +64,7 @@ public final class SpinCooldownController {
         copy.validate();
         synchronized (LOCK) {
             boolean was = prefs.enabled;
-            prefs.enabled = copy.enabled;
+            prefs.planFrom(copy); prefs.enabled = copy.enabled;
             prefs.limit = copy.limit;
             prefs.rotation = copy.rotation;
             prefs.minWaitMinutes = copy.minWaitMinutes;
@@ -74,7 +93,7 @@ public final class SpinCooldownController {
 
     public static void read(Properties p) {
         synchronized (LOCK) {
-            prefs.read(p);
+            lastCatch=lastSpin=0;observedMinimum=-1; prefs.read(p); prefs.rotation=1; prefs.minWaitMinutes=0; prefs.powerSpots=false; prefs.blockManualSpin=true;
             state.reset();
             checkedAt = 0L;
             checkedStatsVersion = -1L;
@@ -156,6 +175,9 @@ public final class SpinCooldownController {
         String logMessage = null;
         boolean coolingNow;
         synchronized (LOCK) {
+            // Hold the spin lane immediately while the sampled lifetime counter catches up.
+            if(latestStops>=observedMinimum||wallNow-lastSpin>30000)observedMinimum=-1;
+            if(observedMinimum>latestStops&&fresh)stops24h+=Math.round(observedMinimum-latestStops);
             boolean wasCooling = lastCoolingDown;
             boolean wasWaiting = lastWaiting;
             coolingNow = state.evaluate(wallNow, nowMono, snapshot, true, fresh, stops24h, latestStops, estimate);
@@ -184,30 +206,30 @@ public final class SpinCooldownController {
 
     /** VGP+ lanes currently held by spin cooldown ({@code LANE_SPIN}, and {@code LANE_CATCH} when paused). */
     public static int heldVgpLanes() {
-        tick(Control.vgpEnabled());
+        tick(Control.spinArmed());
         synchronized (LOCK) { return state.heldVgpLanes(prefs); }
     }
 
     /** Extra VGP+ lanes temporarily enabled during spin cooldown (catching and/or Power Spots). */
     public static int extraVgpLanes() {
-        tick(Control.vgpEnabled());
+        tick(Control.spinArmed());
         synchronized (LOCK) { return state.extraVgpLanes(prefs); }
     }
 
     /** True while active spin cooldown is configured to pause manual Quick spin and Area spin. */
     public static boolean blocksManualSpin() {
-        if (!Control.vgpEnabled()) return false;
+        if (!Control.spinArmed()) return false;
         tick(true);
         synchronized (LOCK) { return state.isCoolingDown() && prefs.enabled && prefs.blockManualSpin; }
     }
 
     public static boolean isCoolingDown() {
-        tick(Control.vgpEnabled());
+        tick(Control.spinArmed());
         synchronized (LOCK) { return state.isCoolingDown(); }
     }
 
     public static boolean isSpinHeld() {
-        tick(Control.vgpEnabled());
+        tick(Control.spinArmed());
         synchronized (LOCK) { return state.isSpinHeld(); }
     }
 
@@ -302,7 +324,7 @@ public final class SpinCooldownController {
             if (estimate.currentStops24h > copy.resumeTarget() && estimate.refreshAt > 0) {
                 long untilMs = Math.max(0L, estimate.refreshAt - System.currentTimeMillis());
                 String untilStr = SpinCooldownState.formatShortDuration(untilMs);
-                sb.append("\nOldest ").append(String.format(Locale.US, "%,d", copy.rotation))
+                sb.append("\nOldest ").append(String.format(Locale.US, "%,d", estimate.currentStops24h - copy.resumeTarget()))
                     .append(" spins clear in ")
                     .append(untilStr.isEmpty() ? "<1m" : "~" + untilStr)
                     .append(" (at ").append(formatTime(estimate.refreshAt)).append(")");

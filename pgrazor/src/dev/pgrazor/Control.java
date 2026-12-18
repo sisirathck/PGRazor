@@ -240,7 +240,10 @@ public final class Control {
         () -> foreground, () -> vgpOptions,
         () -> Cooldown.remaining(), Control::cooldownAction,
         Control::event, Control::saveSettings);
-    public static boolean vgpEnabled(){guardVgpCooldown();return vgpOverlay&&vgpEnabled;}
+    static boolean spinArmed(){guardVgpCooldown();return vgpOverlay&&vgpEnabled;}
+    public static boolean autopilotOn(){return spinArmed()&&!SpinCooldownCoordinator.held&&!SpinCooldownCoordinator.paused;}
+    // The native catch-only worker shares the transport enable bit with normal Autopilot.
+    public static boolean vgpEnabled(){return autopilotOn()||(spinArmed()&&SpinCooldownCoordinator.catching());}
     public static boolean vgpOverlay(){return vgpOverlay;}
     public static void setVgpOverlay(boolean value){vgp.setOverlay(value);if(!vgpEnabled){SpinCooldownController.reset();SpinCooldownCoordinator.stopForVgpDisable();}}
     public static boolean vgpOverlayVisible(){return vgpOverlay&&hostLive();}
@@ -248,6 +251,8 @@ public final class Control {
     public static void setVgpStatusOverlay(boolean value){if(vgpStatusOverlay==value)return;vgpStatusOverlay=value;saveSettings();}
     /** The VGP+ options native runs with: user choice plus spin-cooldown extras, minus held lanes. */
     private static int effectiveVgpOptions(){
+        if(SpinCooldownCoordinator.held||SpinCooldownCoordinator.paused)
+            return SpinCooldownCoordinator.catching()?1&~SmartCatchSettings.vgpHeldLanes():0;
         int finishHold=SpinCooldownCoordinator.isFinishingBattle()?VgpTriggerPreferences.LANE_SPIN:0;
         int allHeld=SmartCatchSettings.vgpHeldLanes()|SpinCooldownController.heldVgpLanes()|finishHold;
         return (vgpOptions|SpinCooldownController.extraVgpLanes())&~allHeld;
@@ -306,13 +311,17 @@ public final class Control {
     // An auto off trigger stops VGP+ only once every lane the user has on is held (a catch limit keeps spinning,
     // and Power Spots, which no trigger holds, keep collecting).
     private static boolean vgpTriggerHoldsAll(){
+        if(SpinCooldownCoordinator.held)return effectiveVgpOptions()==0;
         int finishHold=SpinCooldownCoordinator.isFinishingBattle()?VgpTriggerPreferences.LANE_SPIN:0;
         int allHeld=SmartCatchSettings.vgpHeldLanes()|SpinCooldownController.heldVgpLanes()|finishHold;
         int effective=(vgpOptions|SpinCooldownController.extraVgpLanes())&~allHeld;
         return allHeld!=0&&(effective&VGP_LANES)==0;
     }
-    public static boolean vgpAllowed(){if(!locationKnown())return false;guardVgpCooldown();return vgpEnabled&&vgpReady&&itemAccessAllowed()&&!ShundoSniper.active()&&!AutoRaid.running()&&!AutoRocket.pausesVgp()&&!AutoMax.pausesVgp()&&!AutoGym.pausesVgp()&&!StampRally.pausesVgp()&&!vgpTriggerHoldsAll();}  // Shiny Sniper pauses VGP+; walking Auto Rocket and Auto Max run it between stops; the VGP+ auto off trigger holds it off
-    public static void vgpResult(String action,boolean success){vgp.result(action,success);}
+    public static boolean vgpAllowed(){if(!locationKnown())return false;guardVgpCooldown();return vgpEnabled()&&vgpReady&&itemAccessAllowed()&&!ShundoSniper.active()&&(!AutoRaid.running()||SpinCooldownCoordinator.catching())&&!AutoRocket.pausesVgp()&&!AutoMax.pausesVgp()&&!AutoGym.pausesVgp()&&!StampRally.pausesVgp()&&!vgpTriggerHoldsAll();}  // Shiny Sniper pauses VGP+; walking Auto Rocket and Auto Max run it between stops; the VGP+ auto off trigger holds it off
+    public static void vgpResult(String action,boolean success){
+        if(success)SpinCooldownController.completed(action);
+        vgp.result(action,success);
+    }
     private static volatile boolean autoIncubate, incubateLongest, incubatorReady;
     private static volatile String incubatorStatus="Waiting for incubation support";
     public static boolean autoIncubate(){return autoIncubate;}
@@ -352,7 +361,11 @@ public final class Control {
         String base=SmartCatchSettings.config();
         if(base.startsWith("5;"))base="11;"+base.substring(2);
         Application app=hostApplication;
-        return base+";"+(app!=null&&dev.pgrazor.events.EventSettings.wildVgpSafari(app)?1:0)+";"+SmartCatchSettings.speed()+";"+(SmartCatchSettings.shinyOnly()?1:0)+";"+(SmartCatchSettings.backgroundOnly()?1:0)+";"+(SmartCatchSettings.premiumIv()?1:0)+";"+(SmartCatchSettings.premiumRare()?1:0);
+        String normal=base+";"+(app!=null&&dev.pgrazor.events.EventSettings.wildVgpSafari(app)?1:0)+";"+SmartCatchSettings.speed()+";"+(SmartCatchSettings.shinyOnly()?1:0)+";"+(SmartCatchSettings.backgroundOnly()?1:0)+";"+(SmartCatchSettings.premiumIv()?1:0)+";"+(SmartCatchSettings.premiumRare()?1:0);
+        if(!SpinCooldownCoordinator.catching()||!normal.startsWith("11;"))return normal;
+        SpinCooldownPreferences p=SpinCooldownController.preferences();
+        return "12;1;"+normal.substring(5)+";"+SpinCooldownCoordinator.budgetId+";"+p.catches+";"+p.throwsMax
+            +";"+p.reserve[0]+";"+p.reserve[1]+";"+p.reserve[2];
     }
     /** Auto Gym places defenders through Gym automation, only while no cooldown is running. */
     public static String gymAutomationConfig(){boolean deploy=AutoGym.deploys(),feed=AutoGym.feeds();return (deploy||feed)&&Cooldown.remaining()<=0?GymAutomationSettings.autoGymConfig(deploy,feed):GymAutomationSettings.config();}
@@ -1448,7 +1461,7 @@ public final class Control {
         SpinCooldownCoordinator.tick(joystickHeld);
         MultiAccount.tick();
         LiveShare.tick();
-        engine.setIdleWalkingAllowed(hostLive()&&desiredEnabled&&!joystickHeld&&!OneShotAutomation.idleBlocked()&&!AutoRaid.running()&&!AutoRocket.running()&&!AutoMax.running()&&!AutoGym.running()&&!StampRally.running()
+        engine.setIdleWalkingAllowed(!SpinCooldownCoordinator.held&&!SpinCooldownCoordinator.paused&&hostLive()&&desiredEnabled&&!joystickHeld&&!OneShotAutomation.idleBlocked()&&!AutoRaid.running()&&!AutoRocket.running()&&!AutoMax.running()&&!AutoGym.running()&&!StampRally.running()
             &&!autoWalkPlanning&&!gameRoutesPlanning&&!gameRoutes.running()
             &&!cameraSamplePending()&&!interactionDiagnosticRunning());
         engine.step(seconds);
