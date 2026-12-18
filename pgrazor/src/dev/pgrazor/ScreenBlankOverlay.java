@@ -30,17 +30,19 @@ final class ScreenBlankOverlay {
     private static final int[][] SHIFT_DP = {
         {0, 0}, {-8, -6}, {8, -6}, {10, 4}, {-10, 6}, {0, 10}, {-6, -10}, {6, 8}
     };
-    private static final long REFRESH_MS = 5_000L;
+    private static final long REFRESH_MS = 1_000L;
 
     private final Activity activity;
     private final Runnable onReturn;
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private PowerMapView map;
     private Dialog dialog;
     private LinearLayout content;
     private TextView timeView;
     private TextView dateView;
     private TextView sessionVal, xpVal, dustVal, caughtVal, stopsVal, kmVal;
-    private TextView statusView;
+    private TextView spinCount, slotLabel, countdown, slotTime, cycle, action, planned, completed, pilot, restart;
+    private static final int MINT = 0xFF5ED6AE, SOFT = 0xFFA8A8A8, WHITE = 0xFFEAEAEA;
     private boolean closed;
     private boolean showing;
     private int shiftStep;
@@ -75,7 +77,23 @@ final class ScreenBlankOverlay {
         dismiss();
     }
 
+    static org.json.JSONObject restored;
+    void saveBaseline(org.json.JSONObject state) throws org.json.JSONException {
+        if(baselineValues!=null&&Control.screenBlankActive()){
+            state.put("baseline",SessionStatsHistory.encodeSample(baselineAtMs,baselineValues));
+            state.put("started",sessionActivatedAtMs).put("balance",baselineDustBalance);
+        }
+    }
     private void captureBaseline(long nowMs) {
+        org.json.JSONObject state=restored;restored=null;
+        if(state!=null){
+            long[] at=new long[1];
+            double[] values=SessionStatsHistory.decodeSample(state.optString("baseline"),at);
+            if(values!=null&&SessionStats.since(at[0],values)!=null){
+                baselineAtMs=at[0];baselineValues=values;baselineDustBalance=state.optDouble("balance",-1);
+                sessionActivatedAtMs=state.optLong("started",nowMs);pendingBaseline=false;return;
+            }
+        }
         sessionActivatedAtMs = nowMs;
         baselineAtMs = SessionStats.latestTime();
         baselineValues = SessionStats.snapshotLatest();
@@ -104,58 +122,63 @@ final class ScreenBlankOverlay {
         LinearLayout center = new LinearLayout(activity);
         center.setOrientation(LinearLayout.VERTICAL);
         center.setGravity(Gravity.CENTER_HORIZONTAL);
-        int hPad = dp(24);
-        center.setPadding(hPad, hPad, hPad, hPad);
-
-        TextView time = new TextView(activity);
-        time.setTextColor(0xFFEAEAEA);
-        time.setTextSize(60);
-        time.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
-        time.setFontFeatureSettings("tnum");
+        boolean split=Control.powerMode()==2;
+        int width=activity.getResources().getDisplayMetrics().widthPixels;
+        int height=activity.getResources().getDisplayMetrics().heightPixels;
+        float u=Math.max(1f,Math.min(width/390f,height/(split?650f:700f)));
+        int pad=Math.round(u*(split?10:18));
+        center.setPadding(pad,pad,pad,pad);
+        LinearLayout stack=new LinearLayout(activity);
+        stack.setOrientation(LinearLayout.VERTICAL);
+        root.addView(stack,new FrameLayout.LayoutParams(-1,-1));
+        if(split){
+            map=new PowerMapView(activity);
+            stack.addView(map,new LinearLayout.LayoutParams(-1,0,1));
+        }
+        TextView time=line(center,40,WHITE,0);
         time.setGravity(Gravity.CENTER);
-        center.addView(time);
-
-        TextView date = new TextView(activity);
-        date.setTextColor(0xFF8C8C8C);
-        date.setTextSize(15);
-        date.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams dateParams = new LinearLayout.LayoutParams(-2, -2);
-        dateParams.topMargin = dp(2);
-        center.addView(date, dateParams);
-
-        LinearLayout statsBox = new LinearLayout(activity);
-        statsBox.setOrientation(LinearLayout.VERTICAL);
-        statsBox.setPadding(dp(18), dp(14), dp(18), dp(14));
-        GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setColor(Color.BLACK);
-        cardBg.setStroke(Math.max(1, dp(1)), 0x1EFFFFFF);
-        cardBg.setCornerRadius(dp(16));
-        statsBox.setBackground(cardBg);
-        LinearLayout.LayoutParams boxParams = new LinearLayout.LayoutParams(dp(264), -2);
-        boxParams.topMargin = dp(22);
-        center.addView(statsBox, boxParams);
-
-        TextView sVal = statRow(statsBox, "Current session", 0xFFEAEAEA, true, 0);
-        View divider = new View(activity);
-        divider.setBackgroundColor(0x16FFFFFF);
-        LinearLayout.LayoutParams divParams = new LinearLayout.LayoutParams(-1, Math.max(1, dp(1)));
-        divParams.topMargin = dp(8);
-        divParams.bottomMargin = dp(8);
-        statsBox.addView(divider, divParams);
-        TextView xVal = statRow(statsBox, "XP gained", 0xFF5ED6AE, false, 0);
-        TextView dVal = statRow(statsBox, "Stardust gained", 0xFF5ED6AE, false, dp(6));
-        TextView cVal = statRow(statsBox, "Pokémon caught", 0xFFE0E0E0, false, dp(6));
-        TextView pVal = statRow(statsBox, "PokéStops visited", 0xFFE0E0E0, false, dp(6));
-        TextView kVal = statRow(statsBox, "Distance walked", 0xFFE0E0E0, false, dp(6));
-
-        TextView status = new TextView(activity);
-        status.setTextColor(0xFF5A5A5A);
-        status.setTextSize(12);
-        status.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(-2, -2);
-        statusParams.topMargin = dp(14);
-        center.addView(status, statusParams);
-
+        time.setTypeface(Typeface.create("sans-serif-light",Typeface.NORMAL));
+        TextView date=line(center,14,SOFT,0);
+        if(split){time.setVisibility(View.GONE);date.setVisibility(View.GONE);}
+        LinearLayout statsBox=card(center,-1,split?0:16);
+        LinearLayout left=statsBox,right=statsBox;
+        if(split){
+            statsBox.setOrientation(LinearLayout.HORIZONTAL);
+            left=new LinearLayout(activity);right=new LinearLayout(activity);
+            left.setOrientation(LinearLayout.VERTICAL);right.setOrientation(LinearLayout.VERTICAL);
+            left.setPadding(0,0,pad,0);right.setPadding(pad,0,0,0);
+            statsBox.addView(left,new LinearLayout.LayoutParams(0,-2,1));
+            statsBox.addView(right,new LinearLayout.LayoutParams(0,-2,1));
+        }
+        int gap=split?3:10;
+        TextView sVal=statRow(left,split?"Session":"Current session",WHITE,true,0);
+        TextView xVal=statRow(left,split?"XP":"XP gained",MINT,false,dp(gap));
+        TextView dVal=statRow(left,split?"Stardust":"Stardust gained",MINT,false,dp(gap));
+        TextView cVal=statRow(right,split?"Caught":"Pokémon caught",WHITE,false,split?0:dp(gap));
+        TextView pVal=statRow(right,split?"Stops":"PokéStops visited",WHITE,false,dp(gap));
+        TextView kVal=statRow(right,split?"Walked":"Distance walked",WHITE,false,dp(gap));
+        LinearLayout live=card(center,-1,split?5:14);
+        spinCount=statRow(live,"PokéStops · 24h",WHITE,true,0);
+        LinearLayout timing=new LinearLayout(activity);
+        timing.setGravity(Gravity.CENTER_VERTICAL);
+        live.addView(timing,new LinearLayout.LayoutParams(-1,-2));
+        slotLabel=line(timing,13,SOFT,4);
+        countdown=line(timing,20,MINT,4);
+        countdown.setGravity(Gravity.END);
+        countdown.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1f));
+        slotTime=line(timing,13,SOFT,4);
+        slotTime.setPadding(pad,0,0,0);
+        divide(live);
+        cycle=statRow(live,"Current activity",SOFT,true,0);
+        action=line(live,15,WHITE,4);
+        planned=statRow(live,"Next planned",SOFT,false,dp(gap));
+        completed=statRow(live,"Completed",WHITE,false,dp(gap));
+        pilot=statRow(live,"Autopilot",SOFT,false,dp(gap));
+        restart=line(live,13,SOFT,4);
+        if(split){
+            statsBox.setPadding(pad,pad,pad,pad);
+            live.setPadding(pad,pad,pad,pad);
+        }
         Button returnBtn = new Button(activity);
         returnBtn.setText("Return to game");
         returnBtn.setAllCaps(false);
@@ -175,10 +198,26 @@ final class ScreenBlankOverlay {
             if (onReturn != null) onReturn.run();
         });
         LinearLayout.LayoutParams btnParams = new LinearLayout.LayoutParams(-2, -2);
-        btnParams.topMargin = dp(22);
-        center.addView(returnBtn, btnParams);
-
-        root.addView(center, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        enlarge(center,u*(split?0.94f:1.14f));
+        time.setTextSize(0,48*u);
+        countdown.setTextSize(0,(split?18:22)*u);
+        returnBtn.setTextSize(0,15*u);
+        btnParams.topMargin=split?0:pad;
+        android.widget.ScrollView scroll=new android.widget.ScrollView(activity);
+        scroll.setFillViewport(true);
+        scroll.addView(center,new FrameLayout.LayoutParams(-1,-2));
+        if(split){
+            LinearLayout lower=new LinearLayout(activity);
+            lower.setGravity(Gravity.CENTER_HORIZONTAL);
+            lower.setOrientation(LinearLayout.VERTICAL);
+            stack.addView(lower,new LinearLayout.LayoutParams(-1,0,1));
+            lower.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+            lower.addView(returnBtn,btnParams);
+        }else{
+            center.setGravity(Gravity.CENTER);
+            center.addView(returnBtn,btnParams);
+            stack.addView(scroll,new LinearLayout.LayoutParams(-1,-1));
+        }
         d.setContentView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -197,7 +236,6 @@ final class ScreenBlankOverlay {
         this.caughtVal = cVal;
         this.stopsVal = pVal;
         this.kmVal = kVal;
-        this.statusView = status;
         this.showing = true;
         this.shiftStep = 0;
         this.lastShiftMinute = -1L;
@@ -209,6 +247,85 @@ final class ScreenBlankOverlay {
         }
     }
 
+    private void enlarge(View view,float unit){
+        if(view instanceof TextView){
+            TextView label=(TextView)view;
+            if(label!=countdown)label.setTextSize(0,Math.max(label.getTextSize(),14*unit));
+
+        }else if(view instanceof ViewGroup){
+            ViewGroup group=(ViewGroup)view;
+            for(int i=0;i<group.getChildCount();i++)enlarge(group.getChildAt(i),unit);
+        }
+    }
+
+    private LinearLayout card(LinearLayout parent, int width, int gap) {
+        LinearLayout box = new LinearLayout(activity);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(14), dp(18), dp(14));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.BLACK);
+        bg.setStroke(Math.max(1, dp(1)), 0x1EFFFFFF);
+        bg.setCornerRadius(dp(16));
+        box.setBackground(bg);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(width, -2);
+        params.topMargin = dp(gap);
+        parent.addView(box, params);
+        return box;
+    }
+
+    private void divide(LinearLayout box) {
+        View rule = new View(activity);
+        rule.setBackgroundColor(0x16FFFFFF);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, Math.max(1, dp(1)));
+        params.topMargin = params.bottomMargin = dp(8);
+        box.addView(rule, params);
+    }
+
+    private TextView line(LinearLayout parent, int size, int color, int gap) {
+        TextView text = new TextView(activity);
+        text.setTextColor(color);
+        text.setTextSize(size);
+        text.setFontFeatureSettings("tnum");
+        text.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
+        params.topMargin = dp(gap);
+        parent.addView(text, params);
+        return text;
+    }
+
+    private void updateActivity(long now) {
+        int limit = SpinCounter.limit();
+        SessionStatsHistory.SpinRefreshEstimate estimate = SessionStats.stopsRefreshEstimate(limit - 1);
+        long count = estimate == null ? -1 : estimate.currentStops24h;
+        spinCount.setText(count < 0 ? "—" : String.format(Locale.US, "%,d / %,d", count, limit));
+        slotTime.setText("");
+        if (count >= 0 && count < limit) {
+            long free = limit - count;
+            slotLabel.setText("Available now");
+            countdown.setText(String.format(Locale.US, "%,d %s", free, free == 1 ? "spin" : "spins"));
+        } else if (estimate != null && estimate.refreshAt > now) {
+            long sec = (estimate.refreshAt - now + 999) / 1000;
+            slotLabel.setText("Next slot in");
+            countdown.setText(String.format(Locale.US,"%02d:%02d:%02d",sec/3600,sec/60%60,sec%60));
+            slotTime.setText("≈ " + DateFormat.getTimeFormat(activity).format(new Date(estimate.refreshAt)));
+        } else {
+            slotLabel.setText("Next slot");
+            countdown.setText("Checking…");
+        }
+        cycle.setText(SpinCooldownCoordinator.held ? "Cycle " + SpinCooldownCoordinator.cycle : "");
+        action.setText(SpinCooldownCoordinator.currentAction()+(map==null?"":map.battle()));
+        planned.setText(SpinCooldownCoordinator.plannedAction());
+        String last = SpinCooldownCoordinator.lastDone;
+        if(last.isEmpty())last="—";
+        completed.setText(last);
+        boolean on = Control.autopilotOn();
+        pilot.setText(on ? "On" : "Off");
+        pilot.setTextColor(on ? MINT : SOFT);
+        String timer = OverlayOptions.restartText(activity).trim();
+        restart.setVisibility(timer.isEmpty() ? View.GONE : View.VISIBLE);
+        restart.setText(timer);
+    }
+
     private TextView statRow(LinearLayout parent, String label, int valueColor, boolean boldLabel, int topMarginDp) {
         LinearLayout row = new LinearLayout(activity);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -218,7 +335,7 @@ final class ScreenBlankOverlay {
         TextView name = new TextView(activity);
         name.setText(label);
         name.setTextSize(13);
-        name.setTextColor(boldLabel ? 0xFFA8A8A8 : 0xFF7A7A7A);
+        name.setTextColor(boldLabel ? 0xFFA8A8A8 : 0xFF999999);
         if (boldLabel) name.setTypeface(Typeface.DEFAULT_BOLD);
         row.addView(name, new LinearLayout.LayoutParams(0, -2, 1f));
         TextView value = new TextView(activity);
@@ -227,6 +344,7 @@ final class ScreenBlankOverlay {
         value.setTypeface(Typeface.DEFAULT_BOLD);
         value.setFontFeatureSettings("tnum");
         value.setGravity(Gravity.END);
+        value.setMaxWidth((int)(activity.getResources().getDisplayMetrics().widthPixels*0.58));
         row.addView(value, new LinearLayout.LayoutParams(-2, -2));
         parent.addView(row, rowParams);
         return value;
@@ -244,19 +362,11 @@ final class ScreenBlankOverlay {
         if (dateView != null) {
             dateView.setText(new SimpleDateFormat("EEEE, MMM d", Locale.getDefault()).format(now));
         }
+        if(map!=null)map.refresh();
         updateSessionStatsRows(nowMs);
-        if (statusView != null) {
-            String note = "Game & automation active";
-            if (SpinCooldownController.isCoolingDown()) {
-                String rem = SpinCooldownController.shortRemaining();
-                if (!rem.isEmpty()) note = "Spin cooldown " + rem + " · running";
-            } else if (Control.vgpEnabled()) {
-                note = "Autopilot active · cooling screen";
-            }
-            statusView.setText(note);
-        }
+        updateActivity(nowMs);
         long currentMinute = nowMs / 60_000L;
-        if (content != null && currentMinute != lastShiftMinute) {
+        if (map==null && content != null && currentMinute != lastShiftMinute) {
             lastShiftMinute = currentMinute;
             int[] offset = SHIFT_DP[shiftStep % SHIFT_DP.length];
             content.setTranslationX(dp(offset[0]));
@@ -354,7 +464,8 @@ final class ScreenBlankOverlay {
         kmVal = null;
         baselineValues = null;
         baselineDustBalance = -1.0;
-        statusView = null;
+        map=null;
+        spinCount = slotLabel = countdown = slotTime = cycle = action = completed = pilot = restart = null;
         if (d != null && d.isShowing()) {
             try { d.dismiss(); }
             catch (RuntimeException ignored) {}

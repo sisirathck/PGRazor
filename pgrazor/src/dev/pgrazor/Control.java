@@ -51,7 +51,7 @@ public final class Control {
         EzDailies.reset();
         SpinCooldownCoordinator.reset();
         SpinCooldownController.reset();
-        screenBlankActive = false; pocketBlackout = false;
+        powerMode=0; screenBlankActive = false; pocketBlackout = false;
         gameRoutes.stop("Account switch"); gameRoutesPlanning=false; gameRoutes.setPlanning(false); autoWalkPlanning=false;
         vgp.suspend();
         mapTapEpoch++; invalidateQuickBallOutcome();
@@ -128,6 +128,7 @@ public final class Control {
     public static volatile long latitudeReads, longitudeReads;
     private static PrintWriter log;
     private static File logFile;
+    private static final long runStartNs=System.nanoTime();
     private static long logBytes;
     private static int logSegment;
     private static Pad pad;
@@ -905,9 +906,19 @@ public final class Control {
     public static void setBatteryFps20(boolean on){batteryFps20=on;saveSettings();event("battery","20 fps cap "+(on?"ON":"OFF"));}
     public static void setBatteryLowQuality(boolean on){batteryLowQuality=on;saveSettings();event("battery","low graphics quality "+(on?"ON":"OFF"));}
     public static void setProximityPocketMode(boolean on){proximityPocketMode=on;if(!on)pocketBlackout=false;saveSettings();event("battery","proximity pocket mode "+(on?"ON":"OFF"));}
-    public static void setScreenBlankEnabled(boolean on){screenBlankEnabled=on;if(!on)screenBlankActive=false;saveSettings();event("battery","screen blank "+(on?"ON":"OFF"));}
+    public static void setScreenBlankEnabled(boolean on){screenBlankEnabled=on;if(!on&&powerMode<2)screenBlankActive=false;saveSettings();event("battery","screen blank "+(on?"ON":"OFF"));}
     public static void setScreenBlankOverlay(boolean on){screenBlankOverlay=on;saveSettings();event("battery","screen blank button "+(on?"ON":"OFF"));}
+    static final String[] POWER_NAMES={"Standard","Ultra Low 3D","Minimal 2D Map","AMOLED Text Only"};
+    private static volatile int powerMode;
+    static int powerMode(){return powerMode;}
+    static String powerName(){return POWER_NAMES[powerMode];}
+    static void setPowerMode(int mode){
+        powerMode=mode>=0&&mode<POWER_NAMES.length?mode:0;
+        screenBlankActive=powerMode>=2&&foreground;
+        event("power-mode",powerName());
+    }
     public static void setScreenBlankActive(boolean on){
+        if(!on&&powerMode>=2)powerMode=0;
         boolean next=on&&screenBlankEnabled&&foreground;
         if(screenBlankActive==next)return;
         screenBlankActive=next;
@@ -915,7 +926,7 @@ public final class Control {
     }
     static void setPocketBlackout(boolean on){pocketBlackout=on;}
     /** "B2|lowRes|fps20|lowQuality|blackScreen" for the native graphics module (transport slot 20). */
-    public static String batteryConfig(){return "B2|"+(batteryLowRes?1:0)+"|"+(batteryFps20?1:0)+"|"+(batteryLowQuality?1:0)+"|"+((ShundoSniper.dark()||pocketBlackout||screenBlankActive)?1:0);}
+    public static String batteryConfig(){boolean save=powerMode!=0;return "B2|"+(save||batteryLowRes?1:0)+"|"+(save||batteryFps20?1:0)+"|"+(save||batteryLowQuality?1:0)+"|"+((ShundoSniper.dark()||pocketBlackout||screenBlankActive)?1:0);}
     // Smart healing (off by default): the native module heals with the cheapest mix of potions and
     // revives. healWhen: 0 after battles, 1 periodically, 2 both. healThreshold: heal below this percent
     // of max HP, 100 = any missing HP. healStatus is the module's last problem or this session's items.
@@ -938,6 +949,8 @@ public final class Control {
     public static String healStatus(){return healEnabled?healStatus:"";}
     // Smart battling: one switch, off by default. Native smart_battle.cpp owns all of the behaviour.
     private static volatile boolean smartBattle;
+    static volatile String mapParty="",mapMatch="";
+    static volatile long mapPartyAt,mapMatchAt;
     private static volatile String smartBattleStatus="";
     public static boolean smartBattle(){return smartBattle;}
     public static void setSmartBattle(boolean on){smartBattle=on;if(!on)smartBattleStatus="";saveSettings();event("smart-battle",on?"ON":"OFF");}
@@ -1330,7 +1343,7 @@ public final class Control {
         EzDailies.reset();
         SpinCooldownCoordinator.reset();
         SpinCooldownController.reset();
-        screenBlankActive = false; pocketBlackout = false;
+        powerMode=0; screenBlankActive = false; pocketBlackout = false;
         foreground = false; autoWalkPlanning=false;mapPoiOpen=false;mapPoiLeaseAt=0;mapPoiSnapshot="";mapPoiAt=0; mapTapEpoch++; invalidateQuickBallOutcome(); cameraSampleRequest.set(false); invalidateCameraHeading("App backgrounded");
         // Losing the foreground switches VGP off, clears any target, and never auto-resumes.
         vgp.suspend();
@@ -1639,7 +1652,7 @@ public final class Control {
                 proximityPocketMode=Boolean.parseBoolean(p.getProperty("proximityPocketMode","false"));
                 screenBlankEnabled=Boolean.parseBoolean(p.getProperty("screenBlankEnabled","false"));
                 screenBlankOverlay=Boolean.parseBoolean(p.getProperty("screenBlankOverlay","false"));
-                screenBlankActive=false;pocketBlackout=false;
+                powerMode=0;screenBlankActive=false;pocketBlackout=false;
                 healEnabled=Boolean.parseBoolean(p.getProperty("smartHealEnabled","false"));
                 smartBattle=Boolean.parseBoolean(p.getProperty("smartBattle","false"));
                 healRevive=Boolean.parseBoolean(p.getProperty("smartHealRevive","true"));
@@ -1930,6 +1943,8 @@ public final class Control {
         if("catch-chance".equals(kind))CatchChance.publish(detail);
         if("smart-battle".equals(kind)&&detail.startsWith("{")){
             try{org.json.JSONObject o=new org.json.JSONObject(detail);String phase=o.optString("phase");
+                if(o.has("party")){mapParty=detail;mapPartyAt=android.os.SystemClock.elapsedRealtime();mapMatch="";}
+                if(o.has("me")&&o.has("foe")){mapMatch=detail;mapMatchAt=android.os.SystemClock.elapsedRealtime();}
                 if("error".equals(phase))smartBattleStatus=o.optString("message","");
                 else if("ready".equals(phase))smartBattleStatus="";
                 else if("team".equals(phase))smartBattleStatus="Team set to counter "+o.optInt("foes")+(o.optInt("foes")==1?" opponent":" opponents");
@@ -1973,7 +1988,7 @@ public final class Control {
         if("runtime-gates".equals(kind)||"state-activation".equals(kind)||"panel-closed".equals(kind)||"disconnected".equals(kind)||"heartbeat-expired".equals(kind))
             detail+="; foreground="+foreground+" backendReady="+backendReady+" connected="+connected()+" accountAllowed="+AccountProfiles.allowed();
         synchronized (logLock) {
-            String line = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", Locale.US).format(new Date()) + " [" + kind + "] " + detail;
+            String line = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSXXX", Locale.US).format(new Date()) + " [+" + ((System.nanoTime()-runStartNs)/1000000L) + "ms] [" + kind + "] " + detail;
             byte[] encoded=(line+"\n").getBytes(StandardCharsets.UTF_8);
             // Apply the same bound to logcat and disk before deciding whether to rotate.
             if(encoded.length>65536){line=line.substring(0,Math.min(line.length(),16000))+" [truncated]";encoded=(line+"\n").getBytes(StandardCharsets.UTF_8);}
