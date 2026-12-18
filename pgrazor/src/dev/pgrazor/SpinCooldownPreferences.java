@@ -9,7 +9,7 @@ import java.util.regex.Pattern;
  */
 public final class SpinCooldownPreferences {
     public static final int MAX_LIMIT = 100000;
-    public static final int DEFAULT_LIMIT = 1140;
+    public static final int DEFAULT_LIMIT = 1200;
     public static final int DEFAULT_ROTATION = 1;
     public static final int MAX_MIN_MINUTES = 1440;
     public static final int DEFAULT_MIN_MINUTES = 0;
@@ -21,13 +21,13 @@ public final class SpinCooldownPreferences {
 
     public boolean enabled = false;
     public int[] order={2,8,16,32,1,4,64};
-    public int[] limits={1,1,1,1,1,10,1};
+    public int[] limits={1,1,1,1,1,100,1};
     public int cycles=1, catches, throwsMax;
     public int[] reserve={0,0,0};
     public boolean gifts, waitOnly;
     void planFrom(SpinCooldownPreferences src){
         order=src.order.clone(); limits=src.limits.clone(); reserve=src.reserve.clone();
-        cycles=src.cycles; catches=src.catches; throwsMax=src.throwsMax;
+        cycles=src.cycles; catches=src.catches; throwsMax=src.throwsMax;walkAll=src.walkAll;
         gifts=src.gifts; waitOnly=src.waitOnly;
     }
     String plan(){
@@ -63,6 +63,7 @@ public final class SpinCooldownPreferences {
     public boolean autoGym = false;
     public boolean gameRoutes = false;
     public boolean autoWalk = false;
+    public boolean walkAll = false;
     public int autoWalkMode = WALK_NEARBY;
     public String autoWalkRouteId = "";
     public String autoWalkRouteName = "";
@@ -81,7 +82,7 @@ public final class SpinCooldownPreferences {
         c.autoMax = autoMax;
         c.autoGym = autoGym;
         c.gameRoutes = gameRoutes;
-        c.autoWalk = autoWalk;
+        c.autoWalk = autoWalk;c.walkAll=walkAll;
         c.autoWalkMode = autoWalkMode;
         c.autoWalkRouteId = autoWalkRouteId;
         c.autoWalkRouteName = autoWalkRouteName;
@@ -160,6 +161,7 @@ public final class SpinCooldownPreferences {
 
     public synchronized void read(Properties p) {
         try{planFrom(parsePlan(p.getProperty("spinCooldownPlan","")));}catch(IllegalArgumentException invalid){planFrom(new SpinCooldownPreferences());}
+        walkAll=flag(p,"WalkAll",false);
         enabled = flag(p, "Enabled", false);
         limit = number(p, "Limit", DEFAULT_LIMIT, 1, MAX_LIMIT);
         rotation = Math.min(limit, number(p, "Rotation", Math.min(DEFAULT_ROTATION, limit), 0, MAX_LIMIT));
@@ -194,6 +196,7 @@ public final class SpinCooldownPreferences {
         p.setProperty("spinCooldownAutoGym", String.valueOf(autoGym));
         p.setProperty("spinCooldownGameRoutes", String.valueOf(gameRoutes));
         p.setProperty("spinCooldownAutoWalk", String.valueOf(autoWalk));
+        p.setProperty("spinCooldownWalkAll",String.valueOf(walkAll));
         p.setProperty("spinCooldownAutoWalkMode", String.valueOf(autoWalkMode));
         p.setProperty("spinCooldownAutoWalkRouteId", autoWalkRouteId == null ? "" : autoWalkRouteId);
         p.setProperty("spinCooldownAutoWalkRouteName", autoWalkRouteName == null ? "" : autoWalkRouteName);

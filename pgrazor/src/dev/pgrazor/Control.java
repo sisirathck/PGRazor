@@ -1318,9 +1318,14 @@ public final class Control {
         if (!foreground || !canEnable()) engine.pause();
         saveState();
     }
+    static void startUserAutoWalk(double[][] waypoints,boolean loop) {
+        startAutoWalk(waypoints,loop);
+        if(SpinCooldownCoordinator.held)SpinCooldownCoordinator.pause();
+    }
     public static void startAutoWalk(double[][] waypoints,boolean loop) {
         if(!foreground||!canEnable())throw new IllegalArgumentException("Location adapter is not ready");
         gameRoutes.stop("Autowalk started");
+        if(engine.speedKmh==0)engine.speed(5);
         engine.walkRoute(waypoints,loop);saveState();
         event("autowalk-started","stops="+waypoints.length+" loop="+loop+" speed="+engine.speedKmh);
     }
@@ -1876,6 +1881,7 @@ public final class Control {
     /** The current encounter's class (lowercased), for naming a hand-thrown catch's kind on the live map. */
     static String encounterClass(){return cooldownEncounter;}
     public static void event(String kind, String detail) {
+        if("spin-range-refused".equals(kind)){SpinCooldownController.noteInRangeRefusal(detail);return;}
         if("catch-record".equals(kind)){Cooldown.noteCatch(detail);LiveShare.recordCatchJson(detail);return;}  // not logged: one per catch, sent on only when sharing; Cooldown history shows the Pokémon
         if("encounter-record".equals(kind)){LiveShare.recordEncounterJson(detail);return;}  // not logged: wild/scanned encounters, sent only when sharing
         if("raid-lobby".equals(kind)){LiveShare.recordRaidLobby(detail);return;}  // not logged: Auto-Raid lobby size, sent only when sharing

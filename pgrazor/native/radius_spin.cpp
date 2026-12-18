@@ -376,6 +376,14 @@ void read_result(uint64_t tid){
   Root response;response.h=out.value_handle;
   require(response&&klass(response.get())==cls("Holoholo.Rpc","FortSearchOutProto"),"spin response identity");
   const std::string words=result_words(response.get());
+  if(words=="OutOfRange"&&t.in_range&&t.from_player<=40){
+   auto tr=transport();
+   if(tr&&tr->emit){
+    const std::string &id=t.fort.id;
+    PgrRuntimeTransportString args[]={{"spin-range-refused",18},{id.c_str(),uint32_t(id.size())}};
+    tr->emit(19,nullptr,0,args,2);
+   }
+  }
   if(words=="Success"){
    ++batch.spun;cooldown_record();
    PgrRewards got;got.count=1;try{add_rewards(response.get(),got);}catch(const Failure &f){event("rewards unreadable: "+f.where);}

@@ -29,7 +29,6 @@ public final class SpinCooldownCoordinator {
     private static final long BACKOFF_EMPTY_MS = 90_000L;
     private static final long BACKOFF_ERROR_MS = 300_000L;
     private static final long PREPARE_TIMEOUT_MS = 8_000L;
-    private static final int NEARBY_WALK_STOPS = 50;
 
     private static final ExecutorService IO_EXECUTOR = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "pgrazor-spin-cd-gpx");
@@ -464,7 +463,8 @@ public final class SpinCooldownCoordinator {
             return;
         }
         try {
-            AutoWalkPlanner.Plan plan = AutoWalkPlanner.plan(Control.engine.latitude, Control.engine.longitude, parsed, NEARBY_WALK_STOPS);
+            int count=parking?1:Math.min(AutoWalkPlanner.MAX_STOPS,SpinCooldownController.preferences().limits[5]);
+            AutoWalkPlanner.Plan plan = AutoWalkPlanner.plan(Control.engine.latitude, Control.engine.longitude, parsed, count);
             if (plan.empty()) {
                 synchronized (LOCK) {
                     setBackoffLocked(ACT_WALK, nowMono + BACKOFF_EMPTY_MS);
@@ -482,13 +482,13 @@ public final class SpinCooldownCoordinator {
                     point=pt;break;
                 }
                 if(point==null){
-                    visited.clear();
-                    setBackoffLocked(ACT_WALK,nowMono+5000);
+                    // The loaded route is exhausted for this cycle, including in All mode.
+                    synchronized(LOCK){done[5]=SpinCooldownController.preferences().limits[5];}
                     return;
                 }
                 visited.add(java.util.Arrays.toString(point));
             }
-            Control.walkRoute(new double[][]{point},false);
+            Control.startAutoWalk(new double[][]{point},false);
             long tok = Control.engine.activeRouteToken();
             if (tok == 0L){
                 if(parking){parked=true;parking=false;}
@@ -523,7 +523,7 @@ public final class SpinCooldownCoordinator {
         if (id.equals(loadedGpxId) && loadedGpxPoints != null && loadedGpxPoints.length > 0) {
             try {
                 snapshotSavedRouteLocked();
-                Control.walkRoute(loadedGpxPoints, false);
+                Control.startAutoWalk(loadedGpxPoints, false);
                 long tok = Control.engine.activeRouteToken();
                 if (tok == 0L) return;
                 synchronized (LOCK) {

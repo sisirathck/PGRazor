@@ -37,7 +37,7 @@ public final class SpinCounter {
     /** "PokéStops: 1,150 / 1,200" (plus cooldown remaining if active), or empty while the counter is off. */
     static String label() {
         if (!Control.spinCounter()) return "";
-        return details();
+        return "PokéStops: "+count()+" / "+formattedLimit();
     }
     static String details(){
         String base = "PokéStops: " + count() + " / " + formattedLimit();

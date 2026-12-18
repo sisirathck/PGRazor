@@ -137,6 +137,7 @@ public class NotificationManager {
 }''',
     'dev/pgrazor/AccountProfiles.java': """package dev.pgrazor;
 public class AccountProfiles {
+    public static String currentId(){return "test";}
  public static final String LOCATION_FILE="pgrazor-location-state-v1.txt";
  public static void init(android.app.Application app){}
  public static boolean allowed(){return true;}
@@ -189,6 +190,7 @@ public final class CatchChance {
 }''',
     'dev/pgrazor/SessionStats.java': '''package dev.pgrazor;
 public final class SessionStats {
+    public static void correctSpins(int count){}
  public static SessionStatsHistory history=new SessionStatsHistory();
  public static long ver=1;
  public static void prepare(android.content.Context c){}
@@ -203,6 +205,7 @@ public final class SessionStats {
 }''',
     'dev/pgrazor/SpinCooldownCoordinator.java': '''package dev.pgrazor;
 public final class SpinCooldownCoordinator {
+    public static void pause(){paused=true;}
  public static int budgetId; public static boolean traveling; public static boolean catching(){return traveling;} public static boolean held,paused; public static boolean stopCalled;
  public static boolean finishingBattle;
  public static void tick(boolean m){}
