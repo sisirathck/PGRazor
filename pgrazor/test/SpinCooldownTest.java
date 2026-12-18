@@ -14,7 +14,7 @@ public final class SpinCooldownTest {
     public static void main(String[] args) {
         // Preferences read/write roundtrip + validation/sanitization.
         SpinCooldownPreferences prefs = new SpinCooldownPreferences();
-        check(!prefs.enabled && prefs.limit == 1140 && prefs.rotation == 1 && prefs.catchPokemon && !prefs.blockManualSpin, "defaults");
+        check(!prefs.enabled && prefs.limit == 1200 && prefs.rotation == 1 && prefs.catchPokemon && !prefs.blockManualSpin, "defaults");
         prefs.enabled = true;
         prefs.limit = 1150;
         prefs.rotation = 100;

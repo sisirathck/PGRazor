@@ -55,6 +55,28 @@ public final class SpinCooldownController {
         synchronized (LOCK) { return prefs.copy(); }
     }
 
+    private static String refusedStop="", refusedAccount="";
+    private static long refusedAt;
+
+    static synchronized void noteInRangeRefusal(String stop){
+        if(stop==null||stop.isEmpty()||!enabled()||Cooldown.remaining()>0)return;
+        String account=AccountProfiles.currentId();
+        long now=SystemClock.elapsedRealtime();
+        if(refusedAt>0&&account.equals(refusedAccount)&&now-refusedAt<=120000&&!refusedStop.equals(stop)){
+            refusedAt=0;
+            refusedStop="";
+            int estimate=preferences().limit;
+            if(SpinCounter.total()<estimate){
+                SessionStats.correctSpins(estimate);
+                Control.event("spin-limit-estimate","Estimated spin limit reached after two nearby stops refused spins.");
+            }
+            return;
+        }
+        refusedAccount=account;
+        refusedStop=stop;
+        refusedAt=now;
+    }
+
     public static boolean enabled() {
         synchronized (LOCK) { return prefs.enabled; }
     }
@@ -64,7 +86,7 @@ public final class SpinCooldownController {
         copy.validate();
         synchronized (LOCK) {
             boolean was = prefs.enabled;
-            prefs.planFrom(copy); prefs.enabled = copy.enabled;
+            prefs.planFrom(copy); prefs.enabled = copy.enabled; prefs.walkAll=copy.walkAll;
             prefs.limit = copy.limit;
             prefs.rotation = copy.rotation;
             prefs.minWaitMinutes = copy.minWaitMinutes;

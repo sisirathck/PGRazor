@@ -33,20 +33,24 @@ public final class AutoGymDialog {
         final AutoGymPreferences draft = AutoGym.preferences();
 
         TextView description = new TextView(ui);
-        description.setText("Battles enemy gyms around where you press Start, then places a defender. "
-            + "Skips gyms with a raid boss. Uses your gym team and healing settings. Places Pokémon with your defender tag.");
+        description.setText("Auto Gym battles opposing teams within your chosen radius and skips gyms with active raid bosses.");
         body.addView(description);
         TextView status = new TextView(ui); body.addView(status);
 
         button(body,"Gym list").setOnClickListener(v -> GymItineraryDialog.show(activity));
+        OptionHelp.add(body, "Travel and battle settings",
+            "The radius is measured from your starting point. Choose Walk or Teleport to travel between gyms. Your battle team, healing settings and cooldowns still apply.\n\n"
+            + "On the AOD map, tap a gym and choose Auto Gym to visit only that gym. A paused AutoWalk resumes after normal completion. Walk to gym only changes your destination.");
         final TextView area = button(body, "");
         final TextView travel = button(body, "");
         final TextView maxGyms = button(body, "");
+        OptionHelp.add(body, "Defender tags and berries",
+            "Use a tag to choose which Pokémon can defend gyms. Enable the fallback to place the eligible Pokémon with the lowest CP if no tagged Pokémon is available. Feeding uses your berry reserves.");
         final CheckBox deploy = new CheckBox(ui);
-        deploy.setText("Place defenders (also fills open gyms)"); body.addView(deploy);
+        deploy.setText("Place defenders in eligible gyms"); body.addView(deploy);
         final TextView tag = GymAutomationSettings.tagButton(activity, body);
         final CheckBox fallback = new CheckBox(ui);
-        fallback.setText("No tagged Pokémon: place lowest CP"); body.addView(fallback);
+        fallback.setText("Use the lowest-CP Pokémon if no tagged Pokémon is available"); body.addView(fallback);
         final CheckBox feed = new CheckBox(ui);
         feed.setText("Feed berries to your defenders"); body.addView(feed);
 

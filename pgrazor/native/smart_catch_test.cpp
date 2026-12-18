@@ -232,6 +232,8 @@ bool capture_source(void *target,uint64_t,double out[4]){assert(target==&wild);+
 }
 extern "C" const void *pgrazor_runtime_transport_api(uint32_t version){return version==1?&transport:nullptr;}
 int main(){
+ {auto v=parse("13;1;1;701;0;0;0;3;1;0;75;;;0;0;5;0;0;0;0;10;20;30");
+  assert(v.enabled&&v.speed==5&&v.reserve[1]==10&&v.reserve[2]==20&&v.reserve[3]==30);}
  pure_tests();transport.version=1;transport.size=sizeof(transport);transport.sample=sample;transport.get_bool=get_bool;transport.get_string=get_string;
  auto b=binding();assert(pgr_smart_bind(nullptr)==PGR_SMART_ERR_NULL_ARG);auto bad=b;bad.gc_new=nullptr;assert(pgr_smart_bind(&bad)==PGR_SMART_ERR_MISSING_PTR);bad=b;bad.version=1;assert(pgr_smart_bind(&bad)==PGR_SMART_ERR_BAD_VERSION);
  for(auto member:{&PgrSmartBinding::class_encounter,&PgrSmartBinding::class_wild_proto,&PgrSmartBinding::f_encounter_status,&PgrSmartBinding::f_encounter_pokemon,&PgrSmartBinding::f_wild_pokemon}){bad=b;bad.*member=nullptr;assert(pgr_smart_bind(&bad)==PGR_SMART_ERR_MISSING_PTR);}

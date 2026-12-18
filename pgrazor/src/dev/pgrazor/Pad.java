@@ -46,6 +46,8 @@ public final class Pad {
     // Shiny Scanner: the latest shiny found, shown on the map until it expires or is tapped away; drag to move it.
     private TextView shinyBadge,shinyMark;private ShinyGate.Layer nonShinyMarks;private AreaRing.Layer areaRing;private TextView rewardsPill;private OverlayDrag shinyDrag;private AlertDialog shinyPopup;
     // Encounter and spin counter badges plus the icon-only AMOLED matte-black screen trigger; drag to move each.
+    private LinearLayout spinControls;
+    private android.widget.Button spinToggle;
     private TextView encounterBadge, spinBadge;private MatteBlackButton screenBlankBtn;private OverlayDrag encounterDrag, spinDrag, screenBlankDrag;
     // Shiny Sniper's black screen: above the game, below PGRazor's overlays. Its hint fades after a few s.
     private FrameLayout blackScreen;private TextView blackHint;private boolean blackShown;
@@ -234,7 +236,23 @@ public final class Pad {
         restartDrag=OverlayDrag.attach(overlays,restartTimer,"restart");
         spinBadge=text("",12,ink());spinBadge.setPadding(dp(10),dp(6),dp(10),dp(6));spinBadge.setMaxLines(2);spinBadge.setOnClickListener(v->SpinCooldownUi.show(activity));spinBadge.setBackground(rounded(surface(),10));
         FrameLayout.LayoutParams spinLayout=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.RIGHT);spinLayout.rightMargin=dp(12);spinLayout.topMargin=dp(224);
-        overlays.addView(spinBadge,spinLayout);spinBadge.setVisibility(View.GONE);spinDrag=OverlayDrag.attach(overlays,spinBadge,"spin");
+        spinControls=new LinearLayout(activity);
+        spinControls.setGravity(Gravity.CENTER_VERTICAL);
+        spinControls.setBackground(rounded(surface(),10));
+        spinToggle=new android.widget.Button(activity);
+        spinToggle.setMinWidth(0);
+        spinToggle.setMinimumWidth(0);
+        spinToggle.setPadding(0,0,0,0);
+        spinToggle.setOnClickListener(v->{
+            if(Control.spinArmed())Control.setVgpEnabled(false);
+            else {if(!Control.vgpOverlay())Control.setVgpOverlay(true);Control.setVgpEnabled(true);}
+            refresh();
+        });
+        spinControls.addView(spinToggle,new LinearLayout.LayoutParams(dp(44),dp(44)));
+        spinControls.addView(spinBadge,new LinearLayout.LayoutParams(-2,-2));
+        overlays.addView(spinControls,spinLayout);
+        spinControls.setVisibility(View.GONE);
+        spinDrag=OverlayDrag.attach(overlays,spinControls,"spin");
         screenBlankBtn=new MatteBlackButton(activity);
         screenBlankBtn.setOnClickListener(v->{Control.setPowerMode(3);refresh();});
         FrameLayout.LayoutParams blankLayout=new FrameLayout.LayoutParams(dp(48),dp(48),Gravity.TOP|Gravity.RIGHT);blankLayout.rightMargin=dp(12);blankLayout.topMargin=dp(262);
@@ -421,7 +439,7 @@ public final class Pad {
         sizeRevision=OverlayOptions.revision;
         int index=0;
         appliedUiScale=percent;float scale=percent/100f;
-        for(View view:new View[]{launcher,joystickOverlay,cooldownTimer,localTime,vgpToggle,vgpActivity,vgpMarker,mapCatchBadge,transferToggle,gameRoutesOverlay,gymFeedOverlay,gymAutomationStatus,shundoOverlay,nearbyOverlay,shinyBadge,shinyMark,encounterBadge,spinBadge,screenBlankBtn,buddyEmotionStatus,automationStatus,catchChance,rewardsPill,stickBanner,restartTimer}){
+        for(View view:new View[]{launcher,joystickOverlay,cooldownTimer,localTime,vgpToggle,vgpActivity,vgpMarker,mapCatchBadge,transferToggle,gameRoutesOverlay,gymFeedOverlay,gymAutomationStatus,shundoOverlay,nearbyOverlay,shinyBadge,shinyMark,encounterBadge,spinControls,screenBlankBtn,buddyEmotionStatus,automationStatus,catchChance,rewardsPill,stickBanner,restartTimer}){
             index++;
             if(view==null)continue;
             float x=view.getX(),y=view.getY();
@@ -500,7 +518,10 @@ public final class Pad {
             encounterBadge.setVisibility(count.isEmpty()?View.GONE:View.VISIBLE);
             if(!count.isEmpty()){setTextIfChanged(encounterBadge,count);if(encounterDrag!=null)encounterDrag.refreshBounds();}}
         if(spinBadge!=null){String spins=!Control.spinOverlay()||settings.isVisible()||(quickMenu!=null&&quickMenu.isShowing())?"":SpinCounter.label();
-            spinBadge.setVisibility(spins.isEmpty()?View.GONE:View.VISIBLE);
+            spinControls.setVisibility(spins.isEmpty()?View.GONE:View.VISIBLE);
+            boolean armed=Control.spinArmed();
+            spinToggle.setText(armed?"■":"▶");
+            spinToggle.setContentDescription(armed?"Stop PokéStop manager":"Start PokéStop manager");
             if(!spins.isEmpty()){setTextIfChanged(spinBadge,spins);if(spinDrag!=null)spinDrag.refreshBounds();}}
         if(nonShinyMarks!=null)nonShinyMarks.sync(settings.isVisible());if(areaRing!=null)areaRing.sync(settings.isVisible());
         if(shinyMark!=null){boolean mark=ShinyScanner.targetVisible()&&!settings.isVisible();shinyMark.setVisibility(mark?View.VISIBLE:View.GONE);
@@ -779,7 +800,7 @@ public final class Pad {
         if(gymFeedDrag!=null){gymFeedDrag.detach();gymFeedDrag=null;}
         SessionStats.flush();if(encounterDrag!=null){encounterDrag.detach();encounterDrag=null;}if(encounterBadge!=null){overlays.removeView(encounterBadge);encounterBadge=null;}
         if(restartDrag!=null){restartDrag.detach();overlays.removeView(restartTimer);restartDrag=null;}
-        if(spinDrag!=null){spinDrag.detach();spinDrag=null;}if(spinBadge!=null){overlays.removeView(spinBadge);spinBadge=null;}
+        if(spinDrag!=null){spinDrag.detach();spinDrag=null;}if(spinBadge!=null){overlays.removeView(spinControls);spinBadge=null;}
         if(screenBlankDrag!=null){screenBlankDrag.detach();screenBlankDrag=null;}if(screenBlankBtn!=null){overlays.removeView(screenBlankBtn);screenBlankBtn=null;}
         if(shinyPopup!=null){shinyPopup.dismiss();shinyPopup=null;}if(shinyMark!=null){overlays.removeView(shinyMark);shinyMark=null;}if(nonShinyMarks!=null){overlays.removeView(nonShinyMarks);nonShinyMarks=null;}if(areaRing!=null){overlays.removeView(areaRing);areaRing=null;}
         if(shinyDrag!=null){shinyDrag.detach();shinyDrag=null;}if(shinyBadge!=null){overlays.removeView(shinyBadge);shinyBadge=null;}

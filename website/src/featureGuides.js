@@ -253,7 +253,9 @@ export const featureGuides = [
       'Premium rules take priority over candy rules. Empty selected stock falls back to available regular balls or skips the berry; Master Balls are never used.',
       'Turn off Autopilot status to hide the label under the button; it still appears while Autopilot is paused, for example by a cooldown.',
       'Catching, transfer, and protection rules follow your existing settings, and ratings do not guarantee a catch.',
-      'Unreleased: Open Settings > Automation > One-shot tasks > PokéStop Spin Manager (or Quick Menu > Automation) to track rolling 24-hour PokéStop counts, toggle the map spin counter overlay, pause spinning at a configurable threshold (default 1,150) until your roll-forward batch clears (default 100, resuming at 1,050), and run chosen cooldown activities (catching, Auto-walk as usual, Power Spots, Auto-Raid, Auto Max, Auto Team GO Rocket, Auto Gym, In-game Routes) while letting any active battle finish before PokéStop spinning resumes.',
+      'Unreleased: Open Automation > PokéStop Spin Manager to set a rolling 24-hour limit. The default is 1,200 spins. Two nearby stops reporting range errors can trigger an estimate, which you can correct in the manager. Use the badge to start or stop Autopilot. Nearby Auto-walk defaults to 100 points of interest. Select All to save the maximum immediately.',
+      'Unreleased: In PokéStop Spin Manager, enable Prioritise catching Pokémon when the item bag is full. Spinning pauses until each ball type reaches its reserve. Zero allows all balls of that type to be used. Catching can continue above the reserves while spins refill the bag.',
+      'Unreleased: For a PokéStop Spin Manager gym detour, tap a gym on the AOD map and choose Auto Gym to use the saved radius, travel, defender and feeding settings for that gym only. Active raid bosses are excluded. Normal completion resumes a suspended AutoWalk. Manual movement cancels automatic resumption. Walk to gym only changes your destination.',
     ],
   },
   {
