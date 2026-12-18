@@ -106,6 +106,7 @@ public final class SpinCooldownUi {
             + "The Gym Defender Bonus has a separate daily limit of 50 PokéCoins.");
         LinearLayout options = new LinearLayout(ui);
         options.setOrientation(LinearLayout.VERTICAL);
+        SmartCatchSettings.addWalkingAndBagControls(activity, root);
         root.addView(options);
 
         OptionHelp.add(options, "Adjusting the counter",

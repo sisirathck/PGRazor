@@ -254,6 +254,9 @@ public final class ShundoSniper {
 }''',
     'dev/pgrazor/SmartCatchSettings.java': '''package dev.pgrazor;
 public final class SmartCatchSettings {
+ static boolean bagPriority(){return false;}
+ static int[] bagReserves(){return new int[3];}
+ static String bagConfig(){return "P1|0|0|0|0";}
  private static final SmartCatchPreferences prefs=new SmartCatchPreferences();
  private static final VgpTriggerPreferences triggers=new VgpTriggerPreferences();
  public static boolean gymSpinActive(){return prefs.enabled()&&prefs.spinGyms()&&Control.vgpEnabled()&&((vgpHeldLanes()|SpinCooldownController.heldVgpLanes())&VgpTriggerPreferences.LANE_SPIN)==0;}
@@ -268,6 +271,13 @@ public final class SmartCatchSettings {
  static int vgpHeldLanes(){return 0;}
  public static void read(java.util.Properties p){prefs.read(p);triggers.read(p);}
  public static void write(java.util.Properties p){prefs.write(p);triggers.write(p);}
+}''',
+    'dev/pgrazor/BagCatchWalk.java': '''package dev.pgrazor;
+final class BagCatchWalk {
+ static boolean needed(){return false;}
+ static String status(){return "";}
+ static void tick(boolean joystick){}
+ static void observe(String phase){}
 }''',
     # Shells for collaborators whose real sources pull in Android UI/network far beyond Control's
     # narrow use of them. Control only references the members shelled here; policy is never exercised

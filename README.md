@@ -20,6 +20,7 @@ The feature list and how-to guides live on the website, so there is one place to
 - In **Automation → Auto Gym → Gym list**, paste one `lat,lon[,name]` per line. Choose a gym to see the distance and estimated cooldown before walking or teleporting. Settings backups include gym coordinates.
 - **Unreleased** — Open **Automation → PokéStop Spin Manager** to set a rolling 24-hour limit. The default is 1,200 spins. Two nearby stops reporting range errors can trigger an estimate, which you can correct in the manager. Use the badge to start or stop Autopilot. Nearby Auto-walk defaults to 100 points of interest. Select **All** to save the maximum immediately.
 - **Unreleased** — Open **Display & Performance → Matte black screen (AMOLED)** to see session stats and trainer XP. Switch between Text and Map. Tap a location to walk there, then choose **Resume AutoWalk** to continue your route. Tap a Pokémon to inspect available level and IV details, catch it or choose **Catch & keep** to skip automatic transfer for that catch.
+- **Unreleased** — In **PokéStop Spin Manager**, enable **Prioritise catching Pokémon when the item bag is full**. Spinning pauses until each ball type reaches its reserve. Zero allows all balls of that type to be used. Catching can continue above the reserves while spins refill the bag.
 
 ## Install
 

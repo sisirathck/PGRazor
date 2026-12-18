@@ -7,6 +7,8 @@
 #include "vgp_candidates.h"
 #include "vgp_results.h"
 #include "vgp_discovery.h"
+#include "bag_priority.h"
+extern "C" int pgr_vd_ball_counts(void*,uint64_t,uint64_t,int32_t*) __attribute__((weak));
 #include "vgp_maintenance.h"
 #include "vgp_marker.h"
 #include "items.h"
@@ -1029,6 +1031,13 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
   rootCount.fetch_add(2);
   const int32_t balls = snap.balls, stored = snap.stored, capacity = snap.capacity;
   const int32_t totalItems = snap.total_items, maxItems = snap.max_items;
+  pgr_bag_priority::Config bagPriority;
+  if(pgr_bag_priority::config(bagPriority)&&bagPriority.enabled){
+    int32_t stock[3]{};
+    if(pgr_vd_ball_counts&&pgr_vd_ball_counts(rootGet(itemBag),owner,remaining(in->lease_ms),stock))
+      pgr_bag_priority::update(totalItems,maxItems,stock);
+    else pgr_bag_priority::update(-1,0,nullptr);
+  }else pgr_bag_priority::update(-1,0,nullptr);
 
   uint64_t arrHandle = 0;  // the enumeration array handle currently held (freed by cleanup on every exit)
   auto cleanup = [&]() {
@@ -1044,7 +1053,7 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
                         : stored >= capacity ? PGR_VGC_ST_STORAGE_FULL
                                              : 0;
   const bool canCatch = catchLane && catchBlock == 0;
-  const bool canSpin = spinLane && (in->mask & 2) && totalItems < maxItems;
+  const bool canSpin = spinLane && (in->mask & 2) && totalItems < maxItems && pgr_bag_priority::spin_allowed();
   if (!canCatch && !canSpin) {
     const uint32_t why = catchBlock ? catchBlock : spinLane && (in->mask & 2) ? PGR_VGC_ST_ITEM_FULL : 0;
     if (why) setStatus(o, why);
