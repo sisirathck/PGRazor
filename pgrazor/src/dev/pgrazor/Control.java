@@ -299,6 +299,18 @@ public final class Control {
         () -> foreground, () -> vgpOptions,
         () -> Cooldown.remaining(), Control::cooldownAction,
         Control::event, Control::saveSettings);
+    // Only an explicit checkbox change can start Autopilot. Loading saved settings must not.
+    static void setContinuousWalk(boolean on){
+        SpinCooldownPreferences prefs=SpinCooldownController.preferences();
+        if(prefs.continuousWalk==on)return;
+        prefs.continuousWalk=on;
+        if(on)prefs.walkAll=true;
+        SpinCooldownController.configure(prefs);
+        if(!on)return;
+        if(!vgpOverlay())setVgpOverlay(true);
+        if(!spinArmed())setVgpEnabled(true);
+        if(spinArmed()&&SpinCooldownCoordinator.paused)SpinCooldownCoordinator.resume();
+    }
     static boolean spinArmed(){guardVgpCooldown();return vgpOverlay&&vgpEnabled;}
     public static boolean autopilotOn(){return spinArmed()&&!SpinCooldownCoordinator.held&&!SpinCooldownCoordinator.paused;}
     // The native catch-only worker shares the transport enable bit with normal Autopilot.
@@ -974,7 +986,7 @@ public final class Control {
     public static void setProximityPocketMode(boolean on){proximityPocketMode=on;if(!on)pocketBlackout=false;saveSettings();event("battery","proximity pocket mode "+(on?"ON":"OFF"));}
     public static void setScreenBlankEnabled(boolean on){screenBlankEnabled=on;if(!on&&powerMode<2)screenBlankActive=false;saveSettings();event("battery","screen blank "+(on?"ON":"OFF"));}
     public static void setScreenBlankOverlay(boolean on){screenBlankOverlay=on;saveSettings();event("battery","screen blank button "+(on?"ON":"OFF"));}
-    static final String[] POWER_NAMES={"Standard","Ultra Low 3D","Minimal 2D Map","AMOLED Text Only"};
+    static final String[] POWER_NAMES={"Standard","Ultra Low 3D","Detailed","Minimal"};
     private static volatile int powerMode;
     static int powerMode(){return powerMode;}
     static String powerName(){return POWER_NAMES[powerMode];}

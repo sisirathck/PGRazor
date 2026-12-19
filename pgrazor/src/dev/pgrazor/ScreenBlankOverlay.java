@@ -128,17 +128,8 @@ final class ScreenBlankOverlay {
 
         Window window = d.getWindow();
         if (window != null) {
-            ProximityPocketMode.configureBlackoutWindow(d, window);
-            // An underlying game window can also override the system brightness.
-            Window game=activity.getWindow();
-            if(game!=null){
-                android.view.WindowManager.LayoutParams attrs=game.getAttributes();
-                if(attrs.screenBrightness>=0){
-                    gameBrightness=attrs.screenBrightness;
-                    attrs.screenBrightness=android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_OFF;
-                    game.setAttributes(attrs);
-                }
-            }
+            ProximityPocketMode.configureBlackoutWindow(d, window, android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE);
+            followSystemBrightness();
         }
 
         this.dialog = d;
@@ -189,7 +180,7 @@ final class ScreenBlankOverlay {
         catchNotice.setMaxLines(2);
         catchNotice.setVisibility(View.GONE);
         FrameLayout.LayoutParams noticeParams=new FrameLayout.LayoutParams(-1,dp(44),Gravity.TOP|Gravity.START);
-        noticeParams.setMarginStart(dp(12));noticeParams.setMarginEnd(dp(122));
+        noticeParams.setMarginStart(dp(12));noticeParams.setMarginEnd(dp(136));
         root.addView(catchNotice,noticeParams);
         final int amber=0xffffb640;
         TextView switchView=new TextView(activity){
@@ -221,7 +212,7 @@ final class ScreenBlankOverlay {
                 canvas.restore();
             }
         };
-        switchView.setText(split?"Text":"Map");
+        switchView.setText(split?"Minimal":"Detailed");
         switchView.setGravity(Gravity.CENTER);
         switchView.setPadding(dp(33),0,dp(6),0);
         switchView.setTextColor(amber);
@@ -231,8 +222,8 @@ final class ScreenBlankOverlay {
         switchView.setBackground(new android.graphics.drawable.RippleDrawable(
             android.content.res.ColorStateList.valueOf(0x38ffb640),
             Theme.shape(activity,Color.BLACK,0xaaffb640,12),null));
-        switchView.setContentDescription(split?"Switch to text AOD":"Switch to map AOD");
-        tools.addView(switchView,new LinearLayout.LayoutParams(dp(108),-1));
+        switchView.setContentDescription(split?"Switch to Minimal view":"Switch to Detailed map view");
+        tools.addView(switchView,new LinearLayout.LayoutParams(dp(122),-1));
         switchView.setOnClickListener(v->switchMode(host,split?3:2));
         if(split){
             map=new PowerMapView(activity);
@@ -420,7 +411,7 @@ final class ScreenBlankOverlay {
         return text;
     }
 
-    private void updateActivity(long now) {
+    private void updateActivity(long now, BattleFeed.Frame frame) {
         int limit = SpinCounter.limit();
         SessionStatsHistory.SpinRefreshEstimate estimate = SessionStats.stopsRefreshEstimate(limit - 1);
         long count = estimate == null ? -1 : estimate.currentStops24h;
@@ -440,7 +431,10 @@ final class ScreenBlankOverlay {
             countdown.setText("Checking…");
         }
         cycle.setText(SpinCooldownCoordinator.held ? "Cycle " + SpinCooldownCoordinator.cycle : "");
-        action.setText(SpinCooldownCoordinator.currentAction()+(map==null||map.getVisibility()!=View.VISIBLE?"":map.battle()));
+        String activityLabel=frame!=null ? frame.activityLabel() :
+            AutoGym.running() ? "Auto Gym · "+AutoGym.status() :
+            SpinCooldownCoordinator.currentAction()+(map==null?"":map.battle());
+        action.setText(activityLabel);
         planned.setText(SpinCooldownCoordinator.plannedAction());
         String last = SpinCooldownCoordinator.lastDone;
         if(last.isEmpty())last="—";
@@ -480,6 +474,7 @@ final class ScreenBlankOverlay {
     private void updateDisplayAndSchedule() {
         handler.removeCallbacks(refreshTick);
         if (!showing || closed) return;
+        followSystemBrightness();
         long nowMs = System.currentTimeMillis();
         Date now = new Date(nowMs);
         String timePattern = DateFormat.is24HourFormat(activity) ? "HH:mm" : "h:mm a";
@@ -489,8 +484,8 @@ final class ScreenBlankOverlay {
         if (dateView != null) {
             dateView.setText(new SimpleDateFormat("EEEE, MMM d", Locale.getDefault()).format(now));
         }
+        BattleFeed.Frame frame=Control.battleFeed.frame(android.os.SystemClock.elapsedRealtime());
         if(map!=null){
-            BattleFeed.Frame frame=Control.battleFeed.frame(android.os.SystemClock.elapsedRealtime());
             if(frame==null){
                 battlePanel.setVisibility(View.GONE);
                 map.setVisibility(View.VISIBLE);
@@ -508,7 +503,7 @@ final class ScreenBlankOverlay {
         if(caught!=null)textIfChanged(catchNotice,caught.label(PokemonSpeciesDialog.readNames(activity)));
         updateSessionStatsRows(nowMs);
         updateLevel();
-        updateActivity(nowMs);
+        updateActivity(nowMs,frame);
         long currentMinute = nowMs / 60_000L;
         if (map==null && content != null && currentMinute != lastShiftMinute) {
             lastShiftMinute = currentMinute;
@@ -634,6 +629,17 @@ final class ScreenBlankOverlay {
     }
 
     private float gameBrightness=-1f;
+    // Unity may set a window override again after focus changes. Leave system settings untouched.
+    private void followSystemBrightness(){
+        Window game=activity.getWindow();
+        if(game==null)return;
+        android.view.WindowManager.LayoutParams attrs=game.getAttributes();
+        if(attrs.screenBrightness>=0){
+            gameBrightness=attrs.screenBrightness;
+            attrs.screenBrightness=android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+            game.setAttributes(attrs);
+        }
+    }
     private void dismiss() {
         if(gameBrightness>=0){
             Window game=activity.getWindow();

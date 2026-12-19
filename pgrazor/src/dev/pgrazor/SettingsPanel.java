@@ -1071,11 +1071,11 @@ final class SettingsPanel {
         concealUsernameValue.setEnabled(Control.concealUsername());  // dependent row: grayed out while the switch is off
 
         LinearLayout power = group(page,"Extreme Power Saving");
-        caption(power,"Session only. Both views use 25% render scale and a 20 FPS cap. Tap the map to inspect nearby objects. Return to game restores your settings.");
+        caption(power,"Session only. Both views use 25% render scale and a 20 FPS cap. Minimal shows the clock and stats. Detailed adds the map and battle progress. Return to game restores your settings.");
         powerModeButton=button(Control.powerName());Button mode=powerModeButton;power.addView(mode);
         mode.setOnClickListener(v->new AlertDialog.Builder(dialogContext()).setTitle("Extreme Power Saving")
-            .setSingleChoiceItems(new String[]{"Standard","Minimal 2D Map","AMOLED Text Only"},Math.max(0,Control.powerMode()-1),(d,index)->{
-                int i=index==0?0:index+1;
+            .setSingleChoiceItems(new String[]{"Standard","Minimal","Detailed"},Control.powerMode()==3?1:Control.powerMode()==2?2:0,(d,index)->{
+                int i=index==0?0:index==1?3:2;
                 d.dismiss();Control.setPowerMode(i);mode.setText(Control.powerName());
                 if(i!=0)hide();
                 host.refresh();

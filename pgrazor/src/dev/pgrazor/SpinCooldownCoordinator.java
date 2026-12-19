@@ -78,14 +78,23 @@ public final class SpinCooldownCoordinator {
             activeKind,Control.engine.walking,held,paused,parking);
     }
     static int[] done=new int[7];
+    private static int defendersPlaced;
+    // Each cooldown dispatch runs a single gym. Keep the cycle totals for the dashboard.
+    static String gymProgress(int won,int placed,boolean deploy){
+        if(activeKind!=ACT_GYM)return "";
+        int index=Integer.numberOfTrailingZeros(ACT_GYM);
+        return BattleFeed.gymProgress(done[index]+won,SpinCooldownController.preferences().limits[index],
+            defendersPlaced+placed,deploy);
+    }
     static String lastDone="";
     private static volatile boolean parking, parked;
     private static final java.util.HashSet<String> visited=new java.util.HashSet<>();
     static org.json.JSONObject checkpoint() throws org.json.JSONException {
         return new org.json.JSONObject().put("cycle",cycle).put("done",new org.json.JSONArray(done))
-            .put("last",lastDone).put("parked",parked);
+            .put("defendersPlaced",defendersPlaced).put("last",lastDone).put("parked",parked);
     }
     static void restore(org.json.JSONObject state) throws org.json.JSONException {
+        defendersPlaced=state.optInt("defendersPlaced",0);
         cycle=state.getInt("cycle");lastDone=state.getString("last");parked=state.getBoolean("parked");
         for(int i=0;i<done.length;i++)done[i]=state.getJSONArray("done").getInt(i);
         lastPrefKey=SpinCooldownController.preferences().key();
@@ -166,6 +175,7 @@ public final class SpinCooldownCoordinator {
                 if(kind!=64&&kind!=ACT_WALK&&kind!=ACT_ROUTES)monitorActive(prefs,nowMono);
                 return;
             }
+            if(kind==ACT_GYM)defendersPlaced+=AutoGym.placedThisRun();
             if(parking){parked=success(kind);parking=false;}
             else if(!stoppingOwned&&success(kind)){
                 int i=Integer.numberOfTrailingZeros(kind);
@@ -199,7 +209,7 @@ public final class SpinCooldownCoordinator {
             return;
         }
         if(next==SpinCooldownPreferences.REPEAT){
-            cycle++;budgetId++;visited.clear();java.util.Arrays.fill(done,0);return;
+            cycle++;budgetId++;visited.clear();defendersPlaced=0;java.util.Arrays.fill(done,0);return;
         }
         waiting=true;
         if(!parked&&!Control.engine.walking&&nowMono>=backoffUntilMono[ACT_WALK]){
@@ -215,7 +225,7 @@ public final class SpinCooldownCoordinator {
 
     static void reset() {
         held=paused=waiting=parking=parked=false;cycle=1;lastDone="";
-        visited.clear();java.util.Arrays.fill(done,0);
+        visited.clear();defendersPlaced=0;java.util.Arrays.fill(done,0);
         stopOwnedImmediate();
         synchronized (LOCK) {
             wasCoolingDown = false;

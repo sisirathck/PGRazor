@@ -32,6 +32,23 @@ public final class ControlSpinCooldownTest {
         setField("desiredEnabled", true);
         Cooldown.remaining = 0;
 
+        Control.setVgpStopOnCooldown(true);
+        Cooldown.remaining=60000;
+        Control.setContinuousWalk(true);
+        check(!Control.spinArmed(),"continuous walking respects active cooldown");
+        Control.setContinuousWalk(false);
+        Cooldown.remaining=0;
+        Control.setVgpStopOnCooldown(false);
+        Control.setVgpOverlay(false);
+        Control.setContinuousWalk(true);
+        check(Control.autopilotOn()&&SpinCooldownController.preferences().walkAll,"checkbox starts Autopilot with all POIs");
+        Control.setVgpEnabled(false);
+        Control.setContinuousWalk(true);
+        check(!Control.spinArmed(),"refresh does not restart stopped Autopilot");
+        Control.setVgpEnabled(true);
+        check(SpinCooldownController.preferences().continuousWalk,"Start retains walking");
+        Control.setContinuousWalk(false);
+        check(Control.autopilotOn(),"turning off walking preserves Autopilot");
         Control.setVgpOverlay(true);
         Control.setVgpOptions(3); // Catch + Spin
         Control.setVgpEnabled(true);
@@ -114,6 +131,10 @@ public final class ControlSpinCooldownTest {
 
         // Screen blank (AMOLED blackout): optional, activates dark render scale in B2, and clears on disable/background.
         String original=Control.batteryConfig();
+        Control.setPowerMode(3);
+        check(Control.powerName().equals("Minimal"),"default clock label");
+        Control.setPowerMode(2);
+        check(Control.powerName().equals("Detailed"),"map label");
         Control.setPowerMode(1);
         check(Control.batteryConfig().equals("B2|1|1|1|0|0"),"Ultra Low 3D");
         for(int mode:new int[]{2,3}){

@@ -107,10 +107,10 @@ public final class SpinCooldownUi {
         LinearLayout options = new LinearLayout(ui);
         options.setOrientation(LinearLayout.VERTICAL);
         CheckBox continuous=new CheckBox(ui);
-        continuous.setText("AutoWalk while Autopilot is on");
+        continuous.setText("Start Autopilot and AutoWalk nearby POIs");
         root.addView(continuous);
         OptionHelp.attach(continuous, "Continuous AutoWalk",
-            "While Autopilot is on, walk between nearby points of interest (POIs). Each time a route ends, plan another from the latest nearby locations. All uses every available POI up to the route limit.\n\n"
+            "Checking this starts Autopilot and walks all nearby points of interest (POIs). You can adjust the count below. Stop pauses walking until you press Start again. Each time a route ends, plan another from the latest nearby locations. All uses every available POI up to the route limit.\n\n"
             + "During a spin cooldown, your cooldown activities take priority. Continuous AutoWalk resumes when the cooldown ends.");
         Button nearbyCount=actionButton(root,"");
         SmartCatchSettings.addWalkingAndBagControls(activity, root);
@@ -171,7 +171,9 @@ public final class SpinCooldownUi {
         };
         plan.setTag(refresh);
         continuous.setOnCheckedChangeListener((v,on)->{
-            if(on!=SpinCooldownController.preferences().continuousWalk)edit(p->p.continuousWalk=on);
+            if(on==SpinCooldownController.preferences().continuousWalk)return;
+            Control.setContinuousWalk(on);
+            refresh.run();
         });
         nearbyCount.setOnClickListener(v->showNearbyWalkCount(activity,refresh,false));
         enableBox.setOnCheckedChangeListener((v, on) -> {
