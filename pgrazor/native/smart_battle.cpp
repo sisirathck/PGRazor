@@ -293,7 +293,7 @@ void *counter_party(const std::vector<Foe> &foes,void *original,void *filter,boo
  const int old_size=int(old_length),size=pgr_smart_party::team_size(old_size,rocket);if(!size)return nullptr;
  Root hold;std::vector<void*> all=storage(hold);
  auto healthy=[](void *p){return p&&klass(p)==pf.k&&at<uint64_t>(p,pf.id)&&
-     !at<bool>(p,pf.egg)&&!has_text(p,pf.fort)&&!has_text(p,pf.station)&&at<int32_t>(p,pf.hp)>0;};
+     !at<bool>(p,pf.egg)&&!has_text(p,pf.fort)&&!has_text(p,pf.station)&&at<int32_t>(p,pf.hp)>0&&!fused_in(p);};
  std::vector<void*> kept;
  auto is_kept=[&](void *p){const uint64_t id=at<uint64_t>(p,pf.id);for(void *k:kept)if(at<uint64_t>(k,pf.id)==id)return true;return false;};
  if(keep_saved){
