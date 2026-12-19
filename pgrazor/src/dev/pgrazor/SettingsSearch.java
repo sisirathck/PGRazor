@@ -257,7 +257,7 @@ final class SettingsSearch {
         put(DESCRIPTIONS, "Replacement name", "Custom 1 to 24 letter or digit name shown when Conceal username is on.");
         put(DESCRIPTIONS, "Lower resolution", "Draw the map and Pokémon at half resolution.");
         put(DESCRIPTIONS, "Limit to 20 FPS", "Cap the game at 20 frames per second.");
-        put(DESCRIPTIONS, "Low graphics quality", "Turn off shadows, fog, reflections and other heavy effects.");
+        put(DESCRIPTIONS, "Minimal graphics", "No shadows, fog, buildings, roads, sky or effects, and a short view.");
         put(DESCRIPTIONS, "Matte black screen (AMOLED)", "Turn on the optional pure-black AMOLED overlay showing time, day, live session stats and a Return to game button while reducing heat.");
         put(DESCRIPTIONS, "Show matte black icon on screen", "Show a draggable matte black icon button on the game screen.");
         put(DESCRIPTIONS, "Turn screen matte black now", "Turn the screen matte black now with an Always-On clock, live session stats and Return to game button.");
@@ -326,7 +326,8 @@ final class SettingsSearch {
         put(SYNONYMS, "Joystick radius", "joystick size diameter scale larger smaller");
         put(SYNONYMS, "Limit to 20 FPS", "fps frames battery performance");
         put(SYNONYMS, "Lower resolution", "resolution battery performance graphics");
-        put(SYNONYMS, "Low graphics quality", "graphics quality battery performance shadows");
+        put(SYNONYMS, "Minimal graphics", "low graphics quality battery performance shadows buildings roads sky effects lag low end");
+        put(SYNONYMS, "Hide the 3D world", "map battery performance lag low end black unattended");
         put(SYNONYMS, "Proximity pocket mode", "pocket proximity sensor screen off blackout battery");
         put(SYNONYMS, "Matte black screen (AMOLED)", "screen blank blackout matte black amoled oled always on display aod overheat charging sleep session stats");
         put(SYNONYMS, "Show matte black icon on screen", "screen blank matte black icon overlay floating button on screen overlap");

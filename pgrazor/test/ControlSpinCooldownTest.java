@@ -129,17 +129,24 @@ public final class ControlSpinCooldownTest {
         Control.setVgpEnabled(false);
         check(SpinCooldownCoordinator.stopCalled, "coordinator notified on VGP disable");
 
-        // Screen blank (AMOLED blackout): optional, activates dark render scale in B2, and clears on disable/background.
+        // Screen blank (AMOLED blackout): optional, activates dark render scale in B4, and clears on disable/background.
         String original=Control.batteryConfig();
+        Control.setBatteryNoWorld(true);
+        check(Control.batteryConfig().endsWith("|1|0"),"hide world alone does not activate AOD");
+        Control.setPowerMode(2);
+        check(Control.batteryConfig().endsWith("|1|1"),"hide world and AOD coexist");
+        Control.setPowerMode(0);
+        check(Control.batteryConfig().endsWith("|1|0"),"hide world survives AOD exit");
+        Control.setBatteryNoWorld(false);
         Control.setPowerMode(3);
         check(Control.powerName().equals("Minimal"),"default clock label");
         Control.setPowerMode(2);
         check(Control.powerName().equals("Detailed"),"map label");
         Control.setPowerMode(1);
-        check(Control.batteryConfig().equals("B2|1|1|1|0|0"),"Ultra Low 3D");
+        check(Control.batteryConfig().equals("B4|1|1|1|0|0|0"),"Ultra Low 3D");
         for(int mode:new int[]{2,3}){
             Control.setPowerMode(mode);
-            check(Control.screenBlankActive()&&Control.batteryConfig().equals("B2|1|1|1|1|1"),"dashboard mode");
+            check(Control.screenBlankActive()&&Control.batteryConfig().equals("B4|1|1|1|1|0|1"),"dashboard mode");
             Control.setScreenBlankActive(false);
             check(Control.powerMode()==0&&Control.batteryConfig().equals(original),"return restores graphics");
         }
@@ -151,9 +158,9 @@ public final class ControlSpinCooldownTest {
         Control.setScreenBlankEnabled(true);
         check(Control.screenBlankOverlayVisible(), "overlay button visible when both master and overlay switches on");
         Control.setScreenBlankActive(true);
-        check(Control.screenBlankActive() && Control.batteryConfig().endsWith("|1"), "screen blank active sets B2 blackScreen=1");
+        check(Control.screenBlankActive() && Control.batteryConfig().endsWith("|1"), "screen blank active sets B4 blackScreen=1");
         Control.setScreenBlankEnabled(false);
-        check(!Control.screenBlankActive() && Control.batteryConfig().endsWith("|0"), "disabling screen blank clears active state and B2 flag");
+        check(!Control.screenBlankActive() && Control.batteryConfig().endsWith("|0"), "disabling screen blank clears active state and B4 flag");
         Control.setScreenBlankEnabled(true);
         Control.setScreenBlankActive(true);
         Control.suspendForBackground();

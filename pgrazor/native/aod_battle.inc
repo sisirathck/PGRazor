@@ -7,7 +7,7 @@ bool aod_foreground(){
  return tr&&tr->sample&&tr->get_bool&&tr->get_string&&tr->emit&&
     !tr->sample(&sample)&&sample.snapshot_fresh&&!sample.fault&&
     !tr->get_bool(3,&active)&&active==1&&!tr->get_string(20,config,sizeof(config)-1,&size)&&
-    size==12&&!std::memcmp(config,"B2|",3)&&config[11]=='1';
+    size==14&&!std::memcmp(config,"B4|",3)&&config[13]=='1';
 }
 std::string aod_move(int id){
  if(id<=0)return {};
