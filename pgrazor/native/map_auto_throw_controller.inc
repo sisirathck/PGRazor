@@ -40,7 +40,7 @@ struct MapTapSession {
     std::string account;
     uint64_t id=0;
     MapTapPhase phase=MapTapIdle;
-    int attempts=0,active_berry=0,ball=0;
+    int attempts=0,active_berry=0,ball=0,batch_radius=0;
     bool uncertain=false,berry_prepared=false,stop_new=false,ended=false;
     int64_t next_ms=0,promise_ms=0,wait_ms=0,tap_ms=0,settings_ms=0;
     // scaled: the size was read and is being changed; shrink_ms 0 while it stands at full size.
@@ -140,8 +140,13 @@ bool map_command_idle(const char* raw,uint32_t n){
     }
     return fields[5]=="0"||fields[5]=="1";
 }
-bool map_mode_on(const MapTapPermission& p){return p.coherent&&p.foreground&&p.config.autothrow&&p.config.onmap;}
-bool map_tap_consume(void* tapped,bool gate,bool vgp_busy=false){
+bool map_mode_on(const MapTapPermission& p,int batch_radius=0){
+    if(!p.coherent||!p.foreground)return false;
+    // Only manager-created sessions receive a radius. Manual taps retain their own permission.
+    if(batch_radius!=0)return batch_radius>0&&batch_radius<=50;
+    return p.config.autothrow&&p.config.onmap;
+}
+bool map_tap_consume(void* tapped,bool gate,bool vgp_busy=false,int batch_radius=0){
     if(!tapped)return false;
     const auto& a=map_tap_adapter();Root target(tapped);
     const bool catching=map_tap_catching();
@@ -151,7 +156,7 @@ bool map_tap_consume(void* tapped,bool gate,bool vgp_busy=false){
     const auto refuse=[&](const char* why){if(catching)map_event("busy",why);return catching;};
     if(!gate)return refuse("Finish the current map catches first");
     const auto p=map_permission();
-    if(!map_mode_on(p)||p.config.cooldown_ms)return refuse("Map catching is off or waiting for cooldown");
+    if(!map_mode_on(p,batch_radius)||p.config.cooldown_ms)return refuse("Map catching is off or waiting for cooldown");
     if(!id||!a.eligible(target.get()))return refuse("Not a Pokemon the map can catch");
     const std::string account=a.account();
     if(account.empty())return refuse("Account not read yet");
@@ -162,7 +167,9 @@ bool map_tap_consume(void* tapped,bool gate,bool vgp_busy=false){
     }
     if(map_tap_count()>=kMapTaps){map_event_for(id,0,"busy","Too many catches at once; tap again in a moment");return true;}
     map_taps.emplace_back();MapTapSession& s=map_taps.back();
-    s.target=std::move(target);s.account=account;s.id=id;s.tap_ms=map_last_tap_ms=clock_ms();map_hide(s,s.tap_ms);
+    s.target=std::move(target);s.account=account;s.id=id;s.batch_radius=batch_radius;s.tap_ms=clock_ms();
+    if(!batch_radius)map_last_tap_ms=s.tap_ms;
+    map_hide(s,s.tap_ms);
     if(vgp_busy){
         s.phase=MapTapWaiting;s.wait_ms=s.tap_ms;
         map_event(s,"queued","Waiting for Autopilot, then catching on the map");
@@ -274,7 +281,7 @@ void map_transfer_step(uint64_t tid,int64_t now){
         return;
     }
 }
-void step_map_auto_throw(uint64_t tid,bool blocked,bool vgp_busy=false){
+void step_map_auto_throw(uint64_t tid,bool blocked,bool vgp_busy=false,int batch_radius=0){
     map_prune();if(map_taps.empty())return;
     const auto p=map_permission();const int64_t now=clock_ms();
     // The settings snapshot can be mid-update for a frame; only a lasting loss ends the catches.
@@ -285,11 +292,11 @@ void step_map_auto_throw(uint64_t tid,bool blocked,bool vgp_busy=false){
     }
     map_lease_lost_ms=0;
     if(!p.foreground){map_block_all("Foreground lost; tap abandoned without retry");map_prune();return;}
-    const std::string account=map_tap_adapter().account();const bool off=blocked||!map_mode_on(p);
+    const std::string account=map_tap_adapter().account();
     for(auto& s:map_taps){
         if(s.ended)continue;
         if(account!=s.account){map_block(s,"Account changed; tap abandoned without retry");continue;}
-        if(off)s.stop_new=true;
+        if(blocked||!map_mode_on(p,s.batch_radius)||(s.batch_radius&&s.batch_radius!=batch_radius))s.stop_new=true;
         map_draw(s,now);
         // One catch failing must not touch the others.
         try{for(int i=0;i<6&&!s.ended&&map_advance(s,tid,p,vgp_busy,now);++i){}}

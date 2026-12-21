@@ -5,6 +5,8 @@ import android.app.AlertDialog;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.View;
+import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -32,7 +34,7 @@ public final class AutomationManagerDialog {
         body.setPadding(pad, pad, pad, pad);
 
         TextView description = new TextView(ui);
-        description.setText("Choose how far Autopilot can catch and spin while the manager is active. Start Autopilot from its usual control.");
+        description.setText("The manager starts Autopilot with your selected catch and spin options, even when the Autopilot button is hidden.");
         body.addView(description);
 
         final TextView status = new TextView(ui);
@@ -47,6 +49,21 @@ public final class AutomationManagerDialog {
         showActionBtn.setText("Show action button on screen (AM)");
         body.addView(showActionBtn);
 
+        final String[] catchModes = {"Batch Catch", "Smart Catch"};
+        final TextView catchMode = new TextView(ui);
+        catchMode.setPadding(0, Theme.dp(ui, 8), 0, Theme.dp(ui, 4));
+        catchMode.setClickable(true);
+        catchMode.setFocusable(true);
+        body.addView(catchMode);
+        final TextView batchHelp = new TextView(ui);
+        batchHelp.setText("Batch Catch uses the AM radius even when Auto Throw, Catch on Map and manual Area Catch are off. "
+            + "Smart Catch uses Autopilot’s catch rules and catches one at a time at the speed you choose here.");
+        body.addView(batchHelp);
+
+        final CheckBox pauseCooldown = new CheckBox(ui);
+        pauseCooldown.setText("Pause Catch & Spin during cooldown");
+        body.addView(pauseCooldown);
+
         final TextView radiusLabel = new TextView(ui);
         radiusLabel.setPadding(0, Theme.dp(ui, 10), 0, Theme.dp(ui, 4));
         body.addView(radiusLabel);
@@ -56,10 +73,8 @@ public final class AutomationManagerDialog {
         radiusSlider.setMax(AutomationManagerPreferences.AUTO_AREA_CATCH_MAX_M);
         body.addView(radiusSlider);
 
-        final TextView catchSpeedRow = new TextView(ui);
-        catchSpeedRow.setPadding(0, Theme.dp(ui, 8), 0, Theme.dp(ui, 4));
-        catchSpeedRow.setClickable(true);
-        catchSpeedRow.setFocusable(true);
+        final Button catchSpeedRow = new Button(ui);
+        catchSpeedRow.setAllCaps(false);
         body.addView(catchSpeedRow);
 
         final TextView spinRadiusLabel = new TextView(ui);
@@ -149,14 +164,18 @@ public final class AutomationManagerDialog {
             refreshing[0] = true;
             enabled.setChecked(AutomationManager.active());
             showActionBtn.setChecked(AutomationManager.showActionButton());
+            boolean batch = AutomationManager.batchCatch();
+            catchMode.setText("AM catch mode: " + catchModes[batch ? 0 : 1] + " (tap to change)");
+            pauseCooldown.setChecked(AutomationManager.pauseDuringCooldown());
             randomize.setChecked(AutomationManager.randomizeRadii());
             randomizeSpeed.setChecked(AutomationManager.randomizeWalkSpeed());
             int savedCatch = AutomationManager.savedAutoAreaCatchRadiusM();
             if (radiusSlider.getProgress() != savedCatch) radiusSlider.setProgress(savedCatch);
             radiusLabel.setText("Auto Area Catch: " + AutomationManagerPreferences.formatAutoAreaCatch(savedCatch)
                 + " (0–" + AutomationManagerPreferences.AUTO_AREA_CATCH_MAX_M + " m)");
-            int speedIdx = SmartCatchSettings.speedIndex(SmartCatchSettings.speed());
-            catchSpeedRow.setText("Catch speed: " + SmartCatchSettings.SPEED_NAMES[speedIdx] + " (tap to change)");
+            int speedIdx = SmartCatchSettings.speedIndex(AutomationManager.smartCatchSpeed());
+            catchSpeedRow.setVisibility(batch ? View.GONE : View.VISIBLE);
+            catchSpeedRow.setText("Smart Catch speed: " + SmartCatchSettings.SPEED_NAMES[speedIdx] + " (tap to change)");
             int savedSpin = AutomationManager.savedAutoAreaSpinRadiusM();
             if (spinRadiusSlider.getProgress() != savedSpin) spinRadiusSlider.setProgress(savedSpin);
             spinRadiusLabel.setText("Auto Area Spin: " + AutomationManagerPreferences.formatAutoAreaSpin(savedSpin)
@@ -192,7 +211,17 @@ public final class AutomationManagerDialog {
             } else {
                 poiStatus.setText(loaded > 0 ? loaded + " unique POIs loaded nearby" : "No nearby POIs loaded yet");
             }
-            status.setText(AutomationManager.status());
+            String state = AutomationManager.status();
+            if (AutomationManager.active() && !Control.vgpEnabled()) {
+                state += "\nAutopilot is off. " + Control.vgpStatus() + "\nRestart the manager to catch and spin.";
+            }
+            if (savedCatch > 0 && (Control.vgpOptionsSetting() & 1) == 0) {
+                state += "\nCatching is off in Autopilot settings.";
+            }
+            if (savedSpin > 0 && (Control.vgpOptionsSetting() & 2) == 0) {
+                state += "\nSpinning is off in Autopilot settings.";
+            }
+            status.setText(state);
             refreshing[0] = false;
         };
 
@@ -225,18 +254,17 @@ public final class AutomationManagerDialog {
 
         enabled.setOnCheckedChangeListener((v, checked) -> {
             if (refreshing[0]) return;
-            AutomationManager.setActive(checked);
-            if (checked && AutomationManager.autoWalkEnabled()) {
-                AutomationManager.startAutoWalkFromPoints(parsePois(Control.mapPoiSnapshot(), false));
-            }
+            AutomationManager.setPresetEnabled(checked, checked && AutomationManager.autoWalkEnabled()
+                ? parsePois(Control.mapPoiSnapshot(), false) : null);
             update.run();
         });
         catchSpeedRow.setOnClickListener(v -> {
-            int current = SmartCatchSettings.speedIndex(SmartCatchSettings.speed());
+            int current = SmartCatchSettings.speedIndex(AutomationManager.smartCatchSpeed());
+            String[] speeds = java.util.Arrays.copyOf(SmartCatchSettings.SPEED_NAMES, SmartCatchSettings.speedIndex(5));
             new AlertDialog.Builder(ui)
                 .setTitle("Catch speed")
-                .setSingleChoiceItems(SmartCatchSettings.SPEED_NAMES, current, (d, which) -> {
-                    SmartCatchSettings.setSpeed(SmartCatchSettings.SPEED_VALUES[which]);
+                .setSingleChoiceItems(speeds, current, (d, which) -> {
+                    AutomationManager.setSmartCatchSpeed(SmartCatchSettings.SPEED_VALUES[which]);
                     d.dismiss();
                     update.run();
                 })
@@ -246,6 +274,20 @@ public final class AutomationManagerDialog {
         showActionBtn.setOnCheckedChangeListener((v, checked) -> {
             if (refreshing[0]) return;
             AutomationManager.setShowActionButton(checked);
+            update.run();
+        });
+        catchMode.setOnClickListener(v -> new AlertDialog.Builder(ui)
+            .setTitle("AM catch mode")
+            .setSingleChoiceItems(catchModes, AutomationManager.batchCatch() ? 0 : 1, (dialog, choice) -> {
+                AutomationManager.setBatchCatch(choice == 0);
+                dialog.dismiss();
+                update.run();
+            })
+            .setNegativeButton("Cancel", null)
+            .show());
+        pauseCooldown.setOnCheckedChangeListener((v, checked) -> {
+            if (refreshing[0]) return;
+            AutomationManager.setPauseDuringCooldown(checked);
             update.run();
         });
         randomize.setOnCheckedChangeListener((v, checked) -> {

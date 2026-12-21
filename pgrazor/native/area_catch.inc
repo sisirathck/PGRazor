@@ -34,6 +34,11 @@ bool area_where(void* target,AreaLatLng& at,AreaVec3& pos){
     return std::isfinite(pos.x)&&std::isfinite(pos.y)&&std::isfinite(pos.z);
 }
 
+bool area_location(void* target,AreaLatLng& at){
+    at=unbox_val<AreaLatLng>(call_obj(target,"get_Location"));
+    return std::isfinite(at.lat)&&std::isfinite(at.lon)&&std::fabs(at.lat)<=90&&std::fabs(at.lon)<=180;
+}
+
 // The ring as the map camera sees it: "cx,cy;x,y;..." (0..1 of the screen, y down; the centre first). The camera
 // must put the centre where the VGP marker projection puts the Pokemon, or it is not the camera the map is drawn with.
 void area_ring(void* target,AreaVec3 center,float radius,uint64_t tid){
@@ -102,19 +107,14 @@ Root area_find_all(){
     void* args[]={type.get()};return Root(invoke_method(find,nullptr,args));
 }
 
-void area_catch(const AreaTap& a,uint64_t tid){
-    const auto p=map_permission();
-    if(!map_mode_on(p)||p.config.area_m<=0)return;
-    void* tapped=a.target.get();
-    if(!tapped||!unity_obj_alive(tapped))return;
-    AreaLatLng center{};AreaVec3 center_pos{};
-    if(!area_where(tapped,center,center_pos)){map_event("area","Tapped Pokemon position unreadable");return;}
-    const uint64_t tapped_id=map_real_id(tapped);
+using AreaTargets=std::vector<std::pair<double,Root>>;
+AreaTargets area_targets(AreaLatLng center,int radius,void* tapped,const AreaVec3* center_pos,double& scale){
     Root all=area_find_all();
-    if(!all)return;
+    if(!all)return {};
+    const uint64_t tapped_id=tapped?map_real_id(tapped):0;
     auto length=fn<size_t(*)(void*)>(exp_sym("array_length"));
     const size_t n=std::min<size_t>(length(all.get()),kAreaScan);
-    std::vector<std::pair<double,Root>> near;
+    AreaTargets near;
     // The world scale comes from the farthest other Pokemon: metres apart on the map against world units apart.
     double scale_m=0,scale_world=0;
     for(size_t i=0;i<n;++i){
@@ -122,25 +122,55 @@ void area_catch(const AreaTap& a,uint64_t tid){
         Root target(items[i]);
         try{
             if(!target||target.get()==tapped||!gate_kind(target.get())||!map_real_alive(target.get()))continue;
-            AreaLatLng at{};AreaVec3 pos{};if(!area_where(target.get(),at,pos))continue;
-            const double m=area_meters(center,at),world=std::hypot(pos.x-center_pos.x,pos.z-center_pos.z);
-            if(std::isfinite(m)&&std::isfinite(world)&&world>scale_world&&m>1){scale_world=world;scale_m=m;}
-            if(std::isfinite(m)&&m<=p.config.area_m&&map_real_id(target.get())!=tapped_id&&map_real_eligible(target.get()))near.emplace_back(m,std::move(target));
+            AreaLatLng at{};AreaVec3 pos{};
+            if(center_pos?!area_where(target.get(),at,pos):!area_location(target.get(),at))continue;
+            const double m=area_meters(center,at);
+            if(center_pos){
+                const double world=std::hypot(pos.x-center_pos->x,pos.z-center_pos->z);
+                if(std::isfinite(m)&&std::isfinite(world)&&world>scale_world&&m>1){scale_world=world;scale_m=m;}
+            }
+            if(std::isfinite(m)&&m<=radius&&map_real_id(target.get())!=tapped_id&&map_real_eligible(target.get()))near.emplace_back(m,std::move(target));
         }catch(const Failure&){}
     }
-    if(scale_world>0)try{area_ring(tapped,center_pos,float(p.config.area_m*scale_world/scale_m),tid);}catch(const Failure& f){map_event("area-ring",f.where);}
+    scale=scale_world>0?scale_world/scale_m:0;
     std::sort(near.begin(),near.end(),[](const auto& l,const auto& r){return l.first<r.first;});
-    const bool shiny_only=gate_on(p);const std::string account=shiny_only?real_read_account_id():std::string();
-    int started=0,skipped=0;
+    return near;
+}
+
+int area_start_targets(const AreaTargets& near,const MapTapPermission& p,int batch_radius,int& skipped){
+    const bool shiny_only=gate_on(p);
+    const std::string account=shiny_only||batch_radius?real_read_account_id():std::string();
+    if(batch_radius&&account.empty())return 0;
+    int started=0;
+    const bool allowed=map_gate&&map_hook_ready&&map_command_free();
+    const bool vgp_busy=map_vgp_busy();
     for(auto& c:near){
+        if(batch_radius&&map_tap_count()>=kMapTaps)break;
+        const uint64_t id=map_real_id(c.second.get());
+        if(batch_radius&&map_finished.count({account,id}))continue;
         if(shiny_only){
-            const auto known=account==gate_account?gate_known.find(map_real_id(c.second.get())):gate_known.end();
+            const auto known=account==gate_account?gate_known.find(id):gate_known.end();
             if(known==gate_known.end()||!known->second){++skipped;continue;}
         }
         const size_t before=map_tap_count();
-        map_tap_consume(c.second.get(),map_gate&&map_hook_ready&&map_command_free(),map_vgp_busy());
+        map_tap_consume(c.second.get(),allowed,vgp_busy,batch_radius);
         started+=map_tap_count()>before;
     }
+    return started;
+}
+
+void area_catch(const AreaTap& a,uint64_t tid){
+    const auto p=map_permission();
+    if(!map_mode_on(p)||p.config.area_m<=0)return;
+    void* tapped=a.target.get();
+    if(!tapped||!unity_obj_alive(tapped))return;
+    AreaLatLng center{};AreaVec3 center_pos{};
+    if(!area_where(tapped,center,center_pos)){map_event("area","Tapped Pokemon position unreadable");return;}
+    double scale=0;
+    auto near=area_targets(center,p.config.area_m,tapped,&center_pos,scale);
+    if(scale>0)try{area_ring(tapped,center_pos,float(p.config.area_m*scale),tid);}catch(const Failure& f){map_event("area-ring",f.where);}
+    int skipped=0;
+    const int started=area_start_targets(near,p,0,skipped);
     std::string msg=std::to_string(near.size())+" more within "+std::to_string(p.config.area_m)+" m, "+std::to_string(started)+" started";
     if(skipped)msg+=", "+std::to_string(skipped)+" not known shiny";
     if(started>0){
@@ -148,6 +178,25 @@ void area_catch(const AreaTap& a,uint64_t tid){
         msg+=sfx<0?", sound: game setting unread":", sound "+std::to_string(sfx)+"%";
     }
     map_event("area",msg,started);
+}
+
+// Leave time for Autopilot to spin between batches. Map catches and VGP keep their existing
+// exclusive ownership while requests are open.
+int64_t next_area_batch_ms=0;
+void area_batch_tick(int radius,double lat,double lon){
+    if(radius<=0||!map_gate||!map_hook_ready||!map_command_free())return;
+    const int64_t now=clock_ms();
+    if(map_tap_count()!=0){next_area_batch_ms=now+1000;return;}
+    if(now<next_area_batch_ms||map_vgp_busy())return;
+    const auto p=map_permission();
+    if(!map_mode_on(p,radius)||p.config.cooldown_ms)return;
+    if(!std::isfinite(lat)||!std::isfinite(lon)||std::fabs(lat)>90||std::fabs(lon)>180)return;
+    next_area_batch_ms=now+1000;
+    double scale=0;
+    auto near=area_targets({lat,lon},radius,nullptr,nullptr,scale);
+    int skipped=0;
+    const int started=area_start_targets(near,p,radius,skipped);
+    if(started)map_event("am-batch",std::to_string(started)+" started within "+std::to_string(radius)+" m of player",started);
 }
 // One waiting area tap per map tick.
 void area_tick(uint64_t tid){

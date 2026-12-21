@@ -261,13 +261,15 @@ export const featureGuides = [
     title: 'Automation Manager',
     category: 'Automation',
     summary:
-      'Give Autopilot its own manager-scoped Auto Area Catch radius without changing standalone settings.',
+      'Set a player-centered catch radius and choose Batch Catch or Smart Catch for the floating AM preset.',
     where: 'Settings > Automation > Automation Manager.',
     steps: [
       'Open Settings > Automation and tap Automation Manager.',
-      'Tick Enable Auto Area Catch manager. The manager starts inactive, and enabling it is runtime-only.',
-      'Drag Auto Area Catch from 0 to 50 m in 1 m steps. 0 m pauses Autopilot’s catch lane in manager scope while spinning and the other lanes keep their settings.',
-      'Start Autopilot from its usual button on the map. It only picks catches within that distance of your current position. Game range, eligibility and catch rules still apply; ordinary catches remain capped at 40 m.',
+      'Set Auto Area Catch from 0 to 50 m. At 0 m, the preset pauses catching.',
+      'Set Auto Area Spin from 0 to 80 m. At 0 m, the preset pauses spinning.',
+      'Select Batch Catch to catch multiple Pokémon within the AM radius. Auto Throw, Catch on Map and manual Area Catch can all stay off.',
+      'Select Smart Catch to use Autopilot’s catch rules and show Smart Catch speed. In Autopilot settings, turn on Catch only shinies to check encounters and throw only at shinies.',
+      'Start the manager here or use the floating AM button. Both work with the standalone Autopilot button hidden.',
       'Use Shiny Scanner normally. While it is on, Auto Area Catch is temporarily suspended and the saved radius is kept for when you turn it off.',
       'Untick the manager switch to return to standalone Autopilot and manual Area Catch behavior.',
     ],
@@ -275,7 +277,7 @@ export const featureGuides = [
       'The manager has its own saved radius; it does not change manual Area Catch (Off/15/30/50 m) or standalone Autopilot preferences.',
       'Distances are measured from your current player position and follow it while you move. The game still decides whether an encounter is eligible or a catch is allowed.',
       'The active switch is runtime-only and clears on settings reload, backgrounding, disconnect or a manager stop; the saved radius stays.',
-      'This first manager screen covers Auto Area Catch only.',
+      'Spinning resumes between batches. AM Smart Catch checks one Pokémon at a time at all five speeds. Its speed setting applies only to the manager.',
     ],
   },
   {

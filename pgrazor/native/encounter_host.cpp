@@ -187,6 +187,7 @@ static PgrEncounterHostConfig g_cfg = {};
 static ResolvedExports g_exp = {};
 static PgrSharedMetadataOutput g_md = {};
 static PgrEncounterHostOptions g_opts = {};
+static int g_am_batch_radius = 0;
 static PgrEncounterHostSample g_sample = {PGR_EH_API_VERSION, sizeof(PgrEncounterHostSample), 0, 0, 0, 0, 0, 0, 0, 0, 0};
 
 static uint32_t g_active_caps = 0;
@@ -1633,7 +1634,9 @@ static void sync_from_transport(uint64_t tid) {
   next_opts.transfer_protect = ival(8);
 
   int32_t vgp_mask = ival(9);
-  next_opts.vgp_catch_allowed = (vgp_mask & 1) ? 1u : 0u;
+  // The manager batch owns catching while selected. The VGP controller still owns spinning.
+  const int batch_code = (vgp_mask >> 8) & 63;
+  next_opts.vgp_catch_allowed = (vgp_mask & 1) && !batch_code ? 1u : 0u;
   next_opts.vgp_spin_allowed = (vgp_mask & 2) ? 1u : 0u;
   const bool pending_max_particles = (vgp_mask & 8) != 0;
   next_opts.lat = dval(0, g_opts.lat);
@@ -1710,9 +1713,11 @@ static void sync_from_transport(uint64_t tid) {
     next_opts.transfer_protect = 2047;
     next_opts.lease_remaining_ms = 0ULL;
     g_opts = next_opts;
+    g_am_batch_radius = 0;
     g_lease_deadline_ms = 0ULL;
   } else {
     g_vgp_max_particles = pending_max_particles && next_opts.vgp_enabled;
+    g_am_batch_radius = (vgp_mask & 1) && batch_code > 1 && batch_code <= 51 ? batch_code - 1 : 0;
     if(policy_valid){
       if(g_keep_species_count!=pending_count || memcmp(g_keep_species,pending_ids,pending_count*sizeof(int32_t))){
         memcpy(g_keep_species,pending_ids,pending_count*sizeof(int32_t));g_keep_species_count=pending_count;++g_transfer_epoch;
@@ -2762,6 +2767,7 @@ static int api_update_options(const PgrEncounterHostOptions *options, uint64_t p
   uint64_t tid = proven_unity_tid();
   if (!tid || (proven_tid && proven_tid != tid)) return PGR_EH_RETRY;
   g_opts = *options;
+  g_am_batch_radius = 0;
   uint64_t lease = options->lease_remaining_ms > 2500ULL ? 2500ULL : options->lease_remaining_ms;
   g_opts.lease_remaining_ms = lease;
   g_lease_deadline_ms = lease > 0 ? (monotonic_ms() + lease) : 0ULL;
@@ -2870,7 +2876,10 @@ static int api_tick(uint64_t proven_tid) {
   // Publish exclusive ownership before the bird guard can invoke OnTap.
   // A walking automation's travel between stops leaves map taps to the player, as it does VGP+.
   const bool travel_window=(rocket_block||max_block)&&!rocket_vgp_block;
-  pgr_map_auto_throw_tick(os_tid,&g_md,(!map_block&&raid_block)||bird_block||rocket_vgp_block,travel_window);
+  const int batch_radius = rem_lease && g_opts.vgp_allowed && g_opts.vgp_enabled && g_opts.vgp_map_visible
+      ? g_am_batch_radius : 0;
+  pgr_map_auto_throw_tick(os_tid,&g_md,(!map_block&&raid_block)||bird_block||rocket_vgp_block,travel_window,
+                         batch_radius,g_opts.lat,g_opts.lon);
   PGR_LAP(lap,"map_auto_throw");
   pgr_radius_spin_tick(os_tid,&g_md);
   PGR_LAP(lap,"radius_spin");

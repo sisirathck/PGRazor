@@ -45,6 +45,7 @@ public final class AutomationManagerPreferences {
     static final String KEY_AUTO_WALK_POI_COUNT = "automationManagerAutoWalkPoiCount";
     static final String KEY_AUTO_WALK_LOOP = "automationManagerAutoWalkLoop";
     static final String KEY_SHOW_ACTION_BUTTON = "automationManagerShowActionButton";
+    static final String KEY_PAUSE_DURING_COOLDOWN = "automationManagerPauseDuringCooldown";
 
     private int savedAutoAreaCatchRadiusM = AUTO_AREA_CATCH_DEFAULT_M;
     private int savedAutoAreaSpinRadiusM = AUTO_AREA_SPIN_DEFAULT_M;
@@ -58,6 +59,10 @@ public final class AutomationManagerPreferences {
     private int autoWalkPoiCount = AUTO_WALK_POI_DEFAULT;
     private boolean autoWalkLoop = true;
     private boolean showActionButton = false;
+    private boolean pauseDuringCooldown = true;
+    private boolean batchCatch = true;
+    private boolean actionPreset;
+    private int smartCatchSpeed = -1;
     private final Random random = new Random();
     private boolean active = false;
     private Object sessionToken = new Object();
@@ -110,6 +115,9 @@ public final class AutomationManagerPreferences {
             autoWalkPoiCount = AUTO_WALK_POI_DEFAULT;
             autoWalkLoop = true;
             showActionButton = false;
+            pauseDuringCooldown = true;
+            batchCatch = true;
+            smartCatchSpeed = -1;
             return;
         }
         String rawCatch = p.getProperty(KEY_AUTO_AREA_CATCH_M);
@@ -145,6 +153,9 @@ public final class AutomationManagerPreferences {
         autoWalkPoiCount = readBounded(p, KEY_AUTO_WALK_POI_COUNT, AUTO_WALK_POI_MIN, AUTO_WALK_POI_MAX, AUTO_WALK_POI_DEFAULT);
         autoWalkLoop = Boolean.parseBoolean(p.getProperty(KEY_AUTO_WALK_LOOP, "true"));
         showActionButton = Boolean.parseBoolean(p.getProperty(KEY_SHOW_ACTION_BUTTON, "false"));
+        pauseDuringCooldown = Boolean.parseBoolean(p.getProperty(KEY_PAUSE_DURING_COOLDOWN, "true"));
+        batchCatch = Boolean.parseBoolean(p.getProperty("automationManagerBatchCatch", "true"));
+        smartCatchSpeed = readBounded(p, "automationManagerSmartCatchSpeed", 0, 4, -1);
     }
 
     private static int readBounded(Properties p, String key, int min, int max, int fallback) {
@@ -173,6 +184,10 @@ public final class AutomationManagerPreferences {
         p.setProperty(KEY_AUTO_WALK_POI_COUNT, String.valueOf(autoWalkPoiCount));
         p.setProperty(KEY_AUTO_WALK_LOOP, String.valueOf(autoWalkLoop));
         p.setProperty(KEY_SHOW_ACTION_BUTTON, String.valueOf(showActionButton));
+        p.setProperty(KEY_PAUSE_DURING_COOLDOWN, String.valueOf(pauseDuringCooldown));
+        p.setProperty("automationManagerBatchCatch", String.valueOf(batchCatch));
+        if (smartCatchSpeed >= 0) p.setProperty("automationManagerSmartCatchSpeed", String.valueOf(smartCatchSpeed));
+        else p.remove("automationManagerSmartCatchSpeed");
     }
 
     public synchronized int savedAutoAreaCatchRadiusM() {
@@ -199,6 +214,7 @@ public final class AutomationManagerPreferences {
                 "Auto Area Spin radius must be between " + AUTO_AREA_SPIN_MIN_M + " and " + AUTO_AREA_SPIN_MAX_M + " m.");
         }
         savedAutoAreaSpinRadiusM = meters;
+        runtimeAutoAreaSpinOverrideM = null;
     }
 
     public synchronized boolean randomizeRadii() {
@@ -354,9 +370,14 @@ public final class AutomationManagerPreferences {
     synchronized Object sessionToken() { return sessionToken; }
 
     public synchronized void setActive(boolean on) {
+        setActive(on, false);
+    }
+
+    synchronized void setActive(boolean on, boolean preset) {
         boolean changed = active != on;
         if (changed) sessionToken = new Object();
         active = on;
+        actionPreset = on && preset;
         if (!on) {
             runtimeAutoAreaCatchOverrideM = null;
             runtimeAutoAreaSpinOverrideM = null;
@@ -439,5 +460,39 @@ public final class AutomationManagerPreferences {
 
     public synchronized boolean isSpinLaneHeld() {
         return active && resolveAutoAreaSpinRadiusM() == 0;
+    }
+
+    public synchronized boolean pauseDuringCooldown() {
+        return pauseDuringCooldown;
+    }
+
+    synchronized boolean batchCatch() { return batchCatch; }
+
+    synchronized int smartCatchSpeed(int standalone) {
+        // Standalone Ludicrous (5) opens eight encounters. Fastest (2) keeps its throw delay with one lane.
+        if (smartCatchSpeed >= 0) return smartCatchSpeed;
+        return standalone == 5 ? 2 : standalone;
+    }
+
+    synchronized void setSmartCatchSpeed(int speed) {
+        if (speed < 0 || speed > 4) throw new IllegalArgumentException("Expected a single-lane catch speed");
+        smartCatchSpeed = speed;
+    }
+
+    synchronized void setBatchCatch(boolean enabled) {
+        if (batchCatch != enabled) sessionToken = new Object();
+        batchCatch = enabled;
+    }
+
+    synchronized boolean presetActive() { return active && actionPreset; }
+
+    synchronized boolean batchCatchActive() { return presetActive() && batchCatch; }
+
+    public synchronized void setPauseDuringCooldown(boolean pause) {
+        pauseDuringCooldown = pause;
+    }
+
+    public synchronized boolean isCooldownPaused(boolean cooldownActive) {
+        return active && pauseDuringCooldown && cooldownActive;
     }
 }

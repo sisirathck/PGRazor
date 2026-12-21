@@ -215,7 +215,8 @@ extern "C" int pgr_map_catch_transfer(void* response,uint64_t tid){
     try{return map_real_transfer(response,tid);}catch(const Failure&){return -1;}catch(...){return -1;}
 }
 
-void pgr_map_auto_throw_tick(uint64_t tid,const PgrSharedMetadataOutput* metadata,bool blocked,bool window) {
+void pgr_map_auto_throw_tick(uint64_t tid,const PgrSharedMetadataOutput* metadata,bool blocked,bool window,
+                            int batch_radius,double lat,double lon) {
     if(!tid||tid!=uint64_t(gettid())||(owner&&owner!=tid)||busy)return;
     owner=tid;md=metadata;map_gate=!blocked;
     // A running map catch pauses the automation's own tick, so its window is not reported then: keep the
@@ -224,12 +225,13 @@ void pgr_map_auto_throw_tick(uint64_t tid,const PgrSharedMetadataOutput* metadat
     struct Guard{Guard(){busy=true;}~Guard(){busy=false;}} guard;
     try{
         if(!boot_ready){auto api=static_cast<const PgrBootApi*>(pgrazor_runtime_bootstrap_api(1));boot.version=1;boot.size=sizeof(boot);if(!api||api->snapshot(&boot)!=0)return;boot_ready=true;}
-        {const auto p=map_permission();if(map_mode_on(p)||gate_on(p)||(p.coherent&&p.config.spin_m>0)||(pgr_radius_spin_wants_hook&&pgr_radius_spin_wants_hook()))map_install_hook();}
+        {const auto p=map_permission();if(map_mode_on(p,batch_radius)||gate_on(p)||(p.coherent&&p.config.spin_m>0)||(pgr_radius_spin_wants_hook&&pgr_radius_spin_wants_hook()))map_install_hook();}
         if(map_hook_ready)try{shiny_gate_tick(tid,blocked);}catch(const Failure& f){gate_event("failed",f.where);}
         map_ghost_tick();
         if(map_hook_ready)map_press_tick();
         if(map_hook_ready)area_tick(tid);else area_taps.clear();
-        step_map_auto_throw(tid,blocked||!map_command_free(),map_vgp_busy());
+        if(batch_radius>0)try{area_batch_tick(batch_radius,lat,lon);}catch(const Failure& f){map_event("am-batch",f.where);}
+        step_map_auto_throw(tid,blocked||!map_command_free(),map_vgp_busy(),batch_radius);
         rewards_flush();
     }catch(const Failure& f){map_block_all(f.where);}catch(...){map_block_all("Unexpected native failure; not retried");}
 }
@@ -245,6 +247,6 @@ void* pgr_map_auto_throw_target(){
 }
 void pgr_map_auto_throw_stop(){
     if(owner!=uint64_t(gettid()))return;
-    map_gate=false;gate_live=false;gate_checks.clear();gate_marks.clear();area_taps.clear();catch_rewards=PgrRewards{};map_block_all("Runtime stopped; no retry");
+    map_gate=false;gate_live=false;gate_checks.clear();gate_marks.clear();area_taps.clear();next_area_batch_ms=0;catch_rewards=PgrRewards{};map_block_all("Runtime stopped; no retry");
     if(!busy)map_prune();
 }

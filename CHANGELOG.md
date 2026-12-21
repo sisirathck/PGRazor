@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Automation Manager’s **Batch Catch** uses its own radius even when Auto Throw, Catch on Map and manual Area Catch are off. **Smart Catch** uses Autopilot’s catch rules with an independent, single-encounter speed setting.
+
 ### New features
 
 - **Shiny Sniper** can walk to each target at your selected speed. Turn on **Walk to each Pokémon** to skip targets you can't reach in time and check each one on arrival. Teleporting remains the default.

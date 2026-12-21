@@ -242,19 +242,35 @@ public final class Control {
             vgpEnabled = value;
             if (!value) AutomationManager.releaseTemporaryOverrides();
         },
-        () -> vgpOverlay, value -> vgpOverlay=value,
+        Control::vgpControlAvailable, value -> vgpOverlay=value,
         () -> vgpStopOnCooldown, value -> vgpStopOnCooldown=value,
         () -> foreground, () -> vgpOptions,
         () -> Cooldown.remaining(), Control::cooldownAction,
         Control::event, Control::saveSettings);
-    public static boolean vgpEnabled(){guardVgpCooldown();return vgpOverlay&&vgpEnabled;}
+    // A running AM preset supplies its own start/stop control even when the standalone button is hidden.
+    private static boolean vgpControlAvailable(){return vgpOverlay || AutomationManager.presetActive();}
+    public static boolean vgpEnabled(){guardVgpCooldown();return vgpControlAvailable() && vgpEnabled;}
     public static boolean vgpOverlay(){return vgpOverlay;}
     public static void setVgpOverlay(boolean value){vgp.setOverlay(value);}
     public static boolean vgpOverlayVisible(){return vgpOverlay&&hostLive();}
     public static boolean vgpStatusOverlay(){return vgpStatusOverlay;}
     public static void setVgpStatusOverlay(boolean value){if(vgpStatusOverlay==value)return;vgpStatusOverlay=value;saveSettings();}
     /** The VGP+ options native runs with: the user's choice minus any lane an auto off trigger or manager holds. */
-    public static int vgpOptions(){int held=SmartCatchSettings.vgpHeldLanes();if(AutomationManager.catchLaneHeld())held|=1;return vgpOptions&~held;}
+    private static int heldVgpLanes() {
+        int held = SmartCatchSettings.vgpHeldLanes();
+        if (AutomationManager.catchLaneHeld()) held |= 1;
+        if (AutomationManager.spinLaneHeld()) held |= 2;
+        return held;
+    }
+    public static int vgpOptions() {
+        int options = vgpOptions & ~heldVgpLanes();
+        if (AutomationManager.batchCatchActive()) {
+            // Int slot 9 keeps the existing low option bits. Bits 8–13 encode batch radius + 1.
+            int radius = (options & 1) != 0 && mapThrowSessionAllowed() ? AutomationManager.autoAreaCatchRadiusM() : 0;
+            options |= (radius + 1) << 8;
+        }
+        return options;
+    }
     /** VGP+ option bit 8: collect Max Particles at Power Spots in reach. An auto off trigger never holds it. */
     public static final int VGP_POWER_SPOTS=8;
     /** The lanes VGP+ acts on: catching (1), spinning (2) and Power Spots (8); push notifications (4) is not one. */
@@ -303,7 +319,10 @@ public final class Control {
 
     // An auto off trigger stops VGP+ only once every lane the user has on is held (a catch limit keeps spinning,
     // and Power Spots, which no trigger holds, keep collecting).
-    private static boolean vgpTriggerHoldsAll(){int held=SmartCatchSettings.vgpHeldLanes();if(AutomationManager.catchLaneHeld())held|=1;return held!=0&&(vgpOptions&VGP_LANES&~held)==0;}
+    private static boolean vgpTriggerHoldsAll(){
+        int held = heldVgpLanes();
+        return held != 0 && (vgpOptions & VGP_LANES & ~held) == 0;
+    }
     public static boolean vgpAllowed(){if(!locationKnown())return false;guardVgpCooldown();return vgpEnabled&&vgpReady&&itemAccessAllowed()&&!ShundoSniper.active()&&!AutoRaid.running()&&!AutoRocket.pausesVgp()&&!AutoMax.pausesVgp()&&!AutoGym.pausesVgp()&&!StampRally.pausesVgp()&&!vgpTriggerHoldsAll();}  // Shiny Sniper pauses VGP+; walking Auto Rocket and Auto Max run it between stops; the VGP+ auto off trigger holds it off
     public static void vgpResult(String action,boolean success){vgp.result(action,success);}
     private static volatile boolean autoIncubate, incubateLongest, incubatorReady;
@@ -351,7 +370,9 @@ public final class Control {
         boolean managed=autoAreaCatch>=0&&autoAreaSpin>=0&&base.startsWith("5;");
         if(base.startsWith("5;"))base=(managed?"14;":"12;")+base.substring(2);
         Application app=hostApplication;
-        String config=base+";"+(app!=null&&dev.pgrazor.events.EventSettings.wildVgpSafari(app)?1:0)+";"+SmartCatchSettings.speed()+";"+(SmartCatchSettings.shinyOnly()?1:0)+";"+(SmartCatchSettings.backgroundOnly()?1:0)+";"+(SmartCatchSettings.premiumIv()?1:0)+";"+(SmartCatchSettings.premiumRare()?1:0)+";"+SmartCatchSettings.maxBall();
+        int speed = AutomationManager.presetActive() && !AutomationManager.batchCatchActive()
+            ? AutomationManager.smartCatchSpeed() : SmartCatchSettings.speed();
+        String config=base+";"+(app!=null&&dev.pgrazor.events.EventSettings.wildVgpSafari(app)?1:0)+";"+speed+";"+(SmartCatchSettings.shinyOnly()?1:0)+";"+(SmartCatchSettings.backgroundOnly()?1:0)+";"+(SmartCatchSettings.premiumIv()?1:0)+";"+(SmartCatchSettings.premiumRare()?1:0)+";"+SmartCatchSettings.maxBall();
         return managed?config+";"+autoAreaCatch+";"+autoAreaSpin:config;
     }
     /** Auto Gym places defenders through Gym automation, only while no cooldown is running. */
@@ -795,6 +816,9 @@ public final class Control {
     public static void setAutoBall(boolean on){autoBall=on;saveSettings();event("auto-ball",on?"ON":"OFF");}
     public static int autoBallTarget(){return autoBallTarget;}
     public static void setAutoBallTarget(int percent){autoBallTarget=percent>=1&&percent<=99?percent:75;saveSettings();}
+    private static boolean mapThrowSessionAllowed() {
+        return !StampRally.runsFromRewards() && !MultiAccount.running(MultiAccount.Kind.RAID);
+    }
     public static boolean autoThrow(){return autoThrow;}
     public static void setAutoThrow(boolean on){autoThrow=on;if(!on){mapThrowOutcome.invalidate();mapCatchStatus.clear();}saveSettings();event("auto-throw",on?"ON":"OFF");}
     public static boolean autoThrowOnMap(){return autoThrowOnMap;}
@@ -836,7 +860,7 @@ public final class Control {
         // A PokéStop Tour's reward Pokémon is caught where the Tour teleported to: its Auto throw does not wait for the cooldown.
         long cooldownMs=StampRally.catchesRewards()?0:Math.max(0,Cooldown.remaining());
         // Keep global Auto Throw from taking over during a multi-account raid or manual review.
-        boolean manualThrow = autoThrow && !StampRally.runsFromRewards() && !MultiAccount.running(MultiAccount.Kind.RAID);
+        boolean manualThrow = autoThrow && mapThrowSessionAllowed();
         return "C9|"+(catchChanceShown&&!overlaysHidden?1:0)+"|"+(autoBall?1:0)+"|"+autoBallTarget+"|"+autoBerry()+"|"+(safari?1:0)+"|"+(manualThrow||PtcImport.settingUp()||AutoRocket.running()||AutoMax.running()||StampRally.catchesRewards()?1:0)+"|"+cooldownMs+"|"+(autoThrowOnMap?1:0)+"|"+(catchPreview&&!overlaysHidden?1:0)+"|"+(blockNonShiny?1:0)+"|"+areaCatch+"|"+(radiusSpin?RADIUS_SPIN_M:0)+"|"+(showRewards?1:0);
     }
     // PvP keep for auto-transfer, per league (0 Great, 1 Ultra, 2 Master): a catch is kept when its
@@ -1333,7 +1357,10 @@ public final class Control {
     }
     static double[] currentRouteTarget() { return engine.currentRouteTarget(); }
     static boolean skipCurrentWalkStop() { boolean ok=engine.skipCurrentStop(); if(ok)saveState(); return ok; }
-    static void pauseManagedWalk() { synchronized(engine){engine.pause();} saveState(); }
+    static void stopManagedWalk() {
+        engine.stop();
+        saveState();
+    }
     public static void suspendForBackground() {
         TrainerTeam.reset();
         gameRoutes.stop("App left foreground; check the active in-game Route before restarting");

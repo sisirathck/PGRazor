@@ -87,8 +87,10 @@ public final class AutomationManagerTest {
 
         Properties written = new Properties();
         prefs.write(written);
-        check(written.size() == 12, "Only saved manager settings may persist: " + written);
+        check(written.size() == 14, "Only saved manager settings may persist: " + written);
+        check("true".equals(written.getProperty("automationManagerBatchCatch")), "AM must default to Batch Catch");
         check("false".equals(written.getProperty("automationManagerShowActionButton")), "Saved action button key mismatch");
+        check("true".equals(written.getProperty("automationManagerPauseDuringCooldown")), "Saved cooldown pause key mismatch");
         check("30".equals(written.getProperty("automationManagerAutoAreaCatchM")), "Saved catch key mismatch");
         check("45".equals(written.getProperty("automationManagerAutoAreaSpinM")), "Saved spin key mismatch");
         check("false".equals(written.getProperty("automationManagerRandomizeRadii")), "Saved randomize key mismatch");
@@ -158,6 +160,11 @@ public final class AutomationManagerTest {
         prefs.setAutoAreaCatchRadiusM(8);
         check(prefs.resolveAutoAreaCatchRadiusM(false) == 8, "A manual catch radius must apply in the current session");
         check(prefs.resolveAutoAreaSpinRadiusM() == randomizedSpin, "Changing catch must preserve the spin radius");
+        prefs.setAutoAreaSpinRadiusM(0);
+        check(prefs.isSpinLaneHeld(), "Manual spin Off must override the randomized radius");
+        prefs.setAutoAreaSpinRadiusM(7);
+        check(prefs.resolveAutoAreaSpinRadiusM() == 7 && prefs.resolveAutoAreaCatchRadiusM(false) == 8,
+            "Editing spin must apply immediately and preserve catch");
         prefs.setRandomizeRadii(false);
         check(prefs.runtimeAutoAreaSpinOverrideM() == null, "Turning randomize off clears temp overrides");
         prefs.setActive(false);
@@ -215,19 +222,80 @@ public final class AutomationManagerTest {
         setForeground(true);
         setDesired(true);
         AutomationManager.setAutoWalkEnabled(true);
-        AutomationManager.togglePreset(null);
+        Control.setVgpOverlay(false);
+        Control.setVgpEnabled(true);
+        check(!Control.vgpEnabled(), "Standalone Autopilot still requires its button");
+        AutomationManager.setPresetEnabled(true, null);
+        check(Control.vgpEnabled() && !Control.vgpOverlay(), "AM must run with the standalone button hidden");
+        AutomationManager.setPresetEnabled(true, null);
+        check(AutomationManager.batchCatchActive() && (Control.vgpOptions() >>> 8) == 31,
+            "The AM preset must send its 30 m batch radius");
+        check(!Control.autoThrow() && !Control.autoThrowOnMap() && Control.areaCatch() == 0,
+            "Batch Catch must leave all manual catch options off");
+        MultiAccount.paused = true;
+        check((Control.vgpOptions() >>> 8) == 1, "Manual raid review must suspend new batches");
+        MultiAccount.paused = false;
+        AutomationManager.setAutoAreaCatchRadiusM(0);
+        check((Control.vgpOptions() >>> 8) == 1 && (Control.vgpOptions() & 1) == 0,
+            "At 0 m, Batch Catch mode must stay selected while the catch lane is held");
+        AutomationManager.setAutoAreaCatchRadiusM(30);
+        AutomationManager.setBatchCatch(false);
+        check(Control.vgpEnabled(), "Smart Catch must keep running with the standalone button hidden");
+        Properties smart = new Properties();
+        smart.setProperty("smartCatchSpeed", "4");
+        SmartCatchSettings.read(smart);
+        check("4".equals(Control.smartCatchConfig().split(";", -1)[15]), "Smart Catch must send the selected speed");
+        smart.setProperty("smartCatchSpeed", "5");
+        SmartCatchSettings.read(smart);
+        check("2".equals(Control.smartCatchConfig().split(";", -1)[15]), "AM must use one encounter at a time");
+        AutomationManager.setSmartCatchSpeed(1);
+        check("1".equals(Control.smartCatchConfig().split(";", -1)[15]) && SmartCatchSettings.speed() == 5,
+            "AM catch speed must be independent of standalone speed");
+        SmartCatchSettings.read(new Properties());
+        check((Control.vgpOptions() >>> 8) == 0 && (Control.vgpOptions() & 1) == 1,
+            "Switching to Smart Catch must restore Autopilot catch ownership");
+        AutomationManager.setBatchCatch(true);
         check(AutomationManager.awaitingPresetPois(), "Early AM tap must wait for POIs");
         AutomationManager.onPresetPois(new double[0][]);
         check(AutomationManager.awaitingPresetPois(), "An empty snapshot must keep the walk pending");
         AutomationManager.onPresetPois(cluster);
         check(!AutomationManager.awaitingPresetPois() && AutomationManager.autoWalkNote().startsWith("Walking "),
             "The first usable snapshot must start the preset walk");
+        double beforeStopLat = Control.engine.latitude;
+        double beforeStopLon = Control.engine.longitude;
         AutomationManager.resetRuntime();
+        check(!Control.vgpEnabled() && !Control.vgpOverlay(), "AM stop must restore hidden, inactive Autopilot");
+        check(!Control.engine.walking && Control.engine.enabled
+            && Control.engine.latitude == beforeStopLat && Control.engine.longitude == beforeStopLon,
+            "Stopping AM must stop walking and preserve the active location");
         AutomationManager.togglePreset(null);
         AutomationManager.togglePreset(null);
         AutomationManager.onPresetPois(cluster);
         check(!AutomationManager.active() && !AutomationManager.awaitingPresetPois()
             && AutomationManager.autoWalkNote().isEmpty(), "Stopping AM must cancel the pending walk");
+
+        // Cooldown pause holds both Catch & Spin lanes while keeping saved radii, then resumes when cooldown ends.
+        resetRuntimeControls();
+        AutomationManager.setAutoAreaCatchRadiusM(30);
+        AutomationManager.setAutoAreaSpinRadiusM(45);
+        AutomationManager.setPauseDuringCooldown(true);
+        AutomationManager.setActive(true);
+        Cooldown.remaining = 60_000;
+        check(AutomationManager.cooldownPaused(), "Active cooldown must pause Catch & Spin when enabled");
+        check(AutomationManager.effectiveAutoAreaCatchRadiusM() == 0, "Cooldown must hold catch radius at 0");
+        check(AutomationManager.effectiveAutoAreaSpinRadiusM() == 0, "Cooldown must hold spin radius at 0");
+        check(AutomationManager.savedAutoAreaCatchRadiusM() == 30 && AutomationManager.savedAutoAreaSpinRadiusM() == 45,
+            "Cooldown pause must not overwrite saved radii");
+        check(AutomationManager.status().contains("paused during cooldown"), "Status must report cooldown pause: " + AutomationManager.status());
+        AutomationManager.setPauseDuringCooldown(false);
+        check(!AutomationManager.cooldownPaused(), "Turning cooldown pause off must resume immediately");
+        check(AutomationManager.effectiveAutoAreaCatchRadiusM() == 30 && AutomationManager.effectiveAutoAreaSpinRadiusM() == 45,
+            "Radii must resume when cooldown pause is off");
+        AutomationManager.setPauseDuringCooldown(true);
+        Cooldown.remaining = 0;
+        check(!AutomationManager.cooldownPaused(), "Ending cooldown must resume Catch & Spin");
+        check(AutomationManager.effectiveAutoAreaCatchRadiusM() == 30 && AutomationManager.effectiveAutoAreaSpinRadiusM() == 45,
+            "Radii must resume when cooldown hits 0");
         AutomationManager.setAutoWalkEnabled(false);
 
         // 2. Control integration: inactive manager leaves upstream v12 wire and standalone behavior untouched.
@@ -260,6 +328,12 @@ public final class AutomationManagerTest {
         Control.setVgpOverlay(true);
         Control.setVgpEnabled(true);
         check(Control.vgpAllowed(), "Spin lane must remain allowed when only catch is held");
+        AutomationManager.setAutoAreaSpinRadiusM(0);
+        check(Control.vgpOptions() == 0 && !Control.vgpAllowed(), "Both lanes Off must stop dispatch");
+        AutomationManager.setAutoAreaCatchRadiusM(15);
+        check(Control.vgpOptions() == 1 && Control.vgpAllowed(), "Spin Off must leave catching available");
+        AutomationManager.setAutoAreaCatchRadiusM(0);
+        AutomationManager.setAutoAreaSpinRadiusM(30);
         check("Spinning only: Auto Area Catch is Off".equals(Control.vgpStatus()), "Unexpected status: " + Control.vgpStatus());
         check(Control.vgpStatusNeedsAttention(), "Held status should demand attention");
 

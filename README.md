@@ -20,7 +20,7 @@ The feature list and how-to guides live on the website, so there is one place to
 
 **Unreleased:** **Overlay positions** — Use Overlay positions in Settings to move a panel back on screen or reset its placement.
 
-**Unreleased:** **Automation Manager** — Open **Settings → Automation → Automation Manager** to set a manager-owned **Auto Area Catch** radius (0–50 m) for Autopilot. 0 m pauses only the manager's catch lane; Shiny Scanner suspends Auto Area Catch while keeping the saved radius. Standalone Autopilot and manual Area Catch are unchanged.
+**Unreleased:** **Automation Manager** — Open **Settings → Automation → Automation Manager** to set **Auto Area Catch** (0–50 m). **Batch Catch** catches several Pokémon around you even with Auto Throw, Catch on Map and manual Area Catch off. **Smart Catch** catches one at a time at the manager’s selected speed. At 0 m or while Shiny Scanner is on, the manager pauses catching.
 
 ## Install
 
