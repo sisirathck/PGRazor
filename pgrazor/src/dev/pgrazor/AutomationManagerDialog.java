@@ -27,7 +27,7 @@ public final class AutomationManagerDialog {
         body.setPadding(pad, pad, pad, pad);
 
         TextView description = new TextView(ui);
-        description.setText("Choose how far Autopilot can catch while the manager is active. Start Autopilot from its usual control.");
+        description.setText("Choose how far Autopilot can catch and spin while the manager is active. Start Autopilot from its usual control.");
         body.addView(description);
 
         final TextView status = new TextView(ui);
@@ -35,7 +35,7 @@ public final class AutomationManagerDialog {
         body.addView(status);
 
         final CheckBox enabled = new CheckBox(ui);
-        enabled.setText("Enable Auto Area Catch manager");
+        enabled.setText("Enable Automation Manager");
         body.addView(enabled);
 
         final TextView radiusLabel = new TextView(ui);
@@ -47,19 +47,38 @@ public final class AutomationManagerDialog {
         radiusSlider.setMax(AutomationManagerPreferences.AUTO_AREA_CATCH_MAX_M);
         body.addView(radiusSlider);
 
+        final TextView spinRadiusLabel = new TextView(ui);
+        spinRadiusLabel.setPadding(0, Theme.dp(ui, 12), 0, Theme.dp(ui, 4));
+        body.addView(spinRadiusLabel);
+
+        final SeekBar spinRadiusSlider = new SeekBar(ui);
+        spinRadiusSlider.setContentDescription("Auto Area Spin radius in metres");
+        spinRadiusSlider.setMax(AutomationManagerPreferences.AUTO_AREA_SPIN_MAX_M);
+        body.addView(spinRadiusSlider);
+
+        final CheckBox randomize = new CheckBox(ui);
+        randomize.setText("Randomize radii on start (Catch 15–50 m, Spin 15–80 m)");
+        randomize.setPadding(0, Theme.dp(ui, 10), 0, 0);
+        body.addView(randomize);
+
         TextView note = new TextView(ui);
         note.setPadding(0, Theme.dp(ui, 10), 0, 0);
-        note.setText("0 m pauses Auto Area Catch. Shiny Scanner pauses it while scanning. Game range and catch rules still apply.");
+        note.setText("0 m pauses only that lane in manager scope. Shiny Scanner pauses Auto Area Catch while scanning. Game range and rules still apply.");
         body.addView(note);
 
         final boolean[] refreshing = {false};
         final Runnable update = () -> {
             refreshing[0] = true;
             enabled.setChecked(AutomationManager.active());
-            int saved = AutomationManager.savedAutoAreaCatchRadiusM();
-            if (radiusSlider.getProgress() != saved) radiusSlider.setProgress(saved);
-            radiusLabel.setText("Auto Area Catch: " + AutomationManagerPreferences.formatAutoAreaCatch(saved)
+            randomize.setChecked(AutomationManager.randomizeRadii());
+            int savedCatch = AutomationManager.savedAutoAreaCatchRadiusM();
+            if (radiusSlider.getProgress() != savedCatch) radiusSlider.setProgress(savedCatch);
+            radiusLabel.setText("Auto Area Catch: " + AutomationManagerPreferences.formatAutoAreaCatch(savedCatch)
                 + " (0–" + AutomationManagerPreferences.AUTO_AREA_CATCH_MAX_M + " m)");
+            int savedSpin = AutomationManager.savedAutoAreaSpinRadiusM();
+            if (spinRadiusSlider.getProgress() != savedSpin) spinRadiusSlider.setProgress(savedSpin);
+            spinRadiusLabel.setText("Auto Area Spin: " + AutomationManagerPreferences.formatAutoAreaSpin(savedSpin)
+                + " (0–" + AutomationManagerPreferences.AUTO_AREA_SPIN_MAX_M + " m)");
             status.setText(AutomationManager.status());
             refreshing[0] = false;
         };
@@ -69,12 +88,31 @@ public final class AutomationManagerDialog {
             AutomationManager.setActive(checked);
             update.run();
         });
+        randomize.setOnCheckedChangeListener((v, checked) -> {
+            if (refreshing[0]) return;
+            AutomationManager.setRandomizeRadii(checked);
+            update.run();
+        });
         radiusSlider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
                 radiusLabel.setText("Auto Area Catch: " + AutomationManagerPreferences.formatAutoAreaCatch(progress)
                     + " (0–" + AutomationManagerPreferences.AUTO_AREA_CATCH_MAX_M + " m)");
                 if (fromUser && !refreshing[0]) {
                     AutomationManager.setAutoAreaCatchRadiusM(progress);
+                    status.setText(AutomationManager.status());
+                }
+            }
+            public void onStartTrackingTouch(SeekBar seekBar) {}
+            public void onStopTrackingTouch(SeekBar seekBar) {
+                if (!refreshing[0]) update.run();
+            }
+        });
+        spinRadiusSlider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                spinRadiusLabel.setText("Auto Area Spin: " + AutomationManagerPreferences.formatAutoAreaSpin(progress)
+                    + " (0–" + AutomationManagerPreferences.AUTO_AREA_SPIN_MAX_M + " m)");
+                if (fromUser && !refreshing[0]) {
+                    AutomationManager.setAutoAreaSpinRadiusM(progress);
                     status.setText(AutomationManager.status());
                 }
             }

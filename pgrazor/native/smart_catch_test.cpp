@@ -158,7 +158,7 @@ void pure_tests(){
  // Version 13: manager-scoped Auto Area Catch radius (0..50; 0 disables catching in manager scope).
  {for(int r:{0,1,15,30,50}){
    auto v=parse("13;1;1;701;0;0;0;3;1;0;75;;;0;0;0;0;0;0;1;2;"+std::to_string(r));
-   assert(v.enabled&&v.max_ball==2&&v.auto_area_catch_m==r);
+   assert(v.enabled&&v.max_ball==2&&v.auto_area_catch_m==r&&v.auto_area_spin_m==-1);
   }
   for(const std::string &bad:{"13;1;1;701;0;0;0;3;1;0;75;;;0;0;0;0;0;0;1;2",
      "13;1;1;701;0;0;0;3;1;0;75;;;0;0;0;0;0;0;1;2;-1",
@@ -167,10 +167,25 @@ void pure_tests(){
      "13;1;1;701;0;0;0;3;1;0;75;;;0;0;0;0;0;0;1;2;30;",
      "12;1;1;701;0;0;0;3;1;0;75;;;0;0;0;0;0;0;1;2;30"}){
    auto parsed=parse(bad);assert(!parsed.enabled);
-   if(bad.rfind("13;",0)==0)assert(parsed.auto_area_catch_m==0); // fail closed for malformed v13
-   else assert(parsed.auto_area_catch_m==-1);
+   if(bad.rfind("13;",0)==0)assert(parsed.auto_area_catch_m==0&&parsed.auto_area_spin_m==-1); // fail closed for malformed v13
+   else assert(parsed.auto_area_catch_m==-1&&parsed.auto_area_spin_m==-1);
   }
   assert(!parse("13;"+std::string(4097,'x')).enabled&&parse("13;"+std::string(4097,'x')).auto_area_catch_m==0);}
+ // Version 14: manager-scoped Auto Area Catch (0..50) and Auto Area Spin (0..80).
+ {for(int s:{0,1,30,50,80}){
+   auto v=parse("14;1;1;701;0;0;0;3;1;0;75;;;0;0;0;0;0;0;1;2;30;"+std::to_string(s));
+   assert(v.enabled&&v.max_ball==2&&v.auto_area_catch_m==30&&v.auto_area_spin_m==s);
+  }
+  for(const std::string &bad:{"14;1;1;701;0;0;0;3;1;0;75;;;0;0;0;0;0;0;1;2;30",
+     "14;1;1;701;0;0;0;3;1;0;75;;;0;0;0;0;0;0;1;2;30;-1",
+     "14;1;1;701;0;0;0;3;1;0;75;;;0;0;0;0;0;0;1;2;30;81",
+     "14;1;1;701;0;0;0;3;1;0;75;;;0;0;0;0;0;0;1;2;51;30",
+     "14;1;1;701;0;0;0;3;1;0;75;;;0;0;0;0;0;0;1;2;30;30m",
+     "14;1;1;701;0;0;0;3;1;0;75;;;0;0;0;0;0;0;1;2;30;30;"}){
+   auto parsed=parse(bad);assert(!parsed.enabled);
+   assert(parsed.auto_area_catch_m==0&&parsed.auto_area_spin_m==0); // fail closed for malformed v14
+  }
+  assert(!parse("14;"+std::string(4097,'x')).enabled&&parse("14;"+std::string(4097,'x')).auto_area_catch_m==0&&parse("14;"+std::string(4097,'x')).auto_area_spin_m==0);}
  for(const std::string &bad:{"10;1;2;0;1;1500;30;3;1;0;75;;;0;0;0;0;0;1","10;1;2;707;1;1500;30;3;1;0;75;;;0;0;0;0;0;1","10;1;2;701,701;1;1500;30;3;1;0;75;;;0;0;0;0;0;1",
    "10;1;2;701,703,705,706;1;1500;30;3;1;0;75;;;0;0;0;0;0;1","10;1;2;701,;1;1500;30;3;1;0;75;;;0;0;0;0;0;1","9;1;2;701,703;1;1500;30;3;1;0;75;;;0;0;0;0;0;1",
    "10;1;2;701;1;1500;30;3;1;0;75;;;0;0;0;0;0","10;1;2;701;1;1500;30;3;1;0;75;;;0;0;6;0;0;1"})assert(!parse(bad).enabled);

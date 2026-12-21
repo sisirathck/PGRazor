@@ -248,6 +248,7 @@ std::string smartConfig(){
 int smartSpeed(const std::string &s){PgrSmartSettings options{};pgr_smart_parse_settings(s.data(),s.size(),&options);return options.enabled?options.speed:0;}
 bool smartEnabled(const std::string &s){PgrSmartSettings options{};pgr_smart_parse_settings(s.data(),s.size(),&options);return options.enabled!=0;}
 int smartAutoAreaCatchM(const std::string &s){PgrSmartSettings options{};pgr_smart_parse_settings(s.data(),s.size(),&options);return options.auto_area_catch_m;}
+int smartAutoAreaSpinM(const std::string &s){PgrSmartSettings options{};pgr_smart_parse_settings(s.data(),s.size(),&options);return options.auto_area_spin_m;}
 int inspectCandidate(const PgrVgpCandidateRequest &base,int32_t maxCatchM,PgrVgpCandidateResult *out){
   if(maxCatchM<0)return CND->inspect(&base,out);
   PgrVgpCandidateRequestV2 v2{};
@@ -1036,14 +1037,16 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
   };
 
   const std::string catchCfg = smartConfig();
+  const int32_t catchRadiusM = smartAutoAreaCatchM(catchCfg);
+  const int32_t spinRadiusM = smartAutoAreaSpinM(catchCfg);
   uint32_t catchBlock = !catchLane       ? 0
                         : !(in->mask & 1)  ? PGR_VGC_ST_CATCH_DISABLED
-                        : smartAutoAreaCatchM(catchCfg) == 0 ? PGR_VGC_ST_CATCH_DISABLED
+                        : catchRadiusM == 0 ? PGR_VGC_ST_CATCH_DISABLED
                         : balls < 1&&!smartEnabled(catchCfg) ? PGR_VGC_ST_OUT_BALLS
                         : stored >= capacity ? PGR_VGC_ST_STORAGE_FULL
                                              : 0;
   const bool canCatch = catchLane && catchBlock == 0;
-  const bool canSpin = spinLane && (in->mask & 2) && totalItems < maxItems;
+  const bool canSpin = spinLane && (in->mask & 2) && spinRadiusM != 0 && totalItems < maxItems;
   if (!canCatch && !canSpin) {
     const uint32_t why = catchBlock ? catchBlock : spinLane && (in->mask & 2) ? PGR_VGC_ST_ITEM_FULL : 0;
     if (why) setStatus(o, why);
@@ -1173,8 +1176,9 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
     for (uint32_t i : indices) {
       // A stop already known to be out of reach costs nothing: no element read, no managed call
       // (except for this scan's slice, which is inspected to check the distances against the game).
+      const double maxSpinDist = !isCatch && spinRadiusM > 0 ? std::min(kSpinReachM, double(spinRadiusM)) : kSpinReachM;
       const bool far = skipFar && spinSweep.known[i] &&
-                       metersBetween(in->lat, in->lon, spinSweep.plat[i], spinSweep.plon[i]) > kSpinReachM;
+                       metersBetween(in->lat, in->lon, spinSweep.plat[i], spinSweep.plon[i]) > maxSpinDist;
       if (far && (i + spinSweep.count - verifyFrom) % spinSweep.count >= kSweepVerifyPerScan) { spinTrace.far++; continue; }
       const bool placed = !isCatch && sweep && spinSweep.located && i < spinSweep.count && spinSweep.known[i];
       uintptr_t candH = 0;
@@ -1200,12 +1204,26 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
         std::lock_guard<std::mutex> g(manualMutex);
         manualObj = manualTarget ? rootGet(manualTarget) : nullptr;
       }
-      const std::string issueConfig = isCatch ? smartConfig() : std::string();
+      const std::string issueConfig = smartConfig();
       const int32_t issueCatchRadiusM = isCatch ? smartAutoAreaCatchM(issueConfig) : -1;
+      const int32_t issueSpinRadiusM = !isCatch ? smartAutoAreaSpinM(issueConfig) : -1;
       // A changed manager policy gets a fresh discovery pass and player position.
-      if(isCatch&&(issueCatchRadiusM>=0||catchList.auto_area_catch_m>=0)&&issueConfig!=catchCfg){
+      if(isCatch&&(issueCatchRadiusM>=0||catchRadiusM>=0)&&issueConfig!=catchCfg){
         rootFree(cand);
         break;
+      }
+      if(!isCatch&&(issueSpinRadiusM>=0||spinRadiusM>=0)&&issueConfig!=catchCfg){
+        rootFree(cand);
+        break;
+      }
+      if(!isCatch&&issueSpinRadiusM>=0){
+        if(issueSpinRadiusM==0){rootFree(cand);break;}
+        double slat=0,slon=0;
+        if(!locate||locate(rootGet(cand),&slat,&slon)!=1||!usableLocation(slat,slon)||
+           !usableLocation(in->lat,in->lon)||metersBetween(in->lat,in->lon,slat,slon)>double(issueSpinRadiusM)){
+          rootFree(cand);
+          continue;
+        }
       }
       PgrVgpCandidateRequest creq{};
       creq.version = PGR_VC_REQUEST_VERSION;

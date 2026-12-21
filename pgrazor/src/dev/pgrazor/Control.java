@@ -341,16 +341,18 @@ public final class Control {
     // VGP+ catch speed (0 normal, 1 fast, 2 fastest, 3 slow, 4 slowest, 5 ludicrous), then the catch-only-shinies flag (0/1), then the
     // catch-only-backgrounds flag (0/1), then independent high-IV premium catching, then legendary/mythical/Ultra Beast
     // premium catching and the max ball. Version 13 adds a manager catch radius to version 12.
-    // Version 13 is emitted only while Automation Manager is active, appending manager-scoped
-    // autoAreaCatchM (0..50; 0 disables catching in manager scope). When inactive, version 12 is unchanged.
+    // Version 14 is emitted only while Automation Manager is active, appending manager-scoped
+    // autoAreaCatchM (0..50; 0 disables catching in manager scope) and autoAreaSpinM (0..80; 0
+    // disables spinning in manager scope). When inactive, version 12 is unchanged.
     public static String smartCatchConfig(){
         String base=SmartCatchSettings.config();
         int autoAreaCatch=AutomationManager.effectiveAutoAreaCatchRadiusM();
-        boolean managed=autoAreaCatch>=0&&base.startsWith("5;");
-        if(base.startsWith("5;"))base=(managed?"13;":"12;")+base.substring(2);
+        int autoAreaSpin=AutomationManager.effectiveAutoAreaSpinRadiusM();
+        boolean managed=autoAreaCatch>=0&&autoAreaSpin>=0&&base.startsWith("5;");
+        if(base.startsWith("5;"))base=(managed?"14;":"12;")+base.substring(2);
         Application app=hostApplication;
         String config=base+";"+(app!=null&&dev.pgrazor.events.EventSettings.wildVgpSafari(app)?1:0)+";"+SmartCatchSettings.speed()+";"+(SmartCatchSettings.shinyOnly()?1:0)+";"+(SmartCatchSettings.backgroundOnly()?1:0)+";"+(SmartCatchSettings.premiumIv()?1:0)+";"+(SmartCatchSettings.premiumRare()?1:0)+";"+SmartCatchSettings.maxBall();
-        return managed?config+";"+autoAreaCatch:config;
+        return managed?config+";"+autoAreaCatch+";"+autoAreaSpin:config;
     }
     /** Auto Gym places defenders through Gym automation, only while no cooldown is running. */
     public static String gymAutomationConfig(){boolean deploy=AutoGym.deploys(),feed=AutoGym.feeds();return (deploy||feed)&&Cooldown.remaining()<=0?GymAutomationSettings.autoGymConfig(deploy,feed):GymAutomationSettings.config();}

@@ -332,7 +332,7 @@ class ControlJavaTests(unittest.TestCase):
             self.assertEqual(wild.returncode, 0, wild.stdout + wild.stderr)
             manager = subprocess.run([str(runtime), '-cp', str(classes), 'dev.pgrazor.AutomationManagerTest', str(work)], capture_output=True, text=True, timeout=15)
             self.assertEqual(manager.returncode, 0, manager.stdout + manager.stderr)
-            self.assertIn('PASS: AutomationManager Phase 1.1', manager.stdout)
+            self.assertIn('PASS: AutomationManager Phase 1.2', manager.stdout)
             mateo = subprocess.run([str(runtime), '-cp', str(classes), 'dev.pgrazor.ControlMateoConfigTest'], capture_output=True, text=True, timeout=15)
             self.assertEqual(mateo.returncode, 0, mateo.stdout + mateo.stderr)
             self.assertIn('PASS: real Control Mateo config', mateo.stdout)

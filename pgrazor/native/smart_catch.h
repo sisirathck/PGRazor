@@ -112,8 +112,10 @@ enum PgrSmartStatus {
 // Parsed Smart Catcher settings (transport index 7). Format, exactly as emitted by
 // SmartCatchSettings.config():
 //   "11;enabled;ball;<berry ids>;premium;highCp;highLevel;grade;curve;autoBall;autoTarget;<candy ids>;<catch ids>;variety;mightySafari;speed;shinyOnly;backgroundOnly;premiumIv;premiumRare"
+// Version 14 adds autoAreaSpinM (0..80) alongside autoAreaCatchM (0..50) while Automation Manager
+// is active; 0 disables only that lane in manager scope.
 // Version 13 adds autoAreaCatchM (0..50) while Automation Manager is active; 0 disables catching in
-// manager scope. Older versions (1..12) leave auto_area_catch_m at -1 (unmanaged).
+// manager scope. Older versions (1..12) leave auto_area_catch_m and auto_area_spin_m at -1 (unmanaged).
 // Version 12 adds maxBall (1..3): the best ball an ordinary catch falls back to or auto-picks; rule-chosen
 // Ultra Balls are exempt. Older versions use 3 (any ball).
 // Version 11 adds premiumRare (legendary, mythical and Ultra Beast species); version 10 omits it (off).
@@ -150,7 +152,8 @@ struct PgrSmartSettings {
   int32_t  premium_iv;     // version 9: IV>=90% -> Ultra + Golden Razz, independent of shiny
   int32_t  premium_rare;   // version 11: legendary, mythical and Ultra Beast species -> Ultra + Golden Razz
   int32_t  max_ball;       // version 12: 1..3, highest ball for an ordinary catch (default 3)
-  int32_t  auto_area_catch_m; // version 13: -1 unmanaged (v1..v12), 0 off in manager scope, 1..50 max catch radius (m)
+  int32_t  auto_area_catch_m; // version 13/14: -1 unmanaged (v1..v12), 0 off in manager scope, 1..50 max catch radius (m)
+  int32_t  auto_area_spin_m;  // version 14: -1 unmanaged (v1..v13), 0 off in manager scope, 1..80 max spin radius (m)
 };
 
 // Legendary, mythical and Ultra Beast National Dex numbers (regional forms share their species number, so the

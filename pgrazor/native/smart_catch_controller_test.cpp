@@ -79,13 +79,15 @@ int capture_inspect(const PgrVgpCandidateRequest *req,PgrVgpCandidateResult *out
  return cnd_inspect(req,out);
 }
 extern "C" int pgr_smart_parse_settings(const char *text,size_t len,PgrSmartSettings *out){
- if(!out)return PGR_SMART_ERR_NULL_ARG;*out={};out->auto_area_catch_m=-1;
+ if(!out)return PGR_SMART_ERR_NULL_ARG;*out={};out->auto_area_catch_m=-1;out->auto_area_spin_m=-1;
  if(!text||len<=3)return 0;
  std::string s(text,len);
  out->enabled=s[0]=='1'&&s[2]=='1';
  if(out->enabled&&s.find('L')!=std::string::npos)out->speed=5;
  size_t pos=s.find("M=");
  if(pos!=std::string::npos)out->auto_area_catch_m=std::stoi(s.substr(pos+2));
+ size_t spos=s.find("S=");
+ if(spos!=std::string::npos)out->auto_area_spin_m=std::stoi(s.substr(spos+2));
  return 0;
 }
 extern "C" int pgr_smart_ensure_bound(uint64_t owner){assert(owner==tid);return 0;}
