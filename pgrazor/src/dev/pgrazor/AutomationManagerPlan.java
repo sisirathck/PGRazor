@@ -8,6 +8,34 @@ import java.util.Properties;
 final class AutomationManagerPlan {
     static final String KEY = "automationManagerActivities";
     static final int LIMIT = 32;
+    /** A negative upper bound means the plan has no predictable finish. */
+    static final class Duration {
+        long low, high;
+
+        void add(long min, long max) {
+            low += min;
+            high = high < 0 || max < 0 ? -1 : high + max;
+        }
+
+        void walk(double meters, int slow, int fast) {
+            add(fast == 0 ? 0 : (long) Math.ceil(3.6 * meters / fast),
+                slow == 0 ? -1 : (long) Math.ceil(3.6 * meters / slow));
+        }
+
+        static String format(long seconds) {
+            if (seconds < 60) return seconds + " sec";
+            long minutes = (seconds + 30) / 60;
+            if (minutes < 60) return minutes + " min";
+            return minutes / 60 + " hr" + (minutes % 60 == 0 ? "" : " " + minutes % 60 + " min");
+        }
+
+        String range() {
+            if (high < 0) return low == 0 ? "Time unknown" : "At least " + format(low);
+            String a = format(low), b = format(high);
+            return a.equals(b) ? a : a + " – " + b;
+        }
+    }
+
     static final class Step {
         final String id;
         final int dailyMask, count, catchM, spinM, speed;

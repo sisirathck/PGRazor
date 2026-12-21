@@ -40,7 +40,8 @@ final class ManagerPresets {
                 java.util.Iterator<String> keys = data.keys();
                 while (keys.hasNext()) {
                     String field = keys.next();
-                    plan.setProperty(field, data.getString(field));
+                    if (!field.equals("automationManagerBackgroundCatch") && !field.equals("automationManagerBackgroundSpin"))
+                        plan.setProperty(field, data.getString(field));
                 }
                 for (String field : defaults.stringPropertyNames()) {
                     if (!plan.containsKey(field)) plan.setProperty(field, defaults.getProperty(field));

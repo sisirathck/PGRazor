@@ -87,9 +87,7 @@ public final class AutomationManagerTest {
 
         Properties written = new Properties();
         prefs.write(written);
-        check(written.size() == 16, "Only saved manager settings may persist: " + written);
-        check("true".equals(written.getProperty("automationManagerBackgroundCatch"))
-            && "true".equals(written.getProperty("automationManagerBackgroundSpin")), "Both background lanes default on");
+        check(written.size() == 14, "Only saved manager settings may persist: " + written);
         check("true".equals(written.getProperty("automationManagerBatchCatch")), "AM must default to Batch Catch");
         check("false".equals(written.getProperty("automationManagerShowActionButton")), "Saved action button key mismatch");
         check("true".equals(written.getProperty("automationManagerPauseDuringCooldown")), "Saved cooldown pause key mismatch");
@@ -276,6 +274,16 @@ public final class AutomationManagerTest {
         check(!AutomationManager.active() && !AutomationManager.awaitingPresetPois()
             && AutomationManager.autoWalkNote().isEmpty(), "Stopping AM must cancel the pending walk");
 
+        AutomationManagerPlan.Duration estimate = new AutomationManagerPlan.Duration();
+        estimate.walk(1000, 5, 10);
+        check(estimate.low == 360 && estimate.high == 720, "Use both ends of the walk speed range");
+        estimate.add(30, 120);
+        check(estimate.low == 390 && estimate.high == 840, "Accumulate task and travel times");
+        estimate.walk(100, 0, 10);
+        estimate.add(10, 30);
+        check(estimate.high < 0 && estimate.low == 436, "A possible pause prevents a finite upper bound");
+        check("1 hr 5 min".equals(AutomationManagerPlan.Duration.format(3900)), "Format long plans");
+
         // The controller fixture exposes pending tasks and completion independently.
         AutomationManagerPlan.Step daily = new AutomationManagerPlan.Step(7, 150, false, 0, 16, 5);
         AutomationManagerPlan.Step walk = new AutomationManagerPlan.Step(0, 3, false, -1, -1, 8);
@@ -298,11 +306,6 @@ public final class AutomationManagerTest {
             "Walk waits for fresh nearby data after dailies");
         check(AutomationManager.effectiveAutoAreaCatchRadiusM() == original && AutomationManager.effectiveWalkSpeedKmh() == 8,
             "Walk inherits global catch range without leaking daily overrides");
-        AutomationManager.setBackgroundCatch(false);
-        AutomationManager.setBackgroundSpin(false);
-        check(AutomationManager.catchLaneHeld() && AutomationManager.spinLaneHeld(), "Global switches hold both lanes");
-        AutomationManager.setBackgroundCatch(true);
-        AutomationManager.setBackgroundSpin(true);
         AutomationManager.onPresetPois(cluster);
         check(Control.engine.walking, "Follow-up walk starts");
         AutomationManager.tickPlan(true);

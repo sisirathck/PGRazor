@@ -234,11 +234,6 @@ public final class AutomationManager {
         }
     }
 
-    static boolean backgroundCatch() { return prefs.backgroundCatch; }
-    static boolean backgroundSpin() { return prefs.backgroundSpin; }
-    static void setBackgroundCatch(boolean on) { prefs.backgroundCatch = on; Control.saveSettings(); }
-    static void setBackgroundSpin(boolean on) { prefs.backgroundSpin = on; Control.saveSettings(); }
-
     public static boolean showActionButton() { return prefs.showActionButton(); }
 
     static boolean batchCatch() { return prefs.batchCatch(); }

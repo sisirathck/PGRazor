@@ -29,7 +29,7 @@ public final class AutomationManagerDialog {
         return b;
     }
 
-    static void show(Activity activity, java.util.function.IntConsumer page, Runnable items) {
+    public static void show(Activity activity) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         Context ui = Theme.wrap(activity);
         LinearLayout body = new LinearLayout(ui);
@@ -67,33 +67,22 @@ public final class AutomationManagerDialog {
         String[] previous = {null};
         java.text.SimpleDateFormat clock = new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault());
 
-        TextView defaults = new TextView(ui);
-        defaults.setPadding(pad / 2, pad, 0, pad / 2);
-        defaults.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        body.addView(defaults);
-        defaults.setText("GLOBAL RULES   ·   Applied across all steps");
-        ManagerRules rules = new ManagerRules(activity, body, page, items);
-        LinearLayout lanes = rules.area();
-        LinearLayout walking = rules.area();
+        ManagerRules rules = new ManagerRules(body);
+        LinearLayout lanes = rules.area.content;
+        LinearLayout walking = rules.speed.content;
 
         final CheckBox showActionBtn = new CheckBox(ui);
         showActionBtn.setText("Show action button on screen (AM)");
-        rules.tools().addView(showActionBtn, 0);
+        rules.controls.content.addView(showActionBtn);
 
         final String[] catchModes = {"Batch Catch", "Smart Catch"};
-        final TextView catchMode = new TextView(ui);
-        catchMode.setPadding(0, Theme.dp(ui, 8), 0, Theme.dp(ui, 4));
-        catchMode.setClickable(true);
-        catchMode.setFocusable(true);
-        lanes.addView(catchMode);
+        final Button catchMode = button(lanes, "");
         final TextView batchHelp = new TextView(ui);
-        batchHelp.setText("Batch Catch uses the AM radius even when Auto Throw, Catch on Map and manual Area Catch are off. "
-            + "Smart Catch uses Autopilot’s catch rules and catches one at a time at the speed you choose here.");
         lanes.addView(batchHelp);
 
         final CheckBox pauseCooldown = new CheckBox(ui);
         pauseCooldown.setText("Pause Catch & Spin during cooldown");
-        rules.bag().addView(pauseCooldown, 0);
+        rules.controls.content.addView(pauseCooldown);
 
         final TextView radiusLabel = new TextView(ui);
         radiusLabel.setPadding(0, Theme.dp(ui, 10), 0, Theme.dp(ui, 4));
@@ -107,6 +96,8 @@ public final class AutomationManagerDialog {
         final Button catchSpeedRow = new Button(ui);
         catchSpeedRow.setAllCaps(false);
         lanes.addView(catchSpeedRow);
+        Button smartOptions = button(lanes, "Smart Catch options  ·  Shared with Autopilot   ›");
+        smartOptions.setOnClickListener(v -> SmartCatchSettings.show(activity));
 
         final TextView spinRadiusLabel = new TextView(ui);
         spinRadiusLabel.setPadding(0, Theme.dp(ui, 12), 0, Theme.dp(ui, 4));
@@ -136,39 +127,26 @@ public final class AutomationManagerDialog {
         randomizeSpeed.setPadding(0, Theme.dp(ui, 8), 0, 0);
         walking.addView(randomizeSpeed);
 
-        final TextView speedMinLabel = new TextView(ui);
-        speedMinLabel.setPadding(0, Theme.dp(ui, 6), 0, Theme.dp(ui, 2));
-        walking.addView(speedMinLabel);
-
-        final SeekBar speedMinSlider = new SeekBar(ui);
-        speedMinSlider.setContentDescription("Minimum random walk speed in km/h");
-        speedMinSlider.setMax(AutomationManagerPreferences.WALK_SPEED_MAX_KMH);
-        walking.addView(speedMinSlider);
-
-        final TextView speedMaxLabel = new TextView(ui);
-        speedMaxLabel.setPadding(0, Theme.dp(ui, 6), 0, Theme.dp(ui, 2));
-        walking.addView(speedMaxLabel);
-
-        final SeekBar speedMaxSlider = new SeekBar(ui);
-        speedMaxSlider.setContentDescription("Maximum random walk speed in km/h");
-        speedMaxSlider.setMax(AutomationManagerPreferences.WALK_SPEED_MAX_KMH);
-        walking.addView(speedMaxSlider);
+        LinearLayout intervals = new LinearLayout(ui);
+        intervals.setOrientation(LinearLayout.VERTICAL);
+        walking.addView(intervals);
+        TextView rangeLabel = new TextView(ui);
+        intervals.addView(rangeLabel);
+        WalkSpeedRange speedRange = new WalkSpeedRange(ui, rangeLabel);
+        intervals.addView(speedRange);
 
         final TextView speedIntervalLabel = new TextView(ui);
         speedIntervalLabel.setPadding(0, Theme.dp(ui, 6), 0, Theme.dp(ui, 2));
-        walking.addView(speedIntervalLabel);
+        intervals.addView(speedIntervalLabel);
 
         final SeekBar speedIntervalSlider = new SeekBar(ui);
         speedIntervalSlider.setContentDescription("Walk speed randomize interval in seconds");
         speedIntervalSlider.setMax(AutomationManagerPreferences.WALK_SPEED_INTERVAL_MAX_S - AutomationManagerPreferences.WALK_SPEED_INTERVAL_MIN_S);
-        walking.addView(speedIntervalSlider);
+        intervals.addView(speedIntervalSlider);
 
-        TextView activities = new TextView(ui);
-        activities.setPadding(pad / 2, pad, 0, pad / 2);
-        activities.setText("ACTIVITIES   ·   Run in order");
-        activities.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        body.addView(activities);
-        ManagerActivities editor = new ManagerActivities(activity, body);
+        ManagerActivities editor = new ManagerActivities(activity, rules.activities.content);
+        Button preview = button(body, "Preview plan   ›");
+        preview.setOnClickListener(v -> ManagerPreview.show(activity));
 
         final boolean[] refreshing = {false};
         final Runnable update = new Runnable() { public void run() {
@@ -183,16 +161,20 @@ public final class AutomationManagerDialog {
             presets.refresh(picker);
             showActionBtn.setChecked(AutomationManager.showActionButton());
             boolean batch = AutomationManager.batchCatch();
-            catchMode.setText("AM catch mode: " + catchModes[batch ? 0 : 1] + " (tap to change)");
+            catchMode.setText(catchModes[batch ? 0 : 1] + "   ▾");
+            batchHelp.setText(batch ? "Catch multiple Pokémon within the selected radius."
+                : "Catch one at a time using Autopilot’s catch rules.");
             pauseCooldown.setChecked(AutomationManager.pauseDuringCooldown());
             randomize.setChecked(AutomationManager.randomizeRadii());
             randomizeSpeed.setChecked(AutomationManager.randomizeWalkSpeed());
+            intervals.setVisibility(randomizeSpeed.isChecked() ? View.VISIBLE : View.GONE);
             int savedCatch = AutomationManager.savedAutoAreaCatchRadiusM();
             if (radiusSlider.getProgress() != savedCatch) radiusSlider.setProgress(savedCatch);
             radiusLabel.setText("Auto Area Catch: " + AutomationManagerPreferences.formatAutoAreaCatch(savedCatch)
                 + " (0–" + AutomationManagerPreferences.AUTO_AREA_CATCH_MAX_M + " m)");
             int speedIdx = SmartCatchSettings.speedIndex(AutomationManager.smartCatchSpeed());
             catchSpeedRow.setVisibility(batch ? View.GONE : View.VISIBLE);
+            smartOptions.setVisibility(batch ? View.GONE : View.VISIBLE);
             catchSpeedRow.setText("Smart Catch speed: " + SmartCatchSettings.SPEED_NAMES[speedIdx] + " (tap to change)");
             int savedSpin = AutomationManager.savedAutoAreaSpinRadiusM();
             if (spinRadiusSlider.getProgress() != savedSpin) spinRadiusSlider.setProgress(savedSpin);
@@ -205,12 +187,9 @@ public final class AutomationManagerDialog {
             int rMin = AutomationManager.walkSpeedRandomMinKmh();
             int rMax = AutomationManager.walkSpeedRandomMaxKmh();
             int rInt = AutomationManager.walkSpeedIntervalS();
-            if (speedMinSlider.getProgress() != rMin) speedMinSlider.setProgress(rMin);
-            if (speedMaxSlider.getProgress() != rMax) speedMaxSlider.setProgress(rMax);
+            speedRange.refresh(rMin, rMax);
             int intervalProgress = rInt - AutomationManagerPreferences.WALK_SPEED_INTERVAL_MIN_S;
             if (speedIntervalSlider.getProgress() != intervalProgress) speedIntervalSlider.setProgress(intervalProgress);
-            speedMinLabel.setText("Random speed min: " + rMin + " km/h");
-            speedMaxLabel.setText("Random speed max: " + rMax + " km/h");
             speedIntervalLabel.setText("Change speed every: " + rInt + " s");
             rules.refresh();
             if (running && AutomationManager.awaitingPresetPois()) {
@@ -304,30 +283,6 @@ public final class AutomationManagerDialog {
                 if (!refreshing[0]) update.run();
             }
         });
-        speedMinSlider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                speedMinLabel.setText("Random speed min: " + progress + " km/h");
-                if (fromUser && !refreshing[0]) {
-                    AutomationManager.setWalkSpeedRandomMinKmh(progress);
-                }
-            }
-            public void onStartTrackingTouch(SeekBar seekBar) {}
-            public void onStopTrackingTouch(SeekBar seekBar) {
-                if (!refreshing[0]) update.run();
-            }
-        });
-        speedMaxSlider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                speedMaxLabel.setText("Random speed max: " + progress + " km/h");
-                if (fromUser && !refreshing[0]) {
-                    AutomationManager.setWalkSpeedRandomMaxKmh(progress);
-                }
-            }
-            public void onStartTrackingTouch(SeekBar seekBar) {}
-            public void onStopTrackingTouch(SeekBar seekBar) {
-                if (!refreshing[0]) update.run();
-            }
-        });
         speedIntervalSlider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
                 int seconds = progress + AutomationManagerPreferences.WALK_SPEED_INTERVAL_MIN_S;
@@ -376,7 +331,6 @@ public final class AutomationManagerDialog {
             .setView(scroll)
             .setPositiveButton("Done", null)
             .create();
-        rules.bind(dialog);
         Handler handler = new Handler(Looper.getMainLooper());
         Runnable refresh = new Runnable() {
             public void run() {
@@ -390,8 +344,6 @@ public final class AutomationManagerDialog {
         dialog.setOnShowListener(d -> {
             Theme.style(body);
             Theme.chrome(dialog);
-            activities.setTextColor(Theme.accent());
-            defaults.setTextColor(Theme.accent());
             console.setBackgroundColor(0xff050707);
             status.setTextColor(0xffa1f4cb);
             status.setTypeface(android.graphics.Typeface.MONOSPACE);
