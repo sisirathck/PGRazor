@@ -19,21 +19,51 @@ public final class AutomationManagerPreferences {
     public static final int AUTO_AREA_SPIN_MIN_M = 0;
     public static final int AUTO_AREA_SPIN_MAX_M = 80;
     public static final int AUTO_AREA_SPIN_DEFAULT_M = 30;
+    public static final int WALK_SPEED_MIN_KMH = 0;
+    public static final int WALK_SPEED_MAX_KMH = 30;
+    public static final int WALK_SPEED_DEFAULT_KMH = 10;
+    public static final int WALK_SPEED_RANDOM_MIN_DEFAULT_KMH = 7;
+    public static final int WALK_SPEED_RANDOM_MAX_DEFAULT_KMH = 13;
+    public static final int WALK_SPEED_INTERVAL_MIN_S = 10;
+    public static final int WALK_SPEED_INTERVAL_MAX_S = 600;
+    public static final int WALK_SPEED_INTERVAL_DEFAULT_S = 60;
+    public static final int AUTO_WALK_POI_MIN = 1;
+    public static final int AUTO_WALK_POI_MAX = AutoWalkPlanner.MAX_STOPS;
+    public static final int AUTO_WALK_POI_DEFAULT = 150;
     public static final int RANDOM_RADIUS_MIN_M = 15;
     /** Sentinel returned when the manager is inactive so standalone Autopilot remains untouched. */
     public static final int UNMANAGED_RADIUS_M = -1;
     static final String KEY_AUTO_AREA_CATCH_M = "automationManagerAutoAreaCatchM";
     static final String KEY_AUTO_AREA_SPIN_M = "automationManagerAutoAreaSpinM";
     static final String KEY_RANDOMIZE_RADII = "automationManagerRandomizeRadii";
+    static final String KEY_WALK_SPEED_KMH = "automationManagerWalkSpeedKmh";
+    static final String KEY_RANDOMIZE_WALK_SPEED = "automationManagerRandomizeWalkSpeed";
+    static final String KEY_WALK_SPEED_RANDOM_MIN_KMH = "automationManagerWalkSpeedRandomMinKmh";
+    static final String KEY_WALK_SPEED_RANDOM_MAX_KMH = "automationManagerWalkSpeedRandomMaxKmh";
+    static final String KEY_WALK_SPEED_INTERVAL_S = "automationManagerWalkSpeedIntervalS";
+    static final String KEY_AUTO_WALK_ENABLED = "automationManagerAutoWalkEnabled";
+    static final String KEY_AUTO_WALK_POI_COUNT = "automationManagerAutoWalkPoiCount";
+    static final String KEY_AUTO_WALK_LOOP = "automationManagerAutoWalkLoop";
+    static final String KEY_SHOW_ACTION_BUTTON = "automationManagerShowActionButton";
 
     private int savedAutoAreaCatchRadiusM = AUTO_AREA_CATCH_DEFAULT_M;
     private int savedAutoAreaSpinRadiusM = AUTO_AREA_SPIN_DEFAULT_M;
     private boolean randomizeRadii = false;
+    private int savedWalkSpeedKmh = WALK_SPEED_DEFAULT_KMH;
+    private boolean randomizeWalkSpeed = false;
+    private int walkSpeedRandomMinKmh = WALK_SPEED_RANDOM_MIN_DEFAULT_KMH;
+    private int walkSpeedRandomMaxKmh = WALK_SPEED_RANDOM_MAX_DEFAULT_KMH;
+    private int walkSpeedIntervalS = WALK_SPEED_INTERVAL_DEFAULT_S;
+    private boolean autoWalkEnabled = false;
+    private int autoWalkPoiCount = AUTO_WALK_POI_DEFAULT;
+    private boolean autoWalkLoop = true;
+    private boolean showActionButton = false;
     private final Random random = new Random();
     private boolean active = false;
     private Object sessionToken = new Object();
     private Integer runtimeAutoAreaCatchOverrideM = null;
     private Integer runtimeAutoAreaSpinOverrideM = null;
+    private Integer runtimeWalkSpeedOverrideKmh = null;
 
     public static boolean validAutoAreaCatchRadiusM(int meters) {
         return meters >= AUTO_AREA_CATCH_MIN_M && meters <= AUTO_AREA_CATCH_MAX_M;
@@ -41,6 +71,19 @@ public final class AutomationManagerPreferences {
 
     public static boolean validAutoAreaSpinRadiusM(int meters) {
         return meters >= AUTO_AREA_SPIN_MIN_M && meters <= AUTO_AREA_SPIN_MAX_M;
+    }
+
+    public static boolean validWalkSpeedKmh(int kmh) {
+        return kmh >= WALK_SPEED_MIN_KMH && kmh <= WALK_SPEED_MAX_KMH;
+    }
+
+    public static boolean validWalkSpeedIntervalS(int seconds) {
+        return seconds >= WALK_SPEED_INTERVAL_MIN_S && seconds <= WALK_SPEED_INTERVAL_MAX_S;
+    }
+
+    public static String formatWalkSpeed(int kmh) {
+        if (kmh < WALK_SPEED_MIN_KMH) return "Unmanaged";
+        return kmh == 0 ? "Paused (0 km/h)" : kmh + " km/h";
     }
 
     public static String formatAutoAreaCatch(int meters) {
@@ -58,6 +101,15 @@ public final class AutomationManagerPreferences {
             savedAutoAreaCatchRadiusM = AUTO_AREA_CATCH_DEFAULT_M;
             savedAutoAreaSpinRadiusM = AUTO_AREA_SPIN_DEFAULT_M;
             randomizeRadii = false;
+            savedWalkSpeedKmh = WALK_SPEED_DEFAULT_KMH;
+            randomizeWalkSpeed = false;
+            walkSpeedRandomMinKmh = WALK_SPEED_RANDOM_MIN_DEFAULT_KMH;
+            walkSpeedRandomMaxKmh = WALK_SPEED_RANDOM_MAX_DEFAULT_KMH;
+            walkSpeedIntervalS = WALK_SPEED_INTERVAL_DEFAULT_S;
+            autoWalkEnabled = false;
+            autoWalkPoiCount = AUTO_WALK_POI_DEFAULT;
+            autoWalkLoop = true;
+            showActionButton = false;
             return;
         }
         String rawCatch = p.getProperty(KEY_AUTO_AREA_CATCH_M);
@@ -83,6 +135,27 @@ public final class AutomationManagerPreferences {
             }
         }
         randomizeRadii = Boolean.parseBoolean(p.getProperty(KEY_RANDOMIZE_RADII, "false"));
+        savedWalkSpeedKmh = readBounded(p, KEY_WALK_SPEED_KMH, WALK_SPEED_MIN_KMH, WALK_SPEED_MAX_KMH, WALK_SPEED_DEFAULT_KMH);
+        randomizeWalkSpeed = Boolean.parseBoolean(p.getProperty(KEY_RANDOMIZE_WALK_SPEED, "false"));
+        walkSpeedRandomMinKmh = readBounded(p, KEY_WALK_SPEED_RANDOM_MIN_KMH, WALK_SPEED_MIN_KMH, WALK_SPEED_MAX_KMH, WALK_SPEED_RANDOM_MIN_DEFAULT_KMH);
+        walkSpeedRandomMaxKmh = readBounded(p, KEY_WALK_SPEED_RANDOM_MAX_KMH, WALK_SPEED_MIN_KMH, WALK_SPEED_MAX_KMH, WALK_SPEED_RANDOM_MAX_DEFAULT_KMH);
+        if (walkSpeedRandomMaxKmh < walkSpeedRandomMinKmh) walkSpeedRandomMaxKmh = walkSpeedRandomMinKmh;
+        walkSpeedIntervalS = readBounded(p, KEY_WALK_SPEED_INTERVAL_S, WALK_SPEED_INTERVAL_MIN_S, WALK_SPEED_INTERVAL_MAX_S, WALK_SPEED_INTERVAL_DEFAULT_S);
+        autoWalkEnabled = Boolean.parseBoolean(p.getProperty(KEY_AUTO_WALK_ENABLED, "false"));
+        autoWalkPoiCount = readBounded(p, KEY_AUTO_WALK_POI_COUNT, AUTO_WALK_POI_MIN, AUTO_WALK_POI_MAX, AUTO_WALK_POI_DEFAULT);
+        autoWalkLoop = Boolean.parseBoolean(p.getProperty(KEY_AUTO_WALK_LOOP, "true"));
+        showActionButton = Boolean.parseBoolean(p.getProperty(KEY_SHOW_ACTION_BUTTON, "false"));
+    }
+
+    private static int readBounded(Properties p, String key, int min, int max, int fallback) {
+        String raw = p.getProperty(key);
+        if (raw == null) return fallback;
+        try {
+            int parsed = Integer.parseInt(raw.trim());
+            return (parsed >= min && parsed <= max) ? parsed : fallback;
+        } catch (NumberFormatException ignored) {
+            return fallback;
+        }
     }
 
     public synchronized void write(Properties p) {
@@ -91,6 +164,15 @@ public final class AutomationManagerPreferences {
         p.setProperty(KEY_AUTO_AREA_CATCH_M, String.valueOf(savedAutoAreaCatchRadiusM));
         p.setProperty(KEY_AUTO_AREA_SPIN_M, String.valueOf(savedAutoAreaSpinRadiusM));
         p.setProperty(KEY_RANDOMIZE_RADII, String.valueOf(randomizeRadii));
+        p.setProperty(KEY_WALK_SPEED_KMH, String.valueOf(savedWalkSpeedKmh));
+        p.setProperty(KEY_RANDOMIZE_WALK_SPEED, String.valueOf(randomizeWalkSpeed));
+        p.setProperty(KEY_WALK_SPEED_RANDOM_MIN_KMH, String.valueOf(walkSpeedRandomMinKmh));
+        p.setProperty(KEY_WALK_SPEED_RANDOM_MAX_KMH, String.valueOf(walkSpeedRandomMaxKmh));
+        p.setProperty(KEY_WALK_SPEED_INTERVAL_S, String.valueOf(walkSpeedIntervalS));
+        p.setProperty(KEY_AUTO_WALK_ENABLED, String.valueOf(autoWalkEnabled));
+        p.setProperty(KEY_AUTO_WALK_POI_COUNT, String.valueOf(autoWalkPoiCount));
+        p.setProperty(KEY_AUTO_WALK_LOOP, String.valueOf(autoWalkLoop));
+        p.setProperty(KEY_SHOW_ACTION_BUTTON, String.valueOf(showActionButton));
     }
 
     public synchronized int savedAutoAreaCatchRadiusM() {
@@ -103,6 +185,8 @@ public final class AutomationManagerPreferences {
                 "Auto Area Catch radius must be between " + AUTO_AREA_CATCH_MIN_M + " and " + AUTO_AREA_CATCH_MAX_M + " m.");
         }
         savedAutoAreaCatchRadiusM = meters;
+        // A manual slider change takes precedence over this session's randomized radius.
+        runtimeAutoAreaCatchOverrideM = null;
     }
 
     public synchronized int savedAutoAreaSpinRadiusM() {
@@ -121,11 +205,137 @@ public final class AutomationManagerPreferences {
         return randomizeRadii;
     }
 
+    public synchronized boolean autoWalkEnabled() {
+        return autoWalkEnabled;
+    }
+
+    public synchronized void setAutoWalkEnabled(boolean on) {
+        autoWalkEnabled = on;
+    }
+
+    public synchronized int autoWalkPoiCount() {
+        return autoWalkPoiCount;
+    }
+
+    public synchronized void setAutoWalkPoiCount(int count) {
+        if (count < AUTO_WALK_POI_MIN || count > AUTO_WALK_POI_MAX) {
+            throw new IllegalArgumentException(
+                "Auto-walk POI count must be between " + AUTO_WALK_POI_MIN + " and " + AUTO_WALK_POI_MAX + ".");
+        }
+        autoWalkPoiCount = count;
+    }
+
+    public synchronized boolean autoWalkLoop() {
+        return autoWalkLoop;
+    }
+
+    public synchronized void setAutoWalkLoop(boolean loop) {
+        autoWalkLoop = loop;
+    }
+
+    public synchronized boolean showActionButton() {
+        return showActionButton;
+    }
+
+    public synchronized void setShowActionButton(boolean show) {
+        showActionButton = show;
+    }
+
+    public synchronized int savedWalkSpeedKmh() {
+        return savedWalkSpeedKmh;
+    }
+
+    public synchronized void setWalkSpeedKmh(int kmh) {
+        if (!validWalkSpeedKmh(kmh)) {
+            throw new IllegalArgumentException(
+                "Walk speed must be between " + WALK_SPEED_MIN_KMH + " and " + WALK_SPEED_MAX_KMH + " km/h.");
+        }
+        savedWalkSpeedKmh = kmh;
+    }
+
+    public synchronized boolean randomizeWalkSpeed() {
+        return randomizeWalkSpeed;
+    }
+
+    public synchronized void setRandomizeWalkSpeed(boolean on) {
+        randomizeWalkSpeed = on;
+        if (!active) return;
+        if (on) rollRandomWalkSpeedOverride();
+        else runtimeWalkSpeedOverrideKmh = null;
+    }
+
+    public synchronized int walkSpeedRandomMinKmh() {
+        return walkSpeedRandomMinKmh;
+    }
+
+    public synchronized void setWalkSpeedRandomMinKmh(int kmh) {
+        if (!validWalkSpeedKmh(kmh)) {
+            throw new IllegalArgumentException(
+                "Min random walk speed must be between " + WALK_SPEED_MIN_KMH + " and " + WALK_SPEED_MAX_KMH + " km/h.");
+        }
+        walkSpeedRandomMinKmh = kmh;
+        if (walkSpeedRandomMaxKmh < kmh) walkSpeedRandomMaxKmh = kmh;
+    }
+
+    public synchronized int walkSpeedRandomMaxKmh() {
+        return walkSpeedRandomMaxKmh;
+    }
+
+    public synchronized void setWalkSpeedRandomMaxKmh(int kmh) {
+        if (!validWalkSpeedKmh(kmh)) {
+            throw new IllegalArgumentException(
+                "Max random walk speed must be between " + WALK_SPEED_MIN_KMH + " and " + WALK_SPEED_MAX_KMH + " km/h.");
+        }
+        walkSpeedRandomMaxKmh = kmh;
+        if (walkSpeedRandomMinKmh > kmh) walkSpeedRandomMinKmh = kmh;
+    }
+
+    public synchronized int walkSpeedIntervalS() {
+        return walkSpeedIntervalS;
+    }
+
+    public synchronized void setWalkSpeedIntervalS(int seconds) {
+        if (!validWalkSpeedIntervalS(seconds)) {
+            throw new IllegalArgumentException(
+                "Walk speed randomize interval must be between " + WALK_SPEED_INTERVAL_MIN_S + " and " + WALK_SPEED_INTERVAL_MAX_S + " s.");
+        }
+        walkSpeedIntervalS = seconds;
+    }
+
+    public synchronized Integer runtimeWalkSpeedOverrideKmh() {
+        return runtimeWalkSpeedOverrideKmh;
+    }
+
+    public synchronized void setRuntimeWalkSpeedOverrideKmh(Integer kmh) {
+        if (kmh != null && !validWalkSpeedKmh(kmh)) {
+            throw new IllegalArgumentException(
+                "Temporary walk speed must be between " + WALK_SPEED_MIN_KMH + " and " + WALK_SPEED_MAX_KMH + " km/h.");
+        }
+        runtimeWalkSpeedOverrideKmh = kmh;
+    }
+
+    public synchronized int rollRandomWalkSpeedOverride() {
+        int lo = walkSpeedRandomMinKmh;
+        int hi = Math.max(lo, walkSpeedRandomMaxKmh);
+        int rolled = lo + random.nextInt(hi - lo + 1);
+        runtimeWalkSpeedOverrideKmh = rolled;
+        return rolled;
+    }
+
+    public synchronized int resolveWalkSpeedKmh() {
+        if (!active) return UNMANAGED_RADIUS_M;
+        if (runtimeWalkSpeedOverrideKmh != null) return runtimeWalkSpeedOverrideKmh;
+        return savedWalkSpeedKmh;
+    }
+
     public synchronized void setRandomizeRadii(boolean on) {
         randomizeRadii = on;
         if (!active) return;
         if (on) rollRandomOverrides();
-        else releaseTemporaryOverrides();
+        else {
+            runtimeAutoAreaCatchOverrideM = null;
+            runtimeAutoAreaSpinOverrideM = null;
+        }
     }
 
     private void rollRandomOverrides() {
@@ -150,8 +360,10 @@ public final class AutomationManagerPreferences {
         if (!on) {
             runtimeAutoAreaCatchOverrideM = null;
             runtimeAutoAreaSpinOverrideM = null;
-        } else if (changed && randomizeRadii) {
-            rollRandomOverrides();
+            runtimeWalkSpeedOverrideKmh = null;
+        } else if (changed) {
+            if (randomizeRadii) rollRandomOverrides();
+            if (randomizeWalkSpeed) rollRandomWalkSpeedOverride();
         }
     }
 
@@ -182,6 +394,7 @@ public final class AutomationManagerPreferences {
     public synchronized void releaseTemporaryOverrides() {
         runtimeAutoAreaCatchOverrideM = null;
         runtimeAutoAreaSpinOverrideM = null;
+        runtimeWalkSpeedOverrideKmh = null;
     }
 
     public synchronized void resetRuntime() {

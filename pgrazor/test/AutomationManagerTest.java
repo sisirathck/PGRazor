@@ -87,10 +87,19 @@ public final class AutomationManagerTest {
 
         Properties written = new Properties();
         prefs.write(written);
-        check(written.size() == 3, "Only saved manager settings may persist: " + written);
+        check(written.size() == 12, "Only saved manager settings may persist: " + written);
+        check("false".equals(written.getProperty("automationManagerShowActionButton")), "Saved action button key mismatch");
         check("30".equals(written.getProperty("automationManagerAutoAreaCatchM")), "Saved catch key mismatch");
         check("45".equals(written.getProperty("automationManagerAutoAreaSpinM")), "Saved spin key mismatch");
         check("false".equals(written.getProperty("automationManagerRandomizeRadii")), "Saved randomize key mismatch");
+        check("10".equals(written.getProperty("automationManagerWalkSpeedKmh")), "Saved walk speed key mismatch");
+        check("false".equals(written.getProperty("automationManagerRandomizeWalkSpeed")), "Saved randomize walk speed key mismatch");
+        check("7".equals(written.getProperty("automationManagerWalkSpeedRandomMinKmh")), "Saved random speed min mismatch");
+        check("13".equals(written.getProperty("automationManagerWalkSpeedRandomMaxKmh")), "Saved random speed max mismatch");
+        check("60".equals(written.getProperty("automationManagerWalkSpeedIntervalS")), "Saved random speed interval mismatch");
+        check("false".equals(written.getProperty("automationManagerAutoWalkEnabled")), "Saved auto walk enabled mismatch");
+        check("150".equals(written.getProperty("automationManagerAutoWalkPoiCount")), "Saved auto walk POI count mismatch");
+        check("true".equals(written.getProperty("automationManagerAutoWalkLoop")), "Saved auto walk loop mismatch");
         check(!written.containsKey("areaCatch"), "Must never write standalone areaCatch");
         check(!written.containsKey("radiusSpin"), "Must never write standalone radiusSpin");
 
@@ -140,9 +149,86 @@ public final class AutomationManagerTest {
         check(prefs.resolveAutoAreaCatchRadiusM(false) == 0, "Randomize must leave 0 m paused catch lane Off");
         check(prefs.resolveAutoAreaSpinRadiusM() >= 15 && prefs.resolveAutoAreaSpinRadiusM() <= 80,
             "Randomize must still roll enabled spin lane");
+        prefs.setAutoAreaCatchRadiusM(30);
+        prefs.setRandomizeRadii(true);
+        int randomizedSpin = prefs.resolveAutoAreaSpinRadiusM();
+        check(prefs.runtimeAutoAreaCatchOverrideM() != null, "Randomize must roll a catch radius");
+        prefs.setAutoAreaCatchRadiusM(0);
+        check(prefs.isCatchLaneHeld(false), "Setting catch to 0 must immediately override the randomized radius");
+        prefs.setAutoAreaCatchRadiusM(8);
+        check(prefs.resolveAutoAreaCatchRadiusM(false) == 8, "A manual catch radius must apply in the current session");
+        check(prefs.resolveAutoAreaSpinRadiusM() == randomizedSpin, "Changing catch must preserve the spin radius");
         prefs.setRandomizeRadii(false);
         check(prefs.runtimeAutoAreaSpinOverrideM() == null, "Turning randomize off clears temp overrides");
         prefs.setActive(false);
+
+        // Global walking speed + configurable min/max/interval randomization.
+        check(prefs.savedWalkSpeedKmh() == 10, "Default walk speed must be 10 km/h");
+        check(prefs.walkSpeedRandomMinKmh() == 7 && prefs.walkSpeedRandomMaxKmh() == 13, "Default random speed range must be 7..13 km/h");
+        check(prefs.walkSpeedIntervalS() == 60, "Default randomize interval must be 60 s");
+        prefs.setWalkSpeedRandomMinKmh(7);
+        prefs.setWalkSpeedRandomMaxKmh(13);
+        prefs.setRandomizeWalkSpeed(true);
+        for (int i = 0; i < 20; i++) {
+            prefs.setActive(true);
+            int rs = prefs.resolveWalkSpeedKmh();
+            check(rs >= 7 && rs <= 13, "Random walk speed out of range: " + rs);
+            prefs.setActive(false);
+            check(prefs.runtimeWalkSpeedOverrideKmh() == null, "Deactivating clears walk speed override");
+        }
+        prefs.setWalkSpeedRandomMinKmh(20);
+        check(prefs.walkSpeedRandomMaxKmh() == 20, "Raising min above max clamps max");
+        prefs.setWalkSpeedRandomMaxKmh(10);
+        check(prefs.walkSpeedRandomMinKmh() == 10, "Lowering max below min clamps min");
+        reject(() -> prefs.setWalkSpeedKmh(-1), "Negative walk speed must be rejected");
+        reject(() -> prefs.setWalkSpeedKmh(31), "Walk speed > 30 must be rejected");
+        reject(() -> prefs.setWalkSpeedIntervalS(5), "Interval < 10 s must be rejected");
+        prefs.setRandomizeWalkSpeed(false);
+        prefs.setWalkSpeedKmh(10);
+        prefs.setWalkSpeedRandomMinKmh(7);
+        prefs.setWalkSpeedRandomMaxKmh(13);
+
+        // Phase 1.4: Auto-walk POIs (default 150), 2-opt optimization, and spin-radius coverage pruning.
+        check(!prefs.showActionButton(), "Action button must default off");
+        prefs.setShowActionButton(true);
+        check(prefs.showActionButton(), "Action button toggle must update");
+        prefs.setShowActionButton(false);
+        check(!prefs.autoWalkEnabled(), "Auto-walk must default off");
+        check(prefs.autoWalkPoiCount() == 150, "Default auto-walk POI count must be 150");
+        check(prefs.autoWalkLoop(), "Default auto-walk loop must be true");
+        reject(() -> prefs.setAutoWalkPoiCount(0), "POI count 0 must be rejected");
+        reject(() -> prefs.setAutoWalkPoiCount(5001), "POI count > 5000 must be rejected");
+        double[][] cluster = new double[][]{
+            {12.9716, 77.5946}, {12.9717, 77.59465}, // within ~12 m of first
+            {12.9730, 77.5946}, {12.9730, 77.5960}, {12.9716, 77.5960}
+        };
+        AutoWalkPlanner.Plan pruned = AutoWalkPlanner.planOptimized(12.9715, 77.5946, cluster, 150, 30.0, true);
+        check(pruned.selected() == 4, "Coverage pruning should collapse tight cluster: " + pruned.selected());
+        check(pruned.available == 5, "Plan available must report original unique POI count");
+        AutoWalkPlanner.Plan nn = AutoWalkPlanner.plan(12.9715, 77.5946, cluster, 5);
+        AutoWalkPlanner.Plan opt = AutoWalkPlanner.planOptimized(12.9715, 77.5946, cluster, 5, 0, true);
+        double nnLen = AutoWalkPlanner.routeLengthMeters(12.9715, 77.5946, nn.route, true);
+        double optLen = AutoWalkPlanner.routeLengthMeters(12.9715, 77.5946, opt.route, true);
+        check(optLen <= nnLen + 1e-3, "2-opt must never lengthen the route: " + optLen + " vs " + nnLen);
+
+        resetRuntimeControls();
+        setForeground(true);
+        setDesired(true);
+        AutomationManager.setAutoWalkEnabled(true);
+        AutomationManager.togglePreset(null);
+        check(AutomationManager.awaitingPresetPois(), "Early AM tap must wait for POIs");
+        AutomationManager.onPresetPois(new double[0][]);
+        check(AutomationManager.awaitingPresetPois(), "An empty snapshot must keep the walk pending");
+        AutomationManager.onPresetPois(cluster);
+        check(!AutomationManager.awaitingPresetPois() && AutomationManager.autoWalkNote().startsWith("Walking "),
+            "The first usable snapshot must start the preset walk");
+        AutomationManager.resetRuntime();
+        AutomationManager.togglePreset(null);
+        AutomationManager.togglePreset(null);
+        AutomationManager.onPresetPois(cluster);
+        check(!AutomationManager.active() && !AutomationManager.awaitingPresetPois()
+            && AutomationManager.autoWalkNote().isEmpty(), "Stopping AM must cancel the pending walk");
+        AutomationManager.setAutoWalkEnabled(false);
 
         // 2. Control integration: inactive manager leaves upstream v12 wire and standalone behavior untouched.
         resetRuntimeControls();
@@ -277,6 +363,6 @@ public final class AutomationManagerTest {
         check("12".equals(Control.smartCatchConfig().split(";", -1)[0]), "Reloaded inactive manager emits v12");
 
         resetRuntimeControls();
-        System.out.println("PASS: AutomationManager Phase 1.2 Auto Area Catch & Spin");
+        System.out.println("PASS: AutomationManager Phase 1.4 Auto Area Catch, Spin, Walk Speed & POI Walk");
     }
 }

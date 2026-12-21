@@ -1323,6 +1323,17 @@ public final class Control {
         synchronized(engine){for(int i=0;i<presets.length;i++)if(Math.abs(engine.speedKmh-presets[i])<0.001){next=presets[(i+1)%presets.length];break;}engine.speed(next);}
         saveState();return next;
     }
+    /** Current walking speed in km/h (used by Automation Manager to restore standalone speed). */
+    public static double walkSpeedKmh() {
+        synchronized(engine){return engine.speedKmh;}
+    }
+    /** Apply a walking speed in km/h directly to the existing MotionEngine without altering standalone presets. */
+    static void applyManagedWalkSpeedKmh(double kmh) {
+        synchronized(engine){engine.speed(Math.max(0.0, Math.min(30.0, kmh)));}
+    }
+    static double[] currentRouteTarget() { return engine.currentRouteTarget(); }
+    static boolean skipCurrentWalkStop() { boolean ok=engine.skipCurrentStop(); if(ok)saveState(); return ok; }
+    static void pauseManagedWalk() { synchronized(engine){engine.pause();} saveState(); }
     public static void suspendForBackground() {
         TrainerTeam.reset();
         gameRoutes.stop("App left foreground; check the active in-game Route before restarting");

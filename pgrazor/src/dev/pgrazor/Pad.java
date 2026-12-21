@@ -29,6 +29,8 @@ public final class Pad {
     private View launcher;
     private boolean launcherMoved;
     private VgpToggle vgpToggle;
+    private TextView amToggle;
+    private OverlayDrag amDrag;
     private int appliedUiScale,appliedJoystickRadius;
     private int appliedWindowWidth,appliedWindowHeight;
     private final Rect appliedWindowBounds=new Rect();
@@ -185,6 +187,10 @@ public final class Pad {
         panelView.requestApplyInsets();
 
         vgpToggle=new VgpToggle(host);FrameLayout.LayoutParams vgpButtonLayout=new FrameLayout.LayoutParams(dp(54),dp(54),Gravity.TOP|Gravity.LEFT);vgpButtonLayout.leftMargin=dp(12);vgpButtonLayout.topMargin=dp(156);overlays.addView(vgpToggle,vgpButtonLayout);vgpToggle.setOnClickListener(v->{Control.setVgpEnabled(!Control.vgpEnabled());refresh();});
+        amToggle=button("AM");amToggle.setTextSize(13);amToggle.setTypeface(Theme.mono());amToggle.setGravity(Gravity.CENTER);amToggle.setVisibility(View.GONE);
+        FrameLayout.LayoutParams amButtonLayout=new FrameLayout.LayoutParams(dp(54),dp(54),Gravity.TOP|Gravity.LEFT);amButtonLayout.leftMargin=dp(12);amButtonLayout.topMargin=dp(218);overlays.addView(amToggle,amButtonLayout);
+        amToggle.setOnClickListener(v->{Control.leaseMapPoi();AutomationManager.togglePreset(AutomationManagerDialog.parsePois(Control.mapPoiSnapshot(),false));refresh();});
+        amDrag=OverlayDrag.attach(overlays,amToggle,"automation-manager");
         vgpActivity=text("Autopilot",12,ink());vgpActivity.setPadding(dp(10),dp(6),dp(10),dp(6));vgpActivity.setMaxLines(2);vgpActivity.setEllipsize(android.text.TextUtils.TruncateAt.END);
         FrameLayout.LayoutParams vgpLayout=new FrameLayout.LayoutParams(dp(220),-2,Gravity.TOP|Gravity.LEFT);overlays.addView(vgpActivity,vgpLayout);vgpActivity.setVisibility(View.GONE);
         buddyEmotionStatus=text("EP: waiting",12,ink());buddyEmotionStatus.setPadding(dp(10),dp(6),dp(10),dp(6));buddyEmotionStatus.setMaxLines(3);
@@ -483,6 +489,18 @@ public final class Pad {
         if(vgpToggle!=null){vgpToggle.setVisibility(Control.vgpOverlayVisible()&&!settings.isVisible()&&!(quickMenu!=null&&quickMenu.isShowing())?View.VISIBLE:View.GONE);setDescriptionIfChanged(vgpToggle,"Autopilot "+(Control.vgpEnabled()?"on; tap to turn off":"off; tap to turn on")+". "+Control.vgpStatus()+powerSpotsDescription());
             int wanted=Control.vgpOptionsSetting()&Control.VGP_LANES,running=Control.vgpEnabled()?Control.vgpRunningLanes():0;
             int look=(Control.vgpEnabled()?1:0)|(Theme.dark()?2:0)|(wanted<<2)|(running<<6);if(look!=vgpToggleLook){vgpToggleLook=look;vgpToggle.wanted=wanted;vgpToggle.running=running;vgpToggle.invalidate();}}
+        if(amToggle!=null){boolean amVis=AutomationManager.showActionButton()&&!settings.isVisible()&&!(quickMenu!=null&&quickMenu.isShowing());amToggle.setVisibility(amVis?View.VISIBLE:View.GONE);boolean amOn=AutomationManager.active();amToggle.setTextColor(amOn?0xFF34D399:accent());setDescriptionIfChanged(amToggle,"Automation Manager "+(amOn?"active; tap to stop":"inactive; tap to start")+". "+AutomationManager.status());}
+        if (AutomationManager.active() && AutomationManager.autoWalkEnabled()) {
+            Control.leaseMapPoi();
+            String snapshot = Control.mapPoiSnapshot();
+            if (AutomationManager.awaitingPresetPois()) {
+                AutomationManager.onPresetPois(AutomationManagerDialog.parsePois(snapshot, false));
+            }
+            double[][] cooling = AutomationManagerDialog.parsePois(snapshot, true);
+            if (cooling != null && cooling.length > 0) {
+                AutomationManager.advancePastCoolingStops(cooling, cooling.length);
+            }
+        }
 
         // Pair the status line with the toggle so the cooldown shutoff reason is visible even when VGP is off.
         if(buddyEmotionStatus!=null){buddyEmotionStatus.setVisibility(BuddyEmotionSettings.overlayEnabled()&&!settings.isVisible()&&!(quickMenu!=null&&quickMenu.isShowing())?View.VISIBLE:View.GONE);setTextIfChanged(buddyEmotionStatus,BuddyEmotionSettings.status());}
@@ -747,7 +765,7 @@ public final class Pad {
         if(gymFeedOverlay!=null){gymFeedOverlay.close();overlays.removeView(gymFeedOverlay);gymFeedOverlay=null;}
         settings.close();if(hideOverlaysDialog!=null)hideOverlaysDialog.dismiss();
         handler.removeCallbacks(hideStickBanner);if(stickBanner!=null){overlays.removeView(stickBanner);stickBanner=null;}
-        parent.removeView(settings.view());overlays.removeView(launcher);overlays.removeView(joystickOverlay);if(encounterBerry!=null){encounterBerry.close();overlays.removeView(encounterBerry);}if(cooldownTimer!=null)overlays.removeView(cooldownTimer);if(vgpToggle!=null)overlays.removeView(vgpToggle);if(vgpActivity!=null)overlays.removeView(vgpActivity);if(vgpMarker!=null)overlays.removeView(vgpMarker);if(mapCatchBadge!=null){overlays.removeView(mapCatchBadge);mapCatchBadge=null;}if(transferToggle!=null)overlays.removeView(transferToggle);if(gameRoutesOverlay!=null){gameRoutesOverlay.close();overlays.removeView(gameRoutesOverlay);}
+        parent.removeView(settings.view());overlays.removeView(launcher);overlays.removeView(joystickOverlay);if(encounterBerry!=null){encounterBerry.close();overlays.removeView(encounterBerry);}if(cooldownTimer!=null)overlays.removeView(cooldownTimer);if(vgpToggle!=null)overlays.removeView(vgpToggle);if(amToggle!=null)overlays.removeView(amToggle);if(vgpActivity!=null)overlays.removeView(vgpActivity);if(vgpMarker!=null)overlays.removeView(vgpMarker);if(mapCatchBadge!=null){overlays.removeView(mapCatchBadge);mapCatchBadge=null;}if(transferToggle!=null)overlays.removeView(transferToggle);if(gameRoutesOverlay!=null){gameRoutesOverlay.close();overlays.removeView(gameRoutesOverlay);}
         parent.removeView(overlays);if(unhideWatcher!=null)parent.removeView(unhideWatcher);
         if(blackScreen!=null){blackScreen.setOnClickListener(null);parent.removeView(blackScreen);blackScreen=null;blackHint=null;}
         if(proximityPocketMode!=null)proximityPocketMode.close();

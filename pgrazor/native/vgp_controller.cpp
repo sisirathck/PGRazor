@@ -160,7 +160,7 @@ void spinDoneAdd(const Pending &p, int64_t until, uint64_t now) {
   if (!p.key_len || until <= 0) return;
   std::string key(p.key, p.key_len < PGR_VC_KEY_CAPACITY ? p.key_len : PGR_VC_KEY_CAPACITY);
   for (auto &d : spinDone) if (d.key == key) { d.until = until; d.at = now; return; }
-  if (spinDone.size() >= 32) spinDone.erase(spinDone.begin());
+  if (spinDone.size() >= 128) spinDone.erase(spinDone.begin());
   spinDone.push_back(SpinDone{std::move(key), until, now});
 }
 int64_t spinDoneUntil(const char *key, uint32_t len, uint64_t now) {
@@ -1614,6 +1614,16 @@ extern "C" void pgr_vgp_controller_spin_locator(int (*locator)(void *stop, doubl
 
 // The map scene was reloaded: the kept stop array belongs to the old one.
 extern "C" void pgr_vgp_controller_spin_forget(void) { spinForget.store(true, std::memory_order_release); }
+
+// True if this PokéStop fortId was recently spun (within the 5-minute cooldown window).
+// Called on the Unity owner thread by map-pois serialization.
+extern "C" bool pgr_vgp_fort_cooling(const char *fort_id, size_t len, uint64_t now_ms) {
+  if (!fort_id || !len || len >= PGR_VC_KEY_CAPACITY - 1) return false;
+  char key[PGR_VC_KEY_CAPACITY];
+  key[0] = 's';
+  std::memcpy(key + 1, fort_id, len);
+  return spinDoneUntil(key, uint32_t(len + 1), now_ms) > 0;
+}
 
 extern "C" const void *pgrazor_vgp_controller_api(uint32_t version) {
   return version == PGR_VGC_API_VERSION ? &api : nullptr;

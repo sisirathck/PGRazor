@@ -152,6 +152,30 @@ public final class MotionEngine {
         walking = true;
         drainCoincident();
     }
+    /** Returns the active route's current target [lat, lon], or null if not walking a route. */
+    public synchronized double[] currentRouteTarget() {
+        if (!plannedRoute || route == null || route.length == 0 || visitedStops < 0 || visitedStops >= route.length) {
+            return null;
+        }
+        return new double[]{route[visitedStops][0], route[visitedStops][1]};
+    }
+    /**
+     * Skips the current route target and aims straight-line at the next waypoint (or wraps to 0 when looping).
+     * Returns true if the target advanced.
+     */
+    public synchronized boolean skipCurrentStop() {
+        if (!plannedRoute || route == null || route.length == 0) return false;
+        int next = visitedStops + 1;
+        if (next >= route.length) {
+            if (!looping || route.length == 1) return false;
+            next = 0;
+        }
+        visitedStops = next;
+        targetLatitude = route[next][0];
+        targetLongitude = route[next][1];
+        drainCoincident();
+        return true;
+    }
     /** Settle stops already at the current position; bounded to one lap so a fully coincident loop can't spin. */
     private void drainCoincident() {
         for (int guard=route.length; guard>0 && walking

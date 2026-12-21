@@ -105,6 +105,8 @@ static uint64_t current_os_tid() {
 #endif
 }
 
+extern "C" bool pgr_vgp_fort_cooling(const char *fort_id, size_t len, uint64_t now_ms) __attribute__((weak));
+
 static uint64_t monotonic_ms() {
   struct timespec ts;
   if (clock_gettime(CLOCK_BOOTTIME, &ts) != 0) {
@@ -1503,6 +1505,10 @@ static void tick_map_poi(uint64_t tid, uint64_t now_ms, uint64_t lease_ms) {
     } else if (pt.flags & PGR_MP_FLAG_LURE) {
       // Raw Holoholo.Rpc.Item of the lure module (501 normal, 502 glacial, 503 mossy, 504 magnetic, 505 rainy, 506 golden).
       pos += static_cast<size_t>(snprintf(s_poi_json + pos, sizeof(s_poi_json) - pos, ",\"lure\":%d", pt.level));
+    }
+    if (pt.kind == PGR_MP_KIND_STOP && pgr_vgp_fort_cooling &&
+        pgr_vgp_fort_cooling(id_buf, std::strlen(id_buf), monotonic_ms())) {
+      pos += static_cast<size_t>(snprintf(s_poi_json + pos, sizeof(s_poi_json) - pos, ",\"cooling\":true"));
     }
     if (pt.kind != PGR_MP_KIND_GYM && (pt.flags & PGR_MP_FLAG_INCIDENT)) {
       // Raw Holoholo.Rpc.IncidentDisplayType (1 grunt, 2 leader, 3 Giovanni, 4 grunt B, 5+ other incidents).

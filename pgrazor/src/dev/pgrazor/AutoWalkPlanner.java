@@ -94,4 +94,104 @@ public final class AutoWalkPlanner {
         }
         return new Plan(route, count, pool.length);
     }
+
+    /**
+     * Build an optimized route of up to {@code count} stops:
+     * <ol>
+     *   <li>Optionally prune POIs already covered within {@code coverRadiusMeters} of an earlier kept stop
+     *       (matching Auto Area Spin coverage so tight clusters aren't over-visited).</li>
+     *   <li>Order the remaining stops via deterministic nearest-neighbour from the avatar.</li>
+     *   <li>Untangle crossing legs via a bounded 2-opt pass to shorten total walking distance.</li>
+     * </ol>
+     */
+    public static Plan planOptimized(double originLat, double originLon, double[][] points, int count,
+                                     double coverRadiusMeters, boolean loop) {
+        if (!valid(originLat, originLon)) throw new IllegalArgumentException("Avatar position is not a valid coordinate.");
+        if (count < 1 || count > MAX_STOPS) throw new IllegalArgumentException("Choose between 1 and " + MAX_STOPS + " stops.");
+        double[][] filtered = filter(points);
+        double[][] pool = coverRadiusMeters > 0 ? pruneCovered(filtered, coverRadiusMeters) : filtered;
+        if (pool.length == 0 && filtered.length > 0) pool = filtered;
+        int target = Math.min(count, pool.length);
+        double[][] route = new double[target][];
+        boolean[] used = new boolean[pool.length];
+        double curLat = originLat, curLon = originLon;
+        for (int step = 0; step < target; step++) {
+            int best = -1;
+            double bestDist = Double.POSITIVE_INFINITY;
+            for (int i = 0; i < pool.length; i++) {
+                if (used[i]) continue;
+                double d = meters(curLat, curLon, pool[i][0], pool[i][1]);
+                if (d < bestDist) { bestDist = d; best = i; }
+            }
+            used[best] = true;
+            route[step] = new double[]{pool[best][0], pool[best][1]};
+            curLat = pool[best][0]; curLon = pool[best][1];
+        }
+        twoOpt(originLat, originLon, route, loop);
+        return new Plan(route, count, filtered.length);
+    }
+
+    private static double[][] pruneCovered(double[][] filtered, double radiusMeters) {
+        List<double[]> kept = new ArrayList<>();
+        for (double[] p : filtered) {
+            boolean covered = false;
+            for (double[] k : kept) {
+                if (meters(k[0], k[1], p[0], p[1]) <= radiusMeters) { covered = true; break; }
+            }
+            if (!covered) kept.add(p);
+        }
+        return kept.toArray(new double[kept.size()][]);
+    }
+
+    /** Total route length in metres, starting at the avatar (and closing back to stop 0 if looping). */
+    public static double routeLengthMeters(double originLat, double originLon, double[][] route, boolean loop) {
+        if (route == null || route.length == 0) return 0;
+        double total = meters(originLat, originLon, route[0][0], route[0][1]);
+        for (int i = 0; i + 1 < route.length; i++) {
+            total += meters(route[i][0], route[i][1], route[i + 1][0], route[i + 1][1]);
+        }
+        if (loop && route.length > 1) {
+            total += meters(route[route.length - 1][0], route[route.length - 1][1], route[0][0], route[0][1]);
+        }
+        return total;
+    }
+
+    /** Bounded 2-opt pass: reverses crossed sub-paths whenever doing so strictly shortens the route. */
+    private static void twoOpt(double originLat, double originLon, double[][] route, boolean loop) {
+        int n = route.length;
+        if (n < 3) return;
+        int maxPasses = n > 200 ? 4 : 16;
+        for (int pass = 0; pass < maxPasses; pass++) {
+            boolean improved = false;
+            for (int i = 0; i < n - 1; i++) {
+                double prevLat = i == 0 ? originLat : route[i - 1][0];
+                double prevLon = i == 0 ? originLon : route[i - 1][1];
+                for (int j = i + 1; j < n; j++) {
+                    double curCost = meters(prevLat, prevLon, route[i][0], route[i][1]);
+                    double newCost = meters(prevLat, prevLon, route[j][0], route[j][1]);
+                    if (j + 1 < n) {
+                        curCost += meters(route[j][0], route[j][1], route[j + 1][0], route[j + 1][1]);
+                        newCost += meters(route[i][0], route[i][1], route[j + 1][0], route[j + 1][1]);
+                    } else if (loop && i > 0) {
+                        curCost += meters(route[j][0], route[j][1], route[0][0], route[0][1]);
+                        newCost += meters(route[i][0], route[i][1], route[0][0], route[0][1]);
+                    }
+                    if (newCost + 1e-6 < curCost) {
+                        reverse(route, i, j);
+                        improved = true;
+                    }
+                }
+            }
+            if (!improved) break;
+        }
+    }
+
+    private static void reverse(double[][] route, int i, int j) {
+        while (i < j) {
+            double[] tmp = route[i];
+            route[i] = route[j];
+            route[j] = tmp;
+            i++; j--;
+        }
+    }
 }

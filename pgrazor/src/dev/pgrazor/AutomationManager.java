@@ -1,19 +1,34 @@
 package dev.pgrazor;
 
 import java.util.Properties;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Runtime owner and configuration facade for Automation Manager
- * (Phase 1.1: Auto Area Catch; Phase 1.2: Auto Area Spin).
+ * (Phase 1.1: Auto Area Catch; Phase 1.2: Auto Area Spin; Phase 1.3: Global walking speed).
  *
- * <p>Disabled by default; when inactive, standalone manual Area Catch, manual Area Spin, and
- * Autopilot behavior remain completely untouched. Pure Java so Control tests exercise the real
- * collaborator directly.
+ * <p>Disabled by default; when inactive, standalone manual Area Catch, manual Area Spin, walk
+ * speed, and Autopilot behavior remain completely untouched. Pure Java so Control tests exercise
+ * the real collaborator directly.
  */
 public final class AutomationManager {
     private AutomationManager() {}
 
     private static final AutomationManagerPreferences prefs = new AutomationManagerPreferences();
+    private static final ScheduledExecutorService speedScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "automation-manager-speed");
+        t.setDaemon(true);
+        return t;
+    });
+    private static ScheduledFuture<?> speedTask = null;
+    private static Double savedStandaloneWalkSpeedKmh = null;
+    private static boolean managerStartedWalk = false;
+    private static boolean awaitingPresetPois;
+    private static boolean managerStartedVgp = false;
+    private static String autoWalkNote = "";
 
     public static void read(Properties p) { prefs.read(p); }
     public static void write(Properties p) { prefs.write(p); }
@@ -21,14 +36,110 @@ public final class AutomationManager {
     public static boolean active() { return prefs.active(); }
     static Object sessionToken() { return prefs.sessionToken(); }
 
-    public static void setActive(boolean on) {
+    public static synchronized void setActive(boolean on) {
         boolean changed = prefs.active() != on;
+        if (changed && on) {
+            savedStandaloneWalkSpeedKmh = Control.walkSpeedKmh();
+        }
         prefs.setActive(on);
         if (changed) {
+            if (on) {
+                applyCurrentWalkSpeed();
+                rescheduleWalkSpeedTimer();
+            } else {
+                cancelPendingPresetWalk();
+                cancelWalkSpeedTimer();
+                if (managerStartedVgp) {
+                    Control.setVgpEnabled(false);
+                    managerStartedVgp = false;
+                }
+                if (managerStartedWalk) {
+                    Control.pauseManagedWalk();
+                    managerStartedWalk = false;
+                    autoWalkNote = "";
+                }
+                if (savedStandaloneWalkSpeedKmh != null) {
+                    Control.applyManagedWalkSpeedKmh(savedStandaloneWalkSpeedKmh);
+                    savedStandaloneWalkSpeedKmh = null;
+                }
+            }
             Control.event("automation-manager", on
-                ? "ON; autoAreaCatch=" + prefs.savedAutoAreaCatchRadiusM() + " m; autoAreaSpin=" + prefs.savedAutoAreaSpinRadiusM() + " m"
+                ? "ON; autoAreaCatch=" + prefs.savedAutoAreaCatchRadiusM() + " m; autoAreaSpin=" + prefs.savedAutoAreaSpinRadiusM() + " m; walkSpeed=" + prefs.resolveWalkSpeedKmh() + " km/h"
                 : "OFF; temporary overrides released");
         }
+    }
+
+    /**
+     * One-tap action button entry point: starts or stops the full Automation Manager preset
+     * (radii, walk speed, auto-walk POIs if enabled, and the catch/spin engine lanes).
+     */
+    public static synchronized void togglePreset(double[][] poiPoints) {
+        if (prefs.active()) {
+            setActive(false);
+            return;
+        }
+        setActive(true);
+        if (!Control.vgpEnabled()) {
+            Control.setVgpEnabled(true);
+            managerStartedVgp = true;
+        }
+        if (prefs.autoWalkEnabled()) {
+            awaitingPresetPois = true;
+            autoWalkNote = "Waiting for nearby POIs…";
+            onPresetPois(poiPoints);
+        }
+    }
+
+    static synchronized boolean awaitingPresetPois() { return awaitingPresetPois; }
+
+    static synchronized void onPresetPois(double[][] points) {
+        if (awaitingPresetPois && points != null && points.length > 0) {
+            startAutoWalkFromPoints(points);
+        }
+    }
+
+    private static void cancelPendingPresetWalk() {
+        if (awaitingPresetPois) {
+            awaitingPresetPois = false;
+            autoWalkNote = "";
+        }
+    }
+
+    public static boolean showActionButton() { return prefs.showActionButton(); }
+
+    public static synchronized void setShowActionButton(boolean show) {
+        prefs.setShowActionButton(show);
+        Control.saveSettings();
+        Control.event("automation-manager-action-button", show ? "ON" : "OFF");
+    }
+
+    private static synchronized void applyCurrentWalkSpeed() {
+        int kmh = prefs.resolveWalkSpeedKmh();
+        if (kmh >= 0) Control.applyManagedWalkSpeedKmh(kmh);
+    }
+
+    private static synchronized void cancelWalkSpeedTimer() {
+        if (speedTask != null) {
+            speedTask.cancel(false);
+            speedTask = null;
+        }
+    }
+
+    private static synchronized void rescheduleWalkSpeedTimer() {
+        cancelWalkSpeedTimer();
+        if (!prefs.active() || !prefs.randomizeWalkSpeed()) return;
+        int intervalS = prefs.walkSpeedIntervalS();
+        speedTask = speedScheduler.scheduleAtFixedRate(() -> {
+            synchronized (AutomationManager.class) {
+                if (!prefs.active() || !prefs.randomizeWalkSpeed()) {
+                    cancelWalkSpeedTimer();
+                    return;
+                }
+                int rolled = prefs.rollRandomWalkSpeedOverride();
+                Control.applyManagedWalkSpeedKmh(rolled);
+                Control.event("automation-manager-walk-speed", rolled + " km/h (random)");
+            }
+        }, intervalS, intervalS, TimeUnit.SECONDS);
     }
 
     public static boolean randomizeRadii() { return prefs.randomizeRadii(); }
@@ -39,11 +150,160 @@ public final class AutomationManager {
         Control.event("automation-manager-randomize", on ? "ON" : "OFF");
     }
 
+    public static int savedWalkSpeedKmh() { return prefs.savedWalkSpeedKmh(); }
+
+    public static synchronized void setWalkSpeedKmh(int kmh) {
+        prefs.setWalkSpeedKmh(kmh);
+        if (prefs.active() && !prefs.randomizeWalkSpeed()) {
+            Control.applyManagedWalkSpeedKmh(kmh);
+        }
+        Control.saveSettings();
+        Control.event("automation-manager-walk-speed", kmh + " km/h");
+    }
+
+    public static boolean randomizeWalkSpeed() { return prefs.randomizeWalkSpeed(); }
+
+    public static synchronized void setRandomizeWalkSpeed(boolean on) {
+        prefs.setRandomizeWalkSpeed(on);
+        if (prefs.active()) {
+            applyCurrentWalkSpeed();
+            rescheduleWalkSpeedTimer();
+        }
+        Control.saveSettings();
+        Control.event("automation-manager-walk-speed-randomize", on ? "ON" : "OFF");
+    }
+
+    public static int walkSpeedRandomMinKmh() { return prefs.walkSpeedRandomMinKmh(); }
+
+    public static synchronized void setWalkSpeedRandomMinKmh(int kmh) {
+        prefs.setWalkSpeedRandomMinKmh(kmh);
+        Control.saveSettings();
+    }
+
+    public static int walkSpeedRandomMaxKmh() { return prefs.walkSpeedRandomMaxKmh(); }
+
+    public static synchronized void setWalkSpeedRandomMaxKmh(int kmh) {
+        prefs.setWalkSpeedRandomMaxKmh(kmh);
+        Control.saveSettings();
+    }
+
+    public static int walkSpeedIntervalS() { return prefs.walkSpeedIntervalS(); }
+
+    public static synchronized void setWalkSpeedIntervalS(int seconds) {
+        prefs.setWalkSpeedIntervalS(seconds);
+        if (prefs.active() && prefs.randomizeWalkSpeed()) rescheduleWalkSpeedTimer();
+        Control.saveSettings();
+    }
+
+    public static int effectiveWalkSpeedKmh() { return prefs.resolveWalkSpeedKmh(); }
+
+    public static Integer runtimeWalkSpeedOverrideKmh() { return prefs.runtimeWalkSpeedOverrideKmh(); }
+
+    public static boolean autoWalkEnabled() { return prefs.autoWalkEnabled(); }
+
+    public static synchronized void setAutoWalkEnabled(boolean on) {
+        prefs.setAutoWalkEnabled(on);
+        if (!on) cancelPendingPresetWalk();
+        if (!on && managerStartedWalk) {
+            Control.pauseManagedWalk();
+            managerStartedWalk = false;
+            autoWalkNote = "";
+        }
+        Control.saveSettings();
+        Control.event("automation-manager-autowalk", on ? "ON" : "OFF");
+    }
+
+    public static int autoWalkPoiCount() { return prefs.autoWalkPoiCount(); }
+
+    public static synchronized void setAutoWalkPoiCount(int count) {
+        prefs.setAutoWalkPoiCount(count);
+        Control.saveSettings();
+    }
+
+    public static boolean autoWalkLoop() { return prefs.autoWalkLoop(); }
+
+    public static synchronized void setAutoWalkLoop(boolean loop) {
+        prefs.setAutoWalkLoop(loop);
+        Control.saveSettings();
+    }
+
+    public static synchronized String autoWalkNote() { return autoWalkNote; }
+
+    /**
+     * Plans and starts an optimized POI walk route (2-opt + spin-radius coverage pruning).
+     * Reuses {@link AutoWalkPlanner} and {@link Control#startAutoWalk(double[][], boolean)}.
+     */
+    public static synchronized String startAutoWalkFromPoints(double[][] points) {
+        cancelPendingPresetWalk();
+        if (!prefs.active()) {
+            autoWalkNote = "Enable Automation Manager first.";
+            return autoWalkNote;
+        }
+        if (points == null || points.length == 0) {
+            autoWalkNote = "No nearby POIs loaded yet. Move around in-game, then try again.";
+            return autoWalkNote;
+        }
+        double coverM = prefs.resolveAutoAreaSpinRadiusM() > 0 ? prefs.resolveAutoAreaSpinRadiusM() : 0;
+        AutoWalkPlanner.Plan plan;
+        try {
+            plan = AutoWalkPlanner.planOptimized(
+                Control.engine.latitude, Control.engine.longitude, points,
+                prefs.autoWalkPoiCount(), coverM, prefs.autoWalkLoop());
+        } catch (IllegalArgumentException e) {
+            autoWalkNote = e.getMessage();
+            return autoWalkNote;
+        }
+        if (plan.empty()) {
+            autoWalkNote = "No valid nearby POIs loaded yet.";
+            return autoWalkNote;
+        }
+        try {
+            Control.startAutoWalk(plan.route, prefs.autoWalkLoop());
+        } catch (IllegalArgumentException e) {
+            autoWalkNote = e.getMessage();
+            return autoWalkNote;
+        }
+        managerStartedWalk = true;
+        autoWalkNote = "Walking " + plan.selected() + " POIs"
+            + (plan.fewerThanRequested() ? " (of " + plan.available + " loaded)" : "")
+            + (prefs.autoWalkLoop() ? " · loop" : "");
+        Control.event("automation-manager-autowalk-started", autoWalkNote);
+        return autoWalkNote;
+    }
+
+    /**
+     * Advances the active manager route straight-line past any stop marked cooling in the live POI list.
+     * Each entry in {@code coolingPoints} is {@code [lat, lon]}.
+     */
+    public static synchronized int advancePastCoolingStops(double[][] coolingPoints, int maxSkips) {
+        if (!prefs.active() || !managerStartedWalk || coolingPoints == null || coolingPoints.length == 0) return 0;
+        int skipped = 0;
+        for (int s = 0; s < Math.max(1, maxSkips); s++) {
+            double[] target = Control.currentRouteTarget();
+            if (target == null) break;
+            boolean isCooling = false;
+            for (double[] cp : coolingPoints) {
+                if (cp == null || cp.length < 2) continue;
+                if (AutoWalkPlanner.meters(target[0], target[1], cp[0], cp[1]) <= 5.0) {
+                    isCooling = true;
+                    break;
+                }
+            }
+            if (!isCooling) break;
+            if (!Control.skipCurrentWalkStop()) break;
+            skipped++;
+        }
+        return skipped;
+    }
+
     public static void stop() { setActive(false); }
 
-    public static void releaseTemporaryOverrides() { prefs.releaseTemporaryOverrides(); }
+    public static synchronized void releaseTemporaryOverrides() {
+        prefs.releaseTemporaryOverrides();
+        if (prefs.active()) applyCurrentWalkSpeed();
+    }
 
-    public static void resetRuntime() { prefs.resetRuntime(); }
+    public static void resetRuntime() { setActive(false); }
 
     /** Saved global manager default (0..50 m; 0 means Off). */
     public static int savedAutoAreaCatchRadiusM() { return prefs.savedAutoAreaCatchRadiusM(); }
@@ -135,8 +395,9 @@ public final class AutomationManager {
     public static String status() {
         String catchSaved = AutomationManagerPreferences.formatAutoAreaCatch(savedAutoAreaCatchRadiusM());
         String spinSaved = AutomationManagerPreferences.formatAutoAreaSpin(savedAutoAreaSpinRadiusM());
+        String speedSaved = AutomationManagerPreferences.formatWalkSpeed(savedWalkSpeedKmh());
         if (!active()) {
-            return "Inactive (saved Catch: " + catchSaved + ", Spin: " + spinSaved + ")";
+            return "Inactive (saved Catch: " + catchSaved + ", Spin: " + spinSaved + ", Speed: " + speedSaved + ")";
         }
         String catchState;
         if (autoAreaCatchSuspended()) {
@@ -151,6 +412,10 @@ public final class AutomationManager {
         Integer ovSpin = runtimeAutoAreaSpinOverrideM();
         String spinState = "Spin: " + AutomationManagerPreferences.formatAutoAreaSpin(effSpin)
             + (ovSpin != null ? " (temp)" : "");
-        return "Active · " + catchState + " · " + spinState;
+        int effSpeed = effectiveWalkSpeedKmh();
+        Integer ovSpeed = runtimeWalkSpeedOverrideKmh();
+        String speedState = "Speed: " + AutomationManagerPreferences.formatWalkSpeed(effSpeed)
+            + (ovSpeed != null ? " (temp)" : "");
+        return "Active · " + catchState + " · " + spinState + " · " + speedState;
     }
 }
