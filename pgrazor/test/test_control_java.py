@@ -307,9 +307,9 @@ class ControlJavaTests(unittest.TestCase):
                 'Control.java', 'MapCatchStatus.java', 'MotionEngine.java', 'LocationState.java', 'GameRoutesController.java',
                 'CameraHeadingState.java', 'CameraSteering.java', 'JoystickVisibilityState.java',
                 'BerryPriority.java', 'MapTapSequence.java', 'CooldownState.java',
-                'VgpController.java', 'CatchOutcomeController.java', 'SettingsWriter.java', 'SmartCatchPreferences.java', 'VgpTriggerPreferences.java', 'SessionStatsHistory.java', 'GymAutomationPreferences.java', 'BuddyEmotionPreferences.java', 'ResearchPreferences.java',
+                'VgpController.java', 'CatchOutcomeController.java', 'SettingsWriter.java', 'SmartCatchPreferences.java', 'AutomationManagerPreferences.java', 'AutomationManager.java', 'VgpTriggerPreferences.java', 'SessionStatsHistory.java', 'GymAutomationPreferences.java', 'BuddyEmotionPreferences.java', 'ResearchPreferences.java',
                 'NearbyController.java', 'NearbyData.java', 'NearbyMerger.java', 'NearbyItem.java', 'NearbyCombiner.java', 'PokemonTypes.java'))
-            sources.extend([ROOT / 'test/ControlWildEventTest.java', ROOT / 'test/ControlEggInventoryTest.java', ROOT / 'test/ControlAdventureSyncTest.java', ROOT / 'test/ControlLogRetentionTest.java', ROOT / 'test/ControlQuickSummaryTest.java',ROOT / 'test/ControlQuickBallTest.java',
+            sources.extend([ROOT / 'test/ControlWildEventTest.java', ROOT / 'test/AutomationManagerTest.java', ROOT / 'test/ControlEggInventoryTest.java', ROOT / 'test/ControlAdventureSyncTest.java', ROOT / 'test/ControlLogRetentionTest.java', ROOT / 'test/ControlQuickSummaryTest.java',ROOT / 'test/ControlQuickBallTest.java',
                             ROOT / 'test/ControlQuickBallOutcomeTest.java',ROOT / 'test/ControlSettingsTest.java',
                             ROOT / 'test/VgpControllerTest.java',ROOT / 'test/CooldownTest.java',ROOT / 'test/ControlCooldownTest.java',
                             ROOT / 'test/ControlSettingsReloadTest.java',ROOT / 'test/ControlItemCatalogTest.java',ROOT / 'test/ControlIdleWalkingTest.java',ROOT / 'test/ControlJoystickVisibilityTest.java'])
@@ -330,6 +330,9 @@ class ControlJavaTests(unittest.TestCase):
             self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
             wild = subprocess.run([str(runtime), '-cp', str(classes), 'dev.pgrazor.ControlWildEventTest'], capture_output=True, text=True, timeout=15)
             self.assertEqual(wild.returncode, 0, wild.stdout + wild.stderr)
+            manager = subprocess.run([str(runtime), '-cp', str(classes), 'dev.pgrazor.AutomationManagerTest', str(work)], capture_output=True, text=True, timeout=15)
+            self.assertEqual(manager.returncode, 0, manager.stdout + manager.stderr)
+            self.assertIn('PASS: AutomationManager Phase 1.1', manager.stdout)
             mateo = subprocess.run([str(runtime), '-cp', str(classes), 'dev.pgrazor.ControlMateoConfigTest'], capture_output=True, text=True, timeout=15)
             self.assertEqual(mateo.returncode, 0, mateo.stdout + mateo.stderr)
             self.assertIn('PASS: real Control Mateo config', mateo.stdout)

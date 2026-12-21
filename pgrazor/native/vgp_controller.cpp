@@ -247,6 +247,16 @@ std::string smartConfig(){
 }
 int smartSpeed(const std::string &s){PgrSmartSettings options{};pgr_smart_parse_settings(s.data(),s.size(),&options);return options.enabled?options.speed:0;}
 bool smartEnabled(const std::string &s){PgrSmartSettings options{};pgr_smart_parse_settings(s.data(),s.size(),&options);return options.enabled!=0;}
+int smartAutoAreaCatchM(const std::string &s){PgrSmartSettings options{};pgr_smart_parse_settings(s.data(),s.size(),&options);return options.auto_area_catch_m;}
+int inspectCandidate(const PgrVgpCandidateRequest &base,int32_t maxCatchM,PgrVgpCandidateResult *out){
+  if(maxCatchM<0)return CND->inspect(&base,out);
+  PgrVgpCandidateRequestV2 v2{};
+  v2.base=base;
+  v2.base.version=PGR_VC_REQUEST_V2_VERSION;
+  v2.base.size=sizeof(v2);
+  v2.max_catch_m=maxCatchM;
+  return CND->inspect(&v2.base,out);
+}
 void smartEvent(int ball,int berry,unsigned attempt,int grade=-1){
   const auto *t=static_cast<const PgrRuntimeTransportApi*>(pgrazor_runtime_transport_api(1));
   char detail[128];int n=grade<0?snprintf(detail,sizeof(detail),"ball=%d berry=%d attempt=%u",ball,berry,attempt):snprintf(detail,sizeof(detail),"ball=%d berry=%d grade=%d attempt=%u",ball,berry,grade,attempt);
@@ -1025,9 +1035,11 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
     rootFree(svcRoot);
   };
 
+  const std::string catchCfg = smartConfig();
   uint32_t catchBlock = !catchLane       ? 0
                         : !(in->mask & 1)  ? PGR_VGC_ST_CATCH_DISABLED
-                        : balls < 1&&!smartEnabled(smartConfig()) ? PGR_VGC_ST_OUT_BALLS
+                        : smartAutoAreaCatchM(catchCfg) == 0 ? PGR_VGC_ST_CATCH_DISABLED
+                        : balls < 1&&!smartEnabled(catchCfg) ? PGR_VGC_ST_OUT_BALLS
                         : stored >= capacity ? PGR_VGC_ST_STORAGE_FULL
                                              : 0;
   const bool canCatch = catchLane && catchBlock == 0;
@@ -1099,8 +1111,8 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
     PGR_LAP(scanLap, "vgp_enumerate");
     std::vector<uint32_t> indices;
     PgrSmartSettings catchList{};
-    if(smart){const std::string text=smartConfig();pgr_smart_parse_settings(text.data(),text.size(),&catchList);}
-    if(isCatch&&smartEnabled(smartConfig())){
+    if(isCatch)pgr_smart_parse_settings(catchCfg.data(),catchCfg.size(),&catchList);
+    if(smart){
       std::vector<std::pair<uint64_t,uint32_t>> ordered;
       std::map<std::string,uint64_t> current;
       // Bound bookkeeping and work per scan. Later candidates enter as earlier ones finish.
@@ -1111,10 +1123,15 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
         PgrVgpCandidateRequest q{PGR_VC_REQUEST_VERSION,sizeof(q)};
         q.action=PGR_VC_ACTION_SMART_CATCH;q.owner_tid=owner;q.lease_ms=remaining(in->lease_ms);
         q.lat=in->lat;q.lon=in->lon;q.target=rootGet(candidate);
-        PgrVgpCandidateResult r{};rc=CND->inspect(&q,&r);rootFree(candidate);
+        PgrVgpCandidateResult r{};rc=inspectCandidate(q,catchList.auto_area_catch_m,&r);rootFree(candidate);
         if(r.fort_handle){uint64_t f=r.fort_handle;rootCount.fetch_add(1);rootFree(f);}
         if(rc<0){cleanup();pauseError(o,rc);return false;}
-        if(rc!=PGR_VC_ELIGIBLE||r.key_len>=PGR_VC_KEY_CAPACITY){++discoveryTrace.rejected;if(r.reason<6)++discoveryTrace.reasons[r.reason];continue;}
+        if(rc!=PGR_VC_ELIGIBLE||r.key_len>=PGR_VC_KEY_CAPACITY){
+          ++discoveryTrace.rejected;
+          if(r.reason<6)++discoveryTrace.reasons[r.reason];
+          if(catchList.auto_area_catch_m>=0&&r.reason==PGR_VC_REASON_OUT_OF_RANGE)outRange++;
+          continue;
+        }
         std::string key(r.key,r.key_len);auto prior=smartArrival.find(key);
         uint64_t arrival=prior==smartArrival.end()?++smartArrivalSerial:prior->second;
         if(!current.emplace(key,arrival).second)continue;
@@ -1183,10 +1200,17 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
         std::lock_guard<std::mutex> g(manualMutex);
         manualObj = manualTarget ? rootGet(manualTarget) : nullptr;
       }
+      const std::string issueConfig = isCatch ? smartConfig() : std::string();
+      const int32_t issueCatchRadiusM = isCatch ? smartAutoAreaCatchM(issueConfig) : -1;
+      // A changed manager policy gets a fresh discovery pass and player position.
+      if(isCatch&&(issueCatchRadiusM>=0||catchList.auto_area_catch_m>=0)&&issueConfig!=catchCfg){
+        rootFree(cand);
+        break;
+      }
       PgrVgpCandidateRequest creq{};
       creq.version = PGR_VC_REQUEST_VERSION;
       creq.size = sizeof(creq);
-      creq.action = isCatch ? (smartEnabled(smartConfig())?PGR_VC_ACTION_SMART_CATCH:PGR_VC_ACTION_CATCH) : PGR_VC_ACTION_SPIN;
+      creq.action = isCatch ? (smartEnabled(issueConfig)?PGR_VC_ACTION_SMART_CATCH:PGR_VC_ACTION_CATCH) : PGR_VC_ACTION_SPIN;
       creq.owner_tid = owner;
       creq.lease_ms = remaining(in->lease_ms);
       creq.lat = in->lat;
@@ -1194,7 +1218,7 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
       creq.target = rootGet(cand);
       creq.manual = manualObj;
       PgrVgpCandidateResult cres{};
-      int ir = CND->inspect(&creq, &cres);
+      int ir = inspectCandidate(creq, issueCatchRadiusM, &cres);
       if (ir < 0) { rootFree(cand); cleanup(); pauseError(o, ir); return false; }
       uint64_t fort = cres.fort_handle;  // OWNED on an eligible spin
       if (fort) rootCount.fetch_add(1);
@@ -1248,7 +1272,7 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
       lane.phase = isCatch ? PGR_VGC_PH_ENCOUNTER : PGR_VGC_PH_SPIN;
       lane.target = cand;          // adopt (already counted)
       if(isCatch){
-        lane.smart_config=smartConfig();lane.smart=smartEnabled(lane.smart_config);
+        lane.smart_config=issueConfig;lane.smart=smartEnabled(lane.smart_config);
         if(lane.smart){lane.item_bag=rootNew(rootGet(itemBag));if(!lane.item_bag){if(fort)rootFree(fort);dropLane(lane, o);cleanup();pauseError(o,-20);return false;}}
       }
       lane.bag = rootNew(rootGet(pokeBag));
@@ -1260,7 +1284,9 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
       uintptr_t handle = 0;
       int issue;
       if (isCatch) {
-        if (manualMatches(lane.target)) { onRefused(o, owner, now, lane); refused = true; break; }
+        if (manualMatches(lane.target) || (issueCatchRadiusM>=0 && smartConfig()!=issueConfig)) {
+          onRefused(o, owner, now, lane); refused = true; break;
+        }
         PgrVgpActionsTarget req{PGR_VA_TARGET_VERSION, sizeof(req), in->epoch, owner, rootGet(lane.target)};
         issue = armActions(in, in->lease_ms) ? ACT->encounter(&req, &handle) : PGR_VA_OK;
       } else {

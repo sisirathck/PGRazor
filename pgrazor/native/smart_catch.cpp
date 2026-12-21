@@ -142,11 +142,14 @@ int pgr_smart_auto_ball(const double base[4],const int stock[4],int min_ball,int
 }
 extern "C" int pgr_smart_parse_settings(const char *text,size_t len,PgrSmartSettings *out){
  if(!out)return PGR_SMART_ERR_NULL_ARG;
- *out={};out->ball=1;out->premium=1;out->high_cp=1500;out->high_level=30;out->grade=3;out->curve=1;out->auto_target=75;
+ // Fail closed for malformed manager-scoped v13 payloads instead of reverting to unmanaged catching.
+ const bool managed_v13=text&&len>=3&&text[0]=='1'&&text[1]=='3'&&text[2]==';';
+ *out={};out->ball=1;out->premium=1;out->high_cp=1500;out->high_level=30;out->grade=3;out->curve=1;out->auto_target=75;out->auto_area_catch_m=managed_v13?0:-1;
  if(!text||len>PGR_SMART_CONFIG_MAX)return 0;
  std::vector<std::string> parts;size_t start=0;
- for(size_t i=0;i<=len;++i)if(i==len||text[i]==';'){parts.emplace_back(text+start,i-start);start=i+1;if(parts.size()>21)return 0;}
- const bool v12=parts.size()==21&&parts[0]=="12";
+ for(size_t i=0;i<=len;++i)if(i==len||text[i]==';'){parts.emplace_back(text+start,i-start);start=i+1;if(parts.size()>22)return 0;}
+ const bool v13=parts.size()==22&&parts[0]=="13";
+ const bool v12=v13||(parts.size()==21&&parts[0]=="12");
  const bool v11=v12||(parts.size()==20&&parts[0]=="11");
  const bool v10=v11||(parts.size()==19&&parts[0]=="10");
  const bool v9=v10||(parts.size()==19&&parts[0]=="9");
@@ -158,7 +161,7 @@ extern "C" int pgr_smart_parse_settings(const char *text,size_t len,PgrSmartSett
  const bool v3=v4||(parts.size()==13&&parts[0]=="3");
  const bool v2=v3||(parts.size()==12&&parts[0]=="2");
  if(!v2&&(parts.size()!=10||parts[0]!="1"))return 0;
- PgrSmartSettings s{};s.auto_target=75;s.max_ball=3;
+ PgrSmartSettings s{};s.auto_target=75;s.max_ball=3;s.auto_area_catch_m=-1;
  if(v2&&(!number(parts[9],0,1,s.auto_ball)||!number(parts[10],1,99,s.auto_target)))return 0;
  const std::string &species=parts[v2?11:9];
  // Version 10 sends an ordered berry list; older versions send one berry number, 0 for Off.
@@ -178,6 +181,7 @@ extern "C" int pgr_smart_parse_settings(const char *text,size_t len,PgrSmartSett
  if(v9&&!number(parts[18],0,1,s.premium_iv))return 0;
  if(v11&&!number(parts[19],0,1,s.premium_rare))return 0;
  if(v12&&!number(parts[20],1,3,s.max_ball))return 0;
+ if(v13&&!number(parts[21],0,50,s.auto_area_catch_m))return 0;
  *out=s;return 0;
 }
 extern "C" int pgr_smart_ball_cap(const PgrSmartSettings *s,int planned){
@@ -247,7 +251,7 @@ extern "C" void pgr_research_wild_seen(void *map_pokemon) __attribute__((weak));
 extern "C" int pgr_research_catch_needs() __attribute__((weak));
 extern "C" int pgr_smart_plan(void *target,void *itemBag,uint64_t owner,PgrSmartDecision *out){
  if(!out)return PGR_SMART_ERR_NULL_ARG;*out={};Operation op(owner);if(!op.ok)return 0;
- PgrSmartSettings settings{};std::string config;if(!read_config(config,settings))return 0;
+ PgrSmartSettings settings{};std::string config;if(!read_config(config,settings)||settings.auto_area_catch_m==0)return 0;
  Root map(target),bag(itemBag);if(!map.h||!bag.h)return PGR_SMART_ERR_GCHANDLE;
  const PgrVgpIncense *incense=pgr_vgp_kind(klass(map.get()));
  if((!incense&&!exact(map.get(),b.class_wildmap))||!exact(bag.get(),b.class_item_bag))return PGR_SMART_ERR_IDENTITY;

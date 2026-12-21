@@ -151,9 +151,26 @@ void pure_tests(){
   v=parse("12;1;1;701;0;0;0;3;1;0;75;;;0;0;0;0;0;0;1;1");assert(pgr_smart_ball_cap(&v,1)==1);
   v=parse("12;1;2;701;0;0;0;3;1;0;75;;;0;0;0;0;0;0;1;1");assert(pgr_smart_ball_cap(&v,2)==2); // standard above the cap
   v=parse("12;1;3;701;0;0;0;3;1;1;75;;;0;0;0;0;0;0;1;1");assert(pgr_smart_ball_cap(&v,1)==1); // by catch chance: standard unused
+  assert(v.auto_area_catch_m==-1); // older versions remain unmanaged
   assert(pgr_smart_ball_cap(nullptr,1)==3);
   for(const std::string &bad:{"12;1;1;701;0;0;0;3;1;0;75;;;0;0;0;0;0;0;1","12;1;1;701;0;0;0;3;1;0;75;;;0;0;0;0;0;0;1;0",
      "12;1;1;701;0;0;0;3;1;0;75;;;0;0;0;0;0;0;1;4","12;1;1;701;0;0;0;3;1;0;75;;;0;0;0;0;0;0;1;2;"})assert(!parse(bad).enabled);}
+ // Version 13: manager-scoped Auto Area Catch radius (0..50; 0 disables catching in manager scope).
+ {for(int r:{0,1,15,30,50}){
+   auto v=parse("13;1;1;701;0;0;0;3;1;0;75;;;0;0;0;0;0;0;1;2;"+std::to_string(r));
+   assert(v.enabled&&v.max_ball==2&&v.auto_area_catch_m==r);
+  }
+  for(const std::string &bad:{"13;1;1;701;0;0;0;3;1;0;75;;;0;0;0;0;0;0;1;2",
+     "13;1;1;701;0;0;0;3;1;0;75;;;0;0;0;0;0;0;1;2;-1",
+     "13;1;1;701;0;0;0;3;1;0;75;;;0;0;0;0;0;0;1;2;51",
+     "13;1;1;701;0;0;0;3;1;0;75;;;0;0;0;0;0;0;1;2;30m",
+     "13;1;1;701;0;0;0;3;1;0;75;;;0;0;0;0;0;0;1;2;30;",
+     "12;1;1;701;0;0;0;3;1;0;75;;;0;0;0;0;0;0;1;2;30"}){
+   auto parsed=parse(bad);assert(!parsed.enabled);
+   if(bad.rfind("13;",0)==0)assert(parsed.auto_area_catch_m==0); // fail closed for malformed v13
+   else assert(parsed.auto_area_catch_m==-1);
+  }
+  assert(!parse("13;"+std::string(4097,'x')).enabled&&parse("13;"+std::string(4097,'x')).auto_area_catch_m==0);}
  for(const std::string &bad:{"10;1;2;0;1;1500;30;3;1;0;75;;;0;0;0;0;0;1","10;1;2;707;1;1500;30;3;1;0;75;;;0;0;0;0;0;1","10;1;2;701,701;1;1500;30;3;1;0;75;;;0;0;0;0;0;1",
    "10;1;2;701,703,705,706;1;1500;30;3;1;0;75;;;0;0;0;0;0;1","10;1;2;701,;1;1500;30;3;1;0;75;;;0;0;0;0;0;1","9;1;2;701,703;1;1500;30;3;1;0;75;;;0;0;0;0;0;1",
    "10;1;2;701;1;1500;30;3;1;0;75;;;0;0;0;0;0","10;1;2;701;1;1500;30;3;1;0;75;;;0;0;6;0;0;1"})assert(!parse(bad).enabled);
@@ -249,6 +266,11 @@ int main(){
  auto tid=uint64_t(gettid());PgrSmartDecision d{};stock[1]=10;stock[4]=999;stock[705]=5;
  config="1;1;3;705;1;1500;30;3;1;25";
  assert(pgr_smart_plan(&wild,&bag,tid,&d)==0&&d.ball==1&&d.berry==705);assert(roots.empty());
+ config="13;1;3;705;1;1500;30;3;1;0;75;25;;0;0;0;0;0;1;1;3;0";
+ assert(pgr_smart_plan(&wild,&bag,tid,&d)==0&&!d.enabled);assert(roots.empty()); // manager radius 0 blocks plan
+ config="13;1;3;705;1;1500;30;3;1;0;75;25;;0;0;0;0;0;1;1;3;30";
+ assert(pgr_smart_plan(&wild,&bag,tid,&d)==0&&d.enabled&&d.ball==1&&d.berry==705);assert(roots.empty());
+ config="1;1;3;705;1;1500;30;3;1;25";
  stock[705]=0;assert(pgr_smart_plan(&wild,&bag,tid,&d)==0&&d.berry==0);assert(roots.empty());
  stock[1]=0;assert(pgr_smart_plan(&wild,&bag,tid,&d)==PGR_SMART_NO_BALLS);assert(roots.empty()); // Master stock cannot rescue
  stock[1]=10;assert(pgr_smart_plan(&wild,&bag,tid+1,&d)==0&&!d.enabled);assert(roots.empty());

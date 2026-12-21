@@ -47,7 +47,7 @@ def control_shell():
     specs.append(('pokemonDumpConfig', '', 'String'))
     specs.append(('concealUsernameConfig', '', 'String'))
     specs.append(('bulkTransferConfig', '', 'String'))
-    methods = []
+    methods = ['static Object autoAreaCatchSession(){return null;}']
     for name, params, expected_result in specs:
         actual = re.search(r'public static\s+(?:synchronized\s+)?([\w\[\]]+)\s+' + name + r'\(([^)]*)\)', source)
         assert actual, name

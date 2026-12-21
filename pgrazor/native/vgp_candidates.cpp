@@ -163,8 +163,18 @@ int inspect(const PgrVgpCandidateRequest *req, PgrVgpCandidateResult *out) {
   if (!out) return PGR_VC_ERR_NULL_ARG;
   *out = {PGR_VC_RESULT_VERSION, uint32_t(sizeof(*out)), 0, PGR_VC_REASON_INVALID, 0, 0, 0, {}};
   if (!req) return PGR_VC_ERR_NULL_ARG;
-  if (req->version != PGR_VC_REQUEST_VERSION) return PGR_VC_ERR_BAD_VERSION;
-  if (req->size != sizeof(*req)) return PGR_VC_ERR_BAD_SIZE;
+  int32_t maxCatchM = -1;
+  if (req->version == PGR_VC_REQUEST_VERSION) {
+    if (req->size != sizeof(*req)) return PGR_VC_ERR_BAD_SIZE;
+  } else if (req->version == PGR_VC_REQUEST_V2_VERSION) {
+    if (req->size != sizeof(PgrVgpCandidateRequestV2)) return PGR_VC_ERR_BAD_SIZE;
+    PgrVgpCandidateRequestV2 v2{};
+    std::memcpy(&v2, req, sizeof(v2));
+    maxCatchM = v2.max_catch_m;
+    if (maxCatchM < -1 || maxCatchM > PGR_VC_MAX_AUTO_AREA_CATCH_M) return PGR_VC_ERR_BAD_RANGE;
+  } else {
+    return PGR_VC_ERR_BAD_VERSION;
+  }
   if (!installed.load(std::memory_order_acquire)) return PGR_VC_ERR_NOT_INSTALLED;
   if (req->action != PGR_VC_ACTION_CATCH && req->action != PGR_VC_ACTION_SPIN && req->action != PGR_VC_ACTION_SMART_CATCH) return PGR_VC_ERR_BAD_ACTION;
   if (!req->target) return PGR_VC_ERR_NULL_ARG;
@@ -185,6 +195,7 @@ int inspect(const PgrVgpCandidateRequest *req, PgrVgpCandidateResult *out) {
 
   int err = 0;
   const bool isCatch = req->action != PGR_VC_ACTION_SPIN;
+  if (isCatch && maxCatchM == 0) { out->reason = PGR_VC_REASON_OUT_OF_RANGE; return PGR_VC_NOT; }
 
   Root target, manual;
   if (!target.set(req->target)) return PGR_VC_ERR_GCHANDLE;
@@ -228,7 +239,11 @@ int inspect(const PgrVgpCandidateRequest *req, PgrVgpCandidateResult *out) {
       std::memcpy(&clon, static_cast<char *>(p) + 8, sizeof(double));
       if (!std::isfinite(clat) || !std::isfinite(clon) || std::fabs(clat)>90 || std::fabs(clon)>180) { out->reason=PGR_VC_REASON_OUT_OF_RANGE; return PGR_VC_NOT; }
       double dist = haversine(req->lat, req->lon, clat, clon);
-      if (!std::isfinite(dist) || (req->action==PGR_VC_ACTION_CATCH && dist > 40.0)) { out->reason = PGR_VC_REASON_OUT_OF_RANGE; return PGR_VC_NOT; }
+      const bool outOfRange = !std::isfinite(dist) ||
+          (maxCatchM >= 0
+               ? dist > (req->action == PGR_VC_ACTION_CATCH && maxCatchM > 40 ? 40.0 : double(maxCatchM))
+               : (req->action == PGR_VC_ACTION_CATCH && dist > 40.0));
+      if (outOfRange) { out->reason = PGR_VC_REASON_OUT_OF_RANGE; return PGR_VC_NOT; }
     }
     // EncounterId (non-virtual) -> UInt64; key = 'p'<decimal>.
     uint64_t id;

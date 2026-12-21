@@ -53,11 +53,13 @@ enum PgrVgpCandidateInfo {
   PGR_VC_API_VERSION    = 1,
   PGR_VC_CONFIG_VERSION = 1,
   PGR_VC_REQUEST_VERSION = 1,
+  PGR_VC_REQUEST_V2_VERSION = 2,
   PGR_VC_RESULT_VERSION = 1,
   PGR_VC_MAX_LEASE_MS   = 2500,  // residual foreground lease ceiling (JS vgpLease gate)
   PGR_VC_ACTION_CATCH   = 0,     // target == VGP wild map pokemon
   PGR_VC_ACTION_SMART_CATCH = 2, // loaded visible wild; encounter determines usable range
   PGR_VC_ACTION_SPIN    = 1,     // target == VGP stop map object
+  PGR_VC_MAX_AUTO_AREA_CATCH_M = 50,  // manager-scoped Auto Area Catch ceiling (m)
   PGR_VC_MAX_FORT_UNITS = 256,   // accepted FortId length in UTF-16 code units (JS 1..256)
   PGR_VC_KEY_CAPACITY   = 1040   // out.key bytes: 1 prefix + <=1024 UTF-8 + NUL, rounded to 8
 };
@@ -78,7 +80,8 @@ enum PgrVgpCandidateStatus {
   PGR_VC_ERR_MANAGED       = -13,  // a managed getter threw
   PGR_VC_ERR_METADATA      = -14,  // a returned value had the wrong class (bool/latlng/uint64)
   PGR_VC_ERR_BAD_ACTION    = -15,  // action not catch/spin
-  PGR_VC_ERR_COORDS        = -16   // player lat/lon non-finite or out of range
+  PGR_VC_ERR_COORDS        = -16,  // player lat/lon non-finite or out of range
+  PGR_VC_ERR_BAD_RANGE     = -17   // v2 max_catch_m outside [-1, PGR_VC_MAX_AUTO_AREA_CATCH_M]
 };
 
 // out.reason when inspect() returns PGR_VC_NOT (benign skip). PGR_VC_REASON_NONE accompanies an
@@ -158,6 +161,20 @@ struct PgrVgpCandidateRequest {
 
 static_assert(sizeof(PgrVgpCandidateRequest) == 64,
               "PgrVgpCandidateRequest must remain 64 bytes on LP64");
+
+// Fixed LP64 version-2 request (72 bytes): appends an explicit manager-scoped Auto Area Catch filter
+// without repurposing reserved fields or modifying the v1 request ABI.
+//   max_catch_m == -1 -> unmanaged (exact v1 range behavior)
+//   max_catch_m ==  0 -> manager catch lane off (reject catch candidates)
+//   1..50             -> require distance <= max_catch_m (ordinary catch remains capped at 40 m)
+struct PgrVgpCandidateRequestV2 {
+  PgrVgpCandidateRequest base;  // version == PGR_VC_REQUEST_V2_VERSION, size == sizeof(PgrVgpCandidateRequestV2)
+  int32_t  max_catch_m;
+  uint32_t reserved2;           // 0
+};
+
+static_assert(sizeof(PgrVgpCandidateRequestV2) == 72,
+              "PgrVgpCandidateRequestV2 must remain 72 bytes on LP64");
 
 // Fixed LP64 result (1072 bytes). Always fully initialised by inspect() before any early return.
 struct PgrVgpCandidateResult {

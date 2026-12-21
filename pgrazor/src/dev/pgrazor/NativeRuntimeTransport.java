@@ -349,6 +349,7 @@ public final class NativeRuntimeTransport {
     private void buildSnapshot() throws Exception {
         ByteBuffer buffer = snapshotBuffer;
         buffer.clear();
+        Object catchSession = Control.autoAreaCatchSession();
         for (int i = 0; i < boolReaders.length; i++)
             buffer.put(OFF_BOOLS + i, (byte) (((Boolean) readSnapshot(boolReaders[i])) ? 1 : 0));
         for (int i = 0; i < intReaders.length; i++)
@@ -372,6 +373,11 @@ public final class NativeRuntimeTransport {
         if (!(pair instanceof String[]) || ((String[]) pair).length != 2) throw invalid();
         for (String part : (String[]) pair) { if (part == null) throw invalid(); putString(buffer, part); }
         putString(buffer, readSnapshot(smartCatchReader));
+        // VGP permissions and settings must describe the same manager session.
+        if (catchSession != Control.autoAreaCatchSession()) {
+            buffer.put(OFF_BOOLS + 36, (byte) 0); // vgpAllowed
+            buffer.put(OFF_BOOLS + 37, (byte) 0); // vgpEnabled
+        }
         putString(buffer, readSnapshot(gymAutomationReader)); // slot 8
         putString(buffer, readSnapshot(buddyEmotionReader)); // slot 9
         putString(buffer, readSnapshot(buddyEmotionHistoryReader)); // slot 10
