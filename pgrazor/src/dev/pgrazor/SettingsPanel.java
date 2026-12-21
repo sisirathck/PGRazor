@@ -1008,7 +1008,7 @@ final class SettingsPanel {
     private void buildAutomationPage() {
         // One-shot manual tasks; mirrors the quick-menu Automation hub, plus Research.
         LinearLayout page = page(MenuIcon.AUTOMATION, "Automation");
-        launch(group(page, "Automation Manager"), "Automation Manager", () -> AutomationManagerDialog.show(activity));
+        launch(group(page, "Automation Manager"), "Automation Manager", () -> AutomationManagerDialog.show(activity, this::open, this::showItemSettings));
         LinearLayout tasks = group(page, "One-shot tasks");
         caption(tasks, "Each task runs when you start it.");
         launch(tasks, "EZ Button Dailies", () -> EzDailiesDialog.show(activity));

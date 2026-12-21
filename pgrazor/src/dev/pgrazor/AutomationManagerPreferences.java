@@ -47,6 +47,9 @@ public final class AutomationManagerPreferences {
     static final String KEY_SHOW_ACTION_BUTTON = "automationManagerShowActionButton";
     static final String KEY_PAUSE_DURING_COOLDOWN = "automationManagerPauseDuringCooldown";
 
+    volatile AutomationManagerPlan.Step activity;
+    volatile boolean backgroundCatch = true;
+    volatile boolean backgroundSpin = true;
     private int savedAutoAreaCatchRadiusM = AUTO_AREA_CATCH_DEFAULT_M;
     private int savedAutoAreaSpinRadiusM = AUTO_AREA_SPIN_DEFAULT_M;
     private boolean randomizeRadii = false;
@@ -102,6 +105,8 @@ public final class AutomationManagerPreferences {
     }
 
     public synchronized void read(Properties p) {
+        backgroundCatch = p == null || Boolean.parseBoolean(p.getProperty("automationManagerBackgroundCatch", "true"));
+        backgroundSpin = p == null || Boolean.parseBoolean(p.getProperty("automationManagerBackgroundSpin", "true"));
         if (p == null) {
             savedAutoAreaCatchRadiusM = AUTO_AREA_CATCH_DEFAULT_M;
             savedAutoAreaSpinRadiusM = AUTO_AREA_SPIN_DEFAULT_M;
@@ -171,6 +176,8 @@ public final class AutomationManagerPreferences {
 
     public synchronized void write(Properties p) {
         if (p == null) return;
+        p.setProperty("automationManagerBackgroundCatch", String.valueOf(backgroundCatch));
+        p.setProperty("automationManagerBackgroundSpin", String.valueOf(backgroundSpin));
         // Persist only saved manager defaults; never persist active state or temporary overrides.
         p.setProperty(KEY_AUTO_AREA_CATCH_M, String.valueOf(savedAutoAreaCatchRadiusM));
         p.setProperty(KEY_AUTO_AREA_SPIN_M, String.valueOf(savedAutoAreaSpinRadiusM));
@@ -340,6 +347,8 @@ public final class AutomationManagerPreferences {
 
     public synchronized int resolveWalkSpeedKmh() {
         if (!active) return UNMANAGED_RADIUS_M;
+        AutomationManagerPlan.Step step = activity;
+        if (step != null && step.speed >= 0) return step.speed;
         if (runtimeWalkSpeedOverrideKmh != null) return runtimeWalkSpeedOverrideKmh;
         return savedWalkSpeedKmh;
     }
@@ -432,7 +441,9 @@ public final class AutomationManagerPreferences {
      */
     public synchronized int resolveAutoAreaCatchRadiusM(boolean shinyScannerActive) {
         if (!active) return UNMANAGED_RADIUS_M;
-        if (shinyScannerActive) return 0;
+        if (shinyScannerActive || !backgroundCatch) return 0;
+        AutomationManagerPlan.Step step = activity;
+        if (step != null && step.catchM >= 0) return step.catchM;
         if (runtimeAutoAreaCatchOverrideM != null) return runtimeAutoAreaCatchOverrideM;
         return savedAutoAreaCatchRadiusM;
     }
@@ -446,6 +457,9 @@ public final class AutomationManagerPreferences {
      */
     public synchronized int resolveAutoAreaSpinRadiusM() {
         if (!active) return UNMANAGED_RADIUS_M;
+        if (!backgroundSpin) return 0;
+        AutomationManagerPlan.Step step = activity;
+        if (step != null && step.spinM >= 0) return step.spinM;
         if (runtimeAutoAreaSpinOverrideM != null) return runtimeAutoAreaSpinOverrideM;
         return savedAutoAreaSpinRadiusM;
     }

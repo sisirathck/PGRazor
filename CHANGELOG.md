@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Automation Manager adds ordered EZ Button Dailies and Auto-walk activities, per-step overrides, saved Global Rules sections, live progress and named presets.
+
 - Automation Manager’s **Batch Catch** uses its own radius even when Auto Throw, Catch on Map and manual Area Catch are off. **Smart Catch** uses Autopilot’s catch rules with an independent, single-encounter speed setting.
 
 ### New features

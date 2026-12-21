@@ -1502,6 +1502,7 @@ public final class Control {
         AutoMax.tick(joystickHeld);
         AutoGym.tick(joystickHeld);
         StampRally.tick(joystickHeld);
+        AutomationManager.tickPlan(joystickHeld);
         EzDailies.tick(joystickHeld);
         MultiAccount.tick();
         PtcImport.tick();

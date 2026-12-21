@@ -1,5 +1,8 @@
-// Real MuMu captures; original evidence and crop receipts are retained locally.
+// Real Android captures; original evidence is retained locally.
 const shots = {
+  "automation-manager-dashboard": {"id": "automation-manager-dashboard", "src": "images/guides/automation-manager-dashboard.png", "width": 774, "height": 860, "title": "Automation Manager dashboard", "caption": "Global Rules apply across the plan. Expand any section to edit its settings."},
+  "automation-manager-dailies": {"id": "automation-manager-dailies", "src": "images/guides/automation-manager-dailies.png", "width": 774, "height": 710, "title": "EZ Button checklist", "caption": "Choose the tasks to run for the current account. Leave each slider at the far left to inherit global settings."},
+  "automation-manager-batch-catch": {"id": "automation-manager-batch-catch", "src": "images/guides/automation-manager-batch-catch.png", "width": 774, "height": 967, "title": "Batch Catch in Automation Manager", "caption": "The floating AM preset with Batch Catch selected. The preset uses the Auto Area Catch slider and the existing Catch on Map settings."},
   "autopilot": {"id": "autopilot", "src": "images/guides/autopilot.webp", "width": 1040, "height": 1577, "title": "Autopilot settings", "caption": "The Autopilot page: the map button and status, what it does nearby, the estimated cooldown stop, ball by catch chance, berry choices, Ultra Ball rules and thresholds, and throw rating. Start or stop it with the Autopilot button on the map."},
   "buddy-emotion": {"id": "buddy-emotion", "src": "images/guides/buddy-emotion.webp", "width": 1040, "height": 660, "title": "Buddy care settings", "caption": "Buddy Emotion Engine on the Buddy, Eggs & Friends page with berry order, reserves, optional gift opening and EP overlay. This capture's account had no buddy chosen, so the status asks for one; it is not a guaranteed excitement time."},
   "buddy-priority": {"id": "buddy-priority", "src": "images/guides/buddy-priority.webp", "width": 959, "height": 615, "title": "Choose a berry order", "caption": "The numbered berry selections determine feeding order: Nanab first, then Razz, then Pinap in this example. Premium berries are unchecked. Save applies the choice; Cancel leaves it unchanged."},
@@ -17,6 +20,7 @@ const shots = {
   "mateo-gift-exchange": {"id": "mateo-gift-exchange", "src": "images/guides/mateo-gift-exchange.webp", "width": 1040, "height": 245, "title": "Exchange gifts with Mateo", "caption": "The Exchange gifts with Mateo switch in the Routes group of Catch & Collects. It is saved per account and off by default."},
 };
 export const guideScreenshots = {
+  "automation-manager": [shots["automation-manager-dashboard"], shots["automation-manager-dailies"], shots["automation-manager-batch-catch"]],
   "autopilot": [shots["autopilot"]],
   "buddy-emotion": [shots["buddy-emotion"], shots["buddy-priority"]],
   "batch-evolution": [shots["batch-evolution"]],

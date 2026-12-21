@@ -87,7 +87,9 @@ public final class AutomationManagerTest {
 
         Properties written = new Properties();
         prefs.write(written);
-        check(written.size() == 14, "Only saved manager settings may persist: " + written);
+        check(written.size() == 16, "Only saved manager settings may persist: " + written);
+        check("true".equals(written.getProperty("automationManagerBackgroundCatch"))
+            && "true".equals(written.getProperty("automationManagerBackgroundSpin")), "Both background lanes default on");
         check("true".equals(written.getProperty("automationManagerBatchCatch")), "AM must default to Batch Catch");
         check("false".equals(written.getProperty("automationManagerShowActionButton")), "Saved action button key mismatch");
         check("true".equals(written.getProperty("automationManagerPauseDuringCooldown")), "Saved cooldown pause key mismatch");
@@ -273,6 +275,49 @@ public final class AutomationManagerTest {
         AutomationManager.onPresetPois(cluster);
         check(!AutomationManager.active() && !AutomationManager.awaitingPresetPois()
             && AutomationManager.autoWalkNote().isEmpty(), "Stopping AM must cancel the pending walk");
+
+        // The controller fixture exposes pending tasks and completion independently.
+        AutomationManagerPlan.Step daily = new AutomationManagerPlan.Step(7, 150, false, 0, 16, 5);
+        AutomationManagerPlan.Step walk = new AutomationManagerPlan.Step(0, 3, false, -1, -1, 8);
+        AutomationManager.replaceActivities(java.util.Arrays.asList(daily, walk));
+        Properties roundTrip = new Properties();
+        AutomationManager.write(roundTrip);
+        AutomationManager.read(roundTrip);
+        check(AutomationManager.activities().size() == 2, "Save both activities in priority order");
+        int original = AutomationManager.savedAutoAreaCatchRadiusM();
+        EzDailies.pendingMask = 6;
+        AutomationManager.togglePreset(cluster);
+        check(EzDailies.started == 6 && !AutomationManager.awaitingPresetPois(), "Only pending tasks run before walking");
+        check(AutomationManager.effectiveAutoAreaCatchRadiusM() == 0 && AutomationManager.effectiveWalkSpeedKmh() == 5,
+            "Apply activity overrides including explicit zero");
+        AutomationManager.tickPlan(false);
+        check(AutomationManager.currentActivity() == 0, "Do not pass an unfinished checklist");
+        EzDailies.state = 1;
+        AutomationManager.tickPlan(false);
+        check(AutomationManager.currentActivity() == 1 && AutomationManager.awaitingPresetPois(),
+            "Walk waits for fresh nearby data after dailies");
+        check(AutomationManager.effectiveAutoAreaCatchRadiusM() == original && AutomationManager.effectiveWalkSpeedKmh() == 8,
+            "Walk inherits global catch range without leaking daily overrides");
+        AutomationManager.setBackgroundCatch(false);
+        AutomationManager.setBackgroundSpin(false);
+        check(AutomationManager.catchLaneHeld() && AutomationManager.spinLaneHeld(), "Global switches hold both lanes");
+        AutomationManager.setBackgroundCatch(true);
+        AutomationManager.setBackgroundSpin(true);
+        AutomationManager.onPresetPois(cluster);
+        check(Control.engine.walking, "Follow-up walk starts");
+        AutomationManager.tickPlan(true);
+        check(!AutomationManager.active() && !Control.engine.walking, "Manual input cancels the managed sequence");
+        EzDailies.started = 0;
+        EzDailies.pendingMask = 0;
+        AutomationManager.togglePreset(cluster);
+        check(EzDailies.started == 0 && Control.engine.walking, "Already complete checklist skips straight to walk");
+        AutomationManager.stop();
+        EzDailies.pendingMask = 511;
+        AutomationManager.togglePreset(cluster);
+        EzDailies.state = -1;
+        AutomationManager.tickPlan(false);
+        check(!AutomationManager.active() && !Control.engine.walking, "Failed daily must not start a walk");
+        AutomationManager.replaceActivities(java.util.Collections.emptyList());
 
         // Cooldown pause holds both Catch & Spin lanes while keeping saved radii, then resumes when cooldown ends.
         resetRuntimeControls();

@@ -131,23 +131,63 @@ public final class EzDailies {
         doneMask |= s.bit();
     }
 
+    private static Object managerOwner;
+    private static boolean managerFinished;
+    private static int managedFailures;
+    private static boolean progressDirty;
+
+    private static void saveProgress() {
+        synchronized (LOCK) {
+            if (!progressDirty) return;
+            progressDirty = false;
+        }
+        Control.saveSettings();
+    }
+
+    static int pending(int mask) {
+        synchronized (LOCK) { return mask & ALL & ~(today().equals(doneDay) ? doneMask : 0); }
+    }
+
+    static void startManaged(int mask, Object owner) {
+        start(mask, Double.NaN, false, owner);
+    }
+
+    static int managedState(Object owner) {
+        synchronized (LOCK) {
+            if (managerOwner != owner) return -1;
+            return running ? 0 : managerFinished ? 1 : -1;
+        }
+    }
+
+    static void stopManaged(Object owner) { stop(owner); }
+
     public static void start(int mask) { start(mask, Double.NaN, true); }
     /** The Daily Incense Session: only the incense step, walking {@code heading}; the EZ Dailies choice is kept. */
     public static void startIncense(double heading) { start(Step.INCENSE.bit(), heading, false); }
     private static void start(int mask, double heading, boolean remember) {
+        start(mask, heading, remember, null);
+    }
+
+    private static void start(int mask, double heading, boolean remember, Object owner) {
         if ((mask & ALL) == 0) throw new IllegalArgumentException("Choose at least one daily.");
         if (!Control.automationReady()) throw new IllegalStateException("Wait for the game and location to be ready.");
         if (MultiAccount.blocks(MultiAccount.Kind.DAILIES) || AutoRaid.running() || AutoRocket.running() || AutoMax.running() || AutoGym.running() || StampRally.running() || OneShotAutomation.enabled()
             || GiftBatchSettings.running()||Friends.running()||Trade.running() || BatchEvolutionSettings.enabled() || ShundoSniper.active() || GymAutomationSettings.running())
             throw new IllegalStateException("Stop the current automation first.");
         synchronized (LOCK) {
-            if (running) return;
+            if (running) {
+                if (owner != null) throw new IllegalStateException("EZ Button is already running");
+                return;
+            }
+            managerOwner = owner;
+            managerFinished = false;
+            managedFailures = 0;
             if (remember) steps = mask & ALL;
             queue = mask & ALL; current = -1; started = false; token++; running = true; giftRetried = false; incenseHeading = heading;
             // Only steps already done today ticked: the user wants them again, so run them anyway.
             boolean allDone = true;
             for (Step s : Step.values()) if ((queue & s.bit()) != 0 && !doneToday(s)) allDone = false;
-            again = allDone;
+            again = owner == null && allDone;
             java.util.Arrays.fill(results, null);
             message = "Starting";
         }
@@ -155,10 +195,12 @@ public final class EzDailies {
         Control.event("ez-dailies-session", "Started");
     }
 
-    public static void stop() {
+    public static void stop() { stop(null); }
+
+    private static void stop(Object owner) {
         Step step;
         synchronized (LOCK) {
-            if (!running) return;
+            if (!running || (owner != null && owner != managerOwner)) return;
             step = current >= 0 ? Step.values()[current] : null;
             if (step != null && results[step.ordinal()] == null) results[step.ordinal()] = "Stopped";
             running = false; current = -1; token++; message = "Stopped";
@@ -169,7 +211,7 @@ public final class EzDailies {
         if (step == Step.ROUTE) { Control.setGameRoutesPlanning(false); if (Control.gameRoutesRunning()) Control.stopGameRoutes(); }
     }
 
-    public static void reset() { synchronized (LOCK) { running = false; current = -1; token++; message = "Not running"; } }
+    public static void reset() { synchronized (LOCK) { managerOwner = null; running = false; current = -1; token++; message = "Not running"; } }
     /** A different game account is coming (after a restart): its done record is kept by account id. */
     public static void accountChanged() { synchronized (LOCK) { java.util.Arrays.fill(results, null); } }
 
@@ -222,13 +264,19 @@ public final class EzDailies {
     // Holds LOCK.
     private static void finishStep(Step s, String text, boolean done) {
         results[s.ordinal()] = text.isEmpty() ? (done ? "Done" : "Skipped") : text;
-        if (done) markDone(s);
+        if (done) {
+            markDone(s);
+            progressDirty = true;
+        } else if (managerOwner != null && !text.startsWith("Skipped:")) {
+            managedFailures |= s.bit();
+        }
         current = -1; started = false; token++; incenseUntil = 0; incenseWalkStarted = false;
         Control.event("ez-dailies-step", s.label + ": " + results[s.ordinal()]);
     }
 
     /** Called by the main movement loop: hands out the next step and watches the Java-side ones. */
     public static void tick(boolean manual) {
+        saveProgress();
         Step step; boolean begin;
         synchronized (LOCK) {
             if (!running) return;
@@ -239,9 +287,10 @@ public final class EzDailies {
                     StringBuilder bad = new StringBuilder();
                     for (Step s : ORDER) {
                         String r = results[s.ordinal()];
-                        if (r != null && (r.startsWith("Stopped") || r.startsWith("Error") || r.toLowerCase(Locale.US).startsWith("batch stopped")))
+                        if ((managedFailures & s.bit()) != 0 || r != null && (r.startsWith("Stopped") || r.startsWith("Error") || r.toLowerCase(Locale.US).startsWith("batch stopped")))
                             bad.append(bad.length() == 0 ? "" : ", ").append(s.label);
                     }
+                    managerFinished = bad.length() == 0;
                     running = false; message = bad.length() == 0 ? "Done" : "Done; didn't finish: " + bad;
                     Control.saveSettings(); Control.event("ez-dailies-session", message); return;
                 }
@@ -249,7 +298,7 @@ public final class EzDailies {
                 Step s = Step.values()[next];
                 message = s.label + ": starting";
                 // A buddy cycle spends the game's daily buddy swaps, so a second run waits for tomorrow too.
-                if (!again && (s == Step.GIFTS || s == Step.ROUTE || s == Step.LEADER || (s == Step.BUDDY && buddyCycle)) && doneToday(s)) { results[next] = "Done earlier today"; current = -1; return; }
+                if (!again && (managerOwner != null || s == Step.GIFTS || s == Step.ROUTE || s == Step.LEADER || (s == Step.BUDDY && buddyCycle)) && doneToday(s)) { results[next] = "Done earlier today"; current = -1; return; }
                 if ((s == Step.ROUTE || s == Step.INCENSE) && !Control.desiredEnabled()) { results[next] = "Skipped: needs Location spoofing"; current = -1; return; }
                 incenseUntil = 0; incenseWalkStarted = false;
             }
