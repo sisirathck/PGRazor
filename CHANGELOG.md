@@ -5,6 +5,7 @@
 ### New features
 
 - **Shiny Sniper** can walk to each target at your selected speed. Turn on **Walk to each Pokémon** to skip targets you can't reach in time and check each one on arrival. Teleporting remains the default.
+- **Automation Manager** adds a manager-owned **Auto Area Catch** radius for Autopilot. In **Settings → Automation → Automation Manager**, enable the manager and choose 0–50 m. While it is active, Autopilot only catches within that distance of your current position; 0 pauses catching while spinning continues. Shiny Scanner temporarily suspends the catch radius and keeps the saved value. Standalone Autopilot and manual Area Catch are unchanged.
 
 ## v0.3.28
 

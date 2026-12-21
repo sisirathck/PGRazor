@@ -257,6 +257,28 @@ export const featureGuides = [
     ],
   },
   {
+    id: 'automation-manager',
+    title: 'Automation Manager',
+    category: 'Automation',
+    summary:
+      'Give Autopilot its own manager-scoped Auto Area Catch radius without changing standalone settings.',
+    where: 'Settings > Automation > Automation Manager.',
+    steps: [
+      'Open Settings > Automation and tap Automation Manager.',
+      'Tick Enable Auto Area Catch manager. The manager starts inactive, and enabling it is runtime-only.',
+      'Drag Auto Area Catch from 0 to 50 m in 1 m steps. 0 m pauses Autopilot’s catch lane in manager scope while spinning and the other lanes keep their settings.',
+      'Start Autopilot from its usual button on the map. It only picks catches within that distance of your current position. Game range, eligibility and catch rules still apply; ordinary catches remain capped at 40 m.',
+      'Use Shiny Scanner normally. While it is on, Auto Area Catch is temporarily suspended and the saved radius is kept for when you turn it off.',
+      'Untick the manager switch to return to standalone Autopilot and manual Area Catch behavior.',
+    ],
+    notes: [
+      'The manager has its own saved radius; it does not change manual Area Catch (Off/15/30/50 m) or standalone Autopilot preferences.',
+      'Distances are measured from your current player position and follow it while you move. The game still decides whether an encounter is eligible or a catch is allowed.',
+      'The active switch is runtime-only and clears on settings reload, backgrounding, disconnect or a manager stop; the saved radius stays.',
+      'This first manager screen covers Auto Area Catch only.',
+    ],
+  },
+  {
     id: 'gym-slotter',
     title: 'Gym Slotter & Berry Feeder',
     category: 'Automation',

@@ -20,6 +20,8 @@ The feature list and how-to guides live on the website, so there is one place to
 
 **Unreleased:** **Overlay positions** — Use Overlay positions in Settings to move a panel back on screen or reset its placement.
 
+**Unreleased:** **Automation Manager** — Open **Settings → Automation → Automation Manager** to set a manager-owned **Auto Area Catch** radius (0–50 m) for Autopilot. 0 m pauses only the manager's catch lane; Shiny Scanner suspends Auto Area Catch while keeping the saved radius. Standalone Autopilot and manual Area Catch are unchanged.
+
 ## Install
 
 There are two builds. Each release lists the Pokémon GO version it supports; native features are built for that exact version.
