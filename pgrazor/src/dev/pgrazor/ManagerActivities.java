@@ -3,6 +3,10 @@ package dev.pgrazor;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.text.TextUtils;
+import android.view.Gravity;
 import android.view.View;
 import android.widget.*;
 import dev.pgrazor.AutomationManagerPlan.Step;
@@ -24,6 +28,7 @@ final class ManagerActivities {
         this.activity = activity;
         ui = body.getContext();
         layout = ManagerRules.layout(ui);
+        body.setPadding(Theme.dp(ui, 12), Theme.dp(ui, 2), Theme.dp(ui, 12), Theme.dp(ui, 12));
         cards = column();
         body.addView(cards);
         add = action(body, "+   Add activity", v -> {
@@ -33,6 +38,29 @@ final class ManagerActivities {
                 .create();
             show(dialog);
         });
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(-1, Theme.dp(ui, 42));
+        alp.topMargin = Theme.dp(ui, 4);
+        add.setLayoutParams(alp);
+        add.setTextSize(13);
+        add.setTypeface(Theme.medium());
+        styleAddButton();
+    }
+
+    private void styleAddButton() {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(Theme.dp(ui, Theme.RADIUS_CONTROL));
+        bg.setColor(Theme.surface());
+        bg.setStroke(Math.max(1, Theme.dp(ui, 1)), Theme.border());
+        add.setBackground(SettingsUi.ripple(bg));
+        add.setTextColor(Theme.accent());
+        add.setStateListAnimator(null);
+        add.setElevation(0);
+    }
+
+    void applyTheme() {
+        styleAddButton();
+        rendered = null;
+        if (update != null) update.run();
     }
 
     private void show(AlertDialog dialog) {
@@ -83,42 +111,105 @@ final class ManagerActivities {
         rendered = key.toString();
         cards.removeAllViews();
         add.setVisibility(active || steps.size() >= AutomationManagerPlan.LIMIT ? View.GONE : View.VISIBLE);
-        if (steps.isEmpty()) label(cards, "Catch and spin use the global settings until you stop. Add activities to run a sequence.");
+        if (steps.isEmpty()) {
+            TextView empty = label(cards, "Catch & spin run using Global Settings. Add activities to build an ordered sequence.");
+            empty.setTextSize(12);
+            empty.setTextColor(Theme.muted());
+            empty.setPadding(Theme.dp(ui, 4), Theme.dp(ui, 4), Theme.dp(ui, 4), Theme.dp(ui, 8));
+        }
         for (int i = 0; i < steps.size(); i++) {
             int index = i;
             Step step = steps.get(i);
+            boolean isCurrent = current == i;
+            boolean isDone = current > i;
+
             LinearLayout card = column();
-            int pad = Theme.dp(ui, 8);
-            card.setPadding(pad, pad, pad, pad);
-            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-            bg.setColor(current == i ? Theme.accentSoft() : Theme.raised());
-            bg.setCornerRadius(Theme.dp(ui, 14));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(isCurrent ? Theme.accentSoft() : Theme.surface());
+            bg.setCornerRadius(Theme.dp(ui, 11));
+            bg.setStroke(Math.max(1, Theme.dp(ui, 1)), isCurrent ? Theme.accent() : Theme.border());
             card.setBackground(bg);
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-            params.bottomMargin = pad;
+            params.bottomMargin = Theme.dp(ui, 8);
             cards.addView(card, params);
-            String phase = i == current ? "  ·  In progress" : i < current ? "  ·  Finished" : "";
-            String summary = step.daily()
-                ? Integer.bitCount(EzDailies.pending(step.dailyMask)) + " of " + Integer.bitCount(step.dailyMask) + " pending"
-                : step.count + " stops" + (step.loop ? " · repeat" : "");
-            String caption = (i + 1) + "    " + step.title() + "   ·   " + summary + phase;
-            TextView title = label(card, "");
-            title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-            title.setFocusable(true);
-            title.setMinHeight(Theme.dp(ui, 44));
-            title.setGravity(android.view.Gravity.CENTER_VERTICAL);
+
+            // Clean header row: step badge + title/summary + chevron
+            LinearLayout header = new LinearLayout(ui);
+            header.setOrientation(LinearLayout.HORIZONTAL);
+            header.setGravity(Gravity.CENTER_VERTICAL);
+            header.setPadding(Theme.dp(ui, 10), Theme.dp(ui, 10), Theme.dp(ui, 12), Theme.dp(ui, 10));
+            header.setMinimumHeight(Theme.dp(ui, 48));
+            header.setClickable(true);
+            header.setFocusable(true);
+            header.setBackground(Theme.rowRipple(ui));
+            card.addView(header);
+
+            TextView badge = new TextView(ui);
+            badge.setText(isDone ? "✓" : String.valueOf(i + 1));
+            badge.setTextSize(12);
+            badge.setTypeface(Theme.medium());
+            badge.setGravity(Gravity.CENTER);
+            badge.setTextColor(isCurrent ? Theme.accent() : isDone ? Theme.success() : Theme.muted());
+            GradientDrawable badgeBg = new GradientDrawable();
+            badgeBg.setCornerRadius(Theme.dp(ui, 8));
+            badgeBg.setColor(isCurrent ? Theme.accentSoft() : Theme.raised());
+            badgeBg.setStroke(Math.max(1, Theme.dp(ui, 1)), isCurrent ? Theme.accent() : Theme.border());
+            badge.setBackground(badgeBg);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(Theme.dp(ui, 26), Theme.dp(ui, 26));
+            blp.rightMargin = Theme.dp(ui, 10);
+            header.addView(badge, blp);
+
+            LinearLayout texts = column();
+            TextView title = new TextView(ui);
+            title.setText(step.title());
+            title.setTextSize(14);
+            title.setTypeface(Theme.medium());
+            title.setTextColor(Theme.ink());
+            title.setMaxLines(1);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            texts.addView(title);
+
+            String phase = isCurrent ? " · In progress" : isDone ? " · Finished" : "";
+            String summaryText = step.daily()
+                ? Integer.bitCount(EzDailies.pending(step.dailyMask)) + " of " + Integer.bitCount(step.dailyMask) + " pending" + phase
+                : step.count + " stops" + (step.loop ? " · repeat" : "") + phase;
+            TextView sub = new TextView(ui);
+            sub.setText(summaryText);
+            sub.setTextSize(12);
+            sub.setTextColor(isCurrent ? Theme.accent() : Theme.muted());
+            sub.setMaxLines(1);
+            sub.setEllipsize(TextUtils.TruncateAt.END);
+            texts.addView(sub);
+            header.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
+
+            SettingsUi.Chevron chevron = new SettingsUi.Chevron(ui);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(Theme.dp(ui, 16), Theme.dp(ui, 16));
+            clp.leftMargin = Theme.dp(ui, 8);
+            header.addView(chevron, clp);
+
             LinearLayout details = column();
+            details.setPadding(Theme.dp(ui, 12), Theme.dp(ui, 2), Theme.dp(ui, 12), Theme.dp(ui, 12));
             card.addView(details);
+
+            View rule = new View(ui);
+            rule.setBackgroundColor(Theme.border());
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, Math.max(1, Theme.dp(ui, 1)));
+            rlp.bottomMargin = Theme.dp(ui, 8);
+            details.addView(rule, rlp);
+
             String layoutKey = "activity/" + step.id;
             Runnable display = () -> {
-                title.setText((layout.getBoolean(layoutKey, false) ? "▾   " : "▸   ") + caption);
-                details.setVisibility(layout.getBoolean(layoutKey, false) ? View.VISIBLE : View.GONE);
+                boolean open = layout.getBoolean(layoutKey, false);
+                details.setVisibility(open ? View.VISIBLE : View.GONE);
+                chevron.open = open;
+                chevron.invalidate();
             };
-            title.setOnClickListener(v -> {
+            header.setOnClickListener(v -> {
                 layout.edit().putBoolean(layoutKey, details.getVisibility() != View.VISIBLE).apply();
                 display.run();
             });
             display.run();
+
             if (step.daily()) {
                 StringBuilder lines = new StringBuilder();
                 int pending = EzDailies.pending(step.dailyMask);
@@ -131,27 +222,77 @@ final class ManagerActivities {
                     if (done) lines.append("  ·  Done today");
                     else if (!result.isEmpty() && !"Done today".equals(result)) lines.append("  ·  ").append(result);
                 }
-                label(details, lines.toString());
-            } else label(details, "Up to " + step.count + " stops  ·  " + (step.loop ? "Repeat until stopped" : "One pass"));
+                TextView tasksView = new TextView(ui);
+                tasksView.setText(lines.toString());
+                tasksView.setTextSize(12);
+                tasksView.setLineSpacing(Theme.dp(ui, 2), 1.15f);
+                tasksView.setTextColor(Theme.muted());
+                tasksView.setPadding(0, Theme.dp(ui, 2), 0, Theme.dp(ui, 6));
+                details.addView(tasksView);
+            } else {
+                TextView info = new TextView(ui);
+                info.setText("Up to " + step.count + " stops  ·  " + (step.loop ? "Repeat until stopped" : "One pass"));
+                info.setTextSize(12);
+                info.setTextColor(Theme.muted());
+                info.setPadding(0, Theme.dp(ui, 2), 0, Theme.dp(ui, 4));
+                details.addView(info);
+            }
+
             List<String> changes = new ArrayList<>();
             if (step.catchM >= 0) changes.add("Catch " + step.catchM + " m");
             if (step.spinM >= 0) changes.add("Spin " + step.spinM + " m");
             if (step.speed >= 0) changes.add("Walk " + step.speed + " km/h");
-            label(details, changes.isEmpty() ? "Uses global settings" : "Overrides · " + android.text.TextUtils.join("  ·  ", changes));
+            TextView overrides = new TextView(ui);
+            overrides.setText(changes.isEmpty() ? "Uses global settings" : "Overrides  ·  " + TextUtils.join("  ·  ", changes));
+            overrides.setTextSize(12);
+            overrides.setTextColor(changes.isEmpty() ? Theme.faint() : Theme.accent());
+            overrides.setPadding(0, 0, 0, Theme.dp(ui, 8));
+            details.addView(overrides);
+
             if (!active) {
                 LinearLayout row = new LinearLayout(ui);
+                row.setOrientation(LinearLayout.HORIZONTAL);
                 details.addView(row);
-                action(row, "Edit", v -> edit(index, step));
-                action(row, "↑", v -> move(index, -1)).setEnabled(i > 0);
-                action(row, "↓", v -> move(index, 1)).setEnabled(i + 1 < steps.size());
-                action(row, "Remove", v -> {
+                Button editBtn = miniAction(row, "Edit", v -> edit(index, step), 1.2f);
+                Button upBtn = miniAction(row, "↑", v -> move(index, -1), 0.7f);
+                upBtn.setEnabled(i > 0);
+                upBtn.setAlpha(i > 0 ? 1f : 0.4f);
+                Button downBtn = miniAction(row, "↓", v -> move(index, 1), 0.7f);
+                downBtn.setEnabled(i + 1 < steps.size());
+                downBtn.setAlpha(i + 1 < steps.size() ? 1f : 0.4f);
+                Button removeBtn = miniAction(row, "Remove", v -> {
                     List<Step> copy = AutomationManager.activities();
                     copy.remove(index);
                     save(copy);
-                });
+                }, 1.3f);
+                removeBtn.setTextColor(Theme.danger());
+                editBtn.setTextColor(Theme.ink());
             }
         }
-        Theme.style(cards);
+    }
+
+    private Button miniAction(LinearLayout row, String text, View.OnClickListener click, float weight) {
+        Button b = new Button(ui);
+        b.setAllCaps(false);
+        b.setText(text);
+        b.setTextSize(12);
+        b.setTypeface(Theme.medium());
+        b.setTextColor(Theme.muted());
+        b.setStateListAnimator(null);
+        b.setElevation(0);
+        b.setPadding(Theme.dp(ui, 6), 0, Theme.dp(ui, 6), 0);
+        b.setMinHeight(Theme.dp(ui, 36));
+        b.setMinimumHeight(Theme.dp(ui, 36));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(Theme.dp(ui, 8));
+        bg.setColor(Theme.raised());
+        bg.setStroke(Math.max(1, Theme.dp(ui, 1)), Theme.border());
+        b.setBackground(SettingsUi.ripple(bg));
+        b.setOnClickListener(click);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, Theme.dp(ui, 36), weight);
+        lp.leftMargin = row.getChildCount() == 0 ? 0 : Theme.dp(ui, 6);
+        row.addView(b, lp);
+        return b;
     }
 
     private void move(int index, int delta) {

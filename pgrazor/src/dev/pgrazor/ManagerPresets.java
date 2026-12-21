@@ -63,7 +63,7 @@ final class ManagerPresets {
         picker.setEnabled(!AutomationManager.active());
         Properties settings = current();
         String label = settings.equals(plans.get(selected)) ? selected : "Custom settings";
-        picker.setText(label + "  ▾");
+        picker.setText(label);
     }
 
     void open(Button picker, Runnable update) {

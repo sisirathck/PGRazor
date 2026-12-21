@@ -57,7 +57,7 @@ final class WalkSpeedRange extends FrameLayout {
     void refresh(int min, int max) {
         low.setProgress(min);
         high.setProgress(max);
-        String text = "Random speed  ·  " + min + "–" + max + " km/h";
+        String text = min + "–" + max + " km/h";
         if (!text.contentEquals(label.getText())) {
             label.setText(text);
             invalidate();
@@ -73,9 +73,9 @@ final class WalkSpeedRange extends FrameLayout {
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         float y = getHeight() / 2f;
-        track.setColor(Theme.muted());
-        track.setAlpha(105);
-        track.setStrokeWidth(Theme.dp(getContext(), 2));
+        track.setColor(Theme.border());
+        track.setAlpha(255);
+        track.setStrokeWidth(Theme.dp(getContext(), 3));
         canvas.drawLine(x(0), y, x(MAX), y, track);
         track.setColor(Theme.accent());
         track.setStrokeWidth(Theme.dp(getContext(), 4));
