@@ -506,11 +506,82 @@ public final class Control {
     public static boolean rocketAllowed(){return rocketReady&&quickSummaryReady()&&hostLive();}
     private static volatile boolean itemTransferEnabled,itemTransferReady;
     private static volatile String itemRules="",itemLimits="",itemCatalog="",itemStatus="Waiting for item bag";
-    public static boolean itemTransferEnabled(){return itemTransferEnabled;}
-    public static String itemRules(){return itemRules;}
+    private static volatile int itemBagTotal=-1,itemBagMax=-1;
+    static volatile SmartItems inventory = new SmartItems();
+    private static volatile long bagAt, catalogAt;
+
+    static boolean savedItemTransferEnabled(){return itemTransferEnabled;}
+    static String savedItemRules(){return itemRules;}
+    static boolean managingItems(){return AutomationManager.active() && inventory.enabled;}
+
+    static SmartItems.Plan inventoryPlan(SmartItems data) {
+        long now = SystemClock.elapsedRealtime();
+        if (bagAt == 0 || catalogAt == 0 || now - bagAt > 15000 || now - catalogAt > 15000) return null;
+        int[] counts = new int[SmartItems.IDS.length];
+        for (int i = 0; i < counts.length; i++) counts[i] = berryCount(SmartItems.IDS[i]);
+        return data.plan(itemBagMax, itemBagTotal, counts);
+    }
+
+    public static boolean itemTransferEnabled(){
+        if (!managingItems()) return itemTransferEnabled;
+        return !AutomationManager.breaking() && (!inventory.smart || inventoryPlan(inventory) != null);
+    }
+    public static String itemRules(){
+        SmartItems data = inventory;
+        if (!managingItems() || !data.smart) return itemRules;
+        SmartItems.Plan plan = inventoryPlan(data);
+        return plan == null ? "" : plan.rules;
+    }
     public static String itemLimits(){return itemLimits;}
     public static String itemCatalog(){return itemCatalog;}
     public static String itemStatus(){return itemStatus;}
+    public static int itemBagTotal(){return itemBagTotal;}
+    public static int itemBagMax(){return itemBagMax;}
+    /** Total items currently in the bag: exact native count when available, else sum of item catalog counts. */
+    public static int itemBagOccupiedCount(){
+        if(itemBagTotal>=0)return itemBagTotal;
+        int sum=0;boolean any=false;
+        for(String row:itemCatalog.split("\n")){
+            String[] bits=row.split("\\|",-1);
+            if(bits.length!=3)continue;
+            try{int c=Integer.parseInt(bits[2]);if(c>=0){sum+=c;any=true;}}catch(NumberFormatException ignored){}
+        }
+        return any?sum:-1;
+    }
+    /** Sum of the keep caps across all checked auto-transfer rules ("id:cap;..."). */
+    public static int itemRulesPlannedSpace(String rules){
+        if(rules==null||rules.isEmpty())return 0;
+        int sum=0;
+        for(String row:rules.split(";")){
+            if(row.isEmpty())continue;
+            String[] b=row.split(":");
+            if(b.length!=2)continue;
+            try{int cap=Integer.parseInt(b[1]);if(cap>=0)sum+=cap;}catch(NumberFormatException ignored){}
+        }
+        return sum;
+    }
+    /** Number of checked auto-transfer rules. */
+    public static int itemRulesCount(String rules){
+        if(rules==null||rules.isEmpty())return 0;
+        int n=0;
+        for(String row:rules.split(";"))if(!row.isEmpty()&&row.contains(":"))n++;
+        return n;
+    }
+    /** Sum of actual bag counts for items that are NOT checked in {@code rules}. */
+    public static int itemUncheckedBagCount(String rules){
+        HashSet<Integer> checked=new HashSet<>();
+        if(rules!=null)for(String row:rules.split(";")){
+            String[] b=row.split(":");
+            if(b.length==2)try{checked.add(Integer.parseInt(b[0]));}catch(NumberFormatException ignored){}
+        }
+        int sum=0;
+        for(String row:itemCatalog.split("\n")){
+            String[] b=row.split("\\|",-1);
+            if(b.length!=3)continue;
+            try{int id=Integer.parseInt(b[0]),c=Integer.parseInt(b[2]);if(!checked.contains(id)&&c>0)sum+=c;}catch(NumberFormatException ignored){}
+        }
+        return sum;
+    }
     public static boolean itemAccessAllowed(){return itemTransferReady&&quickSummaryReady()&&hostLive();}
     private static volatile long itemCatalogUntil,berryCatalogUntil;
     public static void requestItemCatalog(){itemCatalogUntil=SystemClock.elapsedRealtime()+5000;}
@@ -519,7 +590,7 @@ public final class Control {
     public static int itemCatalogMode(){
         if(!hostLive())return 0;
         long now=SystemClock.elapsedRealtime();
-        if(now<itemCatalogUntil)return 2;
+        if(now<itemCatalogUntil || (managingItems() && inventory.smart))return 2;
         return now<berryCatalogUntil||encounterBerryVisible()?1:0;
     }
     public static void setItemReady(boolean ready,String status){
@@ -533,7 +604,7 @@ public final class Control {
         TreeMap<Integer,String> rows=new TreeMap<>();
         for(String row:itemCatalog.split("\n")){String[] bits=row.split("\\|",-1);try{if(bits.length==3)rows.put(Integer.parseInt(bits[0]),bits[0]+"|"+bits[1]+"|0");}catch(NumberFormatException ignored){}}
         for(String row:value.split("\n")){String[] bits=row.split("\\|",-1);try{if(bits.length==3&&Integer.parseInt(bits[0])>0&&Integer.parseInt(bits[2])>=0)rows.put(Integer.parseInt(bits[0]),row);}catch(NumberFormatException ignored){}}
-        itemCatalog=String.join("\n",rows.values());itemStatus="Ready: "+rows.size()+" recyclable item types";
+        itemCatalog=String.join("\n",rows.values());catalogAt=SystemClock.elapsedRealtime();itemStatus="Ready: "+rows.size()+" recyclable item types";
     }
     private static boolean validItemRules(String value){
         if(value==null||value.length()>30000)return false;HashSet<Integer> seen=new HashSet<>();
@@ -811,8 +882,7 @@ public final class Control {
     public static boolean autoStarPiece(){return autoStarPiece;}
     public static void setAutoStarPiece(boolean on){autoStarPiece=on;saveSettings();event("auto-star-piece",on?"ON":"OFF");}
     public static String autoBoostConfig(){
-        return "B1|" + (AutomationManager.boostAllowed(true, autoLuckyEgg) ? 1 : 0)
-            + "|" + (AutomationManager.boostAllowed(false, autoStarPiece) ? 1 : 0);
+        return AutomationManager.boostConfigString(autoLuckyEgg, autoStarPiece);
     }
     // Conceal username (off by default): replaces the active account's trainer name in game UI text
     // with "PGRazor" or a custom 1..24 alphanumeric name. Slot 30, "U2|enabled|name".
@@ -925,8 +995,8 @@ public final class Control {
             || ShundoSniper.active() || ShinyScanner.enabled() || GymAutomationSettings.enabled()
             || vgpEnabled || gameRoutesRunning() || engine.walking || autoWalkPlanning || gameRoutesPlanning
             || (autoThrow && autoThrowOnMap) || areaCatch > 0 || radiusSpin || ResearchSettings.automating()
-            || autoIncubate || autoTransferEnabled || evolveTransferEnabled || itemTransferEnabled
-            || healEnabled || buddyBerry != 0 || autoLuckyEgg || autoStarPiece;
+            || autoIncubate || autoTransferEnabled || evolveTransferEnabled || itemTransferEnabled || managingItems()
+            || healEnabled || buddyBerry != 0 || autoLuckyEgg || autoStarPiece || AutomationManager.anyBoostEnabled();
     }
     /**
      * Raw settings for slot 17; native egg presentation uses skipCutscenes OR autoIncubate. Auto Rocket,
@@ -1314,6 +1384,7 @@ public final class Control {
         catch (RuntimeException error) { suspendForBackground(); event("panel-error", error.toString()); }
     }
     public static void disconnect() {
+        bagAt=catalogAt=0;
         engine.pause(); backendReady = false;
         AutomationManager.resetRuntime();
         setQuickSummaryReady(false,"Catch summary support disconnected");
@@ -1654,6 +1725,9 @@ public final class Control {
                 gymRepeatEnabled=Boolean.parseBoolean(p.getProperty("gymRepeatEnabled","false"));
                 try{rocketOptions=Integer.parseInt(p.getProperty("rocketOptions","0"));}catch(NumberFormatException ignored){rocketOptions=0;}
                 if(rocketOptions<0||rocketOptions>7)rocketOptions=0;
+                inventory=SmartItems.read(p);
+                bagAt=catalogAt=0;
+                itemBagMax=itemBagTotal=-1;
                 itemTransferEnabled=Boolean.parseBoolean(p.getProperty("itemTransfer","false"));
                 itemRules=p.getProperty("itemRules","");itemLimits=p.getProperty("itemLimits","");itemCatalog=p.getProperty("itemCatalog","");
                 if(!validItemRules(itemRules)||!validItemRules(itemLimits)){itemTransferEnabled=false;itemRules="";itemLimits="";}
@@ -1828,6 +1902,7 @@ public final class Control {
         p.setProperty("battleOptions",String.valueOf(battleOptions));
         p.setProperty("gymRepeatEnabled",String.valueOf(gymRepeatEnabled));
         p.setProperty("rocketOptions",String.valueOf(rocketOptions));
+        inventory.write(p);
         p.setProperty("itemTransfer",String.valueOf(itemTransferEnabled));p.setProperty("itemRules",itemRules);p.setProperty("itemLimits",itemLimits);p.setProperty("itemCatalog",itemCatalog);
         p.setProperty("quickSpin",String.valueOf(quickSpinEnabled));
         p.setProperty("autoTransfer",String.valueOf(autoTransferEnabled)); p.setProperty("transferProtect",String.valueOf(transferProtect));p.setProperty("transferProtectSplit","1");p.setProperty("transferProtectShadow","1");p.setProperty("transferProtectMax","1");p.setProperty("transferKeepIv",String.valueOf(transferKeepIv));p.setProperty("transferKeepLevel",String.valueOf(transferKeepLevel));
@@ -1999,6 +2074,23 @@ public final class Control {
             try{String message=new org.json.JSONObject(detail).optString("message","");if(!message.isEmpty())setVgpStatus(message);}catch(Exception ignored){}
         }
         if("buddy-emotion".equals(kind))BuddyEmotionSettings.publish(detail);
+        if("item-bag".equals(kind)&&detail.startsWith("{")){
+            try{
+                org.json.JSONObject o=new org.json.JSONObject(detail);
+                int t=o.optInt("total",-1),m=o.optInt("max",-1);
+                itemBagTotal=t;
+                itemBagMax=m;
+                bagAt=SystemClock.elapsedRealtime();
+            }catch(Exception ignored){}
+        }
+        if("auto-boost".equals(kind)&&detail.startsWith("{")){
+            try{
+                org.json.JSONObject o=new org.json.JSONObject(detail);
+                if("used".equals(o.optString("phase"))&&o.optString("message").startsWith("Daily Adventure Incense")){
+                    EzDailies.markIncenseUsedToday("Used via Inventory items");
+                }
+            }catch(Exception ignored){}
+        }
         if("remote-gym".equals(kind)||"incense-bird".equals(kind)||"incense-session".equals(kind)||"incense-open".equals(kind))OneShotAutomation.publish(kind,detail);
         if("batch-evolution".equals(kind))BatchEvolutionSettings.publish(detail);
         if("gift-batch".equals(kind))GiftBatchSettings.publish(detail);

@@ -26,6 +26,7 @@ import dev.pgrazor.AutomationEvaluator.State;
 import dev.pgrazor.AutomationManagerPlan.Step;
 import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
@@ -166,6 +167,331 @@ public final class AutomationManagerDialog {
             sb.append(" · ").append(decision.blockedBy);
         }
         return sb.toString();
+    }
+
+    /**
+     * Builds the 4 collapsible Inventory Items sub-cards (Lucky Egg, Star Piece, Incense, Daily
+     * Adventure Incense) inside Global Settings. Returns a runnable that refreshes all readouts
+     * and applies the current theme.
+     */
+    private static Runnable buildInventoryItemsSection(final Activity activity, final Context ui,
+            final LinearLayout container, final Runnable[] refreshRef) {
+        final AutomationManagerPreferences.BoostItem[] all = AutomationManagerPreferences.BoostItem.values();
+        final List<Runnable> refreshers = new ArrayList<>();
+        final android.content.SharedPreferences layout = ManagerRules.layout(ui);
+
+        TextView[] status = new TextView[1];
+        LinearLayout transfer = AutomationDesign.subRow(ui, container, "Smart Item Transfer", status, false, true,
+            v -> SmartItemsDialog.show(activity, ui, refreshRef[0]));
+        refreshers.add(() -> {
+            if (container.getVisibility() == View.VISIBLE) Control.requestItemCatalog();
+            SmartItems data = Control.inventory;
+            status[0].setText(!data.enabled ? "Off" : data.smart ? "On" : "Fixed");
+            status[0].setTextColor(data.enabled ? AutomationDesign.teal() : AutomationDesign.textMuted());
+            transfer.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
+                AutomationDesign.tier1Card(), AutomationDesign.tier2Stroke(), 9f)));
+        });
+
+        for (int idx = 0; idx < all.length; idx++) {
+            final AutomationManagerPreferences.BoostItem item = all[idx];
+            final String expandKey = "item/" + item.id;
+
+            final LinearLayout card = new LinearLayout(ui);
+            card.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
+            clp.topMargin = Theme.dp(ui, 7);
+            container.addView(card, clp);
+
+            final LinearLayout head = new LinearLayout(ui);
+            head.setOrientation(LinearLayout.HORIZONTAL);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            head.setPadding(Theme.dp(ui, 10), Theme.dp(ui, 9), Theme.dp(ui, 10), Theme.dp(ui, 9));
+            head.setMinimumHeight(Theme.dp(ui, 46));
+            head.setClickable(true);
+            head.setFocusable(true);
+            card.addView(head);
+
+            LinearLayout titleCol = new LinearLayout(ui);
+            titleCol.setOrientation(LinearLayout.VERTICAL);
+            final TextView titleTv = new TextView(ui);
+            titleTv.setText(item.label);
+            titleTv.setTextSize(13f);
+            titleTv.setTypeface(Theme.medium());
+            titleTv.setSingleLine(true);
+            titleTv.setEllipsize(TextUtils.TruncateAt.END);
+            titleCol.addView(titleTv);
+
+            head.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1f));
+
+            final TextView pill = AutomationDesign.mutedPill(ui, "Off");
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, -2);
+            plp.leftMargin = Theme.dp(ui, 6);
+            plp.rightMargin = Theme.dp(ui, 6);
+            head.addView(pill, plp);
+
+            final SettingsUi.Chevron chev = new SettingsUi.Chevron(ui);
+            head.addView(chev, new LinearLayout.LayoutParams(Theme.dp(ui, 13), Theme.dp(ui, 13)));
+
+            final LinearLayout body = new LinearLayout(ui);
+            body.setOrientation(LinearLayout.VERTICAL);
+            body.setPadding(Theme.dp(ui, 10), Theme.dp(ui, 2), Theme.dp(ui, 10), Theme.dp(ui, 10));
+            card.addView(body);
+
+            // 1. Enable switch
+            final android.widget.Switch enableSwitch = new android.widget.Switch(ui);
+            enableSwitch.setText("Auto-use " + item.label);
+            enableSwitch.setTextSize(12.5f);
+            enableSwitch.setPadding(Theme.dp(ui, 2), Theme.dp(ui, 4), 0, Theme.dp(ui, 6));
+            body.addView(enableSwitch);
+
+            // 2. When to use (multi-select conditions)
+            final TextView[] condVal = new TextView[1];
+            final LinearLayout condRow = AutomationDesign.subRow(ui, body, "When to use", condVal, false, true, v -> {
+                final int current = AutomationManager.boostConditions(item);
+                final boolean[] checked = new boolean[AutomationManagerPreferences.BOOST_COND_FLAGS.length];
+                for (int i = 0; i < checked.length; i++) {
+                    checked[i] = (current & AutomationManagerPreferences.BOOST_COND_FLAGS[i]) != 0;
+                }
+                AlertDialog dlg = new AlertDialog.Builder(ui)
+                    .setTitle(item.label + " · When to use")
+                    .setMultiChoiceItems(AutomationManagerPreferences.BOOST_COND_LABELS, checked,
+                        (d, which, isChecked) -> checked[which] = isChecked)
+                    .setNeutralButton("Anytime active", (d, w) -> {
+                        AutomationManager.setBoostConditions(item, 0);
+                        if (refreshRef[0] != null) refreshRef[0].run();
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Save", (d, w) -> {
+                        int mask = 0;
+                        for (int i = 0; i < checked.length; i++) {
+                            if (checked[i]) mask |= AutomationManagerPreferences.BOOST_COND_FLAGS[i];
+                        }
+                        AutomationManager.setBoostConditions(item, mask);
+                        if (refreshRef[0] != null) refreshRef[0].run();
+                    })
+                    .create();
+                DialogLifecycle.bind(activity, dlg, () -> {});
+                dlg.show();
+                Theme.chrome(dlg);
+            });
+            ((LinearLayout.LayoutParams) condRow.getLayoutParams()).topMargin = 0;
+
+            final TextView[] intVal = new TextView[1];
+            final LinearLayout intRow = AutomationDesign.subRow(ui, body, "Use every", intVal, false, true,
+                v -> promptBoostInterval(activity, ui, item.label + " · Use every",
+                    AutomationManager.boostIntervalMin(item), n -> {
+                        AutomationManager.setBoostIntervalMin(item, n);
+                        if (refreshRef[0] != null) refreshRef[0].run();
+                    }));
+            if (!item.hasReserve) intRow.setVisibility(View.GONE);
+
+            // 4. Reserve (bag items only: activates strictly when bag count > reserve)
+            final TextView[] resVal = new TextView[1];
+            final LinearLayout resRow;
+            if (item.hasReserve) {
+                resRow = AutomationDesign.subRow(ui, body, "Reserve in bag", resVal, false, true, v -> {
+                    SmartItemsDialog.reserve(activity, ui, item, refreshRef[0], () -> {
+                    int cur = AutomationManager.boostReserve(item);
+                    promptBoostNumber(activity, ui, item.label + " · Reserve",
+                        "Only use when you have MORE than this many in your bag (0 = use all, max " + AutomationManagerPreferences.BOOST_MAX_RESERVE + ").",
+                        cur, 0, AutomationManagerPreferences.BOOST_MAX_RESERVE, n -> {
+                            SmartItems copy = Control.inventory.copy();
+                            copy.linked[item.ordinal()] = false;
+                            Control.inventory = copy;
+                            AutomationManager.setBoostReserve(item, n);
+                            Control.saveSettings();
+                            if (refreshRef[0] != null) refreshRef[0].run();
+                        });
+                    });
+                });
+            } else {
+                resRow = AutomationDesign.subRow(ui, body, "Reserve", resVal, false, false, null);
+                resVal[0].setText("1 free / day");
+            }
+
+            final TextView noteTv = new TextView(ui);
+            noteTv.setTextSize(11f);
+            noteTv.setLineSpacing(Theme.dp(ui, 1.5f), 1.1f);
+            noteTv.setPadding(Theme.dp(ui, 3), Theme.dp(ui, 7), Theme.dp(ui, 3), 0);
+            body.addView(noteTv);
+
+            final boolean[] syncing = {false};
+            final Runnable paint = () -> {
+                syncing[0] = true;
+                boolean open = layout.getBoolean(expandKey, false);
+                body.setVisibility(open ? View.VISIBLE : View.GONE);
+                chev.open = open;
+                chev.invalidate();
+
+                boolean on = AutomationManager.boostEnabled(item);
+                if (enableSwitch.isChecked() != on) enableSwitch.setChecked(on);
+                Theme.styleSwitch(enableSwitch);
+                enableSwitch.setTextColor(AutomationDesign.textPrimary());
+
+                card.setBackground(AutomationDesign.card(ui,
+                    AutomationDesign.tier1Card(), AutomationDesign.tier2Stroke(), 9f));
+                head.setBackground(Theme.rowRipple(ui));
+                titleTv.setTextColor(AutomationDesign.textPrimary());
+
+
+                int condMask = AutomationManager.boostConditions(item);
+                int intMin = AutomationManager.boostIntervalMin(item);
+                int reserve = AutomationManager.boostReserve(item);
+                condVal[0].setText(AutomationManagerPreferences.formatBoostConditions(condMask));
+                condVal[0].setTextColor(AutomationDesign.teal());
+                intVal[0].setText(AutomationManagerPreferences.formatBoostInterval(intMin));
+                intVal[0].setTextColor(AutomationDesign.teal());
+                if (item.hasReserve) {
+                    resVal[0].setText(reserve == 0 ? "No reserve" : "Use if > " + reserve);
+                    resVal[0].setTextColor(reserve == 0 ? AutomationDesign.textMuted() : AutomationDesign.teal());
+                } else {
+                    resVal[0].setTextColor(AutomationDesign.textMuted());
+                }
+                noteTv.setText(AutomationManagerPreferences.formatBoostRuleSummary(item, on, condMask, intMin, reserve));
+                if (item.hasReserve && Control.inventory.linked[item.ordinal()]) {
+                    int limit = AutomationManager.effectiveReserve(item);
+                    resVal[0].setText(limit < 0 ? "Smart · paused" : "Smart · keep " + limit);
+                    noteTv.setText(limit < 0 ? "Waiting for Smart Item Transfer and live bag data."
+                        : AutomationManagerPreferences.formatBoostRuleSummary(item, on, condMask, intMin, limit));
+                }
+                if (!item.hasReserve) noteTv.setText("Once daily · shared with EZ Dailies");
+                noteTv.setTextColor(on ? AutomationDesign.teal() : AutomationDesign.textMuted());
+
+                condRow.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
+                    AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 8f)));
+                intRow.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
+                    AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 8f)));
+                resRow.setBackground(item.hasReserve
+                    ? SettingsUi.ripple(AutomationDesign.card(ui,
+                        AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 8f))
+                    : AutomationDesign.card(ui,
+                        AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 8f));
+
+                pill.setText(on ? "On" : "Off");
+                if (on) {
+                    AutomationDesign.stylePill(ui, pill, AutomationDesign.teal(),
+                        AutomationDesign.tealSoft(), AutomationDesign.tealSoftStroke());
+                } else {
+                    AutomationDesign.stylePill(ui, pill, AutomationDesign.textMuted(),
+                        AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke());
+                }
+                syncing[0] = false;
+            };
+
+            head.setOnClickListener(v -> {
+                layout.edit().putBoolean(expandKey, body.getVisibility() != View.VISIBLE).apply();
+                paint.run();
+            });
+            enableSwitch.setOnCheckedChangeListener((btn, checked) -> {
+                if (syncing[0]) return;
+                AutomationManager.setBoostEnabled(item, checked);
+                paint.run();
+                if (refreshRef[0] != null) refreshRef[0].run();
+            });
+            refreshers.add(paint);
+        }
+
+        return () -> {
+            for (Runnable r : refreshers) r.run();
+        };
+    }
+
+    private interface IntConsumerCompat { void accept(int value); }
+
+    private static void promptBoostInterval(Activity activity, Context ui, String title,
+            int currentMin, final IntConsumerCompat onSave) {
+        LinearLayout box = new LinearLayout(ui);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(Theme.dp(ui, 16), Theme.dp(ui, 8), Theme.dp(ui, 16), Theme.dp(ui, 4));
+
+        final boolean useHoursInit = currentMin >= 60 && currentMin % 60 == 0;
+        final int[] unitHours = {useHoursInit ? 1 : 0};
+        final EditText input = new EditText(ui);
+        input.setSingleLine(true);
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        input.setText(String.valueOf(useHoursInit ? currentMin / 60 : currentMin));
+        input.setSelection(input.getText().length());
+
+        final TextView hint = new TextView(ui);
+        hint.setTextSize(11.5f);
+        hint.setTextColor(AutomationDesign.textMuted());
+        hint.setText(useHoursInit
+            ? "Enter 0–24 hours (0 = use as soon as the boost ends)."
+            : "Enter 0–1440 minutes (0 = use as soon as the boost ends).");
+        hint.setPadding(0, 0, 0, Theme.dp(ui, 8));
+        box.addView(hint);
+
+        box.addView(AutomationDesign.segmentedControl(ui, new String[]{"Minutes", "Hours"}, unitHours[0], sel -> {
+            unitHours[0] = sel;
+            hint.setText(sel == 1
+                ? "Enter 0–24 hours (0 = use as soon as the boost ends)."
+                : "Enter 0–1440 minutes (0 = use as soon as the boost ends).");
+        }));
+
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(-1, -2);
+        ilp.topMargin = Theme.dp(ui, 10);
+        box.addView(input, ilp);
+
+        AlertDialog dlg = new AlertDialog.Builder(ui)
+            .setTitle(title)
+            .setView(box)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save", null)
+            .create();
+        DialogLifecycle.bind(activity, dlg, () -> {});
+        dlg.show();
+        Theme.chrome(dlg);
+        dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            int n;
+            try {
+                n = Integer.parseInt(input.getText().toString().trim());
+            } catch (NumberFormatException e) {
+                input.setError("Enter a number");
+                return;
+            }
+            int minutes = unitHours[0] == 1 ? n * 60 : n;
+            if (n < 0 || minutes > AutomationManagerPreferences.BOOST_MAX_INTERVAL_MIN) {
+                input.setError(unitHours[0] == 1 ? "Enter 0–24" : "Enter 0–1440");
+                return;
+            }
+            onSave.accept(minutes);
+            dlg.dismiss();
+        });
+    }
+
+    private static void promptBoostNumber(Activity activity, Context ui, String title, String message,
+            int current, final int min, final int max, final IntConsumerCompat onSave) {
+        final EditText input = new EditText(ui);
+        input.setSingleLine(true);
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        input.setText(String.valueOf(current));
+        input.setSelection(input.getText().length());
+        AlertDialog dlg = new AlertDialog.Builder(ui)
+            .setTitle(title)
+            .setMessage(message)
+            .setView(input)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save", null)
+            .create();
+        DialogLifecycle.bind(activity, dlg, () -> {});
+        dlg.show();
+        Theme.chrome(dlg);
+        dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String raw = input.getText().toString().trim();
+            int n;
+            try {
+                n = Integer.parseInt(raw);
+            } catch (NumberFormatException e) {
+                input.setError("Enter a number");
+                return;
+            }
+            if (n < min || n > max) {
+                input.setError("Enter " + min + "–" + max);
+                return;
+            }
+            onSave.accept(n);
+            dlg.dismiss();
+        });
     }
 
     public static void show(Activity activity) {
@@ -483,22 +809,10 @@ public final class AutomationManagerDialog {
         travelCatchSpin.setPadding(Theme.dp(ui, 2), Theme.dp(ui, 4), 0, Theme.dp(ui, 2));
         controlsBox.addView(travelCatchSpin);
 
-        TextView[] itemValue = new TextView[1];
-        AutomationDesign.subRow(ui, controlsBox, "Item settings", itemValue, false, true, v -> {
-            new AlertDialog.Builder(ui).setTitle("Item settings")
-                .setItems(new String[]{"Lucky Egg", "Star Piece"}, (items, which) -> {
-                    boolean egg = which == 0;
-                    new AlertDialog.Builder(ui).setTitle(egg ? "Lucky Egg" : "Star Piece")
-                        .setSingleChoiceItems(AutomationManagerPreferences.BOOST_TIMING, AutomationManager.boostTiming(egg),
-                            (options, selection) -> {
-                                AutomationManager.setBoostTiming(egg, selection);
-                                options.dismiss();
-                            })
-                        .setNegativeButton("Cancel", null).show();
-                }).setNegativeButton("Close", null).show();
-        });
-        itemValue[0].setText("Lucky Egg and Star Piece");
-        rules.controls.addSearchKeywords("items lucky egg star piece boost");
+        // --- 4. Inventory items (Tier-2 Card: Lucky Egg, Star Piece, Incense, Daily Adventure Incense) ---
+        LinearLayout itemsBox = rules.items.content;
+        rules.items.addSearchKeywords("inventory items lucky egg star piece incense daily adventure boost reserve interval condition when");
+        final Runnable buildInventoryItems = buildInventoryItemsSection(activity, ui, itemsBox, refreshRef);
 
         // =========================================================================
         // D. STICKY BOTTOM BAR (PREVIEW PLAN ROW + DONE BUTTON)
@@ -616,6 +930,7 @@ public final class AutomationManagerDialog {
             AutomationDesign.styleSeekBar(spinRadiusSlider);
             AutomationDesign.styleSeekBar(speedSlider);
             AutomationDesign.styleSeekBar(speedIntervalSlider);
+            buildInventoryItems.run();
 
             previewRow.setBackground(SettingsUi.ripple(AutomationDesign.tier1Background(ui)));
             previewTitle.setTextColor(AutomationDesign.textPrimary());
@@ -701,6 +1016,7 @@ public final class AutomationManagerDialog {
             intervalHeader[1].setText(rInt + " s");
 
             rules.refresh();
+            buildInventoryItems.run();
             editor.refresh(this);
             previewSub.setText(buildPreviewLine(AutomationManager.activities(), decision));
 

@@ -107,7 +107,140 @@ public final class AutomationManagerPreferences {
     static final String[] BOOST_TIMING = {
         "Use app setting", "Walking between PokéStops", "During a Route", "PokéStop walks or Routes"
     };
+    public static final int BOOST_COND_WALK   = 1;
+    public static final int BOOST_COND_ROUTE  = 2;
+    public static final int BOOST_COND_RAID   = 4;
+    public static final int BOOST_COND_ROCKET = 8;
+    public static final int BOOST_COND_MAX    = 16;
+    public static final int BOOST_COND_GYM    = 32;
+    public static final int BOOST_COND_TRAVEL = 64;
+    public static final int BOOST_COND_ALL    = 127;
+    public static final int BOOST_MAX_RESERVE = 999;
+    public static final int BOOST_MAX_INTERVAL_MIN = 1440;
+
+    static final int[] BOOST_COND_FLAGS = {
+        BOOST_COND_WALK, BOOST_COND_ROUTE, BOOST_COND_TRAVEL,
+        BOOST_COND_RAID, BOOST_COND_ROCKET, BOOST_COND_MAX, BOOST_COND_GYM
+    };
+    static final String[] BOOST_COND_LABELS = {
+        "Auto-walk", "In-game Route", "Traveling between activities",
+        "Auto Raid", "Auto Rocket", "Auto Max", "Auto Gym"
+    };
+
+    enum BoostItem {
+        LUCKY_EGG("luckyEgg", "Lucky Egg", "2x XP", true),
+        STAR_PIECE("starPiece", "Star Piece", "1.5x Stardust", true),
+        INCENSE("incense", "Incense", "Attracts Pokémon", true),
+        DAILY_INCENSE("dailyIncense", "Daily Adventure Incense", "1 free daily · 15 min", false);
+
+        final String id;
+        final String label;
+        final String subtitle;
+        final boolean hasReserve;
+
+        BoostItem(String id, String label, String subtitle, boolean hasReserve) {
+            this.id = id;
+            this.label = label;
+            this.subtitle = subtitle;
+            this.hasReserve = hasReserve;
+        }
+    }
+
+    static final class BoostRule {
+        boolean enabled;
+        int conditions;   // bitmask of BOOST_COND_*; 0 = anytime active during plan
+        int intervalMin;  // 0..1440; 0 = as soon as it ends / ready
+        int reserve;      // 0..999; keep at least this many in bag (ignored for Daily Adventure Incense)
+    }
+
+    private final BoostRule[] boostRules = {
+        new BoostRule(), new BoostRule(), new BoostRule(), new BoostRule()
+    };
     private volatile int luckyEggTiming, starPieceTiming;
+
+    private static int timingToConditions(int timing) {
+        if (timing == 1) return BOOST_COND_WALK;
+        if (timing == 2) return BOOST_COND_ROUTE;
+        if (timing == 3) return BOOST_COND_WALK | BOOST_COND_ROUTE;
+        return 0;
+    }
+
+    BoostRule boostRule(BoostItem item) {
+        return boostRules[item.ordinal()];
+    }
+
+    synchronized boolean boostEnabled(BoostItem item) { return boostRules[item.ordinal()].enabled; }
+    synchronized void setBoostEnabled(BoostItem item, boolean enabled) { boostRules[item.ordinal()].enabled = enabled; }
+
+    synchronized int boostConditions(BoostItem item) { return boostRules[item.ordinal()].conditions; }
+    synchronized void setBoostConditions(BoostItem item, int mask) {
+        boostRules[item.ordinal()].conditions = mask & BOOST_COND_ALL;
+    }
+
+    synchronized int boostIntervalMin(BoostItem item) { return boostRules[item.ordinal()].intervalMin; }
+    synchronized void setBoostIntervalMin(BoostItem item, int minutes) {
+        if (minutes < 0 || minutes > BOOST_MAX_INTERVAL_MIN) throw new IllegalArgumentException("Invalid interval");
+        boostRules[item.ordinal()].intervalMin = minutes;
+    }
+
+    synchronized int boostReserve(BoostItem item) { return item.hasReserve ? boostRules[item.ordinal()].reserve : 0; }
+    synchronized void setBoostReserve(BoostItem item, int count) {
+        if (count < 0 || count > BOOST_MAX_RESERVE) throw new IllegalArgumentException("Invalid reserve");
+        boostRules[item.ordinal()].reserve = item.hasReserve ? count : 0;
+    }
+
+    synchronized int activeBoostCount() {
+        int n = 0;
+        for (BoostRule r : boostRules) if (r.enabled) n++;
+        return n;
+    }
+
+    synchronized boolean anyExtendedBoostRule() {
+        for (BoostItem item : BoostItem.values()) {
+            BoostRule r = boostRules[item.ordinal()];
+            if (r.reserve > 0 || r.intervalMin > 0) return true;
+            if ((item == BoostItem.INCENSE || item == BoostItem.DAILY_INCENSE) && r.enabled) return true;
+        }
+        return false;
+    }
+
+    static String formatBoostInterval(int minutes) {
+        if (minutes <= 0) return "When ended";
+        int hrs = minutes / 60;
+        int rem = minutes % 60;
+        if (hrs == 0) return "Every " + rem + " min";
+        if (rem == 0) return "Every " + hrs + (hrs == 1 ? " hr" : " hrs");
+        return "Every " + hrs + " hr " + rem + " min";
+    }
+
+    static String formatBoostRuleSummary(BoostItem item, boolean enabled, int condMask, int intervalMin, int reserve) {
+        if (!enabled) {
+            return item == BoostItem.DAILY_INCENSE
+                ? "Off. Coordinates with EZ Button Dailies when enabled."
+                : "Off. Enable above to auto-use during Automation Manager runs.";
+        }
+        String when = condMask == 0 ? "any active step (except Break)" : formatBoostConditions(condMask);
+        String every = intervalMin <= 0 ? "as soon as it ends" : formatBoostInterval(intervalMin).toLowerCase(java.util.Locale.ROOT);
+        if (item == BoostItem.DAILY_INCENSE) {
+            return "Uses " + every + " during " + when
+                + ". Skips if already used in EZ Button Dailies today or another incense is active.";
+        }
+        String stock = reserve <= 0 ? "with no reserve" : "only while bag has > " + reserve;
+        String extra = item == BoostItem.INCENSE ? " Skips if another incense is active." : "";
+        return "Uses " + every + " during " + when + " " + stock + "." + extra;
+    }
+
+    static String formatBoostConditions(int mask) {
+        if (mask == 0) return "Anytime active";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < BOOST_COND_FLAGS.length; i++) {
+            if ((mask & BOOST_COND_FLAGS[i]) != 0) {
+                if (sb.length() > 0) sb.append(", ");
+                sb.append(BOOST_COND_LABELS[i]);
+            }
+        }
+        return sb.length() == 0 ? "Anytime active" : sb.toString();
+    }
 
     int boostTiming(boolean luckyEgg) { return luckyEgg ? luckyEggTiming : starPieceTiming; }
 
@@ -115,11 +248,30 @@ public final class AutomationManagerPreferences {
         if (timing < 0 || timing >= BOOST_TIMING.length) throw new IllegalArgumentException("Invalid boost timing");
         if (luckyEgg) luckyEggTiming = timing;
         else starPieceTiming = timing;
+        BoostRule r = boostRules[luckyEgg ? BoostItem.LUCKY_EGG.ordinal() : BoostItem.STAR_PIECE.ordinal()];
+        r.conditions = timingToConditions(timing);
     }
 
     public synchronized void read(Properties p) {
         luckyEggTiming = p == null ? 0 : readBounded(p, "automationManagerLuckyEggTiming", 0, 3, 0);
         starPieceTiming = p == null ? 0 : readBounded(p, "automationManagerStarPieceTiming", 0, 3, 0);
+        for (BoostItem item : BoostItem.values()) {
+            BoostRule r = boostRules[item.ordinal()];
+            if (p == null) {
+                r.enabled = false;
+                r.conditions = 0;
+                r.intervalMin = 0;
+                r.reserve = 0;
+                continue;
+            }
+            String prefix = "automationManagerItem_" + item.id + "_";
+            r.enabled = Boolean.parseBoolean(p.getProperty(prefix + "enabled", "false"));
+            int fallbackCond = item == BoostItem.LUCKY_EGG ? timingToConditions(luckyEggTiming)
+                : item == BoostItem.STAR_PIECE ? timingToConditions(starPieceTiming) : 0;
+            r.conditions = readBounded(p, prefix + "conditions", 0, BOOST_COND_ALL, fallbackCond);
+            r.intervalMin = readBounded(p, prefix + "intervalMin", 0, BOOST_MAX_INTERVAL_MIN, 0);
+            r.reserve = item.hasReserve ? readBounded(p, prefix + "reserve", 0, BOOST_MAX_RESERVE, 0) : 0;
+        }
         if (p == null) {
             savedAutoAreaCatchRadiusM = AUTO_AREA_CATCH_DEFAULT_M;
             savedAutoAreaSpinRadiusM = AUTO_AREA_SPIN_DEFAULT_M;
@@ -194,6 +346,15 @@ public final class AutomationManagerPreferences {
         // Persist only saved manager defaults; never persist active state or temporary overrides.
         p.setProperty("automationManagerLuckyEggTiming", Integer.toString(luckyEggTiming));
         p.setProperty("automationManagerStarPieceTiming", Integer.toString(starPieceTiming));
+        for (BoostItem item : BoostItem.values()) {
+            BoostRule r = boostRules[item.ordinal()];
+            String prefix = "automationManagerItem_" + item.id + "_";
+            p.setProperty(prefix + "enabled", String.valueOf(r.enabled));
+            p.setProperty(prefix + "conditions", Integer.toString(r.conditions));
+            p.setProperty(prefix + "intervalMin", Integer.toString(r.intervalMin));
+            if (item.hasReserve) p.setProperty(prefix + "reserve", Integer.toString(r.reserve));
+            else p.remove(prefix + "reserve");
+        }
         p.setProperty(KEY_AUTO_AREA_CATCH_M, String.valueOf(savedAutoAreaCatchRadiusM));
         p.setProperty(KEY_AUTO_AREA_SPIN_M, String.valueOf(savedAutoAreaSpinRadiusM));
         p.setProperty(KEY_RANDOMIZE_RADII, String.valueOf(randomizeRadii));

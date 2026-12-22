@@ -318,15 +318,136 @@ public final class AutomationManager {
         Control.saveSettings();
     }
 
-    static boolean boostAllowed(boolean luckyEgg, boolean standalone) {
+    static boolean boostEnabled(AutomationManagerPreferences.BoostItem item) {
+        return prefs.boostEnabled(item);
+    }
+
+    static void setBoostEnabled(AutomationManagerPreferences.BoostItem item, boolean on) {
+        prefs.setBoostEnabled(item, on);
+        Control.saveSettings();
+        Control.event("automation-manager-item-" + item.id, on ? "ON" : "OFF");
+    }
+
+    static int boostConditions(AutomationManagerPreferences.BoostItem item) {
+        return prefs.boostConditions(item);
+    }
+
+    static void setBoostConditions(AutomationManagerPreferences.BoostItem item, int mask) {
+        prefs.setBoostConditions(item, mask);
+        Control.saveSettings();
+    }
+
+    static int boostIntervalMin(AutomationManagerPreferences.BoostItem item) {
+        return prefs.boostIntervalMin(item);
+    }
+
+    static void setBoostIntervalMin(AutomationManagerPreferences.BoostItem item, int minutes) {
+        prefs.setBoostIntervalMin(item, minutes);
+        Control.saveSettings();
+    }
+
+    static int boostReserve(AutomationManagerPreferences.BoostItem item) {
+        return prefs.boostReserve(item);
+    }
+
+    static void setBoostReserve(AutomationManagerPreferences.BoostItem item, int count) {
+        prefs.setBoostReserve(item, count);
+        Control.saveSettings();
+    }
+
+    static int activeBoostCount() { return prefs.activeBoostCount(); }
+
+    static boolean anyBoostEnabled() { return prefs.activeBoostCount() > 0; }
+
+    private static int liveBoostActivityMask() {
+        int mask = 0;
+        if (managerStartedWalk && Control.engine.walking && Control.engine.speedKmh > 0) {
+            mask |= AutomationManagerPreferences.BOOST_COND_WALK;
+        }
+        if (Control.gameRoutesRunning() && (ownedController == AutomationManagerPlan.Kind.ROUTE
+                || (dailyOwner != null && EzDailies.routeRunning()))) {
+            mask |= AutomationManagerPreferences.BOOST_COND_ROUTE;
+        }
+        if (ownedController == AutomationManagerPlan.Kind.RAID) {
+            mask |= AutomationManagerPreferences.BOOST_COND_RAID;
+        }
+        if (ownedController == AutomationManagerPlan.Kind.ROCKET) {
+            mask |= AutomationManagerPreferences.BOOST_COND_ROCKET;
+        }
+        if (ownedController == AutomationManagerPlan.Kind.MAX) {
+            mask |= AutomationManagerPreferences.BOOST_COND_MAX;
+        }
+        if (ownedController == AutomationManagerPlan.Kind.GYM) {
+            mask |= AutomationManagerPreferences.BOOST_COND_GYM;
+        }
+        if (traveling()) {
+            mask |= AutomationManagerPreferences.BOOST_COND_TRAVEL;
+        }
+        return mask;
+    }
+
+    static boolean boostItemAllowed(AutomationManagerPreferences.BoostItem item, boolean standalone) {
         if (!active()) return standalone;
-        if (traveling() || breaking()) return false;
-        int timing = boostTiming(luckyEgg);
-        if (timing == 0) return standalone;
-        boolean poi = managerStartedWalk && Control.engine.walking && Control.engine.speedKmh > 0;
-        boolean route = Control.gameRoutesRunning() && (ownedController == AutomationManagerPlan.Kind.ROUTE
-            || (dailyOwner != null && EzDailies.routeRunning()));
-        return ((timing & 1) != 0 && poi) || ((timing & 2) != 0 && route);
+        if (breaking()) return false;
+        boolean enabled = prefs.boostEnabled(item);
+        if (!enabled) {
+            if (item == AutomationManagerPreferences.BoostItem.LUCKY_EGG
+                    || item == AutomationManagerPreferences.BoostItem.STAR_PIECE) {
+                int timing = boostTiming(item == AutomationManagerPreferences.BoostItem.LUCKY_EGG);
+                if (timing == 0) return !traveling() && standalone;
+                enabled = true;
+            } else {
+                return false;
+            }
+        }
+        // Coordinate Daily Adventure Incense with EZ Button Dailies to prevent duplicate logic/uses.
+        if (item == AutomationManagerPreferences.BoostItem.DAILY_INCENSE) {
+            if (EzDailies.running() || !EzDailies.incensePendingToday()) return false;
+        }
+        int cond = prefs.boostConditions(item);
+        // Traveling between activities is disabled by default unless explicitly selected.
+        if (traveling()) {
+            return (cond & AutomationManagerPreferences.BOOST_COND_TRAVEL) != 0;
+        }
+        if (cond == 0) return true;
+        return (liveBoostActivityMask() & cond) != 0;
+    }
+
+    static boolean boostAllowed(boolean luckyEgg, boolean standalone) {
+        return boostItemAllowed(luckyEgg
+            ? AutomationManagerPreferences.BoostItem.LUCKY_EGG
+            : AutomationManagerPreferences.BoostItem.STAR_PIECE, standalone);
+    }
+
+    static int effectiveReserve(AutomationManagerPreferences.BoostItem item) {
+        SmartItems data = Control.inventory;
+        if (!item.hasReserve || !data.linked[item.ordinal()]) return prefs.boostReserve(item);
+        if (!data.enabled || !data.smart || Control.inventoryPlan(data) == null) return -1;
+        int reserve = (Control.itemBagMax() * data.boostPercent[item.ordinal()] + 999) / 1000;
+        return reserve > AutomationManagerPreferences.BOOST_MAX_RESERVE ? -1 : reserve;
+    }
+
+    static String boostConfigString(boolean standaloneEgg, boolean standaloneStar) {
+        boolean egg = boostItemAllowed(AutomationManagerPreferences.BoostItem.LUCKY_EGG, standaloneEgg);
+        boolean star = boostItemAllowed(AutomationManagerPreferences.BoostItem.STAR_PIECE, standaloneStar);
+        boolean inc = boostItemAllowed(AutomationManagerPreferences.BoostItem.INCENSE, false);
+        boolean dai = boostItemAllowed(AutomationManagerPreferences.BoostItem.DAILY_INCENSE, false);
+        if (!active()) {
+            return "B1|" + (egg ? 1 : 0) + "|" + (star ? 1 : 0);
+        }
+        int eggMin = effectiveReserve(AutomationManagerPreferences.BoostItem.LUCKY_EGG);
+        egg &= eggMin >= 0;
+        int starMin = effectiveReserve(AutomationManagerPreferences.BoostItem.STAR_PIECE);
+        star &= starMin >= 0;
+        int incMin = effectiveReserve(AutomationManagerPreferences.BoostItem.INCENSE);
+        inc &= incMin >= 0;
+        return "B2|" + (egg ? 1 : 0) + "|" + Math.max(0, eggMin)
+            + "|" + prefs.boostIntervalMin(AutomationManagerPreferences.BoostItem.LUCKY_EGG)
+            + "|" + (star ? 1 : 0) + "|" + Math.max(0, starMin)
+            + "|" + prefs.boostIntervalMin(AutomationManagerPreferences.BoostItem.STAR_PIECE)
+            + "|" + (inc ? 1 : 0) + "|" + Math.max(0, incMin)
+            + "|" + prefs.boostIntervalMin(AutomationManagerPreferences.BoostItem.INCENSE)
+            + "|" + (dai ? 1 : 0) + "|" + prefs.boostIntervalMin(AutomationManagerPreferences.BoostItem.DAILY_INCENSE);
     }
 
     static boolean catchAndSpinWhileTraveling() { return prefs.catchAndSpinWhileTraveling(); }

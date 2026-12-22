@@ -3,6 +3,27 @@ public final class ControlItemCatalogTest {
     static void check(boolean value,String message){if(!value)throw new AssertionError(message);}
     static void flag(String name,boolean value)throws Exception{java.lang.reflect.Field f=Control.class.getDeclaredField(name);f.setAccessible(true);f.setBoolean(null,value);}
     public static void main(String[] args)throws Exception{
+        SmartItems data = new SmartItems();
+        check(!data.enabled && data.free(350) == 30, "Small bags retain minimum space");
+        check(data.free(2000) == 60 && data.free(2001) == 61, "Reserve scales and rounds up");
+        int[] counts = new int[SmartItems.IDS.length];
+        counts[0] = 300;
+        SmartItems.Plan plan = data.plan(1000, 470, counts);
+        check(plan.available == 800 && plan.caps[0] == 280 && plan.discard == 20, "Protected stock excluded");
+        check(data.plan(2000, 470, counts).caps[0] == 619, "Upgrade increases keep cap");
+        check(data.plan(0, 470, counts) == null && data.plan(350, 640, counts) == null, "Unsafe budgets pause");
+        for (int[] preset : SmartItems.SHARES) {
+            data.shares = preset.clone();
+            check(data.allocated() == 1000, "Preset allocates exactly 100%");
+        }
+        data.shares[0] = SmartItems.KEEP;
+        data.shares[1] = -26;
+        data.enabled = true;
+        data.linked[0] = true;
+        SmartItems restored = data.copy();
+        plan = restored.plan(1000, 470, counts);
+        check(restored.enabled && restored.linked[0] && plan.available == 475, "Profile retains boost link and fixed space");
+        check(plan.rules.startsWith("2:25;") && plan.discard == 0, "Protected items omitted from recycling");
         Control.configureQuickSummary(true);Control.setQuickSummaryReady(true,"Ready");
         flag("foreground",true);Control.connect();Control.setItemReady(true,"Ready");
         check(Control.itemAccessAllowed(),"Shared item readiness remains available with auto-discard off");

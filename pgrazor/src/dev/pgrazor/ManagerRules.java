@@ -30,7 +30,7 @@ final class ManagerRules {
     private final SharedPreferences store;
     private final List<Group> groups = new ArrayList<>();
     private final List<TextView> eyebrows = new ArrayList<>();
-    final Group global, area, speed, controls, activities;
+    final Group global, area, speed, controls, items, activities;
     final TextView activitiesAddPill;
 
     ManagerRules(LinearLayout parent, Runnable onAddActivity) {
@@ -45,13 +45,15 @@ final class ManagerRules {
         eyebrows.add(globalEyebrow);
 
         global = new Group(parent, "global", "Global Settings", "Shared defaults for all activities", true, -1, null);
-        // Only the 3 real existing Global Settings sections — all default to collapsed!
+        // Real Global Settings sections — all default to collapsed!
         area = new Group(global.content, "catch-spin", "Catch & spin", null, false,
             AutomationDesign.SectionIcon.KIND_CATCH, null);
         speed = new Group(global.content, "walk-speed", "Walk speed", null, false,
             AutomationDesign.SectionIcon.KIND_WALK, null);
         controls = new Group(global.content, "controls", "Controls & cooldown", null, false,
             AutomationDesign.SectionIcon.KIND_BREAKS, null);
+        items = new Group(global.content, "inventory-items", "Inventory items", null, false,
+            AutomationDesign.SectionIcon.KIND_BAG, null);
 
         TextView actEyebrow = AutomationDesign.eyebrow(ui, "Activities · Execution order");
         LinearLayout.LayoutParams aep = new LinearLayout.LayoutParams(-1, -2);
@@ -64,7 +66,7 @@ final class ManagerRules {
         activities = new Group(parent, "activities", "Activities", "Drag to prioritize", true, -1, onAddActivity);
         activitiesAddPill = activities.headerAction;
 
-        global.update("3 sections", false);
+        global.update("4 sections", false);
     }
 
     /** Re-applies 3-tier surfaces, borders, icon badges, pills, and eyebrows after Theme.style(). */
@@ -76,7 +78,7 @@ final class ManagerRules {
     /** Expands matching Global Settings cards when filtering via search. */
     void filter(String query) {
         String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
-        Group[] sections = {area, speed, controls};
+        Group[] sections = {area, speed, controls, items};
         if (q.isEmpty()) {
             global.card.setVisibility(View.VISIBLE);
             for (Group g : sections) {
@@ -303,5 +305,18 @@ final class ManagerRules {
             ? AutomationManager.walkSpeedRandomMinKmh() + "–" + AutomationManager.walkSpeedRandomMaxKmh() + " km/h"
             : AutomationManagerPreferences.formatWalkSpeed(AutomationManager.savedWalkSpeedKmh()), false);
         controls.update(AutomationManager.pauseDuringCooldown() ? "Pause on CD" : "No pause", false);
+        int activeItems = AutomationManager.activeBoostCount();
+        int bagUsed = Control.itemBagOccupiedCount();
+        int bagMax = Control.itemBagMax();
+        int planned = Control.inventory.enabled ? 0 : Control.itemRulesPlannedSpace(Control.savedItemRules());
+        boolean warn = (bagMax > 0 && (bagUsed >= bagMax * 0.9f || planned > bagMax));
+        StringBuilder itemSummary = new StringBuilder();
+        if (bagUsed >= 0 && bagMax > 0) itemSummary.append(bagUsed).append('/').append(bagMax);
+        else if (bagUsed >= 0) itemSummary.append(bagUsed).append(" items");
+        if (activeItems > 0) {
+            if (itemSummary.length() > 0) itemSummary.append(" · ");
+            itemSummary.append(activeItems).append(" on");
+        }
+        items.update(itemSummary.length() == 0 ? "Bag" : itemSummary.toString(), warn);
     }
 }

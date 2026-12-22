@@ -1061,6 +1061,19 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
   rootCount.fetch_add(2);
   const int32_t balls = snap.balls, stored = snap.stored, capacity = snap.capacity;
   const int32_t totalItems = snap.total_items, maxItems = snap.max_items;
+  {
+    static std::atomic<int32_t> lastBagTotal{-1}, lastBagMax{-1};
+    static std::atomic<uint64_t> lastBagReport{0};
+    if (now - lastBagReport.load(std::memory_order_relaxed) >= 5000 || totalItems != lastBagTotal.load(std::memory_order_relaxed)
+        || maxItems != lastBagMax.load(std::memory_order_relaxed)) {
+      lastBagReport.store(now, std::memory_order_relaxed);
+      lastBagTotal.store(totalItems, std::memory_order_relaxed);
+      lastBagMax.store(maxItems, std::memory_order_relaxed);
+      char bagJson[64];
+      int bn = snprintf(bagJson, sizeof(bagJson), "{\"total\":%d,\"max\":%d}", totalItems, maxItems);
+      traceEmit("item-bag", 8, bagJson, bn);
+    }
+  }
 
   uint64_t arrHandle = 0;  // the enumeration array handle currently held (freed by cleanup on every exit)
   auto cleanup = [&]() {

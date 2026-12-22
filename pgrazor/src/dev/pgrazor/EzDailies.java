@@ -78,6 +78,25 @@ public final class EzDailies {
     public static boolean trainingRunning() { synchronized (LOCK) { return running && current == Step.LEADER.ordinal(); } }
     /** True while the Daily Route step runs. */
     public static boolean routeRunning() { synchronized (LOCK) { return running && current == Step.ROUTE.ordinal(); } }
+    /** True when Daily Adventure Incense has not yet been completed today for the active profile. */
+    static boolean incensePendingToday() {
+        synchronized (LOCK) {
+            String day = today();
+            return day.isEmpty() || !progress.isDone(AccountProfiles.currentId(), day, Step.INCENSE.bit());
+        }
+    }
+    /** Marks Daily Adventure Incense complete today when activated by Global Settings Inventory items. */
+    static void markIncenseUsedToday(String reason) {
+        synchronized (LOCK) {
+            String day = today();
+            if (day.isEmpty()) return;
+            if (progress.isDone(AccountProfiles.currentId(), day, Step.INCENSE.bit())) return;
+            progress.mark(AccountProfiles.currentId(), day, Step.INCENSE.bit());
+            progressDirty = true;
+            record(Step.INCENSE, reason == null || reason.isEmpty() ? "Used today" : reason, day);
+        }
+        saveProgress();
+    }
     public static String status() {
         synchronized (LOCK) { return running || statusDay.equals(today()) ? message : "Not running"; }
     }

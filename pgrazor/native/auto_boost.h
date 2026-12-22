@@ -2,24 +2,85 @@
 #include <stdint.h>
 #include <cstdio>
 struct PgrSharedMetadataOutput;
-// Auto Lucky Egg / Auto Star Piece: while the map shows, uses a Lucky Egg or a Star Piece whenever
-// that boost is not running and the bag has one, through the game's own
-// IPlayerBuffService.SelectBuff (what using it from the item bag does). Settings ride transport
-// string slot 26 ("B1|luckyEgg|starPiece"). Unity owner thread only.
+// Auto inventory boosts: Lucky Egg, Star Piece, Incense, and Daily Adventure Incense.
+// While the map shows, uses an enabled item whenever it is not active, stock exceeds its reserve,
+// and its minimum interval has elapsed. Lucky Egg and Star Piece use
+// IPlayerBuffService.SelectBuff (item bag flow); Incense and Daily Adventure Incense use
+// IPlayerBuffService.ActivateBuffItem (matching dailies.cpp).
+// Settings ride transport string slot 26:
+//   B1|egg|star (legacy)
+//   B2|egg|eggRes|eggInt|star|starRes|starInt|inc|incRes|incInt|dai|daiInt
+// Unity owner thread only.
 void pgr_auto_boost_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata);
 void pgr_auto_boost_stop(uint64_t tid);
 
 namespace pgr_auto_boost {
-struct Config {bool valid=false,egg=false,star=false;};
-// "B1|0/1|0/1"; anything else is invalid (both off).
+static constexpr int kMaxReserve = 999;
+static constexpr int kMaxIntervalMin = 1440;
+
+struct ItemRule {
+ bool enabled=false;
+ int reserve=0;       // Keep at least this many items in the bag (bag items only).
+ int interval_min=0;  // Minimum minutes between activations (0 = whenever boost ends).
+};
+
+struct Config {
+ bool valid=false;
+ bool egg=false, star=false, incense=false, daily_incense=false;
+ ItemRule rules[4];   // [0]=Lucky Egg, [1]=Star Piece, [2]=Incense, [3]=Daily Adventure Incense
+};
+
+inline bool valid_bit(int v){return v==0||v==1;}
+inline bool valid_res(int v){return v>=0&&v<=kMaxReserve;}
+inline bool valid_int(int v){return v>=0&&v<=kMaxIntervalMin;}
+
+// Parses "B1|egg|star" (legacy) or
+// "B2|egg|eggRes|eggInt|star|starRes|starInt|inc|incRes|incInt|dai|daiInt".
+// Anything else is invalid (all off).
 inline Config parse(const char *s){
- Config c;int e=0,st=0,end=0;
- if(!s||std::sscanf(s,"B1|%d|%d%n",&e,&st,&end)!=2||s[end]||(e!=0&&e!=1)||(st!=0&&st!=1))return c;
- c.valid=true;c.egg=e==1;c.star=st==1;return c;
+ Config c;if(!s)return c;
+ int end=0;
+ if(s[0]=='B'&&s[1]=='1'&&s[2]=='|'){
+  int e=0,st=0;
+  if(std::sscanf(s,"B1|%d|%d%n",&e,&st,&end)!=2||s[end]||!valid_bit(e)||!valid_bit(st))return c;
+  c.valid=true;c.egg=e==1;c.star=st==1;
+  c.rules[0].enabled=c.egg;c.rules[1].enabled=c.star;
+  return c;
+ }
+ if(s[0]=='B'&&s[1]=='2'&&s[2]=='|'){
+  int e=0,er=0,ei=0,st=0,sr=0,si=0,inc=0,ir=0,ii=0,dai=0,di=0;
+  if(std::sscanf(s,"B2|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d%n",
+     &e,&er,&ei,&st,&sr,&si,&inc,&ir,&ii,&dai,&di,&end)!=11||s[end])return c;
+  if(!valid_bit(e)||!valid_bit(st)||!valid_bit(inc)||!valid_bit(dai))return c;
+  if(!valid_res(er)||!valid_res(sr)||!valid_res(ir))return c;
+  if(!valid_int(ei)||!valid_int(si)||!valid_int(ii)||!valid_int(di))return c;
+  c.valid=true;
+  c.egg=e==1;c.star=st==1;c.incense=inc==1;c.daily_incense=dai==1;
+  c.rules[0]={c.egg,er,ei};
+  c.rules[1]={c.star,sr,si};
+  c.rules[2]={c.incense,ir,ii};
+  c.rules[3]={c.daily_incense,0,di};
+  return c;
+ }
+ return c;
 }
-// Whether to use the item now: wanted, not active, in stock, and not inside the wait after the last
-// use (or the longer back-off after uses that did not start the boost).
+
+// Legacy helper kept for existing tests.
 inline bool should_use(bool wanted,bool active,int count,uint64_t now,uint64_t not_before){
  return wanted&&!active&&count>0&&now>=not_before;
+}
+
+// Full rule check: wanted, not active, stock > reserve (or usable for Daily Incense),
+// past settle/backoff wait, and past minimum interval since last activation.
+inline bool should_use_rule(bool wanted,bool active,int count,int reserve,
+                            uint64_t now,uint64_t not_before,
+                            uint64_t last_used_ms,int interval_min){
+ if(!wanted||active||now<not_before)return false;
+ if(count<=reserve)return false;
+ if(interval_min>0&&last_used_ms>0){
+  const uint64_t wait_ms=uint64_t(interval_min)*60000ULL;
+  if(now<last_used_ms+wait_ms)return false;
+ }
+ return true;
 }
 }
