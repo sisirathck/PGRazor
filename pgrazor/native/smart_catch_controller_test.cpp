@@ -10,7 +10,6 @@
 namespace {
 std::string smart_text="1;1;3;0;1;1500;30;3;1;";
 int selected_calls=0,berry_calls=0,berry_confirmations=0,plans=0;
-void* last_area_seed=nullptr;
 int desired_berry=705;
 int berry_result=PGR_SMART_ISSUED;
 int encounter_accepted=1;
@@ -66,31 +65,8 @@ void confirm_berry_then_throw(){
 }
 void assert_clean(){PgrVgpControllerSample s{};assert(api->sample(&s)==0);if(s.roots||!roots.empty())std::fprintf(stderr,"roots=%llu handles=%zu phase=%u idle_clock=%llu\n",(unsigned long long)s.roots,roots.size(),s.phase,(unsigned long long)idle_clock);assert(s.roots==0&&roots.empty());}
 }
-int last_inspect_version=0,last_inspect_size=0,last_inspect_max_catch=-99,inspect_calls=0,v2_inspect_calls=0;
-int capture_inspect(const PgrVgpCandidateRequest *req,PgrVgpCandidateResult *out){
- ++inspect_calls;last_inspect_version=int(req->version);last_inspect_size=int(req->size);
- if(req->version==PGR_VC_REQUEST_V2_VERSION){
-  assert(req->size==sizeof(PgrVgpCandidateRequestV2));
-  PgrVgpCandidateRequestV2 v2{};memcpy(&v2,req,sizeof(v2));
-  last_inspect_max_catch=v2.max_catch_m;++v2_inspect_calls;
-  if(v2.max_catch_m==0&&req->action!=PGR_VC_ACTION_SPIN){
-   memset(out,0,sizeof(*out));out->version=PGR_VC_RESULT_VERSION;out->size=sizeof(*out);out->reason=PGR_VC_REASON_OUT_OF_RANGE;return PGR_VC_NOT;
-  }
- }else{last_inspect_max_catch=-1;}
- return cnd_inspect(req,out);
-}
-extern "C" void pgr_map_area_seed(void* target){last_area_seed=target;}
 extern "C" int pgr_smart_parse_settings(const char *text,size_t len,PgrSmartSettings *out){
- if(!out)return PGR_SMART_ERR_NULL_ARG;*out={};out->auto_area_catch_m=-1;out->auto_area_spin_m=-1;
- if(!text||len<=3)return 0;
- std::string s(text,len);
- out->enabled=s[0]=='1'&&s[2]=='1';
- if(out->enabled&&s.find('L')!=std::string::npos)out->speed=5;
- size_t pos=s.find("M=");
- if(pos!=std::string::npos)out->auto_area_catch_m=std::stoi(s.substr(pos+2));
- size_t spos=s.find("S=");
- if(spos!=std::string::npos)out->auto_area_spin_m=std::stoi(s.substr(spos+2));
- return 0;
+ if(!out)return PGR_SMART_ERR_NULL_ARG;*out={};out->enabled=len>3&&text&&text[0]=='1'&&text[2]=='1';if(out->enabled&&std::string(text,len).find('L')!=std::string::npos)out->speed=5;return 0;
 }
 extern "C" int pgr_smart_ensure_bound(uint64_t owner){assert(owner==tid);return 0;}
 extern "C" int pgr_smart_spawn_fresh(void *target,uint64_t owner){assert((any_target||target==candObj.p())&&owner==tid);return 1;}
@@ -170,12 +146,7 @@ int main(){
   assert(refused.phase==PGR_VGC_PH_SMART_WAIT && refused.error==0 && !(refused.flags&PGR_VGC_EV_SMART_BERRY));
   next_poll();assert(step().phase==PGR_VGC_PH_CATCH && berry_calls==5 && selected_calls==5);
   berry_result=PGR_SMART_ISSUED;g_due=false;g_pollRc=PGR_VR_DONE;g_statusKnown=true;g_catchStatus=1;g_success=true;
-  next_poll();
-  assert(!last_area_seed);
-  auto completion=smart_tick();completion.flags|=PGR_VGC_TF_MAP_VISIBLE;
-  auto caught=run(completion);
-  assert((caught.flags&PGR_VGC_EV_CATCH_RESULT)&&caught.success&&last_area_seed==candObj.p());
-  assert_clean();}
+  next_poll();step();assert_clean();}
  // Ludicrous: five Pokemon from one scan are encountered together, each lane waits Fastest's time, then
  // the five balls go out one at a time (never two unanswered) and all resolve well inside the 3 s or
  // more five Fastest catches in a row would take.
@@ -212,41 +183,6 @@ int main(){
   assert(api->transfer_feedback(token,PGR_VGC_FB_SUCCESS,tid)==0);
   o=run(t);assert(o.status==PGR_VGC_ST_TRANSFERRED&&o.phase==PGR_VGC_PH_NONE);assert_clean();
   any_target=false;desired_berry=705;smart_text="1;1;3;0;1;1500;30;3;1;";DSC.at=dsc_at;CND.inspect=cnd_inspect;}
- // Manager-scoped Auto Area Catch: v1 when unmanaged, v2 on ordering+issue passes when managed,
- // 0 disables catch lane only while spin still runs, and radius change mid-wait cancels cleanly.
- {resetScenario();CND.inspect=capture_inspect;inspect_calls=v2_inspect_calls=0;last_inspect_version=last_inspect_size=0;last_inspect_max_catch=-99;
-  smart_text="1;1;3;0;1;1500;30;3;1;";g_pollRc=PGR_VR_PENDING;
-  auto o=step();assert(o.phase==PGR_VGC_PH_ENCOUNTER&&inspect_calls>=2&&v2_inspect_calls==0&&last_inspect_version==1&&last_inspect_size==64);
-  g_pollRc=PGR_VR_DONE;g_success=true;smart_text="1;0;3;0;1;1500;30;3;1;";next_poll();step();assert_clean();
-  resetScenario();CND.inspect=capture_inspect;inspect_calls=v2_inspect_calls=0;last_inspect_version=last_inspect_size=0;last_inspect_max_catch=-99;
-  smart_text="1;1;3;0;1;1500;30;3;1;M=30";g_pollRc=PGR_VR_PENDING;
-  o=step();assert(o.phase==PGR_VGC_PH_ENCOUNTER&&inspect_calls>=2&&v2_inspect_calls==inspect_calls&&last_inspect_version==2&&last_inspect_size==72&&last_inspect_max_catch==30);
-  // Changing radius before encounter resolution refuses immediately with zero throws and clean roots.
-  const int before_change=selected_calls;
-  smart_text="1;1;3;0;1;1500;30;3;1;M=15";g_pollRc=PGR_VR_DONE;g_success=true;next_poll();o=step();
-  assert(o.phase==PGR_VGC_PH_NONE&&selected_calls==before_change);assert_clean();
-  // Changing radius mid-wait also cancels cleanly before any throw.
-  resetScenario();CND.inspect=capture_inspect;inspect_calls=v2_inspect_calls=0;
-  smart_text="1;1;3;0;1;1500;30;3;1;M=30";g_pollRc=PGR_VR_PENDING;
-  o=step();assert(o.phase==PGR_VGC_PH_ENCOUNTER);
-  g_pollRc=PGR_VR_DONE;g_success=true;next_poll();o=step();
-  assert(o.phase==PGR_VGC_PH_SMART_WAIT);
-  smart_text="1;1;3;0;1;1500;30;3;1;M=15";next_poll();o=step();
-  assert(o.phase==PGR_VGC_PH_NONE&&selected_calls==before_change);assert_clean();
-  // Radius 0 blocks catch while spin lane remains active.
-  resetScenario();CND.inspect=capture_inspect;inspect_calls=v2_inspect_calls=0;g_pollRc=PGR_VR_PENDING;
-  smart_text="1;1;3;0;1;1500;30;3;1;M=0";
-  auto spinTick=makeTick();spinTick.mask=2;spinTick.flags=PGR_VGC_TF_MANUAL_READY;
-  o=run(spinTick);assert(o.phase==PGR_VGC_PH_SPIN&&v2_inspect_calls==0);
-  g_pollRc=PGR_VR_DONE;g_success=true;next_poll();run(spinTick);assert_clean();
-  usleep(1100000);  // wait out the 1 s inter-spin cooldown set by the previous successful spin
-  resetScenario();CND.inspect=capture_inspect;inspect_calls=v2_inspect_calls=0;g_pollRc=PGR_VR_PENDING;
-  auto bothTick=makeTick();bothTick.mask=3;bothTick.flags=PGR_VGC_TF_MANUAL_READY;
-  o=run(bothTick);assert(o.phase==PGR_VGC_PH_SPIN&&v2_inspect_calls==0);
-  g_pollRc=PGR_VR_DONE;g_success=true;next_poll();run(bothTick);assert_clean();
-  resetScenario();CND.inspect=capture_inspect;inspect_calls=v2_inspect_calls=0;
-  o=step();assert(o.phase==PGR_VGC_PH_NONE&&o.status==PGR_VGC_ST_CATCH_DISABLED&&v2_inspect_calls==0);
-  CND.inspect=cnd_inspect;smart_text="1;1;3;0;1;1500;30;3;1;";assert_clean();}
  {const int thrown=selected_calls,berries=berry_calls;
   begin_wait();assert(api->stop(tid)==0);assert_clean();next_poll();step();assert(selected_calls==thrown&&berry_calls==berries);assert_clean();}
  std::puts("smart catch production controller pacing, berry confirmation, retry cap, cancellation and Ludicrous lanes passed");

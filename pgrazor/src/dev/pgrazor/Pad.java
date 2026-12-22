@@ -195,7 +195,7 @@ public final class Pad {
             double[][] points = null;
             if (!AutomationManager.active()) {
                 Control.leaseMapPoi();
-                points = AutomationManagerDialog.parsePois(Control.mapPoiSnapshot(), false);
+                points = ManagerPois.current().points;
             }
             AutomationManager.togglePreset(points);
             refresh();
@@ -628,11 +628,11 @@ public final class Pad {
             && !settings.isVisible() && !(quickMenu != null && quickMenu.isShowing()));
         if (AutomationManager.active() && AutomationManager.autoWalkEnabled()) {
             Control.leaseMapPoi();
-            String snapshot = Control.mapPoiSnapshot();
+            ManagerPois snapshot = ManagerPois.current();
             if (AutomationManager.awaitingPresetPois()) {
-                AutomationManager.onPresetPois(AutomationManagerDialog.parsePois(snapshot, false));
+                AutomationManager.onPresetPois(snapshot.points);
             }
-            double[][] cooling = AutomationManagerDialog.parsePois(snapshot, true);
+            double[][] cooling = snapshot.cooling;
             if (cooling != null && cooling.length > 0) {
                 AutomationManager.advancePastCoolingStops(cooling, cooling.length);
             }

@@ -91,32 +91,6 @@ int main(){
  // One transfer at a time, a step apart.
  while(!map_taps.empty()){const int before=transfers;tick(false,kMapTransferStepMs);assert(transfers<=before+1);}assert(roots.empty());
  for(int i=0;i<5;i++)assert(map_left.count({"one",uint64_t(i)+1})&&mon[i].size==2); // known to be gone, and full size for reuse
- // A standalone Area Catch radius authorizes catches with both throw switches off.
- reset();settings="C9|0|1|75|0|0|0|0|0|0|0|30|0|0";
- begin_capture();mon[0].rc=PGR_VR_DONE;tick();assert(mon[0].removes==1);
- settings="C9|0|1|75|0|0|0|0|0|0|0|0|0|0";
- assert(!tap(1));
- // AM supplies its own radius and permission with standalone Area Catch off.
- for(auto raw:{"C4|0|1|75|0|0|0|0|0","C4|0|1|75|0|0|1|0|0","C4|0|1|75|0|0|0|0|1"}){
-    reset();settings=raw;assert(!tap(0));
-    assert(map_tap_consume(&mon[0].self,true,false,30));
-    step_map_auto_throw(1,false,false,30);
-    step_map_auto_throw(1,false,false,30);
-    assert(mon[0].captures==1);
-    mon[0].rc=PGR_VR_DONE;step_map_auto_throw(1,false,false,30);
-    assert(mon[0].removes==1&&!tap(1));
- }
- reset();settings="C4|0|1|75|0|0|0|5000|0";
- assert(!map_tap_consume(&mon[0].self,true,false,30));
- // Player-centered batches share the map request window. A 0 m update stops new batch
- // throws and leaves a standalone tap running.
- reset();
- for(int i=0;i<2;i++)assert(map_tap_consume(&mon[i].self,true,false,30));
- assert(tap(2));
- step_map_auto_throw(1,false,false,30);
- assert(mon[0].encounters==1&&mon[1].encounters==1&&mon[2].encounters==1&&map_in_flight()==3);
- step_map_auto_throw(1,false,false,0);
- assert(mon[0].captures==0&&mon[1].captures==0&&mon[2].captures==1&&map_taps.size()==1);
  // A limited number of requests are open at once; the rest follow as answers arrive.
  reset();for(int i=0;i<N;i++){mon[i].enc_rc=PGR_VR_PENDING;assert(tap(i));}tick();int sent=0;for(auto& m:mon)sent+=m.encounters;assert(sent==int(kMapInFlight));
  for(auto& m:mon){m.enc_rc=PGR_VR_DONE;m.rc=PGR_VR_DONE;}for(int i=0;i<60;i++){tick(false,kMapTransferStepMs);assert(map_in_flight()<=kMapInFlight);}

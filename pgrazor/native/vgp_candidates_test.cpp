@@ -215,7 +215,6 @@ int main(int argc, char **argv) {
               sizeof(PgrVgpCandidateConfig), sizeof(PgrVgpCandidateRequest),
               sizeof(PgrVgpCandidateResult), sizeof(PgrVgpCandidateApi));
   assert(sizeof(PgrVgpCandidateConfig) == 200 && sizeof(PgrVgpCandidateRequest) == 64 &&
-         sizeof(PgrVgpCandidateRequestV2) == 72 &&
          sizeof(PgrVgpCandidateResult) == 1072 && sizeof(PgrVgpCandidateApi) == 24);
 
   const uint64_t tid = this_tid();
@@ -496,77 +495,6 @@ int main(int argc, char **argv) {
   { PgrVgpCandidateRequest r = make_request(PGR_VC_ACTION_CATCH, &g_wild, nullptr, 0, 0, tid, 1);
     int rc = api->inspect(&r, &out);
     assert(rc == PGR_VC_NOT && out.reason == PGR_VC_REASON_INVALID && out.eligible == 0); }
-  assert(g_handles.empty());
-
-  // 15. Version 2 request: manager-scoped Auto Area Catch radius (0..50 m; -1 unmanaged).
-  auto make_v2 = [&](uint32_t action, void *target, double lat, double lon, int32_t max_m) {
-    PgrVgpCandidateRequestV2 v2{};
-    v2.base = make_request(action, target, nullptr, lat, lon, tid, 2000);
-    v2.base.version = PGR_VC_REQUEST_V2_VERSION;
-    v2.base.size = sizeof(v2);
-    v2.max_catch_m = max_m;
-    return v2;
-  };
-  // Bad size and invalid range fail closed with zero managed invokes.
-  reset();
-  { auto v2 = make_v2(PGR_VC_ACTION_SMART_CATCH, &g_wild, 0, 0, 30);
-    v2.base.size = sizeof(PgrVgpCandidateRequest);
-    assert(api->inspect(reinterpret_cast<const PgrVgpCandidateRequest *>(&v2), &out) == PGR_VC_ERR_BAD_SIZE && g_invokes == 0); }
-  for (int32_t bad_m : {-2, 51, -2147483647 - 1, 2147483647}) {
-    reset();
-    auto v2 = make_v2(PGR_VC_ACTION_SMART_CATCH, &g_wild, 0, 0, bad_m);
-    assert(api->inspect(reinterpret_cast<const PgrVgpCandidateRequest *>(&v2), &out) == PGR_VC_ERR_BAD_RANGE && g_invokes == 0);
-  }
-  // max_catch_m == 0 rejects both CATCH and SMART_CATCH with zero invokes, but leaves SPIN eligible.
-  for (uint32_t act : {uint32_t(PGR_VC_ACTION_CATCH), uint32_t(PGR_VC_ACTION_SMART_CATCH)}) {
-    reset();
-    g_wild.lat = 0; g_wild.lon = 0;
-    auto v2 = make_v2(act, &g_wild, 0, 0, 0);
-    assert(api->inspect(reinterpret_cast<const PgrVgpCandidateRequest *>(&v2), &out) == PGR_VC_NOT
-           && out.reason == PGR_VC_REASON_OUT_OF_RANGE && g_invokes == 0);
-  }
-  reset();
-  { auto v2 = make_v2(PGR_VC_ACTION_SPIN, &g_stop, 0, 0, 0);
-    assert(api->inspect(reinterpret_cast<const PgrVgpCandidateRequest *>(&v2), &out) == PGR_VC_ELIGIBLE && out.fort_handle != 0);
-    fake_gc_free(out.fort_handle); }
-  assert(g_handles.empty());
-  // Exact 1, 15, 30, 50 m boundaries (at equator: 1 deg lat == 6371000 * pi / 180 m).
-  const double deg_per_m = 180.0 / (6371000.0 * M_PI);
-  for (int32_t radius : {1, 15, 30, 50}) {
-    reset();
-    g_wild.lat = (radius - 0.1) * deg_per_m; g_wild.lon = 0;
-    auto inside = make_v2(PGR_VC_ACTION_SMART_CATCH, &g_wild, 0, 0, radius);
-    assert(api->inspect(reinterpret_cast<const PgrVgpCandidateRequest *>(&inside), &out) == PGR_VC_ELIGIBLE);
-    reset();
-    g_wild.lat = (radius + 0.1) * deg_per_m; g_wild.lon = 0;
-    auto outside = make_v2(PGR_VC_ACTION_SMART_CATCH, &g_wild, 0, 0, radius);
-    assert(api->inspect(reinterpret_cast<const PgrVgpCandidateRequest *>(&outside), &out) == PGR_VC_NOT
-           && out.reason == PGR_VC_REASON_OUT_OF_RANGE);
-  }
-  // Moving player position: candidate eligible when player is close, rejected after moving away.
-  reset();
-  g_wild.lat = 20.0 * deg_per_m; g_wild.lon = 0;
-  { auto near = make_v2(PGR_VC_ACTION_SMART_CATCH, &g_wild, 10.0 * deg_per_m, 0, 15);
-    assert(api->inspect(reinterpret_cast<const PgrVgpCandidateRequest *>(&near), &out) == PGR_VC_ELIGIBLE);
-    auto moved = make_v2(PGR_VC_ACTION_SMART_CATCH, &g_wild, 0, 0, 15);
-    assert(api->inspect(reinterpret_cast<const PgrVgpCandidateRequest *>(&moved), &out) == PGR_VC_NOT
-           && out.reason == PGR_VC_REASON_OUT_OF_RANGE); }
-  // Ordinary CATCH stays capped at 40 m even when max_catch_m == 50, and tightens to 15 m when lower.
-  reset();
-  g_wild.lat = 45.0 * deg_per_m; g_wild.lon = 0;
-  { auto v2 = make_v2(PGR_VC_ACTION_CATCH, &g_wild, 0, 0, 50);
-    assert(api->inspect(reinterpret_cast<const PgrVgpCandidateRequest *>(&v2), &out) == PGR_VC_NOT
-           && out.reason == PGR_VC_REASON_OUT_OF_RANGE); }
-  reset();
-  g_wild.lat = 20.0 * deg_per_m; g_wild.lon = 0;
-  { auto v2 = make_v2(PGR_VC_ACTION_CATCH, &g_wild, 0, 0, 15);
-    assert(api->inspect(reinterpret_cast<const PgrVgpCandidateRequest *>(&v2), &out) == PGR_VC_NOT
-           && out.reason == PGR_VC_REASON_OUT_OF_RANGE); }
-  // max_catch_m == -1 matches unmanaged v1 (SMART_CATCH >50 m allowed).
-  reset();
-  g_wild.lat = 80.0 * deg_per_m; g_wild.lon = 0;
-  { auto v2 = make_v2(PGR_VC_ACTION_SMART_CATCH, &g_wild, 0, 0, -1);
-    assert(api->inspect(reinterpret_cast<const PgrVgpCandidateRequest *>(&v2), &out) == PGR_VC_ELIGIBLE); }
   assert(g_handles.empty());
 
   puts("PASS VGP candidate inspection: ABI, install/validation/idempotence/reconfig, catch eligible "

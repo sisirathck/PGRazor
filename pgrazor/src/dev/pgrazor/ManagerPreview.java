@@ -149,7 +149,7 @@ final class ManagerPreview {
                 }
                 pending &= ~step.dailyMask;
             } else {
-                if (!hasWalk) points = AutomationManagerDialog.parsePois(Control.mapPoiSnapshot(), false);
+                if (!hasWalk) points = ManagerPois.current().points;
                 hasWalk = true;
                 repeats |= step.loop;
                 if (max == 0) {

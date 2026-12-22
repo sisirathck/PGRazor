@@ -17,11 +17,6 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
-import org.json.JSONArray;
-import org.json.JSONException;
-import org.json.JSONObject;
-import java.util.ArrayList;
-import java.util.List;
 
 public final class AutomationManagerDialog {
     private AutomationManagerDialog() {}
@@ -487,7 +482,7 @@ public final class AutomationManagerDialog {
             rules.refresh();
             if (running && AutomationManager.awaitingPresetPois()) {
                 Control.leaseMapPoi();
-                AutomationManager.onPresetPois(parsePois(Control.mapPoiSnapshot(), false));
+                AutomationManager.onPresetPois(ManagerPois.current().points);
             }
             String state = running ? action + "\n" + AutomationManager.status()
                 : !action.isEmpty() ? action : "Next  ›  " + (AutomationManager.activities().isEmpty()
@@ -518,8 +513,7 @@ public final class AutomationManagerDialog {
         enabled.setOnClickListener(v -> {
             boolean checked = !AutomationManager.active();
             if (refreshing[0]) return;
-            AutomationManager.setPresetEnabled(checked, checked
-                ? parsePois(Control.mapPoiSnapshot(), false) : null);
+            AutomationManager.setPresetEnabled(checked, checked ? ManagerPois.current().points : null);
             update.run();
         });
         showActionBtn.setOnCheckedChangeListener((v, checked) -> {
@@ -625,23 +619,4 @@ public final class AutomationManagerDialog {
         dialog.show();
     }
 
-    static double[][] parsePois(String snapshot, boolean coolingOnly) {
-        if (snapshot == null || snapshot.isEmpty()) return null;
-        try {
-            JSONObject root = new JSONObject(snapshot);
-            if (root.has("error")) return null;
-            JSONArray array = root.optJSONArray("points");
-            if (array == null) return new double[0][];
-            List<double[]> points = new ArrayList<>();
-            for (int i = 0; i < array.length(); i++) {
-                JSONObject point = array.optJSONObject(i);
-                if (point == null || "station".equals(point.optString("kind"))) continue;
-                if (coolingOnly && !point.optBoolean("cooling", false)) continue;
-                points.add(new double[]{point.optDouble("lat", Double.NaN), point.optDouble("lon", Double.NaN)});
-            }
-            return points.toArray(new double[points.size()][]);
-        } catch (JSONException invalid) {
-            return null;
-        }
-    }
 }
