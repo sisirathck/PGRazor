@@ -995,20 +995,32 @@ public final class Control {
     // (IV multiples of 10, 0% IV, Lv N+, GL/UL/ML Top N, Shiny, Shadow, Dynamax, Gigantamax, Raid,
     // Research, Legendary, BG, Costume, Event, XXL/XXS, evolve, Gym, and country via Geocoder).
     private static final java.util.concurrent.ConcurrentHashMap<String,String> autoTagCountryCache=new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String,Long> autoTagGeoRetryAt=new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.Set<String> autoTagGeoPending=java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
     private static final java.util.concurrent.ExecutorService autoTagGeo=java.util.concurrent.Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"auto-tag-geo");t.setDaemon(true);return t;});
+    private static volatile String autoTagLastGeoLog="";
+    private static final long AUTO_TAG_GEO_RETRY_MS=60_000L;
+    private static void logAutoTagGeo(String message){
+        if(!message.equals(autoTagLastGeoLog)){autoTagLastGeoLog=message;event("auto-tag-geo",message);}
+    }
     private static String lookupCountry(double lat,double lon){
         if(!Double.isFinite(lat)||!Double.isFinite(lon))return "";
         final String key=String.format(java.util.Locale.US,"%.2f,%.2f",lat,lon);
         String cached=autoTagCountryCache.get(key);
-        if(cached!=null)return cached;
+        if(cached!=null&&!cached.isEmpty())return cached;
+        final long now=SystemClock.elapsedRealtime();
+        Long retryAt=autoTagGeoRetryAt.get(key);
+        if(retryAt!=null&&now<retryAt)return "";
         final Application app=hostApplication;
         if(app!=null&&autoTagGeoPending.add(key)){
             autoTagGeo.execute(()->{
                 String resolved="";
+                String note="";
                 try{
                     Class<?> geoCls=Class.forName("android.location.Geocoder");
-                    if(Boolean.TRUE.equals(geoCls.getMethod("isPresent").invoke(null))){
+                    if(!Boolean.TRUE.equals(geoCls.getMethod("isPresent").invoke(null))){
+                        note="Geocoder unavailable on this device";
+                    }else{
                         Object geo=geoCls.getConstructor(Class.forName("android.content.Context"),java.util.Locale.class).newInstance(app,java.util.Locale.US);
                         @SuppressWarnings("unchecked")
                         java.util.List<Object> found=(java.util.List<Object>)geoCls.getMethod("getFromLocation",double.class,double.class,int.class).invoke(geo,lat,lon,1);
@@ -1016,10 +1028,22 @@ public final class Control {
                             Object name=found.get(0).getClass().getMethod("getCountryName").invoke(found.get(0));
                             if(name instanceof String)resolved=AutoTagPreferences.sanitizeCountry((String)name);
                         }
+                        if(resolved.isEmpty())note="Geocoder returned no country";
                     }
-                }catch(Throwable ignored){}
-                if(autoTagCountryCache.size()>128)autoTagCountryCache.clear();
-                autoTagCountryCache.put(key,resolved);
+                }catch(Throwable error){
+                    String msg=error.getMessage();
+                    note="Geocoder failed: "+error.getClass().getSimpleName()+(msg!=null&&!msg.isEmpty()?": "+msg:"");
+                }
+                if(!resolved.isEmpty()){
+                    if(autoTagCountryCache.size()>128)autoTagCountryCache.clear();
+                    autoTagCountryCache.put(key,resolved);
+                    autoTagGeoRetryAt.remove(key);
+                    logAutoTagGeo("resolved "+resolved+" ("+key+")");
+                }else{
+                    if(autoTagGeoRetryAt.size()>128)autoTagGeoRetryAt.clear();
+                    autoTagGeoRetryAt.put(key,SystemClock.elapsedRealtime()+AUTO_TAG_GEO_RETRY_MS);
+                    logAutoTagGeo(note+" ("+key+")");
+                }
                 autoTagGeoPending.remove(key);
             });
         }

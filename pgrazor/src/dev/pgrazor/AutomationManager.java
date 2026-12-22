@@ -57,6 +57,13 @@ public final class AutomationManager {
     private static volatile String lastResult = "";
 
     private static volatile long pausedAt;
+    private static final long TARGET_FIRST_WAIT_MS = 5 * 60_000L;
+    private static final long TARGET_RETRY_WAIT_MS = 2 * 60_000L + 30_000L;
+    private static final long RAID_EMPTY_WAIT_MS = 60_000L;
+    private static int pendingRetryIndex = -1, deferredFromCursor = -1, resumeAfterRetryCursor = -1;
+    private static boolean runningRetry;
+    private static final java.util.Set<Integer> retriedSteps = new java.util.HashSet<>();
+    private static long idleTargetSince, raidEmptySince;
     private static long cycleStarted,previousCycleMs;
     private static int completedActivities,skippedActivities;
     private static String lastSkipped="—";
@@ -189,7 +196,8 @@ public final class AutomationManager {
                 String state=i==cursor?"current":outcomes.getOrDefault(i,"pending");
                 detail.append(" · ").append(state);
                 String reason=skipReasons.get(i);
-                if("skipped".equals(state)&&reason!=null&&!reason.isEmpty())detail.append(" (").append(reason).append(")");
+                if(("skipped".equals(state)||"deferred".equals(state)||"gave-up".equals(state))&&reason!=null&&!reason.isEmpty())
+                    detail.append(" (").append(reason).append(")");
             }
         }
         return new String[]{estimate,nextBreak,activitiesLabel(completedActivities),activitiesLabel(skippedActivities),lastSkipped,
@@ -295,6 +303,28 @@ public final class AutomationManager {
             case SCANNER: return ShinyScanner.managed();
             case SNIPER: return ShundoSniper.active();
             default: return false;
+        }
+    }
+
+    private static String idleTargetReason(AutomationManagerPlan.Kind kind, String status) {
+        if (status == null || status.isEmpty()) return null;
+        switch (kind) {
+            case RAID:
+                if (status.startsWith("Scanning:")) {
+                    if (status.contains("0 active raids, 0 eggs")) return "no-raid-empty";
+                    if (status.contains("0 matching")) return "no-raid";
+                }
+                return null;
+            case MAX:
+                return status.startsWith("No Power Spots nearby")
+                    || status.startsWith("No Max Battles ") ? "no-max" : null;
+            case ROCKET:
+                return status.startsWith("No Team GO Rocket stops nearby")
+                    || status.startsWith("No reachable Rocket battles nearby") ? "no-rocket" : null;
+            case GYM:
+                return status.startsWith("No gyms to battle or fill nearby") ? "no-gym" : null;
+            default:
+                return null;
         }
     }
 
@@ -522,17 +552,35 @@ public final class AutomationManager {
             else{
                 completedActivities++;
                 outcomes.put(cursor,"completed");
+                skipReasons.remove(cursor);
             }
+        }
+        if(runningRetry){
+            runningRetry=false;
+            cursor=resumeAfterRetryCursor;
+            resumeAfterRetryCursor=-1;
         }
         skipping=false;
         draining=null;
+        idleTargetSince = 0;
+        raidEmptySince = 0;
         activityDeadline = 0;
         gymReadDeadline = 0;
         prefs.dailyRouteActive = false;
         dailyOwner = null;
         managerStartedWalk = false;
         autoWalkNote = "";
-        while (++cursor < plan.size()) {
+        while (true) {
+            if (!runningRetry && pendingRetryIndex >= 0 && cursor != deferredFromCursor && pendingRetryIndex < plan.size()) {
+                resumeAfterRetryCursor = cursor;
+                cursor = pendingRetryIndex;
+                pendingRetryIndex = -1;
+                deferredFromCursor = -1;
+                retriedSteps.add(cursor);
+                runningRetry = true;
+            } else if (++cursor >= plan.size()) {
+                break;
+            }
             Step step = plan.get(cursor);
             prefs.activity = step;
             applyCurrentWalkSpeed();
@@ -574,11 +622,15 @@ public final class AutomationManager {
             } else if (step.kind == AutomationManagerPlan.Kind.GYM) {
                 try {
                     startGymWhenReady(step);
-                    if (ownedController == null && gymReadDeadline == 0) continue;
+                    if (ownedController == null && gymReadDeadline == 0) {
+                        if (runningRetry) { outcomes.put(cursor, "gave-up"); runningRetry = false; cursor = resumeAfterRetryCursor; resumeAfterRetryCursor = -1; }
+                        continue;
+                    }
                 } catch (IllegalStateException | IllegalArgumentException refused) {
                     activityDeadline = 0;
                     gymReadDeadline = 0;
-                    skipCurrent(refused.getMessage());
+                    skipCurrent(runningRetry ? "retried, " + refused.getMessage() + " · gave up for this cycle" : refused.getMessage());
+                    if (runningRetry) { outcomes.put(cursor, "gave-up"); runningRetry = false; cursor = resumeAfterRetryCursor; resumeAfterRetryCursor = -1; }
                     continue;
                 }
             } else if (!step.walk()) {
@@ -587,7 +639,8 @@ public final class AutomationManager {
                     cycleMadeProgress = true;
                 } catch (IllegalStateException | IllegalArgumentException refused) {
                     activityDeadline = 0;
-                    skipCurrent(refused.getMessage());
+                    skipCurrent(runningRetry ? "retried, " + refused.getMessage() + " · gave up for this cycle" : refused.getMessage());
+                    if (runningRetry) { outcomes.put(cursor, "gave-up"); runningRetry = false; cursor = resumeAfterRetryCursor; resumeAfterRetryCursor = -1; }
                     continue;
                 }
             } else {
@@ -609,6 +662,13 @@ public final class AutomationManager {
             cycleStarted=now;
             outcomes.clear();
             skipReasons.clear();
+            pendingRetryIndex = -1;
+            deferredFromCursor = -1;
+            resumeAfterRetryCursor = -1;
+            runningRetry = false;
+            retriedSteps.clear();
+            idleTargetSince = 0;
+            raidEmptySince = 0;
             planCycle++;
             cursor = -1;
             cycleMadeProgress = false;
@@ -685,11 +745,51 @@ public final class AutomationManager {
             }
         } else if (ownedController != null) {
             if (!controllerRunning(ownedController)) {
+                idleTargetSince = 0;
+                raidEmptySince = 0;
                 lastResult = controllerStatus(ownedController);
                 if (ownedController == AutomationManagerPlan.Kind.SNIPER) finishSniperActivity();
                 else {
                     ownedController = null;
                     nextActivity(null);
+                }
+            } else {
+                String idleReason = idleTargetReason(ownedController, controllerStatus(ownedController));
+                if (idleReason == null) {
+                    idleTargetSince = 0;
+                    raidEmptySince = 0;
+                } else {
+                    long now = android.os.SystemClock.elapsedRealtime();
+                    if (idleTargetSince == 0) idleTargetSince = now;
+                    boolean emptyRaid = "no-raid-empty".equals(idleReason);
+                    boolean timedOut;
+                    if (emptyRaid) {
+                        if (raidEmptySince == 0) raidEmptySince = now;
+                        timedOut = now - raidEmptySince >= RAID_EMPTY_WAIT_MS;
+                    } else {
+                        raidEmptySince = 0;
+                        long limit = runningRetry ? TARGET_RETRY_WAIT_MS : TARGET_FIRST_WAIT_MS;
+                        timedOut = now - idleTargetSince >= limit;
+                    }
+                    if (timedOut) {
+                        idleTargetSince = 0;
+                        raidEmptySince = 0;
+                        String label = emptyRaid ? "no active raids or eggs nearby" : "no targets found";
+                        stopController();
+                        ownedController = null;
+                        if (!runningRetry && cursor >= 0 && cursor < plan.size() && !retriedSteps.contains(cursor)) {
+                            String msg = plan.get(cursor).title() + " · deferred (" + label + "; retrying 2.5m after next activity)";
+                            lastResult = msg;
+                            recordSkip(msg);
+                            outcomes.put(cursor, "deferred");
+                            pendingRetryIndex = cursor;
+                            deferredFromCursor = cursor;
+                        } else {
+                            skipCurrent("retried, " + label + " · gave up for this cycle");
+                            if (cursor >= 0 && cursor < plan.size()) outcomes.put(cursor, "gave-up");
+                        }
+                        nextActivity(null);
+                    }
                 }
             }
         } else if (dailyOwner != null) {
@@ -952,10 +1052,24 @@ public final class AutomationManager {
             outcomes.clear();
             skipReasons.clear();
             skipLog.clear();
+            pendingRetryIndex = -1;
+            deferredFromCursor = -1;
+            resumeAfterRetryCursor = -1;
+            runningRetry = false;
+            retriedSteps.clear();
+            idleTargetSince = 0;
+            raidEmptySince = 0;
         }
         if (!on) {
             AodArchive.finish(true);
             dashboardSession=null;
+            pendingRetryIndex = -1;
+            deferredFromCursor = -1;
+            resumeAfterRetryCursor = -1;
+            runningRetry = false;
+            retriedSteps.clear();
+            idleTargetSince = 0;
+            raidEmptySince = 0;
         }
         prefs.setActive(on, actionPreset);
         if (on) {

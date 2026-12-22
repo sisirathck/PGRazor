@@ -2971,11 +2971,11 @@ static int api_tick(uint64_t proven_tid) {
   PGR_LAP(lap,"dailies");
     pgr_research_tick(os_tid, &g_md);
   PGR_LAP(lap,"research");
-    pgr_session_stats_tick(os_tid, &g_md);
-  PGR_LAP(lap,"session_stats");
     pgr_route_gift_tick(os_tid, &g_md);
   PGR_LAP(lap,"route_gift");
   }
+  pgr_session_stats_tick(os_tid, &g_md);
+  PGR_LAP(lap,"session_stats");
   pgr_storage_iv_tick(os_tid, &g_md);
   PGR_LAP(lap,"storage_iv");
   pgr_trainer_level_tick(os_tid, &g_md);
