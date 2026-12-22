@@ -23,6 +23,7 @@ def control_shell():
     specs.append(('eventBoxesAllowed', '', 'boolean'))
     specs.append(('gymRepeatEnabled', '', 'boolean'))
     specs.append(('managerPaused', '', 'boolean'))
+    specs.append(('gymTodayRequested', '', 'boolean'))
     specs.append(('smartCatchConfig', '', 'String'))
     specs.append(('gymAutomationConfig', '', 'String'))
     specs.append(('buddyEmotionConfig', '', 'String'))
@@ -60,6 +61,8 @@ def control_shell():
             body = 'reads++;return snapshot;'
         elif name == 'managerPaused':
             body = 'reads++;return paused;'
+        elif name == 'gymTodayRequested':
+            body = 'reads++;return todayRequested;'
         elif name == 'gymRepeatEnabled':
             body = 'reads++;return gymRepeat;'
         elif name == 'gymAutomationConfig':
@@ -128,11 +131,11 @@ public final class Control {
  public static void connect(){connects++;}
  public static void renewLease(){renewals++;}
  public static void disconnect(){disconnects++;}
- public static int reads,mutations,diagnostics; public static boolean pulse,throwMutation,gymRepeat,paused;
+ public static int reads,mutations,diagnostics; public static boolean pulse,throwMutation,gymRepeat,paused,todayRequested;
  public static long timestamp;
  public static String[] snapshot={"command","18446744073709551615"};
  public static Runnable onMutation; public static String lastDiagnostic="",lastDiagnosticDetail=""; public static String badBerry="";
- public static void reset(){reads=mutations=diagnostics=0;pulse=throwMutation=gymRepeat=paused=false;timestamp=0;onMutation=null;lastDiagnostic="";lastDiagnosticDetail="";badBerry="";snapshot=new String[]{"command","18446744073709551615"};}
+ public static void reset(){reads=mutations=diagnostics=0;pulse=throwMutation=gymRepeat=paused=todayRequested=false;timestamp=0;onMutation=null;lastDiagnostic="";lastDiagnosticDetail="";badBerry="";snapshot=new String[]{"command","18446744073709551615"};}
 ''' + '\n'.join(methods) + '\n}\n'
 
 

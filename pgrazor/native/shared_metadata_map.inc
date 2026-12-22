@@ -130,22 +130,35 @@ int map_enum(Ctx &c,const void *klass,PgrSharedEnumEntry *out,uint32_t *length,u
   }complete=true;return 0;
 }
 int do_map_poi_extra(Ctx &c) {
-  auto H=c.out->opt_handles;auto K=c.out->opt_classes;int rc;
-  if((rc=map_field(c,K[OC_RAID_INFO],"RaidLevel","Holoholo.Rpc.RaidLevel",&H[H_MPE_LEVEL])))return rc;
-  if((rc=map_enum(c,map_field_class(c,H[H_MPE_LEVEL]),c.out->raid_tiers,&c.out->raid_tier_count,kRaidTierMax)))return rc;
-  c.out->enrichment_flags|=1u;
-  if(K[OC_PK]){H[H_MPE_BOSS_CLASS]=K[OC_PK];
-    if((rc=map_field(c,K[OC_RAID_INFO],"RaidPokemon","Holoholo.Rpc.PokemonProto",&H[H_MPE_BOSS])))return rc;
-    if((rc=map_field(c,K[OC_PK],"pokemonId_","System.Int32",&H[H_MPE_BOSS_ID])))return rc;}
-  if((rc=map_method(c,H_MPE_TEAM_M,OC_MAP_GYM,"get_GymDisplayTeam","Niantic.Holoholo.VisualTeam")))return rc;
-  const void *team_type=reinterpret_cast<const void *(*)(const void*)>(c.core->method_get_return_type)(H[H_MPE_TEAM_M]);
-  const void *team=reinterpret_cast<const void *(*)(const void*)>(c.core->class_from_type)(team_type);
-  if((rc=map_enum(c,team,c.out->team_names,&c.out->team_name_count,kTeamNameMax)))return rc;
-  c.out->enrichment_flags|=2u;
-  if(K[OC_GYM_DISPLAY]){H[H_MPE_GYM_DISP_CLASS]=K[OC_GYM_DISPLAY];
-    if((rc=map_field(c,K[OC_VGP_FORT],"GymDisplay","Holoholo.Rpc.GymDisplayProto",&H[H_MPE_GYM_DISP])))return rc;
-    if((rc=map_field(c,K[OC_GYM_DISPLAY],"SlotsAvailable","System.Int32",&H[H_MPE_SLOTS])))return rc;}
-  return 0;
+  auto H=c.out->opt_handles;auto K=c.out->opt_classes;int any=0;
+  // Isolate each optional enrichment so a missing raid field never drops gym team colours or slots.
+  if(map_field(c,K[OC_RAID_INFO],"RaidLevel","Holoholo.Rpc.RaidLevel",&H[H_MPE_LEVEL])==0){
+    any=1;
+    if(map_enum(c,map_field_class(c,H[H_MPE_LEVEL]),c.out->raid_tiers,&c.out->raid_tier_count,kRaidTierMax)==0)
+      c.out->enrichment_flags|=1u;
+  }else{H[H_MPE_LEVEL]=nullptr;c.out->raid_tier_count=0;}
+  if(K[OC_PK]){
+    const void *boss=nullptr,*boss_id=nullptr;
+    if(map_field(c,K[OC_RAID_INFO],"RaidPokemon","Holoholo.Rpc.PokemonProto",&boss)==0&&
+       map_field(c,K[OC_PK],"pokemonId_","System.Int32",&boss_id)==0){
+      H[H_MPE_BOSS_CLASS]=K[OC_PK];H[H_MPE_BOSS]=boss;H[H_MPE_BOSS_ID]=boss_id;any=1;
+    }
+  }
+  if(map_method(c,H_MPE_TEAM_M,OC_MAP_GYM,"get_GymDisplayTeam","Niantic.Holoholo.VisualTeam")==0){
+    any=1;
+    const void *team_type=reinterpret_cast<const void *(*)(const void*)>(c.core->method_get_return_type)(H[H_MPE_TEAM_M]);
+    const void *team=reinterpret_cast<const void *(*)(const void*)>(c.core->class_from_type)(team_type);
+    if(map_enum(c,team,c.out->team_names,&c.out->team_name_count,kTeamNameMax)==0)
+      c.out->enrichment_flags|=2u;
+  }else{H[H_MPE_TEAM_M]=nullptr;c.out->team_name_count=0;}
+  if(K[OC_GYM_DISPLAY]){
+    const void *gd=nullptr,*slots=nullptr;
+    if(map_field(c,K[OC_VGP_FORT],"GymDisplay","Holoholo.Rpc.GymDisplayProto",&gd)==0&&
+       map_field(c,K[OC_GYM_DISPLAY],"SlotsAvailable","System.Int32",&slots)==0){
+      H[H_MPE_GYM_DISP_CLASS]=K[OC_GYM_DISPLAY];H[H_MPE_GYM_DISP]=gd;H[H_MPE_SLOTS]=slots;any=1;
+    }
+  }
+  return any?0:set_err(c,PGR_MD_ERR_NOT_FOUND,"map-poi-extra");
 }
 int do_map_poi(Ctx &c) {
   if(c.out->optional[OPT_VGP]!=PGR_SHARED_OPT_AVAILABLE)return set_err(c,PGR_MD_ERR_NOT_FOUND,"map-dependencies");

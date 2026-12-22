@@ -143,7 +143,24 @@ bool refresh_today(int64_t now,TodayData &data){
  if(data.coins<0||!data.gyms){
   // A completion-only response leaves the refreshed outer tab on the service.
   try{Root cached(read<void*>(today.service.get(),today_field(today.service.get(),"efne",true)));
-  outer(cached.get());}catch(const Failure&){}
+  outer(cached.get());}
+  catch(const Failure &f){
+   // Fall back to any instance field of type CustomizeQuestOuterTabProto if the obfuscated name rotated.
+   try{
+    void *k=klass(today.service.get());void *want=cls("Holoholo.Rpc","CustomizeQuestOuterTabProto");
+    auto next=fn<void*(*)(void*,void**)>(exp("class_get_fields"));
+    void *iter=nullptr;bool found=false;
+    for(int i=0;i<128;i++){
+     void *ef=next(k,&iter);if(!ef)break;
+     if(fn<int(*)(void*)>(boot.meta.field_get_flags)(ef)&0x10)continue;
+     void *ft=fn<void*(*)(void*)>(boot.meta.field_get_type)(ef);
+     if(fn<void*(*)(void*)>(boot.meta.class_from_type)(ft)==want){
+      found=true;Root cached(read<void*>(today.service.get(),ef));outer(cached.get());break;
+     }
+    }
+    if(!found)diag("today",std::string("cached outer tab missing: ")+f.where);
+   }catch(const Failure &inner){diag("today",std::string("cached outer tab unreadable: ")+inner.where);}
+  }
  }
  if(data.coins>=0&&data.gyms)today.next=now+600000;
  return data.coins>=0;

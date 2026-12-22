@@ -942,7 +942,7 @@ static void handle_vgp_transfer_ready(const PgrVgpControllerOut &out, uint64_t t
   if (int offered = pgr_evolve_transfer_offer(&tx_req, honor_keep_all, true)) {
     // 1: queued to evolve and then transfer; anything else: Evolve first left it in storage.
     if (offered == 1) snprintf(g_vgp_kept_text, sizeof(g_vgp_kept_text), "Queued to evolve, then transfer");
-    else set_vgp_kept("Evolve first skipped it");
+    else { set_vgp_kept("Evolve first skipped it"); queue_auto_tag(); }
     if (g_vgc && out.transfer_token) g_vgc->transfer_feedback(out.transfer_token,PGR_VGC_FB_KEPT,tid);
     clear_active_vgp_transfer();return;
   }
@@ -1486,9 +1486,12 @@ static void tick_map_poi(uint64_t tid, uint64_t now_ms, uint64_t lease_ms) {
   s_poi_json[pos++] = '[';
   uint32_t count = g_map_poi_out->count;
   if (count > PGR_MP_MAX_POINTS) count = PGR_MP_MAX_POINTS;
+  uint32_t stop_count = 0, gym_count = 0, gym_team_count = 0;
 
   for (uint32_t i = 0; i < count && pos + 2048 < sizeof(s_poi_json); ++i) {
     const PgrMapPoiPoint &pt = g_map_poi_out->points[i];
+    if (pt.kind == PGR_MP_KIND_GYM) { ++gym_count; if (pt.flags & PGR_MP_FLAG_TEAM) ++gym_team_count; }
+    else ++stop_count;
     if (i > 0) s_poi_json[pos++] = ',';
     char id_buf[1600];
     uint32_t id_len = pt.id_length <= PGR_MP_MAX_ID ? pt.id_length : PGR_MP_MAX_ID;
@@ -1592,6 +1595,13 @@ static void tick_map_poi(uint64_t tid, uint64_t now_ms, uint64_t lease_ms) {
   s_poi_json[pos++] = ']';
   s_poi_json[pos] = '\0';
 
+  static bool s_logged_poi_counts = false;
+  if (!s_logged_poi_counts && (count > 0) && (gym_count == 0 || gym_team_count == 0)) {
+    s_logged_poi_counts = true;
+    emit_eventf("map-poi-meta", "{\"stops\":%u,\"gyms\":%u,\"gymsWithTeam\":%u,\"flags\":%u,\"max\":%u}",
+                stop_count, gym_count, gym_team_count, g_md.enrichment_flags,
+                static_cast<unsigned>(PGR_MP_MAX_POINTS));
+  }
   snprintf(s_poi_event, sizeof(s_poi_event), "{\"kind\":\"map-pois\",\"points\":%s}", s_poi_json);
   notify_map_poi_snapshot(s_poi_event);
   emit_event("map-pois", s_poi_event);
@@ -1960,6 +1970,18 @@ static int install_map_poi_leaf(bool *out_has_extra) {
     if (!g_map_poi_out) return PGR_EH_ERR_LEAF;
   }
   g_map_poi = api;
+  {
+    char teams[512];
+    size_t tp = 0;
+    teams[0] = '\0';
+    for (uint32_t i = 0; i < g_md.team_name_count && i < kTeamNameMax && tp + 48 < sizeof(teams); ++i) {
+      if (i > 0) teams[tp++] = ',';
+      tp += static_cast<size_t>(snprintf(teams + tp, sizeof(teams) - tp, "%d:%s",
+                                         g_md.team_names[i].value, g_md.team_names[i].name));
+    }
+    emit_eventf("map-poi-meta", "{\"extra\":%s,\"flags\":%u,\"teamCount\":%u,\"teams\":\"%s\"}",
+                has_extra ? "true" : "false", g_md.enrichment_flags, g_md.team_name_count, teams);
+  }
   if (out_has_extra) *out_has_extra = has_extra;
   return PGR_EH_OK;
 }

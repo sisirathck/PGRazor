@@ -156,11 +156,13 @@ Permission read_permission(){
  static char raw[1280];std::memset(raw,0,sizeof(raw));uint32_t n=0;int fg=0,map=0,hl=0,ho=0;double lat=0,lon=0;
  if(tr->get_string(12,raw,sizeof(raw),&n)||n>=sizeof(raw))return p;
  if(tr->get_bool(3,&fg)||tr->get_bool(16,&map)||tr->get_double(0,&lat,&hl)||tr->get_double(1,&lon,&ho))return p;
+ int today_req=0;tr->get_bool(42,&today_req);
  if(tr->sample(&z)||!z.snapshot_fresh||z.fault||a.snapshot_seq!=z.snapshot_seq)return p;
  p.coherent=true;p.foreground=fg==1;p.map_ready=map==1;
  p.coords=hl==1&&ho==1&&valid_coordinates(lat,lon);p.lat=lat;p.lon=lon;
+ p.today=today_req==1;
  if(!n){p.empty=true;return p;}
- p.today=n==9&&!std::memcmp(raw,"GYM-TODAY",9);
+ if(n==9&&!std::memcmp(raw,"GYM-TODAY",9))p.today=true;
  if(n>4&&std::memcmp(raw,"A2|",3)==0){
   const char *end=std::strchr(raw+3,'|');
   if(!end||end==raw+3)return p;
@@ -444,7 +446,9 @@ void observe_today(int64_t now){
  next_read=now+1600;
  if(!ready){auto api=static_cast<const PgrBootApi*>(pgrazor_runtime_bootstrap_api(1));boot.version=1;boot.size=sizeof(boot);require(api&&api->snapshot(&boot)==0,"Runtime unavailable");ready=true;}
  TodayData data;bool direct=false;
- try{direct=refresh_today(now,data);}catch(const Failure&){today.request=Root();}
+ static std::string last_today_err,last_bag_err;
+ try{direct=refresh_today(now,data);last_today_err.clear();}
+ catch(const Failure &f){today.request=Root();if(last_today_err!=f.where){last_today_err=f.where;diag("today",std::string("refresh failed: ")+f.where);}}
  if(!today.request)today.service=Root();
  const auto &timers=data.timers;
  const int amount=direct?data.coins:-1;
@@ -453,8 +457,8 @@ void observe_today(int64_t now){
  std::string roster,names;
  std::set<std::string> forts;
  // A valid Today result must survive an unavailable or still-loading inventory.
- try{forts=read_defending(scanned,&roster,data.gyms?&data:nullptr,&names);}
- catch(const Failure&){scanned=0;roster.clear();names.clear();}
+ try{forts=read_defending(scanned,&roster,data.gyms?&data:nullptr,&names);last_bag_err.clear();}
+ catch(const Failure &f){scanned=0;roster.clear();names.clear();if(last_bag_err!=f.where){last_bag_err=f.where;diag("today",std::string("roster read failed: ")+f.where);}}
  if(forts.empty()&&data.gyms&&!data.order.empty())today.next=now+90000;
  next_bag=now+(scanned?30000:5000);
  if(!scanned&&amount<0&&!data.gyms)return;

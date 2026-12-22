@@ -115,7 +115,6 @@ final class AodCatches {
         ArrayList<Notice> result = new ArrayList<>();
         for (int i = source.size() - 1; i >= 0 && result.size() < limit; i--) {
             Notice item = source.get(i);
-            if ("transferred".equals(item.state) || "pending".equals(item.state)) continue;
             if (!shinyOnly || item.shiny) result.add(item);
         }
         return result.toArray(new Notice[0]);
@@ -184,7 +183,6 @@ final class AodCatches {
             JSONArray result=new JSONArray();
             for(int i=rows.length-1;i>=0;i--){
                 Notice row=rows[i];
-                if("transferred".equals(row.state)||"pending".equals(row.state))continue;
                 JSONObject o=new JSONObject().put("dex",row.dex).put("cp",row.cp)
                     .put("shiny",row.shiny).put("state",row.state);
                 if(row.sum>=0)o.put("iv",new JSONArray().put(row.atk).put(row.def).put(row.hp));

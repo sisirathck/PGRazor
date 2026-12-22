@@ -138,6 +138,8 @@ constexpr bool kGuardedBool[PGR_TRANSPORT_BOOLS] = {
   false, true,  true,  true,  true,  true,  true,  true,  false, true,  // 20..29
   false, false, false, false, false, false, true,  true,  false, true, // 30..39 (eventBoxesAllowed)
   false,                                                                // 40 (gymRepeatEnabled: user setting, not a guarded readiness flag)
+  false,                                                                // 41 (managerPaused)
+  true,                                                                 // 42 (gymTodayRequested)
 };
 
 // --- little-endian frame accessors (the wire is LE; ARM64 is LE, so these are plain loads/stores) ---------

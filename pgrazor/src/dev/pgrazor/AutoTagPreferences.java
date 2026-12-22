@@ -26,8 +26,8 @@ public final class AutoTagPreferences {
     public static final int RULE_EVENT      = 1 << 12; // Event
     public static final int RULE_RARE       = 1 << 13; // Legendary
     public static final int RULE_SIZE       = 1 << 14; // XXL / XXS
-    public static final int RULE_EVOLVE     = 1 << 15; // #Evolve
-    public static final int RULE_GYM        = 1 << 16; // #Gym
+    public static final int RULE_EVOLVE     = 1 << 15; // evolve
+    public static final int RULE_GYM        = 1 << 16; // Gym
     public static final int RULE_LOCATION   = 1 << 17; // Country tag (default ON)
     public static final int RULE_ALL        = (1 << 23) - 1;
 
@@ -64,14 +64,14 @@ public final class AutoTagPreferences {
         "Costume",
         "Event",
         "Size (XXL / XXS)",
-        "Can evolve (#Evolve)",
-        "Gym CP threshold (#Gym)",
+        "Can evolve (evolve)",
+        "Gym CP threshold (Gym)",
         "Location (country)", "Mythical", "Ultra Beasts", "Mega-capable", "Primal-capable", "Mighty"
     };
 
     static final String[] TAGS = {"Shiny","Shadow","Raid","Legendary","Mythical","Ultra Beasts",
         "Mega-capable","Primal-capable","Mighty","Research","Dynamax","Gigantamax","BG","Costume",
-        "Event","XXL","XXS","#Evolve","#Gym","0% IV","100 IV","90+ IV","80+ IV","70+ IV",
+        "Event","XXL","XXS","evolve","Gym","0% IV","100 IV","90+ IV","80+ IV","70+ IV",
         "60+ IV","50+ IV","40+ IV","30+ IV","20+ IV","10+ IV","Lv","GL","UL","ML"};
     volatile boolean create = true;
     volatile long scan;
@@ -98,6 +98,10 @@ public final class AutoTagPreferences {
         create = Boolean.parseBoolean(p.getProperty("automationManagerAutoTagCreate","true"));
         for(String key:TAGS) {
             String name=p.getProperty("automationManagerAutoTagName."+key,"").trim();
+            if(name.isEmpty() && ("evolve".equals(key)||"Gym".equals(key))){
+                String legacy=p.getProperty("automationManagerAutoTagName.#"+("evolve".equals(key)?"Evolve":"Gym"),"").trim();
+                if(!legacy.isEmpty() && !legacy.equals("#Evolve") && !legacy.equals("#Gym")) name=legacy;
+            }
             if(validName(name)) rename(key,name);
         }
         String en = p.getProperty(KEY_ENABLED);
@@ -122,6 +126,8 @@ public final class AutoTagPreferences {
         if (p == null) return;
         p.setProperty("automationManagerAutoTagCreate",Boolean.toString(create));
         for(String key:TAGS) p.setProperty("automationManagerAutoTagName."+key,label(key));
+        p.remove("automationManagerAutoTagName.#Evolve");
+        p.remove("automationManagerAutoTagName.#Gym");
         p.setProperty(KEY_ENABLED, Boolean.toString(enabled));
         p.setProperty(KEY_MASK, Integer.toString(mask));
         p.setProperty(KEY_GYM_MIN_CP, Integer.toString(gymMinCp));

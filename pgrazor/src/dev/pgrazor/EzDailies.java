@@ -172,6 +172,20 @@ public final class EzDailies {
         }
     }
 
+    static String managedFailureSummary() {
+        synchronized (LOCK) {
+            StringBuilder out = new StringBuilder();
+            for (Step s : ORDER) {
+                String r = results[s.ordinal()];
+                if ((managedFailures & s.bit()) != 0 || (r != null && (r.startsWith("Stopped") || r.startsWith("Error") || r.toLowerCase(Locale.US).startsWith("batch stopped")))) {
+                    if (out.length() > 0) out.append("; ");
+                    out.append(s.label).append(r == null || r.isEmpty() ? "" : ": " + r);
+                }
+            }
+            return out.length() > 0 ? out.toString() : message;
+        }
+    }
+
     static void stopManaged(Object owner) { stop(owner); }
 
     public static void start(int mask) { start(mask, Control.incenseBirdAuto()); }

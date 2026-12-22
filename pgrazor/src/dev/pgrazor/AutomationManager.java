@@ -98,7 +98,10 @@ public final class AutomationManager {
     }
 
     private static AutomationManagerPlan.Kind draining;
+    private static final int MAX_SKIP_LOG = 40;
     private static final java.util.Map<Integer,String> outcomes=new java.util.HashMap<>();
+    private static final java.util.Map<Integer,String> skipReasons=new java.util.HashMap<>();
+    private static final java.util.ArrayList<String> skipLog=new java.util.ArrayList<>();
 
     static boolean pauseRequested(){return pausedAt!=0 && active();}
 
@@ -145,8 +148,23 @@ public final class AutomationManager {
 
     private static void recordSkip(String reason){
         skippedActivities++;
-        lastSkipped=reason;
-        outcomes.put(cursor,"skipped");
+        String clean=reason==null||reason.trim().isEmpty()?"unavailable":reason.trim();
+        lastSkipped=clean;
+        if(cursor>=0 && cursor<plan.size()){
+            outcomes.put(cursor,"skipped");
+            skipReasons.put(cursor,clean);
+        }
+        skipLog.add(clean);
+        while(skipLog.size()>MAX_SKIP_LOG)skipLog.remove(0);
+        Control.event("automation-manager-skip",clean);
+    }
+
+    private static void skipCurrent(String reason){
+        String title=cursor>=0 && cursor<plan.size()?plan.get(cursor).title():"Activity";
+        String clean=reason==null||reason.trim().isEmpty()?"unavailable":reason.trim();
+        String full=clean.startsWith(title)?clean:title+" · "+clean;
+        lastResult=full;
+        recordSkip(full);
     }
 
     private static String activitiesLabel(int count) {
@@ -168,7 +186,10 @@ public final class AutomationManager {
                 int total=totals.getOrDefault(i,0)+current;
                 if(i==countedStep)detail.append(" ").append(current).append("/").append(step.count);
                 if(total>0)detail.append(" · ").append(total).append(" total");
-                detail.append(" · ").append(i==cursor?"current":outcomes.getOrDefault(i,"pending"));
+                String state=i==cursor?"current":outcomes.getOrDefault(i,"pending");
+                detail.append(" · ").append(state);
+                String reason=skipReasons.get(i);
+                if("skipped".equals(state)&&reason!=null&&!reason.isEmpty())detail.append(" (").append(reason).append(")");
             }
         }
         return new String[]{estimate,nextBreak,activitiesLabel(completedActivities),activitiesLabel(skippedActivities),lastSkipped,
@@ -525,25 +546,29 @@ public final class AutomationManager {
                     recordSkip(lastResult);
                     continue;
                 }
-                cycleMadeProgress = true;
                 dailyOwner = new Object();
                 try {
                     EzDailies.startManaged(pending, dailyOwner);
+                    cycleMadeProgress = true;
                 } catch (IllegalStateException | IllegalArgumentException refused) {
-                    endPlan(refused.getMessage());
+                    dailyOwner = null;
+                    activityDeadline = 0;
+                    skipCurrent(refused.getMessage());
+                    continue;
                 }
             } else if (step.kind == AutomationManagerPlan.Kind.BREAK) {
                 if (Control.engine.walking) {
-                    endPlan("Stop the current walk before starting a break");
-                    return;
+                    activityDeadline = 0;
+                    skipCurrent("walking already active");
+                    continue;
                 }
                 cycleMadeProgress = true;
             } else if (step.kind == AutomationManagerPlan.Kind.ROUTE) {
                 if (Control.gameRoutesRunning()) {
-                    endPlan("Route Map is already running");
-                    return;
+                    activityDeadline = 0;
+                    skipCurrent("Route Map is already running");
+                    continue;
                 }
-                cycleMadeProgress = true;
                 routeStartDeadline = android.os.SystemClock.elapsedRealtime() + 15_000L;
                 Control.setManagedRouteDiscovery(true);
             } else if (step.kind == AutomationManagerPlan.Kind.GYM) {
@@ -551,14 +576,19 @@ public final class AutomationManager {
                     startGymWhenReady(step);
                     if (ownedController == null && gymReadDeadline == 0) continue;
                 } catch (IllegalStateException | IllegalArgumentException refused) {
-                    endPlan(refused.getMessage());
+                    activityDeadline = 0;
+                    gymReadDeadline = 0;
+                    skipCurrent(refused.getMessage());
+                    continue;
                 }
             } else if (!step.walk()) {
-                cycleMadeProgress = true;
                 try {
                     startController(step);
+                    cycleMadeProgress = true;
                 } catch (IllegalStateException | IllegalArgumentException refused) {
-                    endPlan(refused.getMessage());
+                    activityDeadline = 0;
+                    skipCurrent(refused.getMessage());
+                    continue;
                 }
             } else {
                 cycleMadeProgress = true;
@@ -578,6 +608,7 @@ public final class AutomationManager {
             previousCycleMs=now-cycleStarted;
             cycleStarted=now;
             outcomes.clear();
+            skipReasons.clear();
             planCycle++;
             cursor = -1;
             cycleMadeProgress = false;
@@ -633,7 +664,8 @@ public final class AutomationManager {
                     startController(prefs.activity);
                     cycleMadeProgress = true;
                 } catch (IllegalStateException | IllegalArgumentException refused) {
-                    endPlan(refused.getMessage());
+                    skipCurrent(refused.getMessage());
+                    nextActivity(null);
                 }
             } else AutoGym.requestToday();
         } else if (routeStartDeadline != 0) {
@@ -641,11 +673,15 @@ public final class AutomationManager {
                 clearRouteDiscovery();
                 try {
                     startController(prefs.activity);
+                    cycleMadeProgress = true;
                 } catch (IllegalStateException | IllegalArgumentException refused) {
-                    endPlan(refused.getMessage());
+                    skipCurrent(refused.getMessage());
+                    nextActivity(null);
                 }
             } else if (android.os.SystemClock.elapsedRealtime() >= routeStartDeadline) {
-                endPlan("Route Map · no fresh route list");
+                clearRouteDiscovery();
+                skipCurrent("no fresh route list");
+                nextActivity(null);
             }
         } else if (ownedController != null) {
             if (!controllerRunning(ownedController)) {
@@ -663,8 +699,10 @@ public final class AutomationManager {
                 applyCurrentWalkSpeed();
             }
             int state = EzDailies.managedState(dailyOwner);
-            if (state < 0) endPlan("EZ Button · " + EzDailies.status());
-            else if (state > 0) nextActivity(null);
+            if (state < 0) {
+                skipCurrent(EzDailies.managedFailureSummary());
+                nextActivity(null);
+            } else if (state > 0) nextActivity(null);
         } else if (managerStartedWalk) {
             if (Control.engine.routeGeneration() != walkGeneration) {
                 endPlan("Walk interrupted");
@@ -685,7 +723,11 @@ public final class AutomationManager {
                 startWalkPass(managerWalkRoute, step == null ? 0 : step.walkDistanceM);
                 return;
             } catch (IllegalArgumentException refused) {
-                endPlan(refused.getMessage());
+                managerWalkRoute = null;
+                walkSpunCount = 0;
+                walkPasses = 0;
+                skipCurrent(refused.getMessage());
+                nextActivity(null);
                 return;
             }
         }
@@ -908,6 +950,8 @@ public final class AutomationManager {
             totals.clear();
             lastSkipped="—";
             outcomes.clear();
+            skipReasons.clear();
+            skipLog.clear();
         }
         if (!on) {
             AodArchive.finish(true);

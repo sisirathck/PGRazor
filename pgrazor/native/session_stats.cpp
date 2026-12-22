@@ -25,7 +25,7 @@ uint64_t owner=0,next_sample=0,services_at=0,sent_at=0;bool busy=false,ready=fal
 std::string sent;
 // A reading every 10 s is two managed calls and a few field reads. The service lookup, which searches the
 // scene, runs once a minute, and an unchanged reading is sent once a minute.
-constexpr uint64_t kSampleMs=10000,kServicesMs=60000,kResendMs=60000,kRetryMs=15000;
+constexpr uint64_t kSampleMs=2000,kServicesMs=60000,kResendMs=60000,kRetryMs=15000;
 uint64_t clock_ms(){timespec t{};clock_gettime(CLOCK_BOOTTIME,&t);return uint64_t(t.tv_sec)*1000+t.tv_nsec/1000000;}
 void *exp(const char *name){std::string n="il2cpp_";n+=name;void *p=dlsym(boot.handle,n.c_str());require(p,name);return p;}
 struct Root {

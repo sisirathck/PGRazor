@@ -720,12 +720,36 @@ extern "C" void pgr_auto_tag_enqueue(uint64_t caught_id, void *pokemon, void *gm
   if (!guard.entered) return;
 
   Config cfg;
+  static bool s_logged_disabled = false, s_logged_bad_cfg = false;
+  static std::string s_last_enqueue_err;
   try {
-    if (!read_config(cfg) || !cfg.enabled) return;
+    if (!read_config(cfg)) {
+      if (!s_logged_bad_cfg) {
+        s_logged_bad_cfg = true;
+        __android_log_print(ANDROID_LOG_WARN, "PGRazorAutoTag", "enqueue skipped: unreadable config");
+      }
+      return;
+    }
+    s_logged_bad_cfg = false;
+    if (!cfg.enabled) {
+      if (!s_logged_disabled) {
+        s_logged_disabled = true;
+        __android_log_print(ANDROID_LOG_INFO, "PGRazorAutoTag", "enqueue skipped: Auto-tag catches disabled (or AM inactive)");
+      }
+      return;
+    }
+    s_logged_disabled = false;
     queue_matches(cfg,caught_id,pokemon,gm,facts,owner,false);
-  } catch (const Failure &) {
+    s_last_enqueue_err.clear();
+  } catch (const Failure &e) {
+    if (s_last_enqueue_err != e.where) {
+      s_last_enqueue_err = e.where;
+      __android_log_print(ANDROID_LOG_WARN, "PGRazorAutoTag", "enqueue failed for #%d: %s", facts->species, e.where);
+    }
     // Never disturb catch/transfer flow on a tagging fact read error.
-  } catch (...) {}
+  } catch (...) {
+    __android_log_print(ANDROID_LOG_WARN, "PGRazorAutoTag", "enqueue failed for #%d: unexpected error", facts->species);
+  }
 }
 
 extern "C" void pgr_auto_tag_tick(uint64_t tid, const PgrSharedMetadataOutput *metadata) {

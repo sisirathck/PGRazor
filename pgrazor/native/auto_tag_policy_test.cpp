@@ -68,8 +68,8 @@ int main() {
   assert(has_tag(tags, "XXL"));
   assert(has_tag(tags, "Costume"));
   assert(has_tag(tags, "BG"));
-  assert(has_tag(tags, "#Evolve"));
-  assert(has_tag(tags, "#Gym"));
+  assert(has_tag(tags, "evolve"));
+  assert(has_tag(tags, "Gym"));
   assert(has_tag(tags, "Japan"));
 
   // 3. Hundo (100 IV only, not 90+ IV) + Dynamax + Shadow + Raid + Legendary.
@@ -142,9 +142,9 @@ int main() {
 
   // 10. Custom Gym CP threshold.
   cfg.gym_min_cp = 2500;
-  assert(!has_tag(evaluate_tags(cfg, f), "#Gym"));
+  assert(!has_tag(evaluate_tags(cfg, f), "Gym"));
   f.cp = 2500;
-  assert(has_tag(evaluate_tags(cfg, f), "#Gym"));
+  assert(has_tag(evaluate_tags(cfg, f), "Gym"));
 
   std::puts("PASS auto_tag_policy");
   return 0;

@@ -31,8 +31,8 @@ enum RuleBit : uint32_t {
   RULE_EVENT      = 1u << 12,  // Event
   RULE_RARE       = 1u << 13,  // Legendary
   RULE_SIZE       = 1u << 14,  // XXL / XXS
-  RULE_EVOLVE     = 1u << 15,  // #Evolve
-  RULE_GYM        = 1u << 16,  // #Gym (cp >= gym_min_cp)
+  RULE_EVOLVE     = 1u << 15,  // evolve
+  RULE_GYM        = 1u << 16,  // Gym (cp >= gym_min_cp)
   RULE_LOCATION   = 1u << 17,  // Country name (default ON)
   RULE_MYTHICAL = 1u << 18,
   RULE_ULTRA = 1u << 19,
@@ -312,8 +312,8 @@ inline std::vector<TagSpec> evaluate_tags(const Config &cfg, const Facts &f) {
     if (f.flags & PGR_TF_FLAG_XXL) add_unique(out, seen, "XXL", "Green");
     if (f.flags & PGR_TF_FLAG_XXS) add_unique(out, seen, "XXS", "Green");
   }
-  if ((cfg.mask & RULE_EVOLVE) && f.can_evolve) add_unique(out, seen, "#Evolve", "Green");
-  if ((cfg.mask & RULE_GYM) && cfg.gym_min_cp > 0 && f.cp >= cfg.gym_min_cp) add_unique(out, seen, "#Gym", "Green");
+  if ((cfg.mask & RULE_EVOLVE) && f.can_evolve) add_unique(out, seen, "evolve", "Green");
+  if ((cfg.mask & RULE_GYM) && cfg.gym_min_cp > 0 && f.cp >= cfg.gym_min_cp) add_unique(out, seen, "Gym", "Green");
   if ((cfg.mask & RULE_LOCATION) && !cfg.country.empty()) add_unique(out, seen, cfg.country, "Gray");
 
   for(auto &tag:out){

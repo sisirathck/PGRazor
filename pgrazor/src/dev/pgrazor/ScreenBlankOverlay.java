@@ -29,9 +29,6 @@ import java.util.Locale;
  * native render scale ({@link Control#batteryConfig()}) to reduce heat while charging.
  */
 final class ScreenBlankOverlay {
-    private static final int[][] SHIFT_DP = {
-        {0, 0}, {-8, -6}, {8, -6}, {10, 4}, {-10, 6}, {0, 10}, {-6, -10}, {6, 8}
-    };
     private static final long REFRESH_MS = 1_000L;
 
     private final Activity activity;
@@ -83,8 +80,6 @@ final class ScreenBlankOverlay {
     private static final int MINT = 0xFF4FAE94, SOFT = 0xFF81878C, WHITE = 0xFFB4B9BE;
     private boolean closed;
     private boolean showing;
-    private int shiftStep;
-    private long lastShiftMinute = -1L;
 
     private long sessionActivatedAtMs;
 
@@ -162,7 +157,6 @@ final class ScreenBlankOverlay {
 
         this.dialog = d;
         this.showing = true;
-        this.shiftStep = 0;
         renderMode(host);
         d.show();
         if (window != null) {
@@ -292,15 +286,18 @@ final class ScreenBlankOverlay {
         LinearLayout levelBox=card(center,-1,split?5:10);
         LinearLayout levelRow=new LinearLayout(activity);
         levelRow.setGravity(Gravity.CENTER_VERTICAL);
-        levelBox.addView(levelRow,new LinearLayout.LayoutParams(-1,-2));
+        levelBox.addView(levelRow,new LinearLayout.LayoutParams(-1,dp(22)));
         levelTitle=new TextView(activity);
         levelTitle.setTextColor(SOFT);
         size(levelTitle,14);
+        levelTitle.setIncludeFontPadding(false);
+        levelTitle.setFontFeatureSettings("tnum");
         levelRow.addView(levelTitle,new LinearLayout.LayoutParams(0,-2,1));
         levelTitle.setSingleLine(true);
         levelTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
         xpGain=new TextView(activity);
         xpGain.setSingleLine(true);
+        xpGain.setIncludeFontPadding(false);
         xpGain.setTextColor(MINT);
         size(xpGain,14);
         xpGain.setFontFeatureSettings("tnum");
@@ -311,6 +308,8 @@ final class ScreenBlankOverlay {
         barParams.topMargin=dp(6);
         levelBox.addView(levelBar,barParams);
         levelNumbers=line(levelBox,12,SOFT,4);
+        levelNumbers.setSingleLine(true);
+        levelNumbers.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout live=card(center,-1,10);
         sessionTitle=line(live,11,MINT,0);
         sessionTitle.setMaxLines(1);
@@ -325,6 +324,7 @@ final class ScreenBlankOverlay {
         travel=statRow(live,"Movement",WHITE,false,gap);
         pilot=statRow(live,"Autopilot",SOFT,false,gap);
         for(TextView detail:new TextView[]{action,planned,travel}){
+            detail.setSingleLine(false);
             detail.setLines(2);
             detail.setEllipsize(android.text.TextUtils.TruncateAt.END);
         }
@@ -358,6 +358,9 @@ final class ScreenBlankOverlay {
         completed=statRow(history,"Completed",WHITE,false,gap);
         skippedValue=statRow(history,"Skipped",WHITE,false,gap);
         reasonValue=statRow(history,"Last skipped",SOFT,false,gap);
+        reasonValue.setSingleLine(false);
+        reasonValue.setLines(2);
+        reasonValue.setEllipsize(android.text.TextUtils.TruncateAt.END);
         // Reserve one row per timestamp so catches never shift the sections below.
         recent=line(history,12,SOFT,10);
         recent.setLines(2);
@@ -455,7 +458,6 @@ final class ScreenBlankOverlay {
         this.caughtVal = cVal;
         this.stopsVal = pVal;
         this.kmVal = kVal;
-        this.lastShiftMinute = -1L;
 
         updateDisplayAndSchedule();
         host.addView(root, new FrameLayout.LayoutParams(-1, -1));
@@ -695,7 +697,7 @@ final class ScreenBlankOverlay {
             tab.setBackground(Theme.shape(activity,selected?0xff10241f:Color.BLACK,selected?MINT:0xff202927,10));
         }
         historyEmpty.setText(fled?(shinyHistoryOnly?"No shiny Pokémon have fled.":"No Pokémon have fled.")
-            :(shinyHistoryOnly?"No untransferred shiny catches.":"No untransferred catches."));
+            :(shinyHistoryOnly?"No shiny catches yet.":"No catches yet."));
         catchRevision=-1;
         refreshCatchHistory();
         catchList.setSelection(0);
@@ -867,7 +869,7 @@ final class ScreenBlankOverlay {
             useBoost[i].setEnabled(enabled);
             useBoost[i].setAlpha(enabled?1f:.4f);
         }
-        activeBoosts.setVisibility(any?View.VISIBLE:View.GONE);
+        activeBoosts.setVisibility(any?View.VISIBLE:View.INVISIBLE);
     }
     private LinearLayout metricRow(LinearLayout parent){
         LinearLayout row=new LinearLayout(activity);
@@ -918,10 +920,10 @@ final class ScreenBlankOverlay {
 
     private void updateActivity(long now, BattleFeed.Frame frame) {
         SessionStatsHistory.Change day=SessionStats.change(86400000L);
-        spinCount.setText(day==null?"—":String.valueOf(Math.round(day.get(SessionStatsHistory.STOPS))));
-        slotLabel.setText("Cooldown");
-        countdown.setText(Cooldown.label());
-        slotTime.setText("");
+        textIfChanged(spinCount,day==null?"—":String.valueOf(Math.round(day.get(SessionStatsHistory.STOPS))));
+        textIfChanged(slotLabel,"Cooldown");
+        textIfChanged(countdown,Cooldown.label());
+        textIfChanged(slotTime,"");
         boolean managed=AutomationManager.active();
         boolean auto=Control.vgpEnabled();
         boolean paused=AutomationManager.pauseRequested();
@@ -1051,6 +1053,8 @@ final class ScreenBlankOverlay {
         size(name,compact?11:12);
         name.setTextColor(boldLabel ? 0xFFA8A8A8 : SOFT);
         if (boldLabel) name.setTypeface(Typeface.DEFAULT_BOLD);
+        name.setSingleLine(true);
+        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
         row.addView(name, new LinearLayout.LayoutParams(0, -2, 1f));
         TextView value = new TextView(activity);
         size(value,compact?11:12);
@@ -1058,6 +1062,8 @@ final class ScreenBlankOverlay {
         value.setTypeface(Typeface.DEFAULT);
         value.setFontFeatureSettings("tnum");
         value.setGravity(Gravity.END);
+        value.setSingleLine(true);
+        value.setEllipsize(android.text.TextUtils.TruncateAt.END);
         value.setIncludeFontPadding(false);
         name.setIncludeFontPadding(false);
         row.setBaselineAligned(false);
@@ -1119,14 +1125,6 @@ final class ScreenBlankOverlay {
         refreshCatchHistory();
         updateLevel();
         updateActivity(nowMs,frame);
-        long currentMinute = nowMs / 60_000L;
-        if (map==null && content != null && currentMinute != lastShiftMinute) {
-            lastShiftMinute = currentMinute;
-            int[] offset = SHIFT_DP[shiftStep % SHIFT_DP.length];
-            content.setTranslationX(dp(offset[0]));
-            content.setTranslationY(dp(offset[1]));
-            shiftStep = (shiftStep + 1) % SHIFT_DP.length;
-        }
     }
 
     // No animation or continuous drawing. Only the changed fill is invalidated.
@@ -1182,7 +1180,7 @@ final class ScreenBlankOverlay {
     private void updateSessionStatsRows(long nowMs) {
         if (sessionVal == null) return;
         String elapsed = formatElapsed(Math.max(0L, nowMs - sessionActivatedAtMs));
-        sessionVal.setText(elapsed);
+        textIfChanged(sessionVal, elapsed);
         if(baselineValues==null)
             baselineValues=run!=null && sessionAccount.equals(run.account) && run.baseline!=null
                 ?run.baseline:SessionStats.snapshotLatest();
@@ -1204,16 +1202,16 @@ final class ScreenBlankOverlay {
     }
 
     private void setStatValues(String xp, String dust, String caught, String stops, String km) {
-        if (xpVal != null) xpVal.setText(xp);
-        if (dustVal != null) dustVal.setText(dust);
+        if (xpVal != null) textIfChanged(xpVal, xp);
+        if (dustVal != null) textIfChanged(dustVal, dust);
         if (caughtVal != null) {
             String shown=Control.aodCatches.size()>sessionCatchTotal?
                 String.format(Locale.US,"%,d",Control.aodCatches.size()):caught;
             textIfChanged(caughtVal,shown);
             ((View)caughtVal.getParent()).setContentDescription("Caught "+shown+". Open catches and fled Pokémon");
         }
-        if (stopsVal != null) stopsVal.setText(stops);
-        if (kmVal != null) kmVal.setText(km);
+        if (stopsVal != null) textIfChanged(stopsVal, stops);
+        if (kmVal != null) textIfChanged(kmVal, km);
     }
 
     private static String formatElapsed(long elapsedMs) {
