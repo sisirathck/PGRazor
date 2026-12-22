@@ -8,14 +8,16 @@ import org.json.JSONObject;
 
 /** One cached map snapshot. Callers treat both coordinate arrays as read-only. */
 final class ManagerPois {
-    private static final ManagerPois UNAVAILABLE = new ManagerPois(null, null);
+    private static final ManagerPois UNAVAILABLE = new ManagerPois(null, null, java.util.Collections.emptyMap());
     private static String previous;
     private static ManagerPois cached = UNAVAILABLE;
 
     final double[][] points;
     final double[][] cooling;
+    final java.util.Map<String, Boolean> stopCooldowns;
 
-    private ManagerPois(double[][] points, double[][] cooling) {
+    private ManagerPois(double[][] points, double[][] cooling, java.util.Map<String, Boolean> states) {
+        this.stopCooldowns = states;
         this.points = points;
         this.cooling = cooling;
     }
@@ -40,15 +42,20 @@ final class ManagerPois {
             JSONArray array = root.optJSONArray("points");
             List<double[]> all = new ArrayList<>();
             List<double[]> cooling = new ArrayList<>();
+            java.util.Map<String, Boolean> states = new java.util.HashMap<>();
             for (int i = 0; array != null && i < array.length(); i++) {
                 JSONObject point = array.optJSONObject(i);
                 if (point == null || "station".equals(point.optString("kind"))) continue;
                 double[] position = {point.optDouble("lat", Double.NaN), point.optDouble("lon", Double.NaN)};
                 all.add(position);
-                if (point.optBoolean("cooling", false)) cooling.add(position);
+                boolean onCooldown = point.optBoolean("cooling", false);
+                if (onCooldown) cooling.add(position);
+                String id = point.optString("id", "");
+                if (!id.isEmpty() && "stop".equals(point.optString("kind")))
+                    states.put(id, onCooldown);
             }
             return new ManagerPois(all.toArray(new double[all.size()][]),
-                cooling.toArray(new double[cooling.size()][]));
+                cooling.toArray(new double[cooling.size()][]), states);
         } catch (JSONException invalid) {
             return UNAVAILABLE;
         }

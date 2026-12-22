@@ -634,6 +634,7 @@ public final class Pad {
             if (AutomationManager.awaitingPresetPois()) {
                 AutomationManager.onPresetPois(snapshot.points);
             }
+            AutomationManager.observeSpins(snapshot);
             double[][] cooling = snapshot.cooling;
             if (cooling != null && cooling.length > 0) {
                 AutomationManager.advancePastCoolingStops(cooling, cooling.length);

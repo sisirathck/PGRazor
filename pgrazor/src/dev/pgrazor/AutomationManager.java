@@ -41,6 +41,8 @@ public final class AutomationManager {
     private static volatile int walkPasses = 0;
     private static volatile double[][] managerWalkRoute;
     private static int walkSpunCount;
+    private static int spinCallbacks, cooldownTransitions;
+    private static ManagerPois lastSpinSnapshot;
     private static volatile Object dailyOwner;
     private static long walkGeneration;
     private static volatile String lastResult = "";
@@ -811,6 +813,8 @@ public final class AutomationManager {
         Control.startAutoWalk(route, false);
         walkGeneration = Control.engine.routeGeneration();
         walkSpunCount = 0;
+        spinCallbacks = cooldownTransitions = 0;
+        lastSpinSnapshot = ManagerPois.current();
         walkPasses++;
         if (distanceM > 0) Control.engine.limitRouteDistance(walkGeneration, distanceM);
     }
@@ -821,7 +825,24 @@ public final class AutomationManager {
 
     static synchronized void recordSpin() {
         if (managerStartedWalk && active() && walkGeneration == Control.engine.routeGeneration()
-                && walkSpunCount < spinTarget()) walkSpunCount++;
+                && walkSpunCount < spinTarget()) {
+            walkSpunCount = Math.max(++spinCallbacks, cooldownTransitions);
+        }
+    }
+
+    // Both sources describe the same spins. Only count a stop seen ready in the
+    // preceding snapshot, never a newly visible stop already on cooldown.
+    static synchronized void observeSpins(ManagerPois snapshot) {
+        if (!managerStartedWalk || !active() || snapshot == lastSpinSnapshot
+                || walkGeneration != Control.engine.routeGeneration()) return;
+        if (lastSpinSnapshot != null) {
+            for (java.util.Map.Entry<String, Boolean> stop : snapshot.stopCooldowns.entrySet()) {
+                if (stop.getValue() && Boolean.FALSE.equals(lastSpinSnapshot.stopCooldowns.get(stop.getKey())))
+                    cooldownTransitions++;
+            }
+            walkSpunCount = Math.min(spinTarget(), Math.max(spinCallbacks, cooldownTransitions));
+        }
+        lastSpinSnapshot = snapshot;
     }
 
     // Only prune the current pass. Later passes reuse the complete route.
