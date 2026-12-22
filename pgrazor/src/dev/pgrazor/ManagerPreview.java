@@ -3,7 +3,6 @@ package dev.pgrazor;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
@@ -12,6 +11,7 @@ import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import dev.pgrazor.AutomationEvaluator.Decision;
 import dev.pgrazor.AutomationManagerPlan.Duration;
 import dev.pgrazor.AutomationManagerPlan.Step;
 import java.util.ArrayList;
@@ -19,7 +19,11 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Read-only projection of a run with per-activity status and estimated completion. */
+/**
+ * Dry-Run Preview Sheet driven by the same {@link AutomationEvaluator} as the Live Status Bar.
+ * Shows the evaluator decision, summed duplicate step totals, conflict warnings, per-activity ETAs,
+ * and break/boost planning notes before starting.
+ */
 final class ManagerPreview {
     private static final class Entry {
         final int index;
@@ -47,11 +51,15 @@ final class ManagerPreview {
     private final boolean randomSpeed = AutomationManager.randomizeWalkSpeed();
     private final int slow = randomSpeed ? AutomationManager.walkSpeedRandomMinKmh() : speed;
     private final int fast = randomSpeed ? AutomationManager.walkSpeedRandomMaxKmh() : speed;
+    private final Decision decision = AutomationEvaluator.getNextAction(
+        AutomationManagerDialog.readEvaluatorState(),
+        AutomationManagerDialog.readPresetSnapshot());
     private final List<Entry> entries = new ArrayList<>();
     private final Duration total = new Duration();
     private final int outstanding = EzDailies.pending(EzDailies.ALL);
     private int pending = outstanding;
     private boolean repeats, hasWalk, hasDailies;
+    private int walkStepCount, totalWalkStops;
     private double lat = Control.engine.latitude, lon = Control.engine.longitude;
 
     static void show(Activity activity) {
@@ -60,11 +68,14 @@ final class ManagerPreview {
         scroll.setVerticalScrollBarEnabled(false);
         LinearLayout body = new LinearLayout(ui);
         body.setOrientation(LinearLayout.VERTICAL);
-        int pad = Theme.dp(ui, 4);
-        body.setPadding(pad, Theme.dp(ui, 8), pad, Theme.dp(ui, 8));
+        body.setPadding(Theme.dp(ui, 4), Theme.dp(ui, 8), Theme.dp(ui, 4), Theme.dp(ui, 8));
         scroll.addView(body);
-        AlertDialog dialog = new AlertDialog.Builder(ui).setTitle("Plan preview")
-            .setView(scroll).setPositiveButton("Back", null).setNeutralButton("Refresh", null).create();
+        AlertDialog dialog = new AlertDialog.Builder(ui)
+            .setTitle("Dry-Run Preview")
+            .setView(scroll)
+            .setPositiveButton("Back", null)
+            .setNeutralButton("Refresh", null)
+            .create();
         Handler main = new Handler(Looper.getMainLooper());
         ExecutorService worker = Executors.newSingleThreadExecutor();
         DialogLifecycle.bind(activity, dialog, () -> {
@@ -79,12 +90,12 @@ final class ManagerPreview {
             body.removeAllViews();
             TextView loading = new TextView(ui);
             loading.setText("Estimating plan…");
-            loading.setTextSize(14);
-            loading.setTextColor(Theme.muted());
-            loading.setPadding(Theme.dp(ui, 4), Theme.dp(ui, 12), Theme.dp(ui, 4), Theme.dp(ui, 12));
+            loading.setTextSize(13.5f);
+            loading.setTextColor(AutomationDesign.textMuted());
+            loading.setPadding(Theme.dp(ui, 6), Theme.dp(ui, 12), Theme.dp(ui, 6), Theme.dp(ui, 12));
             body.addView(loading);
             boolean walk = false;
-            for (Step step : preview.steps) if (!step.daily()) walk = true;
+            for (Step step : preview.steps) if (step.walk()) walk = true;
             if (walk) Control.leaseMapPoi();
             long delay = walk && Control.mapPoiSnapshot().isEmpty() ? 1200 : 0;
             main.postDelayed(() -> worker.execute(() -> {
@@ -101,7 +112,6 @@ final class ManagerPreview {
         load.run();
     }
 
-    // Planning allowances in seconds, not observed account timings or controller timeouts.
     private static void allowance(EzDailies.Step task, Duration duration) {
         switch (task) {
             case INCENSE: duration.add(900, 900); break;
@@ -148,10 +158,18 @@ final class ManagerPreview {
                     entry.lines.add(line);
                 }
                 pending &= ~step.dailyMask;
+            } else if (step.kind == AutomationManagerPlan.Kind.BREAK) {
+                entry.lines.add(step.summary());
+                time.add(step.count * 60L, step.count * 60L);
+            } else if (!step.walk()) {
+                entry.lines.add(step.summary());
+                time.add(0, -1);
             } else {
                 if (!hasWalk) points = ManagerPois.current().points;
                 hasWalk = true;
-                repeats |= step.loop;
+                walkStepCount++;
+                totalWalkStops += step.count;
+                repeats |= step.loop && step.walkDistanceM == 0;
                 if (max == 0) {
                     entry.lines.add("Paused · set a walk speed to continue");
                     time.add(0, -1);
@@ -167,7 +185,9 @@ final class ManagerPreview {
                         double meters = AutoWalkPlanner.routeLengthMeters(lat, lon, route.route, false);
                         entry.lines.add("○  " + route.selected() + " stops  ·  " + Math.round(meters) + " m"
                             + (step.loop ? "  ·  First pass, then repeats" : "  ·  One pass"));
-                        time.walk(meters, min, max);
+                        double estimate = step.walkDistanceM == 0 ? meters
+                            : step.loop ? step.walkDistanceM : Math.min(meters, step.walkDistanceM);
+                        time.walk(estimate, min, max);
                         double[] end = route.route[route.route.length - 1];
                         lat = end[0];
                         lon = end[1];
@@ -175,82 +195,109 @@ final class ManagerPreview {
                 }
             }
             total.add(time.low, time.high);
-            entries.add(new Entry(entry.index, entry.title, entry.status,
-                "Done".equals(status) ? "Done" : time.range(), entry.settings));
-            entries.get(entries.size() - 1).lines.addAll(entry.lines);
+            Entry done = new Entry(entry.index, entry.title, entry.status,
+                "Done".equals(status) ? "Done" : time.range(), entry.settings);
+            done.lines.addAll(entry.lines);
+            entries.add(done);
         }
-    }
-
-    private GradientDrawable cardShape(Context ui, int fill, int stroke, int radiusDp) {
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(Theme.dp(ui, radiusDp));
-        bg.setColor(fill);
-        bg.setStroke(Math.max(1, Theme.dp(ui, 1)), stroke);
-        return bg;
     }
 
     private void render(LinearLayout body) {
         Context ui = body.getContext();
         body.removeAllViews();
 
-        // --- Summary hero card ---
+        // --- Shared Evaluator Decision Card ---
+        LinearLayout evalCard = new LinearLayout(ui);
+        evalCard.setOrientation(LinearLayout.VERTICAL);
+        evalCard.setPadding(Theme.dp(ui, 12), Theme.dp(ui, 11), Theme.dp(ui, 12), Theme.dp(ui, 11));
+        evalCard.setBackground(AutomationDesign.tier1Background(ui));
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(-1, -2);
+        elp.bottomMargin = Theme.dp(ui, 10);
+        body.addView(evalCard, elp);
+
+        LinearLayout evalHead = new LinearLayout(ui);
+        evalHead.setOrientation(LinearLayout.HORIZONTAL);
+        evalHead.setGravity(Gravity.CENTER_VERTICAL);
+        TextView evalEyebrow = AutomationDesign.eyebrow(ui, "Evaluator · Next Action");
+        evalHead.addView(evalEyebrow, new LinearLayout.LayoutParams(0, -2, 1f));
+        evalHead.addView(AutomationDesign.tealPill(ui, decision.tierLabel()));
+        evalCard.addView(evalHead);
+
+        TextView evalAction = new TextView(ui);
+        evalAction.setText(decision.action);
+        evalAction.setTextSize(14.5f);
+        evalAction.setTypeface(Theme.medium());
+        evalAction.setTextColor(AutomationDesign.textPrimary());
+        evalAction.setPadding(0, Theme.dp(ui, 4), 0, Theme.dp(ui, 1));
+        evalCard.addView(evalAction);
+
+        TextView evalReason = new TextView(ui);
+        evalReason.setText(decision.reason + (decision.blockedBy.isEmpty() ? "" : "  ·  Blocked by: " + decision.blockedBy));
+        evalReason.setTextSize(11.5f);
+        evalReason.setTextColor(AutomationDesign.textMuted());
+        evalCard.addView(evalReason);
+
+        // --- Active conflict warnings ---
+        for (String warning : decision.warnings) {
+            LinearLayout banner = AutomationDesign.amberBanner(ui, warning);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
+            blp.bottomMargin = Theme.dp(ui, 8);
+            body.addView(banner, blp);
+        }
+
+        // --- Summary Hero Card ---
         LinearLayout hero = new LinearLayout(ui);
         hero.setOrientation(LinearLayout.VERTICAL);
-        hero.setPadding(Theme.dp(ui, 14), Theme.dp(ui, 14), Theme.dp(ui, 14), Theme.dp(ui, 14));
-        hero.setBackground(cardShape(ui, Theme.raised(), Theme.border(), Theme.RADIUS_CARD));
+        hero.setPadding(Theme.dp(ui, 14), Theme.dp(ui, 13), Theme.dp(ui, 14), Theme.dp(ui, 13));
+        hero.setBackground(AutomationDesign.tier1Background(ui));
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
-        hlp.bottomMargin = Theme.dp(ui, 12);
+        hlp.bottomMargin = Theme.dp(ui, 10);
         body.addView(hero, hlp);
 
         TextView heroLabel = new TextView(ui);
-        heroLabel.setText(steps.isEmpty() || repeats ? "Estimated duration" : "Estimated total completion");
-        heroLabel.setTextSize(12);
-        heroLabel.setTextColor(Theme.muted());
+        heroLabel.setText(steps.isEmpty() || repeats ? "Estimated per-cycle duration" : "Estimated total completion");
+        heroLabel.setTextSize(11.5f);
+        heroLabel.setTextColor(AutomationDesign.textMuted());
         hero.addView(heroLabel);
 
         TextView heroValue = new TextView(ui);
         heroValue.setText(steps.isEmpty() || repeats ? "Runs until stopped" : total.range());
-        heroValue.setTextSize(20);
+        heroValue.setTextSize(20f);
         heroValue.setTypeface(Theme.medium());
-        heroValue.setTextColor(Theme.accent());
-        heroValue.setPadding(0, Theme.dp(ui, 2), 0, Theme.dp(ui, 4));
+        heroValue.setTextColor(AutomationDesign.teal());
+        heroValue.setPadding(0, Theme.dp(ui, 2), 0, Theme.dp(ui, 3));
         hero.addView(heroValue);
 
         if (repeats) {
             TextView firstPass = new TextView(ui);
             firstPass.setText("First pass  ·  " + total.range());
-            firstPass.setTextSize(12.5f);
-            firstPass.setTextColor(Theme.ink());
-            firstPass.setPadding(0, 0, 0, Theme.dp(ui, 4));
+            firstPass.setTextSize(12f);
+            firstPass.setTextColor(AutomationDesign.textPrimary());
+            firstPass.setPadding(0, 0, 0, Theme.dp(ui, 3));
             hero.addView(firstPass);
         }
 
-        int doneCount = 0, runningCount = 0, pendingCount = 0;
-        for (Entry e : entries) {
-            if ("Done".equals(e.status)) doneCount++;
-            else if ("In progress".equals(e.status)) runningCount++;
-            else pendingCount++;
+        StringBuilder meta = new StringBuilder();
+        meta.append(AutomationManager.batchCatch() ? "Batch Catch" : "Smart Catch")
+            .append("  ·  Catch ").append(AutomationManagerPreferences.formatAutoAreaCatch(catchM))
+            .append("  ·  Spin ").append(AutomationManagerPreferences.formatAutoAreaSpin(spinM));
+        if (walkStepCount > 0) {
+            meta.append("\nSummed Auto-walk: ").append(totalWalkStops).append(" stops across ")
+                .append(walkStepCount).append(walkStepCount == 1 ? " step" : " steps");
         }
         TextView heroMeta = new TextView(ui);
-        String progressSummary = entries.isEmpty()
-            ? "No queued activities"
-            : active ? (doneCount + " done  ·  " + runningCount + " running  ·  " + pendingCount + " pending")
-            : (entries.size() + (entries.size() == 1 ? " step queued" : " steps queued"));
-        heroMeta.setText(progressSummary + "\n"
-            + (AutomationManager.batchCatch() ? "Batch Catch" : "Smart Catch")
-            + "  ·  Catch " + AutomationManagerPreferences.formatAutoAreaCatch(catchM)
-            + "  ·  Spin " + AutomationManagerPreferences.formatAutoAreaSpin(spinM));
-        heroMeta.setTextSize(12);
+        heroMeta.setText(meta.toString());
+        heroMeta.setTextSize(11.5f);
         heroMeta.setLineSpacing(Theme.dp(ui, 2), 1.15f);
-        heroMeta.setTextColor(Theme.muted());
+        heroMeta.setTextColor(AutomationDesign.textMuted());
         hero.addView(heroMeta);
 
-        // --- Per-activity cards ---
+        // --- Per-activity Tier-2 cards ---
         if (entries.isEmpty()) {
             TextView empty = new TextView(ui);
             empty.setText("Background catch and spin follow Global Settings until you stop.");
-            empty.setTextSize(13);
-            empty.setTextColor(Theme.muted());
+            empty.setTextSize(12.5f);
+            empty.setTextColor(AutomationDesign.textMuted());
             empty.setPadding(Theme.dp(ui, 6), Theme.dp(ui, 4), Theme.dp(ui, 6), Theme.dp(ui, 8));
             body.addView(empty);
         }
@@ -259,9 +306,10 @@ final class ManagerPreview {
             boolean isRunning = "In progress".equals(e.status);
             LinearLayout card = new LinearLayout(ui);
             card.setOrientation(LinearLayout.VERTICAL);
-            card.setPadding(Theme.dp(ui, 12), Theme.dp(ui, 12), Theme.dp(ui, 12), Theme.dp(ui, 12));
-            card.setBackground(cardShape(ui, isRunning ? Theme.accentSoft() : Theme.surface(),
-                isRunning ? Theme.accent() : Theme.border(), 12));
+            card.setPadding(Theme.dp(ui, 12), Theme.dp(ui, 11), Theme.dp(ui, 12), Theme.dp(ui, 11));
+            card.setBackground(isRunning
+                ? AutomationDesign.tier2ActiveBackground(ui)
+                : AutomationDesign.tier2Background(ui));
             LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
             clp.bottomMargin = Theme.dp(ui, 8);
             body.addView(card, clp);
@@ -273,12 +321,16 @@ final class ManagerPreview {
 
             TextView badge = new TextView(ui);
             badge.setText(isDone ? "✓" : String.valueOf(e.index + 1));
-            badge.setTextSize(12);
+            badge.setTextSize(11.5f);
             badge.setTypeface(Theme.medium());
             badge.setGravity(Gravity.CENTER);
-            badge.setTextColor(isRunning ? Theme.accent() : isDone ? Theme.success() : Theme.muted());
-            badge.setBackground(cardShape(ui, Theme.raised(), isRunning ? Theme.accent() : Theme.border(), 8));
-            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(Theme.dp(ui, 26), Theme.dp(ui, 26));
+            badge.setTextColor(isRunning ? AutomationDesign.teal()
+                : isDone ? AutomationDesign.success() : AutomationDesign.textMuted());
+            badge.setBackground(AutomationDesign.card(ui,
+                AutomationDesign.tier1Card(),
+                isRunning ? AutomationDesign.teal() : isDone ? AutomationDesign.successStroke() : AutomationDesign.tier2Stroke(),
+                7f));
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(Theme.dp(ui, 24), Theme.dp(ui, 24));
             blp.rightMargin = Theme.dp(ui, 10);
             head.addView(badge, blp);
 
@@ -286,71 +338,66 @@ final class ManagerPreview {
             titles.setOrientation(LinearLayout.VERTICAL);
             TextView title = new TextView(ui);
             title.setText(e.title);
-            title.setTextSize(14);
+            title.setTextSize(13.5f);
             title.setTypeface(Theme.medium());
-            title.setTextColor(Theme.ink());
+            title.setTextColor(AutomationDesign.textPrimary());
             title.setMaxLines(1);
             title.setEllipsize(TextUtils.TruncateAt.END);
             titles.addView(title);
 
             TextView stateText = new TextView(ui);
             stateText.setText(e.status);
-            stateText.setTextSize(11.5f);
-            stateText.setTextColor(isRunning ? Theme.accent() : isDone ? Theme.success() : Theme.muted());
+            stateText.setTextSize(11f);
+            stateText.setTextColor(isRunning ? AutomationDesign.teal()
+                : isDone ? AutomationDesign.success() : AutomationDesign.textMuted());
             titles.addView(stateText);
             head.addView(titles, new LinearLayout.LayoutParams(0, -2, 1f));
 
             TextView eta = new TextView(ui);
             eta.setText(e.eta);
-            eta.setTextSize(12.5f);
+            eta.setTextSize(12f);
             eta.setTypeface(Theme.medium());
-            eta.setTextColor(isDone ? Theme.success() : Theme.accent());
+            eta.setTextColor(isDone ? AutomationDesign.success() : AutomationDesign.teal());
             eta.setPadding(Theme.dp(ui, 8), 0, 0, 0);
             head.addView(eta);
 
-            View rule = new View(ui);
-            rule.setBackgroundColor(Theme.border());
+            View rule = AutomationDesign.divider(ui);
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, Math.max(1, Theme.dp(ui, 1)));
-            rlp.topMargin = Theme.dp(ui, 8);
-            rlp.bottomMargin = Theme.dp(ui, 8);
+            rlp.topMargin = Theme.dp(ui, 7);
+            rlp.bottomMargin = Theme.dp(ui, 7);
             card.addView(rule, rlp);
 
             TextView settings = new TextView(ui);
             settings.setText(e.settings);
-            settings.setTextSize(12);
-            settings.setTextColor(Theme.muted());
-            settings.setPadding(0, 0, 0, Theme.dp(ui, 4));
+            settings.setTextSize(11.5f);
+            settings.setTextColor(AutomationDesign.textMuted());
+            settings.setPadding(0, 0, 0, Theme.dp(ui, 3));
             card.addView(settings);
 
             for (String line : e.lines) {
                 TextView row = new TextView(ui);
                 row.setText(line);
-                row.setTextSize(12.5f);
-                row.setTextColor(line.startsWith("✓") ? Theme.success() : line.startsWith("●") ? Theme.accent() : Theme.ink());
+                row.setTextSize(12f);
+                row.setTextColor(line.startsWith("✓") ? AutomationDesign.success()
+                    : line.startsWith("●") ? AutomationDesign.teal()
+                    : AutomationDesign.textPrimary());
                 row.setPadding(0, Theme.dp(ui, 2), 0, Theme.dp(ui, 2));
                 card.addView(row);
             }
         }
 
-        // --- Footer notes ---
+        // --- Footer planning notes ---
         StringBuilder note = new StringBuilder();
-        if (hasDailies) note.append("Daily times are rough budgets assuming one buddy and a 15-minute incense. Completed tasks take no time.");
-        if (hasWalk) {
-            if (note.length() > 0) note.append("\n\n");
-            note.append("Walking uses currently loaded stops and saved ranges. New stops, random radii, skipped stops, and daily travel can change the route.");
-        }
-        if (!steps.isEmpty()) {
-            if (note.length() > 0) note.append("\n\n");
-            note.append("Estimates exclude cooldowns, loading, and interruptions.");
-        }
-        if (note.length() > 0) {
-            TextView footer = new TextView(ui);
-            footer.setText(note.toString());
-            footer.setTextSize(11.5f);
-            footer.setLineSpacing(Theme.dp(ui, 2), 1.15f);
-            footer.setTextColor(Theme.faint());
-            footer.setPadding(Theme.dp(ui, 4), Theme.dp(ui, 6), Theme.dp(ui, 4), Theme.dp(ui, 4));
-            body.addView(footer);
-        }
+        note.append("Estimates are planning projections — travel and daily steps can vary.");
+        if (hasDailies) note.append("\nDaily times assume one buddy and a 15-minute incense. Done tasks take no time.");
+        if (hasWalk) note.append("\nWalking uses currently loaded PokéStops and saved ranges.");
+
+        TextView footer = new TextView(ui);
+        footer.setText(note.toString());
+        footer.setTextSize(11f);
+        footer.setLineSpacing(Theme.dp(ui, 2), 1.15f);
+        footer.setTextColor(AutomationDesign.textEyebrow());
+        footer.setPadding(Theme.dp(ui, 4), Theme.dp(ui, 4), Theme.dp(ui, 4), Theme.dp(ui, 4));
+        body.addView(footer);
     }
 }

@@ -27,9 +27,9 @@ public final class AutomationManager {
         return t;
     });
     private static ScheduledFuture<?> speedTask = null;
-    private static ScheduledFuture<?> startupRanges;
+    private static long breakUntil;
     private static Double savedStandaloneWalkSpeedKmh = null;
-    private static boolean managerStartedWalk = false;
+    private static volatile boolean managerStartedWalk = false;
     private static boolean awaitingPresetPois;
     private static boolean managerStartedVgp = false;
     private static String autoWalkNote = "";
@@ -68,11 +68,23 @@ public final class AutomationManager {
 
     static int currentActivity() { return cursor; }
 
+    static String nextActivityTitle() {
+        List<Step> steps = plan;
+        int next = cursor + 1;
+        return next > 0 && next < steps.size() ? steps.get(next).title() : "";
+    }
+
     static synchronized String liveAction() {
         if (!active()) return lastResult;
         Step step = prefs.activity;
         String prefix = step == null ? "" : (cursor + 1) + "/" + plan.size() + "  ·  ";
-        if (traveling()) return prefix + "Traveling · " + EzDailies.status();
+        if (step != null && step.kind == AutomationManagerPlan.Kind.BREAK) {
+            long remaining = Math.max(0L, breakUntil - android.os.SystemClock.elapsedRealtime());
+            return prefix + "Break · " + (remaining + 999) / 1000 + " s remaining";
+        }
+        if (traveling()) return prefix + "Traveling · "
+            + (ownedController == AutomationManagerPlan.Kind.ROUTE ? Control.gameRoutesStatus() : EzDailies.status());
+        if (step != null && !step.daily() && !step.walk()) return prefix + controllerStatus(step.kind);
         if (dailyOwner != null) return prefix + "EZ Button · " + EzDailies.status();
         if (awaitingPresetPois) return prefix + "Looking for nearby stops";
         if (managerStartedWalk) {
@@ -87,6 +99,108 @@ public final class AutomationManager {
     private static void endPlan(String result) {
         lastResult = result;
         setActive(false);
+    }
+
+    private static String controllerStatus(AutomationManagerPlan.Kind kind) {
+        switch (kind) {
+            case ROCKET: return AutoRocket.status();
+            case RAID: return AutoRaid.status();
+            case MAX: return AutoMax.status();
+            case GYM: return AutoGym.status();
+            case ROUTE: return Control.gameRoutesStatus();
+            case GIFTS: return GiftBatchSettings.status();
+            case SCANNER: return ShinyScanner.status();
+            case SNIPER: return ShundoSniper.statusText();
+            default: return kind.title;
+        }
+    }
+
+    private static boolean controllerRunning(AutomationManagerPlan.Kind kind) {
+        switch (kind) {
+            case ROCKET: return AutoRocket.running();
+            case RAID: return AutoRaid.running();
+            case MAX: return AutoMax.running();
+            case GYM: return AutoGym.running();
+            case ROUTE: return Control.gameRoutesRunning();
+            case GIFTS: return GiftBatchSettings.running();
+            case SCANNER: return ShinyScanner.managed();
+            case SNIPER: return ShundoSniper.active();
+            default: return false;
+        }
+    }
+
+    private static void startController(Step step) {
+        if (controllerRunning(step.kind)) throw new IllegalStateException(step.title() + " is already running");
+        switch (step.kind) {
+            case ROCKET: {
+                AutoRocketPreferences settings = AutoRocket.preferences();
+                settings.maxBattles = step.count;
+                AutoRocket.start(settings, false);
+                break;
+            }
+            case RAID: {
+                AutoRaidPreferences settings = AutoRaid.preferences();
+                settings.maxRaids = step.count;
+                AutoRaid.start(settings, false);
+                break;
+            }
+            case MAX: {
+                AutoMaxPreferences settings = AutoMax.preferences();
+                settings.maxBattles = step.count;
+                AutoMax.start(settings, false);
+                break;
+            }
+            case GYM: {
+                AutoGymPreferences settings = AutoGym.preferences();
+                settings.maxGyms = step.count;
+                AutoGym.start(settings, false);
+                break;
+            }
+            case ROUTE: Control.startGameRoutes(step.count); break;
+            case GIFTS: GiftBatchSettings.startManaged(step.catchM != 0, step.spinM != 0); break;
+            case SCANNER: ShinyScanner.startManaged(); break;
+            case SNIPER:
+                if (Control.accountActivity() == null) throw new IllegalStateException("Game is not ready");
+                ShundoSniper.setEnabled(Control.accountActivity(), true);
+                break;
+            default: throw new IllegalArgumentException("Unsupported activity");
+        }
+        if (!controllerRunning(step.kind)) throw new IllegalStateException(controllerStatus(step.kind));
+        ownedController = step.kind;
+        controllerDeadline = step.kind == AutomationManagerPlan.Kind.SCANNER || step.kind == AutomationManagerPlan.Kind.SNIPER
+            ? android.os.SystemClock.elapsedRealtime() + step.count * 60_000L : 0;
+    }
+
+    private static volatile AutomationManagerPlan.Kind ownedController;
+    private static long routeStartDeadline, controllerDeadline;
+
+    private static void clearRouteDiscovery() {
+        if (routeStartDeadline == 0) return;
+        routeStartDeadline = 0;
+        Control.setManagedRouteDiscovery(false);
+    }
+
+    private static void stopController() {
+        if (ownedController == null) return;
+        switch (ownedController) {
+            case ROCKET: AutoRocket.stop(); break;
+            case RAID: AutoRaid.stop(); break;
+            case MAX: AutoMax.stop(); break;
+            case GYM: AutoGym.stop(); break;
+            case ROUTE: Control.stopGameRoutes(); break;
+            case GIFTS: GiftBatchSettings.stop(); break;
+            case SCANNER: ShinyScanner.stopManaged(); break;
+            case SNIPER:
+                ShundoSniper.setEnabled(Control.accountActivity(), false);
+                break;
+            default: break;
+        }
+        ownedController = null;
+    }
+
+    static boolean breaking() {
+        Step step = prefs.activity;
+        return step != null && step.kind == AutomationManagerPlan.Kind.BREAK;
     }
 
     private static void nextActivity(double[][] points) {
@@ -110,6 +224,25 @@ public final class AutomationManager {
                 } catch (IllegalStateException | IllegalArgumentException refused) {
                     endPlan(refused.getMessage());
                 }
+            } else if (step.kind == AutomationManagerPlan.Kind.BREAK) {
+                if (Control.engine.walking) {
+                    endPlan("Stop the current walk before starting a break");
+                    return;
+                }
+                breakUntil = android.os.SystemClock.elapsedRealtime() + step.count * 60_000L;
+            } else if (step.kind == AutomationManagerPlan.Kind.ROUTE) {
+                if (Control.gameRoutesRunning()) {
+                    endPlan("Route Map is already running");
+                    return;
+                }
+                routeStartDeadline = android.os.SystemClock.elapsedRealtime() + 15_000L;
+                Control.setManagedRouteDiscovery(true);
+            } else if (!step.walk()) {
+                try {
+                    startController(step);
+                } catch (IllegalStateException | IllegalArgumentException refused) {
+                    endPlan(refused.getMessage());
+                }
             } else {
                 awaitingPresetPois = true;
                 autoWalkNote = "Waiting for nearby POIs…";
@@ -125,6 +258,30 @@ public final class AutomationManager {
         if (cursor < 0 || !active()) return;
         if (manual) {
             endPlan("Stopped · manual movement");
+        } else if (breaking()) {
+            if (android.os.SystemClock.elapsedRealtime() >= breakUntil) nextActivity(null);
+        } else if (routeStartDeadline != 0) {
+            if (Control.gameRoutesReady() && Control.gameRoutesHaveFreshSnapshot()) {
+                clearRouteDiscovery();
+                try {
+                    startController(prefs.activity);
+                } catch (IllegalStateException | IllegalArgumentException refused) {
+                    endPlan(refused.getMessage());
+                }
+            } else if (android.os.SystemClock.elapsedRealtime() >= routeStartDeadline) {
+                endPlan("Route Map · no fresh route list");
+            }
+        } else if (ownedController != null) {
+            if (controllerDeadline > 0 && android.os.SystemClock.elapsedRealtime() >= controllerDeadline) {
+                stopController();
+                nextActivity(null);
+            } else if (!controllerRunning(ownedController)) {
+                lastResult = controllerStatus(ownedController);
+                // Sniper can schedule its own restart after a feed failure.
+                if (ownedController == AutomationManagerPlan.Kind.SNIPER) stopController();
+                else ownedController = null;
+                nextActivity(null);
+            }
         } else if (dailyOwner != null) {
             boolean route = EzDailies.routeRunning();
             if (prefs.dailyRouteActive != route) {
@@ -137,6 +294,9 @@ public final class AutomationManager {
         } else if (managerStartedWalk) {
             if (Control.engine.routeGeneration() != walkGeneration) {
                 endPlan("Walk interrupted");
+            } else if (Control.engine.routeDistanceLimitReached()) {
+                Control.stopManagedWalk();
+                nextActivity(null);
             } else if (!Control.engine.walking) {
                 nextActivity(null);
             }
@@ -146,7 +306,27 @@ public final class AutomationManager {
     public static boolean active() { return prefs.active(); }
 
     static boolean traveling() {
-        return active() && dailyOwner != null && EzDailies.routeRunning() && Control.gameRouteWalkingToStart();
+        return active() && Control.gameRouteWalkingToStart()
+            && (ownedController == AutomationManagerPlan.Kind.ROUTE
+                || (dailyOwner != null && EzDailies.routeRunning()));
+    }
+
+    static int boostTiming(boolean luckyEgg) { return prefs.boostTiming(luckyEgg); }
+
+    static void setBoostTiming(boolean luckyEgg, int timing) {
+        prefs.setBoostTiming(luckyEgg, timing);
+        Control.saveSettings();
+    }
+
+    static boolean boostAllowed(boolean luckyEgg, boolean standalone) {
+        if (!active()) return standalone;
+        if (traveling() || breaking()) return false;
+        int timing = boostTiming(luckyEgg);
+        if (timing == 0) return standalone;
+        boolean poi = managerStartedWalk && Control.engine.walking && Control.engine.speedKmh > 0;
+        boolean route = Control.gameRoutesRunning() && (ownedController == AutomationManagerPlan.Kind.ROUTE
+            || (dailyOwner != null && EzDailies.routeRunning()));
+        return ((timing & 1) != 0 && poi) || ((timing & 2) != 0 && route);
     }
 
     static boolean catchAndSpinWhileTraveling() { return prefs.catchAndSpinWhileTraveling(); }
@@ -165,19 +345,12 @@ public final class AutomationManager {
         if (prefs.active() == on) return;
         if (on) savedStandaloneWalkSpeedKmh = Control.walkSpeedKmh();
         prefs.setActive(on, actionPreset);
-        if (startupRanges != null) startupRanges.cancel(false);
-        if (on && prefs.randomizeRadii()) {
-            Object session = prefs.sessionToken();
-            startupRanges = speedScheduler.schedule(() -> {
-                synchronized (AutomationManager.class) {
-                    if (session == prefs.sessionToken()) prefs.finishStartupRanges();
-                }
-            }, 60, TimeUnit.SECONDS);
-        }
         if (on) {
             applyCurrentWalkSpeed();
             rescheduleWalkSpeedTimer();
         } else {
+            clearRouteDiscovery();
+            stopController();
             if (dailyOwner != null) EzDailies.stopManaged(dailyOwner);
             dailyOwner = null;
             cursor = -1;
@@ -320,7 +493,10 @@ public final class AutomationManager {
 
     public static boolean randomizeRadii() { return prefs.randomizeRadii(); }
 
-    public static void setRandomizeRadii(boolean on) {
+    static boolean randomizeCatchAttempt() { return prefs.randomizeAttempt(true); }
+    static boolean randomizeSpinAttempt() { return prefs.randomizeAttempt(false); }
+
+    public static synchronized void setRandomizeRadii(boolean on) {
         prefs.setRandomizeRadii(on);
         Control.saveSettings();
         Control.event("automation-manager-randomize", on ? "ON" : "OFF");
@@ -377,7 +553,7 @@ public final class AutomationManager {
 
     public static boolean autoWalkEnabled() {
         Step step = prefs.activity;
-        return step != null ? !step.daily() : prefs.autoWalkEnabled();
+        return step != null ? step.walk() : prefs.autoWalkEnabled();
     }
 
     public static synchronized void setAutoWalkEnabled(boolean on) {
@@ -442,6 +618,8 @@ public final class AutomationManager {
         try {
             Control.startAutoWalk(plan.route, loop);
             walkGeneration = Control.engine.routeGeneration();
+            if (activity != null && activity.walkDistanceM > 0)
+                Control.engine.limitRouteDistance(walkGeneration, activity.walkDistanceM);
         } catch (IllegalArgumentException e) {
             autoWalkNote = e.getMessage();
             return autoWalkNote;

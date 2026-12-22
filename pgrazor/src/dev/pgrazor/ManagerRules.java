@@ -2,7 +2,6 @@ package dev.pgrazor;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
@@ -11,8 +10,18 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
-/** Shared manager defaults, separate from the ordered activity cards. */
+/**
+ * 3-tier container layout for Automation Manager:
+ * <ul>
+ *   <li>Master Tier-1 {@code GLOBAL SETTINGS} card with the 3 real Tier-2 collapsible sub-cards
+ *       ({@code Catch & spin}, {@code Walk speed}, {@code Controls & cooldown}), all defaulting to
+ *       collapsed.</li>
+ *   <li>Master Tier-1 {@code ACTIVITIES} card with an inline teal {@code + Add} pill on its header
+ *       bar.</li>
+ * </ul>
+ */
 final class ManagerRules {
     static SharedPreferences layout(Context ui) {
         return ui.getSharedPreferences("am-layout-" + AccountProfiles.currentId(), Context.MODE_PRIVATE);
@@ -20,105 +29,190 @@ final class ManagerRules {
 
     private final SharedPreferences store;
     private final List<Group> groups = new ArrayList<>();
+    private final List<TextView> eyebrows = new ArrayList<>();
     final Group global, area, speed, controls, activities;
+    final TextView activitiesAddPill;
 
-    ManagerRules(LinearLayout parent) {
-        store = layout(parent.getContext());
-        global = new Group(parent, "global", "Global Settings", "Shared defaults for all activities", true, false);
-        area = new Group(global.content, "catch-spin", "Catch & spin", null, false, false);
-        speed = new Group(global.content, "walk-speed", "Walk speed", null, false, true);
-        controls = new Group(global.content, "controls", "Controls & cooldown", null, false, true);
-        activities = new Group(parent, "activities", "Activities", "Ordered sequence", true, false);
-        global.update("3 sections");
+    ManagerRules(LinearLayout parent, Runnable onAddActivity) {
+        Context ui = parent.getContext();
+        store = layout(ui);
+
+        TextView globalEyebrow = AutomationDesign.eyebrow(ui, "Global Settings · Shared defaults");
+        LinearLayout.LayoutParams gep = new LinearLayout.LayoutParams(-1, -2);
+        gep.leftMargin = Theme.dp(ui, 4);
+        gep.bottomMargin = Theme.dp(ui, 6);
+        parent.addView(globalEyebrow, gep);
+        eyebrows.add(globalEyebrow);
+
+        global = new Group(parent, "global", "Global Settings", "Shared defaults for all activities", true, -1, null);
+        // Only the 3 real existing Global Settings sections — all default to collapsed!
+        area = new Group(global.content, "catch-spin", "Catch & spin", null, false,
+            AutomationDesign.SectionIcon.KIND_CATCH, null);
+        speed = new Group(global.content, "walk-speed", "Walk speed", null, false,
+            AutomationDesign.SectionIcon.KIND_WALK, null);
+        controls = new Group(global.content, "controls", "Controls & cooldown", null, false,
+            AutomationDesign.SectionIcon.KIND_BREAKS, null);
+
+        TextView actEyebrow = AutomationDesign.eyebrow(ui, "Activities · Execution order");
+        LinearLayout.LayoutParams aep = new LinearLayout.LayoutParams(-1, -2);
+        aep.leftMargin = Theme.dp(ui, 4);
+        aep.topMargin = Theme.dp(ui, 6);
+        aep.bottomMargin = Theme.dp(ui, 6);
+        parent.addView(actEyebrow, aep);
+        eyebrows.add(actEyebrow);
+
+        activities = new Group(parent, "activities", "Activities", "Drag to prioritize", true, -1, onAddActivity);
+        activitiesAddPill = activities.headerAction;
+
+        global.update("3 sections", false);
     }
 
-    /** Re-applies surface, text, border, and chevron colours after {@link Theme#style}. */
+    /** Re-applies 3-tier surfaces, borders, icon badges, pills, and eyebrows after Theme.style(). */
     void applyTheme() {
+        for (TextView e : eyebrows) e.setTextColor(AutomationDesign.textEyebrow());
         for (Group g : groups) g.draw();
+    }
+
+    /** Expands matching Global Settings cards when filtering via search. */
+    void filter(String query) {
+        String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        Group[] sections = {area, speed, controls};
+        if (q.isEmpty()) {
+            global.card.setVisibility(View.VISIBLE);
+            for (Group g : sections) {
+                g.card.setVisibility(View.VISIBLE);
+                g.draw();
+            }
+            return;
+        }
+        boolean any = false;
+        for (Group g : sections) {
+            boolean match = g.matches(q);
+            g.card.setVisibility(match ? View.VISIBLE : View.GONE);
+            if (match) {
+                any = true;
+                g.setTempExpanded(true);
+            }
+        }
+        global.card.setVisibility(any ? View.VISIBLE : View.GONE);
+        if (any) global.setTempExpanded(true);
+    }
+
+    void resetTempFilter() {
+        for (Group g : groups) g.tempExpanded = null;
+        filter("");
     }
 
     final class Group {
         final LinearLayout content;
+        final LinearLayout card;
+        final TextView headerAction;
         private final String key;
+        private final String titleText;
         private final boolean outer;
-        private final LinearLayout card;
         private final LinearLayout header;
-        private final View divider;
+        private final AutomationDesign.SectionIcon icon;
         private final TextView name;
+        private final TextView subtitleView;
         private final TextView summary;
         private final SettingsUi.Chevron chevron;
+        private boolean summaryWarning;
+        private Boolean tempExpanded;
+        private final StringBuilder searchKeywords = new StringBuilder();
 
-        Group(LinearLayout parent, String key, String title, String subtitle, boolean outer, boolean showTopDivider) {
+        Group(LinearLayout parent, String key, String title, String subtitle,
+              boolean outer, int iconKind, Runnable headerAddClick) {
             this.key = key;
+            this.titleText = title;
             this.outer = outer;
             Context ui = parent.getContext();
-            int padH = Theme.dp(ui, outer ? 14 : 16);
-            int padV = Theme.dp(ui, outer ? 12 : 12);
 
             card = new LinearLayout(ui);
             card.setOrientation(LinearLayout.VERTICAL);
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-            if (outer) params.bottomMargin = Theme.dp(ui, 12);
+            params.bottomMargin = Theme.dp(ui, outer ? 10 : 8);
             parent.addView(card, params);
-
-            if (showTopDivider) {
-                divider = new View(ui);
-                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(-1, Math.max(1, Theme.dp(ui, 1)));
-                dlp.leftMargin = Theme.dp(ui, 16);
-                dlp.rightMargin = Theme.dp(ui, 16);
-                card.addView(divider, dlp);
-            } else {
-                divider = null;
-            }
 
             header = new LinearLayout(ui);
             header.setOrientation(LinearLayout.HORIZONTAL);
             header.setGravity(Gravity.CENTER_VERTICAL);
+            int padH = Theme.dp(ui, outer ? 13 : 11);
+            int padV = Theme.dp(ui, outer ? 11 : 10);
             header.setPadding(padH, padV, padH, padV);
-            header.setMinimumHeight(Theme.dp(ui, outer ? 52 : 48));
+            header.setMinimumHeight(Theme.dp(ui, outer ? 50 : 48));
             header.setClickable(true);
             header.setFocusable(true);
             card.addView(header);
+
+            if (iconKind >= 0) {
+                icon = new AutomationDesign.SectionIcon(ui, iconKind);
+                LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(Theme.dp(ui, 28), Theme.dp(ui, 28));
+                ilp.rightMargin = Theme.dp(ui, 10);
+                header.addView(icon, ilp);
+            } else {
+                icon = null;
+            }
 
             LinearLayout titleCol = new LinearLayout(ui);
             titleCol.setOrientation(LinearLayout.VERTICAL);
             name = new TextView(ui);
             name.setText(title);
-            name.setTextSize(outer ? 15 : 14);
+            name.setTextSize(outer ? 15f : 13.5f);
             name.setTypeface(Theme.medium());
+            name.setSingleLine(true);
+            name.setEllipsize(TextUtils.TruncateAt.END);
             titleCol.addView(name);
             if (subtitle != null && !subtitle.isEmpty()) {
-                TextView sub = new TextView(ui);
-                sub.setText(subtitle);
-                sub.setTextSize(11.5f);
-                sub.setTextColor(Theme.muted());
-                sub.setPadding(0, Theme.dp(ui, 1), 0, 0);
-                titleCol.addView(sub);
+                subtitleView = new TextView(ui);
+                subtitleView.setText(subtitle);
+                subtitleView.setTextSize(11.5f);
+                subtitleView.setSingleLine(true);
+                subtitleView.setEllipsize(TextUtils.TruncateAt.END);
+                subtitleView.setPadding(0, Theme.dp(ui, 1), 0, 0);
+                titleCol.addView(subtitleView);
+            } else {
+                subtitleView = null;
             }
             header.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1f));
 
-            summary = new TextView(ui);
-            summary.setTextSize(12);
-            summary.setTypeface(outer ? android.graphics.Typeface.DEFAULT : Theme.medium());
-            summary.setMaxLines(1);
-            summary.setEllipsize(TextUtils.TruncateAt.END);
-            summary.setPadding(Theme.dp(ui, 8), 0, Theme.dp(ui, 8), 0);
-            header.addView(summary, new LinearLayout.LayoutParams(-2, -2));
+            if (headerAddClick != null) {
+                headerAction = AutomationDesign.tealPill(ui, "+ Add");
+                headerAction.setTextSize(12f);
+                headerAction.setPadding(Theme.dp(ui, 11), Theme.dp(ui, 5), Theme.dp(ui, 11), Theme.dp(ui, 5));
+                headerAction.setClickable(true);
+                headerAction.setFocusable(true);
+                headerAction.setOnClickListener(v -> headerAddClick.run());
+                LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(-2, -2);
+                alp.leftMargin = Theme.dp(ui, 6);
+                alp.rightMargin = Theme.dp(ui, 6);
+                header.addView(headerAction, alp);
+            } else {
+                headerAction = null;
+            }
+
+            summary = outer && headerAddClick != null
+                ? AutomationDesign.mutedPill(ui, "")
+                : AutomationDesign.tealPill(ui, "");
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, -2);
+            slp.leftMargin = Theme.dp(ui, 6);
+            slp.rightMargin = Theme.dp(ui, 6);
+            header.addView(summary, slp);
 
             chevron = new SettingsUi.Chevron(ui);
-            header.addView(chevron, new LinearLayout.LayoutParams(Theme.dp(ui, 16), Theme.dp(ui, 16)));
+            header.addView(chevron, new LinearLayout.LayoutParams(Theme.dp(ui, 15), Theme.dp(ui, 15)));
 
             content = new LinearLayout(ui);
             content.setOrientation(LinearLayout.VERTICAL);
             if (outer) {
-                content.setPadding(0, 0, 0, Theme.dp(ui, 6));
+                content.setPadding(Theme.dp(ui, 12), Theme.dp(ui, 2), Theme.dp(ui, 12), Theme.dp(ui, 12));
             } else {
-                content.setPadding(Theme.dp(ui, 16), Theme.dp(ui, 2), Theme.dp(ui, 16), Theme.dp(ui, 14));
+                content.setPadding(Theme.dp(ui, 12), Theme.dp(ui, 4), Theme.dp(ui, 12), Theme.dp(ui, 12));
             }
             card.addView(content);
 
             header.setOnClickListener(v -> {
                 boolean next = content.getVisibility() != View.VISIBLE;
+                tempExpanded = null;
                 store.edit().putBoolean(key, next).apply();
                 draw();
             });
@@ -126,45 +220,88 @@ final class ManagerRules {
             draw();
         }
 
+        void addSearchKeywords(String keywords) {
+            if (keywords != null) searchKeywords.append(' ').append(keywords.toLowerCase(Locale.ROOT));
+        }
+
+        boolean matches(String q) {
+            return titleText.toLowerCase(Locale.ROOT).contains(q)
+                || searchKeywords.toString().contains(q);
+        }
+
+        void setTempExpanded(boolean open) {
+            tempExpanded = open;
+            draw();
+        }
+
+        boolean isOpen() {
+            if (tempExpanded != null) return tempExpanded;
+            // All Global Settings sub-cards default to collapsed; Activities defaults to expanded so the queue is scannable.
+            boolean fallback = "activities".equals(key);
+            return store.getBoolean(key, fallback);
+        }
+
         void draw() {
             Context ui = card.getContext();
-            boolean open = store.getBoolean(key, false);
+            boolean open = isOpen();
             content.setVisibility(open ? View.VISIBLE : View.GONE);
             chevron.open = open;
             chevron.invalidate();
-            if (divider != null) {
-                divider.setBackgroundColor(Theme.border());
-            }
+            if (icon != null) icon.applyTheme();
             if (outer) {
-                GradientDrawable bg = new GradientDrawable();
-                bg.setCornerRadius(Theme.dp(ui, Theme.RADIUS_CARD));
-                bg.setColor(Theme.raised());
-                bg.setStroke(Math.max(1, Theme.dp(ui, 1)), Theme.border());
-                card.setBackground(bg);
-                name.setTextColor(Theme.ink());
-                summary.setTextColor(Theme.muted());
+                card.setBackground(AutomationDesign.tier1Background(ui));
+                name.setTextColor(AutomationDesign.textPrimary());
+                if (subtitleView != null) subtitleView.setTextColor(AutomationDesign.textMuted());
                 header.setBackground(Theme.rowRipple(ui));
+                if (headerAction != null) {
+                    AutomationDesign.stylePill(ui, headerAction,
+                        AutomationDesign.teal(), AutomationDesign.tealSoft(), AutomationDesign.tealSoftStroke());
+                }
+                AutomationDesign.stylePill(ui, summary,
+                    AutomationDesign.textMuted(), AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke());
             } else {
-                card.setBackgroundColor(Color.TRANSPARENT);
-                name.setTextColor(open ? Theme.ink() : Theme.ink());
-                summary.setTextColor(open ? Theme.accent() : Theme.muted());
+                GradientDrawable bg = AutomationDesign.tier2Background(ui);
+                card.setBackground(bg);
+                name.setTextColor(AutomationDesign.textPrimary());
+                if (subtitleView != null) subtitleView.setTextColor(AutomationDesign.textMuted());
                 header.setBackground(Theme.rowRipple(ui));
+                if (summaryWarning) {
+                    AutomationDesign.stylePill(ui, summary,
+                        AutomationDesign.amber(), AutomationDesign.amberSoft(), AutomationDesign.amberStroke());
+                } else {
+                    AutomationDesign.stylePill(ui, summary,
+                        AutomationDesign.teal(), AutomationDesign.tealSoft(), AutomationDesign.tealSoftStroke());
+                }
             }
+            summary.setVisibility(TextUtils.isEmpty(summary.getText()) ? View.GONE : View.VISIBLE);
         }
 
-        void update(String text) {
+        void update(String text, boolean warning) {
+            boolean changed = !text.contentEquals(summary.getText()) || summaryWarning != warning;
+            summaryWarning = warning;
             if (!text.contentEquals(summary.getText())) summary.setText(text);
+            summary.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
+            if (changed) draw();
         }
     }
 
     void refresh() {
         int count = AutomationManager.activities().size();
-        activities.update(count == 0 ? "None" : count + (count == 1 ? " step" : " steps"));
-        area.update(AutomationManagerPreferences.formatAutoAreaCatch(AutomationManager.savedAutoAreaCatchRadiusM())
-            + " / " + AutomationManagerPreferences.formatAutoAreaSpin(AutomationManager.savedAutoAreaSpinRadiusM()));
+        activities.update(count == 0 ? "0" : String.valueOf(count), false);
+        if (activitiesAddPill != null) {
+            boolean canAdd = !AutomationManager.active() && count < AutomationManagerPlan.LIMIT;
+            activitiesAddPill.setVisibility(canAdd ? View.VISIBLE : View.GONE);
+        }
+        boolean shiny = ShinyScanner.enabled();
+        int catchM = AutomationManager.savedAutoAreaCatchRadiusM();
+        int spinM = AutomationManager.savedAutoAreaSpinRadiusM();
+        String catchText = catchM == 0 ? "Off" : catchM + "m";
+        String spinText = spinM == 0 ? "Off" : spinM + "m";
+        area.update(shiny && catchM > 0 ? "Paused · " + spinText : catchText + " / " + spinText,
+            shiny && catchM > 0);
         speed.update(AutomationManager.randomizeWalkSpeed()
             ? AutomationManager.walkSpeedRandomMinKmh() + "–" + AutomationManager.walkSpeedRandomMaxKmh() + " km/h"
-            : AutomationManagerPreferences.formatWalkSpeed(AutomationManager.savedWalkSpeedKmh()));
-        controls.update(AutomationManager.pauseDuringCooldown() ? "Pause on cooldown" : "No pause");
+            : AutomationManagerPreferences.formatWalkSpeed(AutomationManager.savedWalkSpeedKmh()), false);
+        controls.update(AutomationManager.pauseDuringCooldown() ? "Pause on CD" : "No pause", false);
     }
 }

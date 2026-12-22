@@ -44,13 +44,31 @@ public final class ShinyScanner {
     private static boolean catching, gone;
     private static volatile JSONObject names;
 
-    public static void read(Properties p) { synchronized (LOCK) { prefs.read(p); session++; nativeStatus = ""; foundAt = 0; } }
+    private static volatile boolean managed;
+
+    static boolean managed() { return managed; }
+
+    static void startManaged() {
+        synchronized (LOCK) {
+            if (prefs.enabled || managed) throw new IllegalStateException("Shiny Scanner is already running");
+            managed = true; session++; nativeStatus = ""; checked = shinies = 0;
+        }
+    }
+
+    static void stopManaged() {
+        synchronized (LOCK) {
+            if (!managed) return;
+            managed = false; session++; nativeStatus = ""; foundAt = 0; popup = null; catching = gone = false;
+        }
+    }
+
+    public static void read(Properties p) { synchronized (LOCK) { managed = false; prefs.read(p); session++; nativeStatus = ""; foundAt = 0; } }
     public static void write(Properties p) { synchronized (LOCK) { prefs.write(p); } }
-    public static boolean enabled() { synchronized (LOCK) { return prefs.enabled; } }
+    public static boolean enabled() { synchronized (LOCK) { return prefs.enabled || managed; } }
 
     /** Why the scanner is waiting although it is on; null when nothing else is in its way. */
     private static String blocked() {
-        if (Control.vgpEnabled()) return "Paused while Autopilot is on";
+        if (!managed && Control.vgpEnabled()) return "Paused while Autopilot is on";
         if (ShundoSniper.active()) return "Paused while Shiny Sniper runs";
         if (AutoRaid.running()) return "Paused while Auto-Raid runs";
         if (AutoRocket.running()) return "Paused while Auto Rocket runs";
@@ -65,7 +83,7 @@ public final class ShinyScanner {
         // Asks other features first, never while holding LOCK.
         boolean allowed = blocked() == null;
         int encounters = Math.max(0, EncounterCounter.total());
-        synchronized (LOCK) { return prefs.config(session, allowed, encounters, catchSeq); }
+        synchronized (LOCK) { return prefs.config(session, allowed, encounters, catchSeq, managed); }
     }
 
     public static void setEnabled(boolean on) {
@@ -224,7 +242,7 @@ public final class ShinyScanner {
     static String foundLabel() {
         int species, cp; double lat, lon; long at; int[] iv; boolean held, left, throwing;
         synchronized (LOCK) {
-            if (!prefs.enabled || foundAt == 0) return "";
+            if ((!prefs.enabled && !managed) || foundAt == 0) return "";
             species = foundSpecies; cp = foundCp; lat = foundLat; lon = foundLon; at = foundAt; iv = foundIv.clone();
             held = prefs.hold; left = gone; throwing = catching;
         }
@@ -248,7 +266,7 @@ public final class ShinyScanner {
         String blocked = blocked();
         int encounters = EncounterCounter.total();
         synchronized (LOCK) {
-            if (!prefs.enabled) return "Off";
+            if (!prefs.enabled && !managed) return "Off";
             String counts = checked + " checked, " + shinies + (shinies == 1 ? " shiny" : " shinies") + " · "
                 + (encounters < 0 ? "–" : String.valueOf(encounters)) + (prefs.dailyLimit > 0 ? "/" + prefs.dailyLimit : "") + " in 24 h";
             if (blocked != null) return blocked + " · " + counts;

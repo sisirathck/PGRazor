@@ -28,6 +28,7 @@ public final class GiftBatchSettings {
     private static boolean running;       // an enabled=1 command is live
     private static boolean stopping;      // stop requested; an enabled=0 command stays live until native acks
     private static boolean fullBag = true;
+    private static boolean sessionFullBag, sessionPinPostcards;
     private static boolean pinPostcards;  // pin + delete each received gift's postcard (Vivillon medal)
     private static long deadline;         // SystemClock.elapsedRealtime() cut-off for the running pass
     private static String phase = "idle";
@@ -84,7 +85,7 @@ public final class GiftBatchSettings {
             String label = phase.isEmpty() ? "" : phase.substring(0, 1).toUpperCase(Locale.US) + phase.substring(1);
             return label + ": " + message
                 + "\nSent " + sent + "   Opened " + opened + "   Skipped " + skipped
-                + (pinPostcards || pinned > 0 ? "   Pinned " + pinned : "");
+                + (sessionPinPostcards || pinned > 0 ? "   Pinned " + pinned : "");
         }
     }
 
@@ -98,7 +99,7 @@ public final class GiftBatchSettings {
         synchronized (LOCK) {
             tick();
             if (!running && !stopping) return null;
-            return "G1|" + token + "|" + (running ? 1 : 0) + "|" + (fullBag ? 1 : 0) + "|" + (pinPostcards ? 1 : 0);
+            return "G1|" + token + "|" + (running ? 1 : 0) + "|" + (sessionFullBag ? 1 : 0) + "|" + (sessionPinPostcards ? 1 : 0);
         }
     }
 
@@ -111,6 +112,14 @@ public final class GiftBatchSettings {
 
     /** As {@link #start(boolean)}; {@code pinValue} pins and then deletes each received gift's postcard. */
     public static void start(boolean fullBagValue, boolean pinValue) {
+        start(fullBagValue, pinValue, true);
+    }
+
+    static void startManaged(boolean fullBagValue, boolean pinValue) {
+        start(fullBagValue, pinValue, false);
+    }
+
+    private static void start(boolean fullBagValue, boolean pinValue, boolean save) {
         // Do not hold our lock while consulting another automation's synchronized state.
         if (!Control.giftsAllowed())
             throw new IllegalStateException("Wait until the game is ready and gifts are available.");
@@ -118,10 +127,15 @@ public final class GiftBatchSettings {
             throw new IllegalStateException("Finish or stop the current Automation task first.");
         boolean changed;
         synchronized (LOCK) {
-            if (running || stopping) return;
-            changed = fullBag != fullBagValue || pinPostcards != pinValue;
+            if (running || stopping) {
+                if (!save) throw new IllegalStateException("Gifts already running");
+                return;
+            }
+            changed = save && (fullBag != fullBagValue || pinPostcards != pinValue);
             token = freshToken();
-            running = true; stopping = false; fullBag = fullBagValue; pinPostcards = pinValue;
+            running = true; stopping = false;
+            sessionFullBag = fullBagValue; sessionPinPostcards = pinValue;
+            if (save) { fullBag = fullBagValue; pinPostcards = pinValue; }
             phase = "running"; message = "Starting; sending and opening gifts.";
             sent = opened = skipped = pinned = 0;
             deadline = SystemClock.elapsedRealtime() + RUN_LIMIT_MS;

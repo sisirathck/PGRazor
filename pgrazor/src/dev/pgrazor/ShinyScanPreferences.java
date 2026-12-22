@@ -49,7 +49,11 @@ public final class ShinyScanPreferences {
      * Pokémon-seen total); {@code catchSeq} changes each time the player asks to catch the found shiny.
      */
     public synchronized String config(long session, boolean allowed, int encounters, long catchSeq) {
-        return "N3|" + Math.max(1, session) + "|" + (enabled && allowed ? 1 : 0) + "|" + GAP_MS[speed] + "|" + IN_FLIGHT[speed]
+        return config(session, allowed, encounters, catchSeq, false);
+    }
+
+    synchronized String config(long session, boolean allowed, int encounters, long catchSeq, boolean managed) {
+        return "N3|" + Math.max(1, session) + "|" + ((enabled || managed) && allowed ? 1 : 0) + "|" + GAP_MS[speed] + "|" + IN_FLIGHT[speed]
             + "|" + remaining(encounters) + "|0|" + (hold ? 1 : 0) + "|" + Math.max(0, catchSeq) + "|" + species;
     }
 

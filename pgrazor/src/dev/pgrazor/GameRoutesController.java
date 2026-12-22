@@ -116,6 +116,7 @@ final class GameRoutesController {
 
     void setReady(boolean value) { synchronized(lock) { ready=value; if(!value) { halt("Waiting for Route support."); snapshotReceived=false; } } }
     boolean ready() { return ready; }
+    boolean hasFreshSnapshot() { synchronized (lock) { return freshSnapshot(); } }
     boolean running() { synchronized (lock) { return running; } }
 
     boolean walkingToStart() {

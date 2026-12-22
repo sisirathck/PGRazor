@@ -30,7 +30,6 @@ public final class AutomationManagerPreferences {
     public static final int AUTO_WALK_POI_MIN = 1;
     public static final int AUTO_WALK_POI_MAX = AutoWalkPlanner.MAX_STOPS;
     public static final int AUTO_WALK_POI_DEFAULT = 150;
-    public static final int RANDOM_RADIUS_MIN_M = 15;
     /** Sentinel returned when the manager is inactive so standalone Autopilot remains untouched. */
     public static final int UNMANAGED_RADIUS_M = -1;
     static final String KEY_AUTO_AREA_CATCH_M = "automationManagerAutoAreaCatchM";
@@ -52,7 +51,6 @@ public final class AutomationManagerPreferences {
     private int savedAutoAreaCatchRadiusM = AUTO_AREA_CATCH_DEFAULT_M;
     private int savedAutoAreaSpinRadiusM = AUTO_AREA_SPIN_DEFAULT_M;
     private boolean randomizeRadii = false;
-    private boolean pendingCatchRoll, pendingSpinRoll;
     private int savedWalkSpeedKmh = WALK_SPEED_DEFAULT_KMH;
     private boolean randomizeWalkSpeed = false;
     private int walkSpeedRandomMinKmh = WALK_SPEED_RANDOM_MIN_DEFAULT_KMH;
@@ -106,7 +104,22 @@ public final class AutomationManagerPreferences {
         return meters == 0 ? "Off" : meters + " m";
     }
 
+    static final String[] BOOST_TIMING = {
+        "Use app setting", "Walking between PokéStops", "During a Route", "PokéStop walks or Routes"
+    };
+    private volatile int luckyEggTiming, starPieceTiming;
+
+    int boostTiming(boolean luckyEgg) { return luckyEgg ? luckyEggTiming : starPieceTiming; }
+
+    void setBoostTiming(boolean luckyEgg, int timing) {
+        if (timing < 0 || timing >= BOOST_TIMING.length) throw new IllegalArgumentException("Invalid boost timing");
+        if (luckyEgg) luckyEggTiming = timing;
+        else starPieceTiming = timing;
+    }
+
     public synchronized void read(Properties p) {
+        luckyEggTiming = p == null ? 0 : readBounded(p, "automationManagerLuckyEggTiming", 0, 3, 0);
+        starPieceTiming = p == null ? 0 : readBounded(p, "automationManagerStarPieceTiming", 0, 3, 0);
         if (p == null) {
             savedAutoAreaCatchRadiusM = AUTO_AREA_CATCH_DEFAULT_M;
             savedAutoAreaSpinRadiusM = AUTO_AREA_SPIN_DEFAULT_M;
@@ -179,6 +192,8 @@ public final class AutomationManagerPreferences {
     public synchronized void write(Properties p) {
         if (p == null) return;
         // Persist only saved manager defaults; never persist active state or temporary overrides.
+        p.setProperty("automationManagerLuckyEggTiming", Integer.toString(luckyEggTiming));
+        p.setProperty("automationManagerStarPieceTiming", Integer.toString(starPieceTiming));
         p.setProperty(KEY_AUTO_AREA_CATCH_M, String.valueOf(savedAutoAreaCatchRadiusM));
         p.setProperty(KEY_AUTO_AREA_SPIN_M, String.valueOf(savedAutoAreaSpinRadiusM));
         p.setProperty(KEY_RANDOMIZE_RADII, String.valueOf(randomizeRadii));
@@ -208,7 +223,6 @@ public final class AutomationManagerPreferences {
                 "Auto Area Catch radius must be between " + AUTO_AREA_CATCH_MIN_M + " and " + AUTO_AREA_CATCH_MAX_M + " m.");
         }
         savedAutoAreaCatchRadiusM = meters;
-        pendingCatchRoll = false;
         // A manual slider change takes precedence over this session's randomized radius.
         runtimeAutoAreaCatchOverrideM = null;
     }
@@ -223,7 +237,6 @@ public final class AutomationManagerPreferences {
                 "Auto Area Spin radius must be between " + AUTO_AREA_SPIN_MIN_M + " and " + AUTO_AREA_SPIN_MAX_M + " m.");
         }
         savedAutoAreaSpinRadiusM = meters;
-        pendingSpinRoll = false;
         runtimeAutoAreaSpinOverrideM = null;
     }
 
@@ -358,30 +371,18 @@ public final class AutomationManagerPreferences {
     }
 
     public synchronized void setRandomizeRadii(boolean on) {
-        pendingCatchRoll = pendingSpinRoll = false;
         randomizeRadii = on;
-        if (!active) return;
-        if (on) rollRandomOverrides();
-        else {
-            runtimeAutoAreaCatchOverrideM = null;
-            runtimeAutoAreaSpinOverrideM = null;
+    }
+
+    synchronized boolean randomizeAttempt(boolean catchLane) {
+        if (!active || !randomizeRadii) return false;
+        AutomationManagerPlan.Step step = activity;
+        if (catchLane) {
+            int override = step == null ? -1 : dailyRouteActive ? step.routeCatchM : step.catchM;
+            return override < 0 && runtimeAutoAreaCatchOverrideM == null && savedAutoAreaCatchRadiusM > 0;
         }
-    }
-
-    synchronized void finishStartupRanges() {
-        if (!active || !randomizeRadii) return;
-        if (pendingCatchRoll) runtimeAutoAreaCatchOverrideM = randomRadius(savedAutoAreaCatchRadiusM, AUTO_AREA_CATCH_MAX_M);
-        if (pendingSpinRoll) runtimeAutoAreaSpinOverrideM = randomRadius(savedAutoAreaSpinRadiusM, AUTO_AREA_SPIN_MAX_M);
-        pendingCatchRoll = pendingSpinRoll = false;
-    }
-
-    private Integer randomRadius(int saved, int max) {
-        return saved > 0 ? RANDOM_RADIUS_MIN_M + random.nextInt(max - RANDOM_RADIUS_MIN_M + 1) : null;
-    }
-
-    private void rollRandomOverrides() {
-        runtimeAutoAreaCatchOverrideM = randomRadius(savedAutoAreaCatchRadiusM, AUTO_AREA_CATCH_MAX_M);
-        runtimeAutoAreaSpinOverrideM = randomRadius(savedAutoAreaSpinRadiusM, AUTO_AREA_SPIN_MAX_M);
+        int override = step == null ? -1 : dailyRouteActive ? step.routeSpinM : step.spinM;
+        return override < 0 && runtimeAutoAreaSpinOverrideM == null && savedAutoAreaSpinRadiusM > 0;
     }
 
     public synchronized boolean active() {
@@ -404,7 +405,6 @@ public final class AutomationManagerPreferences {
             runtimeAutoAreaSpinOverrideM = null;
             runtimeWalkSpeedOverrideKmh = null;
         } else if (changed) {
-            pendingCatchRoll = pendingSpinRoll = randomizeRadii;
             if (randomizeWalkSpeed) rollRandomWalkSpeedOverride();
         }
     }
@@ -418,7 +418,6 @@ public final class AutomationManagerPreferences {
             throw new IllegalArgumentException(
                 "Temporary Auto Area Catch radius must be between " + AUTO_AREA_CATCH_MIN_M + " and " + AUTO_AREA_CATCH_MAX_M + " m.");
         }
-        pendingCatchRoll = false;
         runtimeAutoAreaCatchOverrideM = meters;
     }
 
@@ -431,12 +430,10 @@ public final class AutomationManagerPreferences {
             throw new IllegalArgumentException(
                 "Temporary Auto Area Spin radius must be between " + AUTO_AREA_SPIN_MIN_M + " and " + AUTO_AREA_SPIN_MAX_M + " m.");
         }
-        pendingSpinRoll = false;
         runtimeAutoAreaSpinOverrideM = meters;
     }
 
     public synchronized void releaseTemporaryOverrides() {
-        pendingCatchRoll = pendingSpinRoll = false;
         runtimeAutoAreaCatchOverrideM = null;
         runtimeAutoAreaSpinOverrideM = null;
         runtimeWalkSpeedOverrideKmh = null;
@@ -458,6 +455,7 @@ public final class AutomationManagerPreferences {
         if (!active) return UNMANAGED_RADIUS_M;
         if (shinyScannerActive) return 0;
         AutomationManagerPlan.Step step = activity;
+        if (step != null && step.kind == AutomationManagerPlan.Kind.GIFTS) return 0;
         int override = step == null ? -1 : dailyRouteActive ? step.routeCatchM : step.catchM;
         if (override >= 0) return override;
         if (runtimeAutoAreaCatchOverrideM != null) return runtimeAutoAreaCatchOverrideM;
@@ -474,6 +472,8 @@ public final class AutomationManagerPreferences {
     public synchronized int resolveAutoAreaSpinRadiusM() {
         if (!active) return UNMANAGED_RADIUS_M;
         AutomationManagerPlan.Step step = activity;
+        if (step != null && (step.kind == AutomationManagerPlan.Kind.GIFTS
+                || step.kind == AutomationManagerPlan.Kind.SCANNER)) return 0;
         int override = step == null ? -1 : dailyRouteActive ? step.routeSpinM : step.spinM;
         if (override >= 0) return override;
         if (runtimeAutoAreaSpinOverrideM != null) return runtimeAutoAreaSpinOverrideM;

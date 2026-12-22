@@ -3,62 +3,77 @@ package dev.pgrazor;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
-import android.graphics.Color;
-import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
-import android.widget.*;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.TextView;
+import android.widget.Toast;
 import dev.pgrazor.AutomationManagerPlan.Step;
+import dev.pgrazor.AutomationStepRegistry.AutomationStepAdapter;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
-/** Edits a copy. Changes become runnable only after Save. */
+/**
+ * Repeatable, drag-and-drop ordered activity queue powered by {@link AutomationStepRegistry}.
+ * Lists only implemented activities ({@code EZ Button Dailies} and {@code Auto-walk}).
+ */
 final class ManagerActivities {
     private final Activity activity;
     private final Context ui;
     private final LinearLayout cards;
-    private final Button add;
+    private final DragReorder reorder;
+    private final Button footerAdd;
     private String rendered;
-    private final android.content.SharedPreferences layout;
     private Runnable update;
 
     ManagerActivities(Activity activity, LinearLayout body) {
         this.activity = activity;
-        ui = body.getContext();
-        layout = ManagerRules.layout(ui);
+        this.ui = body.getContext();
+        installUiBridge();
         body.setPadding(Theme.dp(ui, 12), Theme.dp(ui, 2), Theme.dp(ui, 12), Theme.dp(ui, 12));
+
         cards = column();
+        cards.setShowDividers(LinearLayout.SHOW_DIVIDER_MIDDLE);
+        cards.setDividerDrawable(SettingsUi.gap(ui, 8));
         body.addView(cards);
-        add = action(body, "+   Add activity", v -> {
-            AlertDialog dialog = new AlertDialog.Builder(ui).setTitle("Add activity")
-                .setItems(new String[]{"EZ Button Dailies", "Auto-walk nearby stops"}, (d, i) ->
-                    edit(-1, new Step(i == 0 ? (EzDailies.steps() == 0 ? EzDailies.ALL : EzDailies.steps()) : 0, 150, false, -1, -1, -1)))
-                .create();
-            show(dialog);
-        });
-        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(-1, Theme.dp(ui, 42));
-        alp.topMargin = Theme.dp(ui, 4);
-        add.setLayoutParams(alp);
-        add.setTextSize(13);
-        add.setTypeface(Theme.medium());
-        styleAddButton();
+
+        reorder = new DragReorder(cards, this::commitVisualOrder);
+
+        footerAdd = new Button(ui);
+        footerAdd.setAllCaps(false);
+        footerAdd.setText("+   Add activity");
+        footerAdd.setTextSize(12.5f);
+        footerAdd.setTypeface(Theme.medium());
+        footerAdd.setStateListAnimator(null);
+        footerAdd.setElevation(0);
+        footerAdd.setOnClickListener(v -> openAddPicker());
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(-1, Theme.dp(ui, 40));
+        alp.topMargin = Theme.dp(ui, 8);
+        body.addView(footerAdd, alp);
+        styleFooterAdd();
     }
 
-    private void styleAddButton() {
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(Theme.dp(ui, Theme.RADIUS_CONTROL));
-        bg.setColor(Theme.surface());
-        bg.setStroke(Math.max(1, Theme.dp(ui, 1)), Theme.border());
-        add.setBackground(SettingsUi.ripple(bg));
-        add.setTextColor(Theme.accent());
-        add.setStateListAnimator(null);
-        add.setElevation(0);
+    private static void installUiBridge() {
+        AutomationStepRegistry.setUiBridge((id, rawActivity) -> {
+            if (!(rawActivity instanceof Activity)) return;
+            Activity act = (Activity) rawActivity;
+            if ("ez_dailies".equals(id)) EzDailiesDialog.show(act);
+            else if ("auto_walk".equals(id)) AutoWalkDialog.show(act);
+        });
+    }
+
+    private void styleFooterAdd() {
+        footerAdd.setBackground(SettingsUi.ripple(AutomationDesign.tealSoftBackground(ui, 10f)));
+        footerAdd.setTextColor(AutomationDesign.teal());
     }
 
     void applyTheme() {
-        styleAddButton();
+        styleFooterAdd();
         rendered = null;
         if (update != null) update.run();
     }
@@ -75,27 +90,93 @@ final class ManagerActivities {
         return box;
     }
 
-    private TextView label(LinearLayout parent, String text) {
-        TextView t = new TextView(ui);
-        t.setText(text);
-        int pad = Theme.dp(ui, 8);
-        t.setPadding(pad, pad, pad, pad);
-        parent.addView(t);
-        return t;
+    private void commitVisualOrder() {
+        if (AutomationManager.active()) return;
+        List<Step> reordered = new ArrayList<>();
+        for (int i = 0; i < cards.getChildCount(); i++) {
+            Object tag = cards.getChildAt(i).getTag();
+            if (tag instanceof Step) reordered.add((Step) tag);
+        }
+        if (reordered.size() != cards.getChildCount()) return;
+        save(reordered);
     }
 
-    private Button action(LinearLayout parent, String text, View.OnClickListener click) {
-        Button b = new Button(ui);
-        b.setAllCaps(false);
-        b.setText(text);
-        b.setOnClickListener(click);
-        if (parent.getOrientation() == LinearLayout.HORIZONTAL) parent.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
-        else parent.addView(b);
-        return b;
+    /** Opens the registry-driven {@code + Add} picker with implemented activities only. */
+    void openAddPicker() {
+        if (AutomationManager.active()) {
+            Toast.makeText(ui, "Stop the active session before editing activities.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        List<Step> existing = AutomationManager.activities();
+        if (existing.size() >= AutomationManagerPlan.LIMIT) {
+            Toast.makeText(ui, "Maximum of " + AutomationManagerPlan.LIMIT + " activities reached.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        LinearLayout list = column();
+        list.setPadding(Theme.dp(ui, 4), Theme.dp(ui, 4), Theme.dp(ui, 4), Theme.dp(ui, 4));
+        ScrollView scroll = new ScrollView(ui);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.addView(list);
+
+        final AlertDialog[] holder = new AlertDialog[1];
+        for (final AutomationStepAdapter adapter : AutomationStepRegistry.all()) {
+            LinearLayout row = new LinearLayout(ui);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(Theme.dp(ui, 12), Theme.dp(ui, 10), Theme.dp(ui, 12), Theme.dp(ui, 10));
+            row.setMinimumHeight(Theme.dp(ui, 52));
+            row.setBackground(SettingsUi.ripple(AutomationDesign.tier2Background(ui)));
+
+            LinearLayout textCol = column();
+            TextView title = new TextView(ui);
+            title.setText(adapter.label());
+            title.setTextSize(13.5f);
+            title.setTypeface(Theme.medium());
+            title.setTextColor(AutomationDesign.textPrimary());
+            textCol.addView(title);
+
+            TextView sub = new TextView(ui);
+            sub.setText(adapter.subtitle());
+            sub.setTextSize(11.5f);
+            sub.setTextColor(AutomationDesign.textMuted());
+            sub.setMaxLines(2);
+            sub.setEllipsize(TextUtils.TruncateAt.END);
+            textCol.addView(sub);
+            row.addView(textCol, new LinearLayout.LayoutParams(0, -2, 1f));
+
+            TextView badge = AutomationDesign.tealPill(ui, "+ Add");
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-2, -2);
+            blp.leftMargin = Theme.dp(ui, 8);
+            row.addView(badge, blp);
+
+            row.setOnClickListener(v -> {
+                if (holder[0] != null) holder[0].dismiss();
+                if ("ez_dailies".equals(adapter.id())) {
+                    edit(-1, new Step(EzDailies.steps() == 0 ? EzDailies.ALL : EzDailies.steps(), 150, false, -1, -1, -1));
+                } else {
+                    AutomationManagerPlan.Kind kind = AutomationManagerPlan.Kind.fromId(adapter.id());
+                    edit(-1, kind == AutomationManagerPlan.Kind.WALK
+                        ? new Step(0, 150, false, -1, -1, -1) : Step.create(kind));
+                }
+            });
+
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+            rlp.bottomMargin = Theme.dp(ui, 7);
+            list.addView(row, rlp);
+        }
+
+        AlertDialog dialog = new AlertDialog.Builder(ui)
+            .setTitle("Add activity")
+            .setView(scroll)
+            .setNegativeButton("Close", null)
+            .create();
+        holder[0] = dialog;
+        show(dialog);
     }
 
     void refresh(Runnable update) {
         this.update = update;
+        if (reorder.dragging()) return;
         List<Step> steps = AutomationManager.activities();
         boolean active = AutomationManager.active();
         int current = AutomationManager.currentActivity();
@@ -110,292 +191,524 @@ final class ManagerActivities {
         if (key.toString().equals(rendered)) return;
         rendered = key.toString();
         cards.removeAllViews();
-        add.setVisibility(active || steps.size() >= AutomationManagerPlan.LIMIT ? View.GONE : View.VISIBLE);
+        footerAdd.setVisibility(active || steps.size() >= AutomationManagerPlan.LIMIT ? View.GONE : View.VISIBLE);
+
         if (steps.isEmpty()) {
-            TextView empty = label(cards, "Catch & spin run using Global Settings. Add activities to build an ordered sequence.");
-            empty.setTextSize(12);
-            empty.setTextColor(Theme.muted());
-            empty.setPadding(Theme.dp(ui, 4), Theme.dp(ui, 4), Theme.dp(ui, 4), Theme.dp(ui, 8));
+            LinearLayout emptyCard = column();
+            emptyCard.setPadding(Theme.dp(ui, 12), Theme.dp(ui, 12), Theme.dp(ui, 12), Theme.dp(ui, 12));
+            emptyCard.setBackground(AutomationDesign.tier2Background(ui));
+            TextView empty = new TextView(ui);
+            empty.setText("Catch & spin run using Global Settings. Tap + Add to build an ordered sequence.");
+            empty.setTextSize(12f);
+            empty.setTextColor(AutomationDesign.textMuted());
+            empty.setLineSpacing(Theme.dp(ui, 2), 1.15f);
+            emptyCard.addView(empty);
+            cards.addView(emptyCard);
+            return;
         }
+
         for (int i = 0; i < steps.size(); i++) {
-            int index = i;
-            Step step = steps.get(i);
-            boolean isCurrent = current == i;
-            boolean isDone = current > i;
+            final int index = i;
+            final Step step = steps.get(i);
+            boolean isCurrent = active && current == i;
+            boolean isDone = active && current > i;
 
-            LinearLayout card = column();
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(isCurrent ? Theme.accentSoft() : Theme.surface());
-            bg.setCornerRadius(Theme.dp(ui, 11));
-            bg.setStroke(Math.max(1, Theme.dp(ui, 1)), isCurrent ? Theme.accent() : Theme.border());
-            card.setBackground(bg);
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-            params.bottomMargin = Theme.dp(ui, 8);
-            cards.addView(card, params);
+            LinearLayout row = new LinearLayout(ui);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(Theme.dp(ui, 6), Theme.dp(ui, 9), Theme.dp(ui, 8), Theme.dp(ui, 9));
+            row.setMinimumHeight(Theme.dp(ui, 56));
+            row.setBackground(isCurrent
+                ? AutomationDesign.tier2ActiveBackground(ui)
+                : SettingsUi.ripple(AutomationDesign.tier2Background(ui)));
+            row.setTag(step);
+            cards.addView(row, new LinearLayout.LayoutParams(-1, -2));
 
-            // Clean header row: step badge + title/summary + chevron
-            LinearLayout header = new LinearLayout(ui);
-            header.setOrientation(LinearLayout.HORIZONTAL);
-            header.setGravity(Gravity.CENTER_VERTICAL);
-            header.setPadding(Theme.dp(ui, 10), Theme.dp(ui, 10), Theme.dp(ui, 12), Theme.dp(ui, 10));
-            header.setMinimumHeight(Theme.dp(ui, 48));
-            header.setClickable(true);
-            header.setFocusable(true);
-            header.setBackground(Theme.rowRipple(ui));
-            card.addView(header);
+            // ⋮⋮ drag grip handle
+            AutomationDesign.GripDots grip = new AutomationDesign.GripDots(ui, step.title());
+            grip.setVisibility(active ? View.GONE : View.VISIBLE);
+            row.addView(grip, new LinearLayout.LayoutParams(Theme.dp(ui, 22), Theme.dp(ui, 38)));
+            if (!active) reorder.grip(row, grip);
 
+            // Priority number badge (1, 2, 3...)
             TextView badge = new TextView(ui);
             badge.setText(isDone ? "✓" : String.valueOf(i + 1));
-            badge.setTextSize(12);
+            badge.setTextSize(11.5f);
             badge.setTypeface(Theme.medium());
             badge.setGravity(Gravity.CENTER);
-            badge.setTextColor(isCurrent ? Theme.accent() : isDone ? Theme.success() : Theme.muted());
-            GradientDrawable badgeBg = new GradientDrawable();
-            badgeBg.setCornerRadius(Theme.dp(ui, 8));
-            badgeBg.setColor(isCurrent ? Theme.accentSoft() : Theme.raised());
-            badgeBg.setStroke(Math.max(1, Theme.dp(ui, 1)), isCurrent ? Theme.accent() : Theme.border());
-            badge.setBackground(badgeBg);
-            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(Theme.dp(ui, 26), Theme.dp(ui, 26));
-            blp.rightMargin = Theme.dp(ui, 10);
-            header.addView(badge, blp);
+            badge.setTextColor(isCurrent ? AutomationDesign.teal()
+                : isDone ? AutomationDesign.success() : AutomationDesign.textMuted());
+            badge.setBackground(AutomationDesign.card(ui,
+                isCurrent ? AutomationDesign.tealSoft() : isDone ? AutomationDesign.successSoft() : AutomationDesign.tier1Card(),
+                isCurrent ? AutomationDesign.teal() : isDone ? AutomationDesign.successStroke() : AutomationDesign.tier2Stroke(),
+                7f));
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(Theme.dp(ui, 24), Theme.dp(ui, 24));
+            blp.leftMargin = active ? Theme.dp(ui, 4) : Theme.dp(ui, 2);
+            blp.rightMargin = Theme.dp(ui, 9);
+            row.addView(badge, blp);
 
-            LinearLayout texts = column();
+            // Title + crisp 1-line summary (+ inline daily status pill for EZ Button Dailies)
+            LinearLayout textCol = column();
             TextView title = new TextView(ui);
             title.setText(step.title());
-            title.setTextSize(14);
+            title.setTextSize(13.5f);
             title.setTypeface(Theme.medium());
-            title.setTextColor(Theme.ink());
-            title.setMaxLines(1);
+            title.setTextColor(AutomationDesign.textPrimary());
+            title.setSingleLine(true);
             title.setEllipsize(TextUtils.TruncateAt.END);
-            texts.addView(title);
-
-            String phase = isCurrent ? " · In progress" : isDone ? " · Finished" : "";
-            String summaryText = step.daily()
-                ? Integer.bitCount(EzDailies.pending(step.dailyMask)) + " of " + Integer.bitCount(step.dailyMask) + " pending" + phase
-                : step.count + " stops" + (step.loop ? " · repeat" : "") + phase;
-            TextView sub = new TextView(ui);
-            sub.setText(summaryText);
-            sub.setTextSize(12);
-            sub.setTextColor(isCurrent ? Theme.accent() : Theme.muted());
-            sub.setMaxLines(1);
-            sub.setEllipsize(TextUtils.TruncateAt.END);
-            texts.addView(sub);
-            header.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
-
-            SettingsUi.Chevron chevron = new SettingsUi.Chevron(ui);
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(Theme.dp(ui, 16), Theme.dp(ui, 16));
-            clp.leftMargin = Theme.dp(ui, 8);
-            header.addView(chevron, clp);
-
-            LinearLayout details = column();
-            details.setPadding(Theme.dp(ui, 12), Theme.dp(ui, 2), Theme.dp(ui, 12), Theme.dp(ui, 12));
-            card.addView(details);
-
-            View rule = new View(ui);
-            rule.setBackgroundColor(Theme.border());
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, Math.max(1, Theme.dp(ui, 1)));
-            rlp.bottomMargin = Theme.dp(ui, 8);
-            details.addView(rule, rlp);
-
-            String layoutKey = "activity/" + step.id;
-            Runnable display = () -> {
-                boolean open = layout.getBoolean(layoutKey, false);
-                details.setVisibility(open ? View.VISIBLE : View.GONE);
-                chevron.open = open;
-                chevron.invalidate();
-            };
-            header.setOnClickListener(v -> {
-                layout.edit().putBoolean(layoutKey, details.getVisibility() != View.VISIBLE).apply();
-                display.run();
-            });
-            display.run();
+            textCol.addView(title);
 
             if (step.daily()) {
-                StringBuilder lines = new StringBuilder();
-                int pending = EzDailies.pending(step.dailyMask);
-                for (EzDailies.Step task : EzDailies.ORDER) {
-                    if ((step.dailyMask & task.bit()) == 0) continue;
-                    if (lines.length() > 0) lines.append('\n');
-                    boolean done = (pending & task.bit()) == 0;
-                    lines.append(done ? "✓  " : "○  ").append(task.label);
-                    String result = active && i <= current ? EzDailies.result(task) : "";
-                    if (done) lines.append("  ·  Done today");
-                    else if (!result.isEmpty() && !"Done today".equals(result)) lines.append("  ·  ").append(result);
-                }
-                TextView tasksView = new TextView(ui);
-                tasksView.setText(lines.toString());
-                tasksView.setTextSize(12);
-                tasksView.setLineSpacing(Theme.dp(ui, 2), 1.15f);
-                tasksView.setTextColor(Theme.muted());
-                tasksView.setPadding(0, Theme.dp(ui, 2), 0, Theme.dp(ui, 6));
-                details.addView(tasksView);
-            } else {
-                TextView info = new TextView(ui);
-                info.setText("Up to " + step.count + " stops  ·  " + (step.loop ? "Repeat until stopped" : "One pass"));
-                info.setTextSize(12);
-                info.setTextColor(Theme.muted());
-                info.setPadding(0, Theme.dp(ui, 2), 0, Theme.dp(ui, 4));
-                details.addView(info);
-            }
+                int pendingBits = EzDailies.pending(step.dailyMask);
+                boolean allDoneToday = pendingBits == 0;
+                LinearLayout pillRow = new LinearLayout(ui);
+                pillRow.setOrientation(LinearLayout.HORIZONTAL);
+                pillRow.setGravity(Gravity.CENTER_VERTICAL);
+                LinearLayout.LayoutParams prlp = new LinearLayout.LayoutParams(-1, -2);
+                prlp.topMargin = Theme.dp(ui, 3);
+                textCol.addView(pillRow, prlp);
 
-            List<String> changes = new ArrayList<>();
-            if (step.catchM >= 0) changes.add("Catch " + step.catchM + " m");
-            if (step.spinM >= 0) changes.add("Spin " + step.spinM + " m");
-            if (step.speed >= 0) changes.add("Walk " + step.speed + " km/h");
-            TextView overrides = new TextView(ui);
-            overrides.setText(changes.isEmpty() ? "Uses global settings" : "Overrides  ·  " + TextUtils.join("  ·  ", changes));
-            overrides.setTextSize(12);
-            overrides.setTextColor(changes.isEmpty() ? Theme.faint() : Theme.accent());
-            overrides.setPadding(0, 0, 0, Theme.dp(ui, 8));
-            details.addView(overrides);
+                TextView statusPill = allDoneToday
+                    ? AutomationDesign.successPill(ui, "✓ Done today · Skips")
+                    : AutomationDesign.tealPill(ui, "● Pending today · " + Integer.bitCount(pendingBits));
+                statusPill.setTextSize(10.5f);
+                statusPill.setPadding(Theme.dp(ui, 6), Theme.dp(ui, 1.5f), Theme.dp(ui, 6), Theme.dp(ui, 1.5f));
+                pillRow.addView(statusPill);
+            } else {
+                StringBuilder summary = new StringBuilder(step.summary());
+                if (isCurrent) summary.append(" · Active");
+                else if (isDone) summary.append(" · Done");
+                TextView sub = new TextView(ui);
+                sub.setText(summary.toString());
+                sub.setTextSize(11.5f);
+                sub.setTextColor(isCurrent ? AutomationDesign.teal() : AutomationDesign.textMuted());
+                sub.setSingleLine(true);
+                sub.setEllipsize(TextUtils.TruncateAt.END);
+                textCol.addView(sub);
+            }
+            row.addView(textCol, new LinearLayout.LayoutParams(0, -2, 1f));
+
+            // One-tap ⧉ Duplicate button
+            if (!active) {
+                TextView dup = new TextView(ui);
+                dup.setText("⧉");
+                dup.setTextSize(15f);
+                dup.setGravity(Gravity.CENTER);
+                dup.setTextColor(AutomationDesign.teal());
+                dup.setContentDescription("Duplicate " + step.title());
+                dup.setBackground(SettingsUi.ripple(AutomationDesign.tealSoftBackground(ui, 7f)));
+                dup.setClickable(true);
+                dup.setFocusable(true);
+                dup.setOnClickListener(v -> duplicateAt(index));
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(Theme.dp(ui, 30), Theme.dp(ui, 30));
+                dlp.leftMargin = Theme.dp(ui, 6);
+                row.addView(dup, dlp);
+            }
 
             if (!active) {
-                LinearLayout row = new LinearLayout(ui);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                details.addView(row);
-                Button editBtn = miniAction(row, "Edit", v -> edit(index, step), 1.2f);
-                Button upBtn = miniAction(row, "↑", v -> move(index, -1), 0.7f);
-                upBtn.setEnabled(i > 0);
-                upBtn.setAlpha(i > 0 ? 1f : 0.4f);
-                Button downBtn = miniAction(row, "↓", v -> move(index, 1), 0.7f);
-                downBtn.setEnabled(i + 1 < steps.size());
-                downBtn.setAlpha(i + 1 < steps.size() ? 1f : 0.4f);
-                Button removeBtn = miniAction(row, "Remove", v -> {
-                    List<Step> copy = AutomationManager.activities();
-                    copy.remove(index);
-                    save(copy);
-                }, 1.3f);
-                removeBtn.setTextColor(Theme.danger());
-                editBtn.setTextColor(Theme.ink());
+                TextView gear = AutomationDesign.tealPill(ui, "⚙");
+                gear.setGravity(Gravity.CENTER);
+                gear.setContentDescription("Configure " + step.title());
+                LinearLayout.LayoutParams gearSize =
+                    new LinearLayout.LayoutParams(Theme.dp(ui, 44), Theme.dp(ui, 44));
+                gearSize.leftMargin = Theme.dp(ui, 6);
+                row.addView(gear, gearSize);
+                gear.setOnClickListener(v -> edit(index, step));
             }
+
+            row.setClickable(true);
+            row.setFocusable(true);
+            row.setOnClickListener(v -> {
+                if (active) {
+                    Toast.makeText(ui, "Stop the session to edit steps.", Toast.LENGTH_SHORT).show();
+                } else {
+                    edit(index, step);
+                }
+            });
         }
     }
 
-    private Button miniAction(LinearLayout row, String text, View.OnClickListener click, float weight) {
-        Button b = new Button(ui);
-        b.setAllCaps(false);
-        b.setText(text);
-        b.setTextSize(12);
-        b.setTypeface(Theme.medium());
-        b.setTextColor(Theme.muted());
-        b.setStateListAnimator(null);
-        b.setElevation(0);
-        b.setPadding(Theme.dp(ui, 6), 0, Theme.dp(ui, 6), 0);
-        b.setMinHeight(Theme.dp(ui, 36));
-        b.setMinimumHeight(Theme.dp(ui, 36));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(Theme.dp(ui, 8));
-        bg.setColor(Theme.raised());
-        bg.setStroke(Math.max(1, Theme.dp(ui, 1)), Theme.border());
-        b.setBackground(SettingsUi.ripple(bg));
-        b.setOnClickListener(click);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, Theme.dp(ui, 36), weight);
-        lp.leftMargin = row.getChildCount() == 0 ? 0 : Theme.dp(ui, 6);
-        row.addView(b, lp);
-        return b;
-    }
-
-    private void move(int index, int delta) {
+    private void duplicateAt(int index) {
         List<Step> steps = AutomationManager.activities();
-        Collections.swap(steps, index, index + delta);
+        if (index < 0 || index >= steps.size()) return;
+        if (steps.size() >= AutomationManagerPlan.LIMIT) {
+            Toast.makeText(ui, "Maximum of " + AutomationManagerPlan.LIMIT + " activities reached.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Step source = steps.get(index);
+        Step copy = source.duplicate(false);
+        steps.add(index + 1, copy);
         save(steps);
+        Toast.makeText(ui, "Duplicated " + source.title(), Toast.LENGTH_SHORT).show();
     }
 
     private void save(List<Step> steps) {
-        // A repeating route must not starve later activities.
         for (int i = 0; i + 1 < steps.size(); i++) {
-            Step s = steps.get(i);
-            if (s.loop) {
+            if (steps.get(i).loop && steps.get(i).walkDistanceM == 0) {
                 Toast.makeText(ui, "Only the last walk can repeat. Turn off repeat or move it last.", Toast.LENGTH_LONG).show();
+                rendered = null;
+                if (update != null) update.run();
                 return;
             }
         }
         rendered = null;
         AutomationManager.replaceActivities(steps);
-        update.run();
+        if (update != null) update.run();
     }
 
     private SeekBar slider(LinearLayout box, String name, int value, int min, int max, String unit) {
-        TextView t = label(box, "");
+        LinearLayout head = new LinearLayout(ui);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(0, Theme.dp(ui, 8), 0, Theme.dp(ui, 2));
+        TextView title = new TextView(ui);
+        title.setText(name);
+        title.setTextSize(12.5f);
+        title.setTypeface(Theme.medium());
+        title.setTextColor(AutomationDesign.textPrimary());
+        head.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView val = new TextView(ui);
+        val.setTextSize(12f);
+        val.setTypeface(Theme.medium());
+        val.setTextColor(AutomationDesign.teal());
+        head.addView(val);
+        box.addView(head);
+
         SeekBar bar = new SeekBar(ui);
         bar.setMax(max - min);
         bar.setContentDescription(name);
+        AutomationDesign.styleSeekBar(bar);
         Runnable draw = () -> {
             int n = min + bar.getProgress();
-            t.setText(name + "   ·   " + (n < 0 ? "Use global" : n == 0 ? "Off" : n + unit));
+            val.setText(n < 0 ? "Use global" : n == 0 ? "Off" : n + unit);
         };
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar b, int n, boolean user) { draw.run(); }
             public void onStartTrackingTouch(SeekBar b) {}
             public void onStopTrackingTouch(SeekBar b) {}
         });
-        bar.setProgress(value - min);
+        bar.setProgress(Math.max(0, Math.min(max - min, value - min)));
         draw.run();
         box.addView(bar);
         return bar;
     }
 
-    private void edit(int index, Step step) {
+    private TextView sectionLabel(LinearLayout parent, String text) {
+        TextView tv = AutomationDesign.eyebrow(ui, text);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = Theme.dp(ui, 12);
+        lp.bottomMargin = Theme.dp(ui, 4);
+        parent.addView(tv, lp);
+        return tv;
+    }
+
+    /** Per-Step Edit Sheet with only implemented controls. */
+    private void edit(final int index, final Step step) {
+        if (AutomationManager.active()) return;
+        if (!step.daily() && !step.walk()) {
+            editAdditionalActivity(index, step);
+            return;
+        }
         LinearLayout box = column();
-        int pad = Theme.dp(ui, 16);
-        box.setPadding(pad, pad, pad, pad);
-        List<CheckBox> tasks = new ArrayList<>();
-        CheckBox loop = new CheckBox(ui);
-        SeekBar count = null;
+        int pad = Theme.dp(ui, 14);
+        box.setPadding(pad, Theme.dp(ui, 6), pad, pad);
+
+        final List<CheckBox> tasks = new ArrayList<>();
+        final CheckBox loop = new CheckBox(ui);
+        final SeekBar[] stopsHolder = new SeekBar[1];
+        final android.widget.EditText distance = new android.widget.EditText(ui);
+        final int[] routeCatchVal = {step.routeCatchM};
+        final int[] routeSpinVal = {step.routeSpinM};
+
+        // Deep link to existing settings screen
+        TextView[] linkVal = new TextView[1];
+        AutomationDesign.subRow(ui, box,
+            step.daily() ? "Choose daily tasks" : "Auto-walk settings",
+            linkVal, false, true,
+            v -> {
+                if (step.daily()) EzDailiesDialog.show(activity);
+                else AutoWalkDialog.show(activity);
+            });
+        linkVal[0].setText(step.daily() ? "EZ Button" : "Open");
+
         if (step.daily()) {
-            label(box, "Current account · Completed tasks are skipped today and stay selected for tomorrow.");
+            sectionLabel(box, "Daily Tasks · Current account");
             int pending = EzDailies.pending(EzDailies.ALL);
             for (EzDailies.Step task : EzDailies.ORDER) {
                 CheckBox check = new CheckBox(ui);
                 check.setText(task.label + ((pending & task.bit()) == 0 ? "  ·  Done today" : ""));
+                check.setTextSize(12.5f);
+                check.setTextColor(AutomationDesign.textPrimary());
                 check.setChecked((step.dailyMask & task.bit()) != 0);
                 tasks.add(check);
                 box.addView(check);
             }
+
+            // Scoped sub-card for Daily Route overrides (existing routeCatchM / routeSpinM / routeSpeed fields)
+            final LinearLayout scoped = column();
+            scoped.setPadding(Theme.dp(ui, 11), Theme.dp(ui, 10), Theme.dp(ui, 11), Theme.dp(ui, 10));
+            scoped.setBackground(AutomationDesign.tier2Background(ui));
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, -2);
+            slp.topMargin = Theme.dp(ui, 10);
+            box.addView(scoped, slp);
+
+            TextView scopedTitle = new TextView(ui);
+            scopedTitle.setText("Daily Route overrides");
+            scopedTitle.setTextSize(13f);
+            scopedTitle.setTypeface(Theme.medium());
+            scopedTitle.setTextColor(AutomationDesign.textPrimary());
+            scoped.addView(scopedTitle);
+
+            TextView scopedNote = new TextView(ui);
+            scopedNote.setText("Applies only while the Daily Route step runs.");
+            scopedNote.setTextSize(11f);
+            scopedNote.setTextColor(AutomationDesign.textMuted());
+            scopedNote.setPadding(0, Theme.dp(ui, 2), 0, Theme.dp(ui, 8));
+            scoped.addView(scopedNote);
+
+            TextView rcLabel = new TextView(ui);
+            rcLabel.setText("Area Catch");
+            rcLabel.setTextSize(12f);
+            rcLabel.setTypeface(Theme.medium());
+            rcLabel.setTextColor(AutomationDesign.textPrimary());
+            rcLabel.setPadding(0, 0, 0, Theme.dp(ui, 4));
+            scoped.addView(rcLabel);
+
+            final int[] catchOptions = {-1, 0, 15, 30, 50};
+            String[] catchLabels = {"Global", "Off", "15m", "30m", "50m"};
+            int selCatch = 0;
+            for (int k = 0; k < catchOptions.length; k++) {
+                if (catchOptions[k] == step.routeCatchM) selCatch = k;
+            }
+            scoped.addView(AutomationDesign.segmentedControl(ui, catchLabels, selCatch,
+                choice -> routeCatchVal[0] = catchOptions[choice]));
+
+            TextView rsLabel = new TextView(ui);
+            rsLabel.setText("Area Spin");
+            rsLabel.setTextSize(12f);
+            rsLabel.setTypeface(Theme.medium());
+            rsLabel.setTextColor(AutomationDesign.textPrimary());
+            rsLabel.setPadding(0, Theme.dp(ui, 8), 0, Theme.dp(ui, 4));
+            scoped.addView(rsLabel);
+
+            String[] spinLabels = {"On (Global)", "Off"};
+            int selSpin = step.routeSpinM == 0 ? 1 : 0;
+            scoped.addView(AutomationDesign.segmentedControl(ui, spinLabels, selSpin,
+                choice -> routeSpinVal[0] = choice == 1 ? 0 : -1));
+
+            CheckBox routeCheck = tasks.get(java.util.Arrays.asList(EzDailies.ORDER).indexOf(EzDailies.Step.ROUTE));
+            scoped.setVisibility(routeCheck.isChecked() ? View.VISIBLE : View.GONE);
+            routeCheck.setOnCheckedChangeListener((button, checked) ->
+                scoped.setVisibility(checked ? View.VISIBLE : View.GONE));
         } else {
-            count = slider(box, "Maximum nearby stops", step.count, 1, 500, "");
-            loop.setText("Repeat until stopped · final activity only");
+            stopsHolder[0] = slider(box, "Maximum nearby stops", step.count, 1, 500, "");
+            TextView distanceLabel = new TextView(ui);
+            distanceLabel.setText("Distance limit (m) · 0 uses the full route");
+            box.addView(distanceLabel);
+            distance.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+            distance.setText(Integer.toString(step.walkDistanceM));
+            distance.setContentDescription("Distance limit in meters");
+            box.addView(distance);
+            loop.setText("Repeat route · final activity unless distance is set");
+            loop.setTextSize(12.5f);
+            loop.setTextColor(AutomationDesign.textPrimary());
             loop.setChecked(step.loop);
             box.addView(loop);
         }
-        SeekBar stops = count;
-        label(box, "Activity overrides · Slide fully left to use global settings.");
-        SeekBar catchM = slider(box, "Catch radius", step.catchM, -1, 50, " m");
-        SeekBar spinM = slider(box, "Spin radius", step.spinM, -1, 80, " m");
-        SeekBar speed = slider(box, "Walk speed", step.speed, -1, 30, " km/h");
-        LinearLayout routeSettings = column();
-        label(routeSettings, "Daily Route overrides · Slide fully left to use global settings.");
-        SeekBar routeCatch = slider(routeSettings, "Route catch radius", step.routeCatchM, -1, 50, " m");
-        SeekBar routeSpin = slider(routeSettings, "Route spin radius", step.routeSpinM, -1, 80, " m");
-        SeekBar routeSpeed = slider(routeSettings, "Route walk speed", step.routeSpeed, -1, 30, " km/h");
-        if (step.daily()) {
-            CheckBox route = tasks.get(java.util.Arrays.asList(EzDailies.ORDER).indexOf(EzDailies.Step.ROUTE));
-            box.addView(routeSettings);
-            routeSettings.setVisibility(route.isChecked() ? View.VISIBLE : View.GONE);
-            route.setOnCheckedChangeListener((button, checked) ->
-                routeSettings.setVisibility(checked ? View.VISIBLE : View.GONE));
+
+        sectionLabel(box, "Activity Overrides · Slide left for global");
+        final SeekBar catchM = slider(box, "Catch radius", step.catchM, -1, 50, " m");
+        final SeekBar spinM = slider(box, "Spin radius", step.spinM, -1, 80, " m");
+        final SeekBar speed = slider(box, "Walk speed", step.speed, -1, 30, " km/h");
+        final SeekBar routeSpeed = step.daily()
+            ? slider(box, "Route walk speed", step.routeSpeed, -1, 30, " km/h")
+            : null;
+
+        final AlertDialog[] dialogRef = new AlertDialog[1];
+        if (index >= 0) {
+            LinearLayout manageRow = new LinearLayout(ui);
+            manageRow.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(-1, -2);
+            mlp.topMargin = Theme.dp(ui, 12);
+            box.addView(manageRow, mlp);
+
+            Button dupBtn = miniButton(manageRow, "⧉  Duplicate step", AutomationDesign.teal(), false);
+            dupBtn.setOnClickListener(v -> {
+                if (dialogRef[0] != null) dialogRef[0].dismiss();
+                duplicateAt(index);
+            });
+            Button delBtn = miniButton(manageRow, "Remove step", AutomationDesign.danger(), true);
+            delBtn.setOnClickListener(v -> {
+                if (dialogRef[0] != null) dialogRef[0].dismiss();
+                List<Step> copy = AutomationManager.activities();
+                if (index < copy.size()) {
+                    copy.remove(index);
+                    save(copy);
+                }
+            });
         }
+
         ScrollView scroll = new ScrollView(ui);
+        scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(box);
-        AlertDialog dialog = new AlertDialog.Builder(ui).setTitle(step.title()).setView(scroll)
-            .setNegativeButton("Cancel", null).setPositiveButton("Save", null).create();
+        AlertDialog dialog = new AlertDialog.Builder(ui)
+            .setTitle(index >= 0 ? "Edit · " + step.title() : "Add · " + step.title())
+            .setView(scroll)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save", null)
+            .create();
+        dialogRef[0] = dialog;
         show(dialog);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             int mask = 0;
-            for (int i = 0; i < tasks.size(); i++) if (tasks.get(i).isChecked()) mask |= EzDailies.ORDER[i].bit();
+            for (int i = 0; i < tasks.size(); i++) {
+                if (tasks.get(i).isChecked()) mask |= EzDailies.ORDER[i].bit();
+            }
             if (step.daily() && mask == 0) {
                 tasks.get(0).setError("Select at least one task");
                 return;
             }
-            Step changed = new Step(step.id, mask, stops == null ? 150 : stops.getProgress() + 1, loop.isChecked(),
-                catchM.getProgress() - 1, spinM.getProgress() - 1, speed.getProgress() - 1,
-                routeCatch.getProgress() - 1, routeSpin.getProgress() - 1, routeSpeed.getProgress() - 1);
+            int nextRouteCatch = step.daily() ? routeCatchVal[0] : (catchM.getProgress() - 1);
+            int nextRouteSpin = step.daily() ? routeSpinVal[0] : (spinM.getProgress() - 1);
+            int nextRouteSpeed = routeSpeed != null ? (routeSpeed.getProgress() - 1) : (speed.getProgress() - 1);
+            int meters = 0;
+            if (step.walk()) {
+                try { meters = Integer.parseInt(distance.getText().toString().trim()); }
+                catch (NumberFormatException invalid) { meters = -1; }
+                if (meters < 0 || meters > 100_000) {
+                    distance.setError("Enter 0–100000");
+                    return;
+                }
+            }
+            Step changed = new Step(
+                step.id, step.kind,
+                mask,
+                stopsHolder[0] == null ? 150 : stopsHolder[0].getProgress() + 1,
+                loop.isChecked(),
+                catchM.getProgress() - 1,
+                spinM.getProgress() - 1,
+                speed.getProgress() - 1,
+                nextRouteCatch,
+                nextRouteSpin,
+                nextRouteSpeed, meters);
             List<Step> steps = AutomationManager.activities();
-            if (index >= 0) steps.set(index, changed);
-            else if (step.daily()) steps.add(0, changed);
-            else steps.add(steps.size() > 0 && steps.get(steps.size()-1).loop ? steps.size()-1 : steps.size(), changed);
+            if (index >= 0 && index < steps.size()) {
+                steps.set(index, changed);
+            } else if (step.daily()) {
+                steps.add(0, changed);
+            } else {
+                steps.add(!steps.isEmpty() && steps.get(steps.size() - 1).loop ? steps.size() - 1 : steps.size(), changed);
+            }
             save(steps);
             dialog.dismiss();
         });
+    }
+
+    private void editAdditionalActivity(int index, Step step) {
+        LinearLayout box = column();
+        int pad = Theme.dp(ui, 16);
+        box.setPadding(pad, Theme.dp(ui, 10), pad, pad);
+        TextView label = new TextView(ui);
+        label.setText(step.kind.quantity);
+        box.addView(label);
+        android.widget.EditText count = new android.widget.EditText(ui);
+        count.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        count.setText(Integer.toString(step.count));
+        count.setId(View.generateViewId());
+        label.setLabelFor(count.getId());
+        count.setContentDescription(step.kind.quantity);
+        if (step.kind != AutomationManagerPlan.Kind.GIFTS) box.addView(count);
+
+        CheckBox catchDuringBreak = new CheckBox(ui);
+        CheckBox spinDuringBreak = new CheckBox(ui);
+        if (step.kind == AutomationManagerPlan.Kind.BREAK) {
+            catchDuringBreak.setText("Catch during break");
+            catchDuringBreak.setChecked(step.catchM != 0);
+            spinDuringBreak.setText("Spin during break");
+            spinDuringBreak.setChecked(step.spinM != 0);
+            box.addView(catchDuringBreak);
+            box.addView(spinDuringBreak);
+        } else if (step.kind == AutomationManagerPlan.Kind.GIFTS) {
+            catchDuringBreak.setText("Open gifts when the bag is full");
+            catchDuringBreak.setChecked(step.catchM != 0);
+            spinDuringBreak.setText("Pin postcards");
+            spinDuringBreak.setChecked(step.spinM != 0);
+            box.addView(catchDuringBreak);
+            box.addView(spinDuringBreak);
+        } else {
+            Button settings = new Button(ui);
+            settings.setAllCaps(false);
+            settings.setText("Open " + step.title() + " settings");
+            settings.setOnClickListener(v -> {
+                switch (step.kind) {
+                    case ROCKET: AutoRocketDialog.show(activity); break;
+                    case RAID: AutoRaidDialog.show(activity); break;
+                    case MAX: AutoMaxDialog.show(activity); break;
+                    case GYM: AutoGymDialog.show(activity); break;
+                    case ROUTE: GameRoutesDialog.show(activity); break;
+                    case SCANNER: ShinyScanner.show(activity); break;
+                    case SNIPER: ShundoSniper.show(activity); break;
+                    default: break;
+                }
+            });
+            box.addView(settings);
+        }
+
+        AlertDialog dialog = new AlertDialog.Builder(ui)
+            .setTitle(step.title())
+            .setView(box)
+            .setNegativeButton("Cancel", null)
+            .setNeutralButton(index < 0 ? null : "Remove", (d, which) -> {
+                List<Step> steps = AutomationManager.activities();
+                if (!AutomationManager.active() && index >= 0 && index < steps.size()
+                        && steps.get(index).id.equals(step.id)) {
+                    steps.remove(index);
+                    save(steps);
+                }
+            })
+            .setPositiveButton("Save", null)
+            .create();
+        show(dialog);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (AutomationManager.active()) return;
+            int quantity;
+            try { quantity = Integer.parseInt(count.getText().toString().trim()); }
+            catch (NumberFormatException invalid) { quantity = 0; }
+            if (quantity < 1 || quantity > step.kind.maxCount) {
+                count.setError("Enter 1–" + step.kind.maxCount);
+                return;
+            }
+            boolean isBreak = step.kind == AutomationManagerPlan.Kind.BREAK;
+            boolean laneChoices = isBreak || step.kind == AutomationManagerPlan.Kind.GIFTS;
+            Step changed = new Step(step.id, step.kind, 0, quantity, false,
+                laneChoices && !catchDuringBreak.isChecked() ? 0 : -1,
+                laneChoices && !spinDuringBreak.isChecked() ? 0 : -1, isBreak ? 0 : -1, -1, -1, -1);
+            List<Step> steps = AutomationManager.activities();
+            if (index >= 0) {
+                if (index >= steps.size() || !steps.get(index).id.equals(step.id)) return;
+                steps.set(index, changed);
+            } else {
+                if (steps.size() >= AutomationManagerPlan.LIMIT) return;
+                steps.add(!steps.isEmpty() && steps.get(steps.size() - 1).loop ? steps.size() - 1 : steps.size(), changed);
+            }
+            save(steps);
+            dialog.dismiss();
+        });
+    }
+
+    private Button miniButton(LinearLayout row, String label, int textColor, boolean right) {
+        Button b = new Button(ui);
+        b.setAllCaps(false);
+        b.setText(label);
+        b.setTextSize(12f);
+        b.setTypeface(Theme.medium());
+        b.setTextColor(textColor);
+        b.setStateListAnimator(null);
+        b.setElevation(0);
+        b.setBackground(SettingsUi.ripple(AutomationDesign.tier2Background(ui)));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, Theme.dp(ui, 38), 1f);
+        if (right) lp.leftMargin = Theme.dp(ui, 8);
+        row.addView(b, lp);
+        return b;
     }
 }

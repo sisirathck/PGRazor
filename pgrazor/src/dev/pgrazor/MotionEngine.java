@@ -68,6 +68,13 @@ public final class MotionEngine {
     private boolean looping;
     private boolean plannedRoute;
     private long routeGeneration;
+    private double routeDistanceRemaining = Double.POSITIVE_INFINITY;
+
+    synchronized void limitRouteDistance(long generation, double metres) {
+        if (generation == routeGeneration && walking && metres > 0) routeDistanceRemaining = metres;
+    }
+
+    synchronized boolean routeDistanceLimitReached() { return routeDistanceRemaining <= 1e-6; }
     /** Nonzero only for an active planned route, including a one-stop GPX/Autowalk. */
     public synchronized long activeRouteToken() {return walking&&plannedRoute?routeGeneration:0;}
     /** Retains ownership after arrival; changes on cancellation or replacement. */
@@ -145,7 +152,7 @@ public final class MotionEngine {
         double[] legs=new double[copy.length];
         for(int i=copy.length-2;i>=0;i--)legs[i]=legs[i+1]
             +angle(unit(copy[i][0],copy[i][1]),unit(copy[i+1][0],copy[i+1][1]))*EARTH_RADIUS_METERS;
-        resetIdle();route=copy; remainingLegMeters=legs; visitedStops=0; looping=loop;plannedRoute=true;routeGeneration++;
+        resetIdle();routeDistanceRemaining=Double.POSITIVE_INFINITY;route=copy; remainingLegMeters=legs; visitedStops=0; looping=loop;plannedRoute=true;routeGeneration++;
         targetLatitude=route[0][0]; targetLongitude=route[0][1];
         east = north = 0;
         enabled = true;
@@ -190,7 +197,7 @@ public final class MotionEngine {
         if (Math.hypot(east, north) > 0.05)
             bearing = (Math.toDegrees(Math.atan2(east, north)) + 360) % 360;
     }
-    private void clearRoute() { plannedRoute=false;routeGeneration++;walking=false; route=new double[0][]; remainingLegMeters=new double[0]; visitedStops=0; looping=false; }
+    private void clearRoute() { routeDistanceRemaining=Double.POSITIVE_INFINITY;plannedRoute=false;routeGeneration++;walking=false; route=new double[0][]; remainingLegMeters=new double[0]; visitedStops=0; looping=false; }
     public synchronized void stop() { resetIdle();clearRoute(); east = north = 0; }
     /** Camera invalidation stops manual velocity without cancelling a walk or its arrival ownership. */
     public synchronized void stopManualMotion() { east = north = 0; }
@@ -207,6 +214,8 @@ public final class MotionEngine {
         // Avoid jumps after a stalled UI frame or suspended app.
         double distance = metersPerSecond() * Math.min(seconds, 0.25) / EARTH_RADIUS_METERS;
         if (walking) {
+            distance = Math.min(distance, routeDistanceRemaining / EARTH_RADIUS_METERS);
+            double budget = distance;
             // Carry this frame's unused distance across stops, never a new budget
             // per leg. The bounded route also bounds duplicate-point processing. A
             // looping route repeats within the same distance budget; zero-distance
@@ -219,6 +228,7 @@ public final class MotionEngine {
                 if (before-distance>SAME_POINT_RADIANS) coincidentArrivals=0;
                 else if (++coincidentArrivals>route.length) break;
             }
+            routeDistanceRemaining -= Math.max(0, budget-distance)*EARTH_RADIUS_METERS;
             return;
         }
         if (distance == 0) return;

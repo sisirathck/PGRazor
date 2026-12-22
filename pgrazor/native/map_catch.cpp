@@ -235,9 +235,9 @@ void pgr_map_auto_throw_tick(uint64_t tid,const PgrSharedMetadataOutput* metadat
         rewards_flush();
     }catch(const Failure& f){map_block_all(f.where);}catch(...){map_block_all("Unexpected native failure; not retried");}
 }
-extern "C" void pgr_map_area_seed(void* target){
+extern "C" void pgr_map_area_seed(void* target, int radius, int base_radius){
     if(owner!=uint64_t(gettid())||busy)return;
-    try{area_batch_offer(target);}catch(const Failure& f){map_event("am-batch",f.where);}catch(...){}
+    try{area_batch_offer(target,radius,base_radius);}catch(const Failure& f){map_event("am-batch",f.where);}catch(...){}
 }
 bool pgr_map_auto_throw_active(){return map_tap_active();}
 // map_tap.cpp: ground taps between two quick catches are misses, not a place to walk to.

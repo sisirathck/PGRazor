@@ -94,10 +94,18 @@ public final class Control {
     public static final MotionEngine engine = new MotionEngine();
     private static final GameRoutesController gameRoutes = new GameRoutesController(
         engine, SystemClock::elapsedRealtime, System::currentTimeMillis, Control::mateoEnabled);
-    private static volatile boolean gameRoutesPlanning;
+    private static volatile boolean gameRoutesPlanning, managedRouteDiscovery;
     private static String gameRoutesLastStatus="";
     private static volatile String gameRoutesReadiness="Waiting for Route support";
-    public static void setGameRoutesPlanning(boolean open) { gameRoutesPlanning=open; gameRoutes.setPlanning(open); }
+    public static void setGameRoutesPlanning(boolean open) {
+        gameRoutesPlanning = open;
+        gameRoutes.setPlanning(open || managedRouteDiscovery);
+    }
+    static void setManagedRouteDiscovery(boolean open) {
+        managedRouteDiscovery = open;
+        gameRoutes.setPlanning(open || gameRoutesPlanning);
+    }
+    static boolean gameRoutesHaveFreshSnapshot() { return gameRoutes.hasFreshSnapshot(); }
     public static boolean gameRoutesReady() { return gameRoutes.ready(); }
     public static boolean gameRoutesRunning() { return gameRoutes.running(); }
     static boolean gameRouteWalkingToStart() { return gameRoutes.walkingToStart(); }
@@ -107,7 +115,7 @@ public final class Control {
     public static String takeGameRoutesRewardNotice() { return gameRoutes.takeRewardNotice(); }
     public static String gameRoutesDetails() { return gameRoutes.details(); }
     public static String gameRoutesCommand() { return gameRoutes.command(); }
-    public static boolean gameRoutesAllowed() { return hostLive() && desiredEnabled && (gameRoutesPlanning || gameRoutes.running()); }
+    public static boolean gameRoutesAllowed() { return hostLive() && desiredEnabled && (gameRoutesPlanning || managedRouteDiscovery || gameRoutes.running()); }
     public static void setGameRoutesReady(boolean value,String reason) {
         gameRoutesReadiness=reason==null||reason.isEmpty()?"Waiting for Route support":reason;
         gameRoutes.setReady(value);
@@ -275,6 +283,9 @@ public final class Control {
             int radius = (options & 1) != 0 && mapThrowSessionAllowed() ? AutomationManager.autoAreaCatchRadiusM() : 0;
             options |= (radius + 1) << 8;
         }
+        // Bits 14 and 15 request independent radius draws when the corresponding lane scans.
+        if ((options & 1) != 0 && AutomationManager.randomizeCatchAttempt()) options |= 1 << 14;
+        if ((options & 2) != 0 && AutomationManager.randomizeSpinAttempt()) options |= 1 << 15;
         return options;
     }
     /** VGP+ option bit 8: collect Max Particles at Power Spots in reach. An auto off trigger never holds it. */
@@ -330,7 +341,7 @@ public final class Control {
         int held = heldVgpLanes();
         return held != 0 && (requestedVgpLanes(AutomationManager.batchCatchActive()) & VGP_LANES & ~held) == 0;
     }
-    public static boolean vgpAllowed(){if(!locationKnown())return false;guardVgpCooldown();return vgpEnabled&&vgpReady&&itemAccessAllowed()&&!ShundoSniper.active()&&!AutoRaid.running()&&!AutoRocket.pausesVgp()&&!AutoMax.pausesVgp()&&!AutoGym.pausesVgp()&&!StampRally.pausesVgp()&&!vgpTriggerHoldsAll();}  // Shiny Sniper pauses VGP+; walking Auto Rocket and Auto Max run it between stops; the VGP+ auto off trigger holds it off
+    public static boolean vgpAllowed(){if(!locationKnown())return false;guardVgpCooldown();return vgpEnabled&&vgpReady&&itemAccessAllowed()&&!ShundoSniper.active()&&!ShinyScanner.managed()&&!AutoRaid.running()&&!AutoRocket.pausesVgp()&&!AutoMax.pausesVgp()&&!AutoGym.pausesVgp()&&!StampRally.pausesVgp()&&!vgpTriggerHoldsAll();}  // Shiny Sniper pauses VGP+; walking Auto Rocket and Auto Max run it between stops; the VGP+ auto off trigger holds it off
     public static void vgpResult(String action,boolean success){vgp.result(action,success);}
     private static volatile boolean autoIncubate, incubateLongest, incubatorReady;
     private static volatile String incubatorStatus="Waiting for incubation support";
@@ -796,8 +807,8 @@ public final class Control {
     public static boolean autoStarPiece(){return autoStarPiece;}
     public static void setAutoStarPiece(boolean on){autoStarPiece=on;saveSettings();event("auto-star-piece",on?"ON":"OFF");}
     public static String autoBoostConfig(){
-        if(AutomationManager.traveling()) return "B1|0|0";
-        return "B1|"+(autoLuckyEgg?1:0)+"|"+(autoStarPiece?1:0);
+        return "B1|" + (AutomationManager.boostAllowed(true, autoLuckyEgg) ? 1 : 0)
+            + "|" + (AutomationManager.boostAllowed(false, autoStarPiece) ? 1 : 0);
     }
     // Conceal username (off by default): replaces the active account's trainer name in game UI text
     // with "PGRazor" or a custom 1..24 alphanumeric name. Slot 30, "U2|enabled|name".
@@ -1518,7 +1529,7 @@ public final class Control {
         MultiAccount.tick();
         PtcImport.tick();
         LiveShare.tick();
-        engine.setIdleWalkingAllowed(hostLive()&&desiredEnabled&&!joystickHeld&&!OneShotAutomation.idleBlocked()&&!MultiAccount.running(MultiAccount.Kind.RAID)&&!AutoRaid.running()&&!AutoRocket.running()&&!AutoMax.running()&&!AutoGym.running()&&!StampRally.running()
+        engine.setIdleWalkingAllowed(!AutomationManager.breaking()&&!managedRouteDiscovery&&hostLive()&&desiredEnabled&&!joystickHeld&&!OneShotAutomation.idleBlocked()&&!MultiAccount.running(MultiAccount.Kind.RAID)&&!AutoRaid.running()&&!AutoRocket.running()&&!AutoMax.running()&&!AutoGym.running()&&!StampRally.running()
             &&!autoWalkPlanning&&!gameRoutesPlanning&&!gameRoutes.running()
             &&!cameraSamplePending()&&!interactionDiagnosticRunning());
         engine.step(seconds);

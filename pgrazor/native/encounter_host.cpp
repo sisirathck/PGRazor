@@ -188,6 +188,8 @@ static ResolvedExports g_exp = {};
 static PgrSharedMetadataOutput g_md = {};
 static PgrEncounterHostOptions g_opts = {};
 static int g_am_batch_radius = 0;
+static uint32_t g_am_radius_flags = 0;
+extern "C" void pgr_vgp_attempt_radii(int *catch_m, int *spin_m);
 static PgrEncounterHostSample g_sample = {PGR_EH_API_VERSION, sizeof(PgrEncounterHostSample), 0, 0, 0, 0, 0, 0, 0, 0, 0};
 
 static uint32_t g_active_caps = 0;
@@ -1211,7 +1213,7 @@ static void tick_vgp_controller(uint64_t tid, uint64_t now_ms, uint64_t lease_ms
   in.mask = (g_opts.vgp_catch_allowed ? 1u : 0u) |
             (g_opts.vgp_spin_allowed ? 2u : 0u);
 
-  uint32_t flags = 0;
+  uint32_t flags = g_am_radius_flags;
   if (g_opts.vgp_map_visible) flags |= PGR_VGC_TF_MAP_VISIBLE;
   if ((g_active_caps & PGR_EH_CAP_TRANSFER) && g_opts.auto_transfer_allowed) {
     flags |= PGR_VGC_TF_TRANSFER_ENABLED;
@@ -1253,7 +1255,13 @@ static void tick_vgp_controller(uint64_t tid, uint64_t now_ms, uint64_t lease_ms
                            out.status == PGR_VGC_ST_ERROR || out.status == PGR_VGC_ST_TIMEOUT;
   const char *note = spin_note && now_ms < spin_note_until && !spin_status ? spin_note : nullptr;
   static const char *last_note = nullptr;
-  if (static_cast<int32_t>(out.status) != g_last_vgp_status || note != last_note) {
+  static int last_catch_radius = 0, last_spin_radius = 0;
+  int catch_radius = 0, spin_radius = 0;
+  pgr_vgp_attempt_radii(&catch_radius, &spin_radius);
+  if (static_cast<int32_t>(out.status) != g_last_vgp_status || note != last_note ||
+      catch_radius != last_catch_radius || spin_radius != last_spin_radius) {
+    last_catch_radius = catch_radius;
+    last_spin_radius = spin_radius;
     const bool status_changed = static_cast<int32_t>(out.status) != g_last_vgp_status;
     g_last_vgp_status = static_cast<int32_t>(out.status);
     last_note = note;
@@ -1263,7 +1271,14 @@ static void tick_vgp_controller(uint64_t tid, uint64_t now_ms, uint64_t lease_ms
     const char *base = out.status == PGR_VGC_ST_KEPT ? shown_kept : vgp_status_string(out.status);
     static char composed[256];
     const char *st = base;
-    if (note) { snprintf(composed, sizeof(composed), "%s; %s", base, note); st = composed; }
+    if (note || catch_radius || spin_radius) {
+      int n = snprintf(composed, sizeof(composed), "%s%s%s", base, note ? "; " : "", note ? note : "");
+      if (catch_radius && n >= 0 && n < int(sizeof(composed)))
+        n += snprintf(composed + n, sizeof(composed) - n, "; catch roll %d m", catch_radius);
+      if (spin_radius && n >= 0 && n < int(sizeof(composed)))
+        snprintf(composed + n, sizeof(composed) - n, "; spin roll %d m", spin_radius);
+      st = composed;
+    }
     emit_eventf("vgp-status", "{\"message\":\"%s\",\"code\":%u,\"error\":%d,\"allowed\":%s,\"enabled\":%s,\"leaseMs\":%llu,\"mapVisible\":%s,\"manualReady\":%s,\"manualError\":%d,\"phase\":%u,\"mask\":%u,\"capabilities\":%u}",
         st,out.status,out.error,g_opts.vgp_allowed?"true":"false",g_opts.vgp_enabled?"true":"false",
         (unsigned long long)lease_ms,g_opts.vgp_map_visible?"true":"false",
@@ -1714,8 +1729,11 @@ static void sync_from_transport(uint64_t tid) {
     next_opts.lease_remaining_ms = 0ULL;
     g_opts = next_opts;
     g_am_batch_radius = 0;
+    g_am_radius_flags = 0;
     g_lease_deadline_ms = 0ULL;
   } else {
+    g_am_radius_flags = (vgp_mask & (1 << 14) ? PGR_VGC_TF_ROLL_CATCH : 0u)
+                      | (vgp_mask & (1 << 15) ? PGR_VGC_TF_ROLL_SPIN : 0u);
     g_vgp_max_particles = pending_max_particles && next_opts.vgp_enabled;
     g_am_batch_radius = (vgp_mask & 1) && batch_code > 1 && batch_code <= 51 ? batch_code - 1 : 0;
     if(policy_valid){
@@ -2768,6 +2786,7 @@ static int api_update_options(const PgrEncounterHostOptions *options, uint64_t p
   if (!tid || (proven_tid && proven_tid != tid)) return PGR_EH_RETRY;
   g_opts = *options;
   g_am_batch_radius = 0;
+  g_am_radius_flags = 0;
   uint64_t lease = options->lease_remaining_ms > 2500ULL ? 2500ULL : options->lease_remaining_ms;
   g_opts.lease_remaining_ms = lease;
   g_lease_deadline_ms = lease > 0 ? (monotonic_ms() + lease) : 0ULL;

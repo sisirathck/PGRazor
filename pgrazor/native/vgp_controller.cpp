@@ -17,6 +17,7 @@
 #include <atomic>
 #include <cstring>
 #include <mutex>
+#include <random>
 #include <string>
 #include <cstdio>
 #include <android/log.h>
@@ -25,7 +26,7 @@
 
 // Live map catch and encounter records (auto_raid.cpp); weak so harnesses without them still link.
 extern "C" void pgr_catch_record(void *response, void *target, const char *kind) __attribute__((weak));
-extern "C" void pgr_map_area_seed(void *target) __attribute__((weak));
+extern "C" void pgr_map_area_seed(void *target, int radius, int base_radius) __attribute__((weak));
 extern "C" void pgr_encounter_record_map(void *target, void *pokemon) __attribute__((weak));
 #include <map>
 #include <algorithm>
@@ -112,6 +113,7 @@ struct Pending {
   char key[PGR_VC_KEY_CAPACITY]{};
   bool smart=false,berry_done=false;
   uint32_t attempts=0;
+  int area_radius = -1, base_area_radius = -1;
   uint64_t item_bag=0,next_throw=0;
   std::string smart_config;
   uint64_t poll_at=0;  // a smart lane's next result poll (100 ms apart; Ludicrous polls every tick)
@@ -251,6 +253,13 @@ int smartSpeed(const std::string &s){PgrSmartSettings options{};pgr_smart_parse_
 bool smartEnabled(const std::string &s){PgrSmartSettings options{};pgr_smart_parse_settings(s.data(),s.size(),&options);return options.enabled!=0;}
 int smartAutoAreaCatchM(const std::string &s){PgrSmartSettings options{};pgr_smart_parse_settings(s.data(),s.size(),&options);return options.auto_area_catch_m;}
 int smartAutoAreaSpinM(const std::string &s){PgrSmartSettings options{};pgr_smart_parse_settings(s.data(),s.size(),&options);return options.auto_area_spin_m;}
+// Only the Unity owner thread draws and reads these values.
+int rolledCatchRadius = 0, rolledSpinRadius = 0;
+uint64_t nowMs();
+int rollAttemptRadius(int maxRadius) {
+  static std::mt19937 rng(static_cast<unsigned>(nowMs()) ^ static_cast<unsigned>(gettid()));
+  return std::uniform_int_distribution<int>(15, maxRadius)(rng);
+}
 int inspectCandidate(const PgrVgpCandidateRequest &base,int32_t maxCatchM,PgrVgpCandidateResult *out){
   if(maxCatchM<0)return CND->inspect(&base,out);
   PgrVgpCandidateRequestV2 v2{};
@@ -857,7 +866,7 @@ void tickPending(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_
     void *target = rootGet(cur->target);
     // Read the seed location while the caught spawn still exists on the map.
     if (cur->smart && !stale && (in->mask & 1) && (in->flags & PGR_VGC_TF_MAP_VISIBLE)
-        && remaining(in->lease_ms) && pgr_map_area_seed) pgr_map_area_seed(target);
+        && remaining(in->lease_ms) && pgr_map_area_seed) pgr_map_area_seed(target, cur->area_radius, cur->base_area_radius);
     if (pgr_catch_record && value) pgr_catch_record(rootGet(value), target, nullptr);
     const PgrVgpIncense *kind = pgr_vgp_kind_where([&](void *k) { return exactClass(target, k); });
     void *destroy = kind ? kind->m_destroy
@@ -1051,16 +1060,16 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
   };
 
   const std::string catchCfg = smartConfig();
-  const int32_t catchRadiusM = smartAutoAreaCatchM(catchCfg);
-  const int32_t spinRadiusM = smartAutoAreaSpinM(catchCfg);
+  const int32_t baseCatchRadiusM = smartAutoAreaCatchM(catchCfg);
+  const int32_t baseSpinRadiusM = smartAutoAreaSpinM(catchCfg);
   uint32_t catchBlock = !catchLane       ? 0
                         : !(in->mask & 1)  ? PGR_VGC_ST_CATCH_DISABLED
-                        : catchRadiusM == 0 ? PGR_VGC_ST_CATCH_DISABLED
+                        : baseCatchRadiusM == 0 ? PGR_VGC_ST_CATCH_DISABLED
                         : balls < 1&&!smartEnabled(catchCfg) ? PGR_VGC_ST_OUT_BALLS
                         : stored >= capacity ? PGR_VGC_ST_STORAGE_FULL
                                              : 0;
   const bool canCatch = catchLane && catchBlock == 0;
-  const bool canSpin = spinLane && (in->mask & 2) && spinRadiusM != 0 && totalItems < maxItems;
+  const bool canSpin = spinLane && (in->mask & 2) && baseSpinRadiusM != 0 && totalItems < maxItems;
   if (!canCatch && !canSpin) {
     const uint32_t why = catchBlock ? catchBlock : spinLane && (in->mask & 2) ? PGR_VGC_ST_ITEM_FULL : 0;
     if (why) setStatus(o, why);
@@ -1083,6 +1092,13 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
                                ord == 0 ? PGR_VGC_PH_SPIN : PGR_VGC_PH_CATCH};
   uint32_t recent = 0, outRange = 0;
   bool issuedCatch = false, issuedSpin = false, refused = false;  // each lane takes at most one request per scan
+
+  // Draw after the eligibility gates. An empty scan can try another radius at the
+  // next scan, so a small roll cannot leave all loaded targets permanently out of reach.
+  const bool rollCatch = canCatch && baseCatchRadiusM > 0 && (in->flags & PGR_VGC_TF_ROLL_CATCH);
+  const bool rollSpin = canSpin && baseSpinRadiusM > 0 && (in->flags & PGR_VGC_TF_ROLL_SPIN);
+  const int32_t catchRadiusM = rollCatch ? (rolledCatchRadius = rollAttemptRadius(50)) : baseCatchRadiusM;
+  const int32_t spinRadiusM = rollSpin ? (rolledSpinRadius = rollAttemptRadius(80)) : baseSpinRadiusM;
 
   for (uint32_t a = 0; a < 2; a++) {
     const bool isCatch = actions[a] == PGR_VGC_PH_CATCH;
@@ -1140,13 +1156,13 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
         PgrVgpCandidateRequest q{PGR_VC_REQUEST_VERSION,sizeof(q)};
         q.action=PGR_VC_ACTION_SMART_CATCH;q.owner_tid=owner;q.lease_ms=remaining(in->lease_ms);
         q.lat=in->lat;q.lon=in->lon;q.target=rootGet(candidate);
-        PgrVgpCandidateResult r{};rc=inspectCandidate(q,catchList.auto_area_catch_m,&r);rootFree(candidate);
+        PgrVgpCandidateResult r{};rc=inspectCandidate(q,catchRadiusM,&r);rootFree(candidate);
         if(r.fort_handle){uint64_t f=r.fort_handle;rootCount.fetch_add(1);rootFree(f);}
         if(rc<0){cleanup();pauseError(o,rc);return false;}
         if(rc!=PGR_VC_ELIGIBLE||r.key_len>=PGR_VC_KEY_CAPACITY){
           ++discoveryTrace.rejected;
           if(r.reason<6)++discoveryTrace.reasons[r.reason];
-          if(catchList.auto_area_catch_m>=0&&r.reason==PGR_VC_REASON_OUT_OF_RANGE)outRange++;
+          if(catchRadiusM>=0&&r.reason==PGR_VC_REASON_OUT_OF_RANGE)outRange++;
           continue;
         }
         std::string key(r.key,r.key_len);auto prior=smartArrival.find(key);
@@ -1219,8 +1235,10 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
         manualObj = manualTarget ? rootGet(manualTarget) : nullptr;
       }
       const std::string issueConfig = smartConfig();
-      const int32_t issueCatchRadiusM = isCatch ? smartAutoAreaCatchM(issueConfig) : -1;
-      const int32_t issueSpinRadiusM = !isCatch ? smartAutoAreaSpinM(issueConfig) : -1;
+      const int32_t issueCatchRadiusM = isCatch
+          ? (rollCatch ? catchRadiusM : smartAutoAreaCatchM(issueConfig)) : -1;
+      const int32_t issueSpinRadiusM = !isCatch
+          ? (rollSpin ? spinRadiusM : smartAutoAreaSpinM(issueConfig)) : -1;
       // A changed manager policy gets a fresh discovery pass and player position.
       if(isCatch&&(issueCatchRadiusM>=0||catchRadiusM>=0)&&issueConfig!=catchCfg){
         rootFree(cand);
@@ -1304,6 +1322,10 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
       lane.phase = isCatch ? PGR_VGC_PH_ENCOUNTER : PGR_VGC_PH_SPIN;
       lane.target = cand;          // adopt (already counted)
       if(isCatch){
+        if (rollCatch) {
+          lane.area_radius = catchRadiusM;
+          lane.base_area_radius = baseCatchRadiusM;
+        }
         lane.smart_config=issueConfig;lane.smart=smartEnabled(lane.smart_config);
         if(lane.smart){lane.item_bag=rootNew(rootGet(itemBag));if(!lane.item_bag){if(fort)rootFree(fort);dropLane(lane, o);cleanup();pauseError(o,-20);return false;}}
       }
@@ -1458,6 +1480,8 @@ int tick(const PgrVgpControllerTick *in, PgrVgpControllerOut *out) {
   const uint64_t now = nowMs();
   if (!now) return PGR_VGC_ERR_CLOCK_FAILURE;
   tickStarted = now;
+  if (!(in->flags & PGR_VGC_TF_ROLL_CATCH) || !(in->mask & 1) || !in->allowed_ms) rolledCatchRadius = 0;
+  if (!(in->flags & PGR_VGC_TF_ROLL_SPIN) || !(in->mask & 2) || !in->allowed_ms) rolledSpinRadius = 0;
 
   if (stopped.load()) {
     freeAllRoots(out);
@@ -1621,6 +1645,11 @@ const PgrVgpControllerApi api = {PGR_VGC_API_VERSION, sizeof(PgrVgpControllerApi
                                  revoke, stop, sample, generation};
 
 }  // namespace
+
+extern "C" void pgr_vgp_attempt_radii(int *catch_m, int *spin_m) {
+  *catch_m = rolledCatchRadius;
+  *spin_m = rolledSpinRadius;
+}
 
 // Optional: how to read a stop's position (see the stop sweep cache). nullptr turns the cache off.
 extern "C" void pgr_vgp_controller_spin_locator(int (*locator)(void *stop, double *lat, double *lon)) {

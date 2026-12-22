@@ -186,13 +186,14 @@ struct AreaBatchSeed {
     AreaLatLng center{};
     uint64_t id=0;
     int radius=0;
+    int authorization_radius=0;
     int64_t expires=0;
     std::string account;
 };
 AreaBatchSeed area_batch_seed;
 int authorized_batch_radius=0;
 
-void area_batch_offer(void* target){
+void area_batch_offer(void* target,int radius,int base_radius){
     if(!target||authorized_batch_radius<=0||!map_gate||!map_hook_ready||!map_command_free())return;
     const auto p=map_permission();
     if(!map_mode_on(p,authorized_batch_radius)||p.config.cooldown_ms)return;
@@ -201,7 +202,9 @@ void area_batch_offer(void* target){
     seed.id=map_real_id(target);
     seed.account=real_read_account_id();
     if(!seed.id||seed.account.empty())return;
-    seed.radius=authorized_batch_radius;
+    if(radius>0&&(base_radius!=authorized_batch_radius||radius>50))return;
+    seed.radius=radius>0?radius:authorized_batch_radius;
+    seed.authorization_radius=authorized_batch_radius;
     seed.expires=clock_ms()+5000;
     area_batch_seed=std::move(seed);
 }
@@ -209,7 +212,7 @@ void area_batch_offer(void* target){
 void area_batch_tick(int radius){
     authorized_batch_radius=map_gate&&map_hook_ready?radius:0;
     if(area_batch_seed.radius==0)return;
-    if(authorized_batch_radius!=area_batch_seed.radius||clock_ms()>=area_batch_seed.expires){
+    if(authorized_batch_radius!=area_batch_seed.authorization_radius||clock_ms()>=area_batch_seed.expires){
         area_batch_seed={};
         return;
     }
@@ -219,10 +222,10 @@ void area_batch_tick(int radius){
     const auto p=map_permission();
     if(!map_mode_on(p,radius)||p.config.cooldown_ms||real_read_account_id()!=seed.account)return;
     double scale=0;
-    auto near=area_targets(seed.center,radius,nullptr,nullptr,scale,seed.id);
+    auto near=area_targets(seed.center,seed.radius,nullptr,nullptr,scale,seed.id);
     int skipped=0;
     const int started=area_start_targets(near,p,radius,skipped);
-    if(started)map_event("am-batch",std::to_string(started)+" started within "+std::to_string(radius)+" m of the Smart Catch",started);
+    if(started)map_event("am-batch",std::to_string(started)+" started within "+std::to_string(seed.radius)+" m of the Smart Catch",started);
 }
 // One waiting area tap per map tick.
 void area_tick(uint64_t tid){

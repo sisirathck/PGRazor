@@ -2,55 +2,79 @@ package dev.pgrazor;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.text.InputType;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.PopupMenu;
+import android.widget.Toast;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Properties;
+import java.util.Set;
 import java.util.TreeSet;
-import org.json.JSONObject;
+import org.json.JSONArray;
 import org.json.JSONException;
+import org.json.JSONObject;
 
+/**
+ * Versioned local preset store for Automation Manager (schema v1).
+ *
+ * <p>Stores named snapshots of saved {@link AutomationManager} properties in SharedPreferences.
+ * Includes forward-compatible JSON slots for upcoming rules and step types while continuing to
+ * read legacy flat JSON entries cleanly.
+ */
 final class ManagerPresets {
+    static final int SCHEMA_VERSION = 1;
+    static final String PRESET_BALANCED = "Balanced Automation";
+    static final String PRESET_CATCH = "Catch Priority";
+    static final String PRESET_SPIN = "Spin Priority";
+    static final String PRESET_CUSTOM = "Custom Sequence";
+
     private final SharedPreferences store;
     private final LinkedHashMap<String, Properties> plans = new LinkedHashMap<>();
+    private final Set<String> builtIn = new TreeSet<>();
+    private final Properties defaults = new Properties();
     private String selected;
 
     ManagerPresets(Context context) {
-        store = context.getSharedPreferences("default".equals(AccountProfiles.currentId()) ? "am-presets" : "am-presets-" + AccountProfiles.currentId(), Context.MODE_PRIVATE);
-        selected = store.getString("selected", "Balanced");
-        Properties defaults = new Properties();
+        String id = AccountProfiles.currentId();
+        store = context.getSharedPreferences("default".equals(id) ? "am-presets" : "am-presets-" + id, Context.MODE_PRIVATE);
+        selected = store.getString("selected", PRESET_BALANCED);
+        if ("Balanced".equals(selected)) selected = PRESET_BALANCED;
+
         new AutomationManagerPreferences().write(defaults);
-        plans.put("Balanced", defaults);
-        Properties catchPlan = new Properties();
-        catchPlan.putAll(defaults);
+        plans.put(PRESET_BALANCED, copyOf(defaults));
+        builtIn.add(PRESET_BALANCED);
+
+        Properties catchPlan = copyOf(defaults);
         catchPlan.setProperty(AutomationManagerPreferences.KEY_AUTO_AREA_CATCH_M, "50");
-        plans.put("Catch Priority", catchPlan);
-        Properties spinPlan = new Properties();
-        spinPlan.putAll(defaults);
+        plans.put(PRESET_CATCH, catchPlan);
+        builtIn.add(PRESET_CATCH);
+
+        Properties spinPlan = copyOf(defaults);
         spinPlan.setProperty(AutomationManagerPreferences.KEY_AUTO_AREA_SPIN_M, "80");
-        plans.put("Spin Priority", spinPlan);
+        plans.put(PRESET_SPIN, spinPlan);
+        builtIn.add(PRESET_SPIN);
+
         for (String key : new TreeSet<>(store.getAll().keySet())) {
             if (!key.startsWith("plan/")) continue;
             try {
-                JSONObject data = new JSONObject(store.getString(key, "{}"));
-                Properties plan = new Properties();
-                java.util.Iterator<String> keys = data.keys();
-                while (keys.hasNext()) {
-                    String field = keys.next();
-                    if (!field.equals("automationManagerBackgroundCatch") && !field.equals("automationManagerBackgroundSpin"))
-                        plan.setProperty(field, data.getString(field));
-                }
-                for (String field : defaults.stringPropertyNames()) {
-                    if (!plan.containsKey(field)) plan.setProperty(field, defaults.getProperty(field));
-                }
+                Properties plan = decodePresetJson(store.getString(key, "{}"));
                 plans.put(key.substring(5), plan);
             } catch (JSONException ignored) {
-                // A damaged entry must not prevent access to other plans.
+                // Damaged entry must not hide other saved presets.
             }
         }
+    }
+
+    private static Properties copyOf(Properties src) {
+        Properties out = new Properties();
+        out.putAll(src);
+        return out;
     }
 
     private Properties current() {
@@ -59,17 +83,71 @@ final class ManagerPresets {
         return settings;
     }
 
+    boolean isBuiltIn(String name) {
+        return name != null && builtIn.contains(name);
+    }
+
+    String activeName() {
+        Properties settings = current();
+        Properties saved = plans.get(selected);
+        return saved != null && settings.equals(saved) ? selected : PRESET_CUSTOM;
+    }
+
     void refresh(Button picker) {
         picker.setEnabled(!AutomationManager.active());
-        Properties settings = current();
-        String label = settings.equals(plans.get(selected)) ? selected : "Custom settings";
-        picker.setText(label);
+        picker.setText(activeName());
+    }
+
+    /** Encodes a Properties snapshot into a versioned JSON envelope with forward-compatible slots. */
+    private JSONObject encodePresetJson(String name, Properties props) throws JSONException {
+        JSONObject root = new JSONObject();
+        root.put("schemaVersion", SCHEMA_VERSION);
+        root.put("name", name == null ? PRESET_CUSTOM : name);
+        JSONObject settings = new JSONObject();
+        for (String key : new TreeSet<>(props.stringPropertyNames())) {
+            settings.put(key, props.getProperty(key));
+        }
+        root.put("settings", settings);
+        return root;
+    }
+
+    /** Decodes either v1 envelope JSON or legacy flat key/value JSON. */
+    private Properties decodePresetJson(String raw) throws JSONException {
+        JSONObject data = new JSONObject(raw);
+        JSONObject settings = data.has("settings") && data.optJSONObject("settings") != null
+            ? data.getJSONObject("settings")
+            : data;
+        Properties plan = new Properties();
+        Iterator<String> keys = settings.keys();
+        while (keys.hasNext()) {
+            String field = keys.next();
+            if ("automationManagerBackgroundCatch".equals(field)
+                || "automationManagerBackgroundSpin".equals(field)
+                || "schemaVersion".equals(field)
+                || "extensions".equals(field)
+                || "name".equals(field)) {
+                continue;
+            }
+            Object v = settings.opt(field);
+            if (v != null && v != JSONObject.NULL) {
+                plan.setProperty(field, String.valueOf(v));
+            }
+        }
+        for (String field : defaults.stringPropertyNames()) {
+            if (!plan.containsKey(field)) plan.setProperty(field, defaults.getProperty(field));
+        }
+        return plan;
     }
 
     void open(Button picker, Runnable update) {
+        if (AutomationManager.active()) {
+            Toast.makeText(picker.getContext(), "Stop the active session before switching presets.", Toast.LENGTH_SHORT).show();
+            return;
+        }
         PopupMenu menu = new PopupMenu(picker.getContext(), picker);
         for (String name : plans.keySet()) {
-            menu.getMenu().add(name).setOnMenuItemClickListener(item -> {
+            String label = name.equals(activeName()) ? "✓  " + name : name;
+            menu.getMenu().add(label).setOnMenuItemClickListener(item -> {
                 synchronized (AutomationManager.class) {
                     if (AutomationManager.active()) return true;
                     AutomationManager.read(plans.get(name));
@@ -84,20 +162,69 @@ final class ManagerPresets {
         menu.show();
     }
 
+    void openOverflow(android.view.View anchor, Activity activity, Context ui, Runnable update) {
+        PopupMenu menu = new PopupMenu(anchor.getContext(), anchor);
+        boolean locked = AutomationManager.active();
+        String current = activeName();
+        boolean canModifySelected = !isBuiltIn(selected) && plans.containsKey(selected) && !PRESET_CUSTOM.equals(current);
+
+        menu.getMenu().add("Save named copy…").setOnMenuItemClickListener(item -> {
+            saveAs(activity, ui, update);
+            return true;
+        });
+        menu.getMenu().add("Rename preset…").setEnabled(canModifySelected && !locked).setOnMenuItemClickListener(item -> {
+            renameSelected(activity, ui, update);
+            return true;
+        });
+        menu.getMenu().add("Restore defaults").setEnabled(!locked).setOnMenuItemClickListener(item -> {
+            if (AutomationManager.active()) return true;
+            synchronized (AutomationManager.class) {
+                AutomationManager.read(defaults);
+            }
+            Control.saveSettings();
+            selected = PRESET_BALANCED;
+            store.edit().putString("selected", selected).apply();
+            Toast.makeText(ui, "Restored default preset.", Toast.LENGTH_SHORT).show();
+            update.run();
+            return true;
+        });
+        menu.getMenu().add("Delete custom copy").setEnabled(canModifySelected && !locked).setOnMenuItemClickListener(item -> {
+            deleteSelected(activity, ui, update);
+            return true;
+        });
+        menu.getMenu().add("Copy preset JSON").setOnMenuItemClickListener(item -> {
+            copyJson(ui);
+            return true;
+        });
+        menu.getMenu().add("Import preset JSON…").setEnabled(!locked).setOnMenuItemClickListener(item -> {
+            importJson(activity, ui, update);
+            return true;
+        });
+        menu.getMenu().add("Export all presets (JSON)").setOnMenuItemClickListener(item -> {
+            exportAllJson(ui);
+            return true;
+        });
+        menu.show();
+    }
+
     void saveAs(Activity activity, Context ui, Runnable update) {
         EditText input = new EditText(ui);
         input.setSingleLine();
         input.setHint("Preset name");
         input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(40)});
-        AlertDialog dialog = new AlertDialog.Builder(ui).setTitle("New preset")
-            .setMessage("Save a copy of the global settings and ordered activities on this device.")
-            .setView(input).setNegativeButton("Cancel", null).setPositiveButton("Save", null).create();
+        AlertDialog dialog = new AlertDialog.Builder(ui)
+            .setTitle("Save named preset")
+            .setMessage("Save a versioned snapshot (v" + SCHEMA_VERSION + ") of your global settings and ordered activities on this device.")
+            .setView(input)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save", null)
+            .create();
         DialogLifecycle.bind(activity, dialog, () -> {});
         dialog.show();
         Theme.chrome(dialog);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String name = input.getText().toString().trim();
-            if (name.isEmpty() || name.equalsIgnoreCase("Custom settings")) {
+            if (name.isEmpty() || name.equalsIgnoreCase(PRESET_CUSTOM)) {
                 input.setError("Choose a preset name");
                 return;
             }
@@ -108,12 +235,176 @@ final class ManagerPresets {
                 }
             }
             Properties settings = current();
-            plans.put(name, settings);
-            selected = name;
-            store.edit().putString("plan/" + name, new JSONObject(settings).toString())
-                .putString("selected", name).apply();
+            try {
+                String encoded = encodePresetJson(name, settings).toString();
+                plans.put(name, settings);
+                selected = name;
+                store.edit().putString("plan/" + name, encoded).putString("selected", name).apply();
+                dialog.dismiss();
+                update.run();
+            } catch (JSONException e) {
+                input.setError("Could not encode preset");
+            }
+        });
+    }
+
+    private void renameSelected(Activity activity, Context ui, Runnable update) {
+        final String oldName = selected;
+        EditText input = new EditText(ui);
+        input.setSingleLine();
+        input.setText(oldName);
+        input.setSelection(oldName.length());
+        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(40)});
+        AlertDialog dialog = new AlertDialog.Builder(ui)
+            .setTitle("Rename preset")
+            .setView(input)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Rename", null)
+            .create();
+        DialogLifecycle.bind(activity, dialog, () -> {});
+        dialog.show();
+        Theme.chrome(dialog);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String next = input.getText().toString().trim();
+            if (next.isEmpty() || next.equalsIgnoreCase(PRESET_CUSTOM)) {
+                input.setError("Choose a preset name");
+                return;
+            }
+            if (!next.equals(oldName)) {
+                for (String existing : plans.keySet()) {
+                    if (existing.equalsIgnoreCase(next)) {
+                        input.setError("That name is already in use");
+                        return;
+                    }
+                }
+            }
+            Properties props = plans.remove(oldName);
+            if (props != null) {
+                try {
+                    plans.put(next, props);
+                    selected = next;
+                    store.edit().remove("plan/" + oldName)
+                        .putString("plan/" + next, encodePresetJson(next, props).toString())
+                        .putString("selected", next)
+                        .apply();
+                } catch (JSONException ignored) {}
+            }
             dialog.dismiss();
             update.run();
+        });
+    }
+
+    private void deleteSelected(Activity activity, Context ui, Runnable update) {
+        final String target = selected;
+        AlertDialog dialog = new AlertDialog.Builder(ui)
+            .setTitle("Delete preset")
+            .setMessage("Delete custom preset \"" + target + "\" from this device?")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Delete", (d, w) -> {
+                plans.remove(target);
+                selected = PRESET_BALANCED;
+                store.edit().remove("plan/" + target).putString("selected", selected).apply();
+                update.run();
+            })
+            .create();
+        DialogLifecycle.bind(activity, dialog, () -> {});
+        dialog.show();
+        Theme.chrome(dialog);
+    }
+
+    private void copyJson(Context ui) {
+        try {
+            String json = encodePresetJson(activeName(), current()).toString(2);
+            ClipboardManager cm = (ClipboardManager) ui.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("PGRazor Automation Preset", json));
+            Toast.makeText(ui, "Copied preset JSON to clipboard.", Toast.LENGTH_SHORT).show();
+        } catch (JSONException e) {
+            Toast.makeText(ui, "Could not export preset JSON.", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void exportAllJson(Context ui) {
+        try {
+            JSONObject bundle = new JSONObject();
+            bundle.put("schemaVersion", SCHEMA_VERSION);
+            JSONArray items = new JSONArray();
+            for (String name : plans.keySet()) {
+                if (isBuiltIn(name)) continue;
+                items.put(encodePresetJson(name, plans.get(name)));
+            }
+            bundle.put("presets", items);
+            ClipboardManager cm = (ClipboardManager) ui.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("PGRazor Presets", bundle.toString(2)));
+            Toast.makeText(ui, "Copied " + items.length() + " custom preset(s) to clipboard.", Toast.LENGTH_SHORT).show();
+        } catch (JSONException e) {
+            Toast.makeText(ui, "Could not export presets.", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void importJson(Activity activity, Context ui, Runnable update) {
+        EditText input = new EditText(ui);
+        input.setHint("Paste preset JSON here");
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        input.setMinLines(4);
+        input.setMaxLines(8);
+        AlertDialog dialog = new AlertDialog.Builder(ui)
+            .setTitle("Import preset JSON")
+            .setMessage("Paste a single preset or an exported presets bundle (schema v" + SCHEMA_VERSION + ").")
+            .setView(input)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Import", null)
+            .create();
+        DialogLifecycle.bind(activity, dialog, () -> {});
+        dialog.show();
+        Theme.chrome(dialog);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (AutomationManager.active()) {
+                input.setError("Stop the session first");
+                return;
+            }
+            String raw = input.getText().toString().trim();
+            if (raw.isEmpty()) {
+                input.setError("Paste JSON first");
+                return;
+            }
+            try {
+                JSONObject obj = new JSONObject(raw);
+                if (obj.has("presets") && obj.optJSONArray("presets") != null) {
+                    JSONArray arr = obj.getJSONArray("presets");
+                    int count = 0;
+                    SharedPreferences.Editor ed = store.edit();
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject item = arr.optJSONObject(i);
+                        if (item == null) continue;
+                        String name = item.optString("name", "").trim();
+                        if (name.isEmpty() || isBuiltIn(name) || name.equalsIgnoreCase(PRESET_CUSTOM)) continue;
+                        Properties decoded = decodePresetJson(item.toString());
+                        plans.put(name, decoded);
+                        ed.putString("plan/" + name, encodePresetJson(name, decoded).toString());
+                        count++;
+                    }
+                    ed.apply();
+                    Toast.makeText(ui, "Imported " + count + " preset(s).", Toast.LENGTH_SHORT).show();
+                } else {
+                    Properties decoded = decodePresetJson(raw);
+                    synchronized (AutomationManager.class) {
+                        AutomationManager.read(decoded);
+                    }
+                    Control.saveSettings();
+                    String name = obj.optString("name", "").trim();
+                    if (!name.isEmpty() && !isBuiltIn(name) && !name.equalsIgnoreCase(PRESET_CUSTOM)) {
+                        plans.put(name, decoded);
+                        selected = name;
+                        store.edit().putString("plan/" + name, encodePresetJson(name, decoded).toString())
+                            .putString("selected", name).apply();
+                    }
+                    Toast.makeText(ui, "Imported preset settings.", Toast.LENGTH_SHORT).show();
+                }
+                dialog.dismiss();
+                update.run();
+            } catch (JSONException e) {
+                input.setError("Invalid JSON format");
+            }
         });
     }
 }

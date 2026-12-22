@@ -36,11 +36,43 @@ final class AutomationManagerPlan {
         }
     }
 
+    enum Kind {
+        WALK("auto_walk", "Auto-walk", "Maximum nearby stops", 150, 500),
+        DAILIES("ez_dailies", "EZ Button Dailies", "", 150, 500),
+        BREAK("break", "Break", "Duration (minutes)", 20, 240),
+        ROCKET("auto_rocket", "Auto Rocket", "Number of battles", 3, 999),
+        RAID("auto_raid", "Auto Raid", "Number of raids", 1, 300),
+        MAX("auto_max", "Auto Max", "Number of battles", 3, 999),
+        GYM("auto_gym", "Auto Gym", "Number of gyms", 3, 1000),
+        ROUTE("route_map", "Route Map", "Number of Routes", 1, 50),
+        GIFTS("gifts", "Send & Open Gifts", "", 1, 1),
+        SCANNER("shiny_scanner", "Shiny Scanner", "Duration (minutes)", 10, 240),
+        SNIPER("shiny_sniper", "Shiny Sniper", "Duration (minutes)", 10, 240);
+
+        final String id, title, quantity;
+        final int defaultCount, maxCount;
+
+        Kind(String id, String title, String quantity, int defaultCount, int maxCount) {
+            this.id = id;
+            this.title = title;
+            this.quantity = quantity;
+            this.defaultCount = defaultCount;
+            this.maxCount = maxCount;
+        }
+
+        static Kind fromId(String id) {
+            for (Kind kind : values()) if (kind.id.equals(id)) return kind;
+            throw new IllegalArgumentException("Unknown activity");
+        }
+    }
+
     static final class Step {
         final String id;
         final int dailyMask, count, catchM, spinM, speed;
         final int routeCatchM, routeSpinM, routeSpeed;
+        final int walkDistanceM;
         final boolean loop;
+        final Kind kind;
 
         Step(int mask, int count, boolean loop, int catchM, int spinM, int speed) {
             this(java.util.UUID.randomUUID().toString(), mask, count, loop, catchM, spinM, speed);
@@ -52,10 +84,25 @@ final class AutomationManagerPlan {
 
         Step(String id, int mask, int count, boolean loop, int catchM, int spinM, int speed,
              int routeCatchM, int routeSpinM, int routeSpeed) {
+            this(id, mask != 0 ? Kind.DAILIES : Kind.WALK, mask, count, loop,
+                catchM, spinM, speed, routeCatchM, routeSpinM, routeSpeed);
+        }
+
+        Step(String id, Kind kind, int mask, int count, boolean loop, int catchM, int spinM, int speed,
+             int routeCatchM, int routeSpinM, int routeSpeed) {
+            this(id, kind, mask, count, loop, catchM, spinM, speed, routeCatchM, routeSpinM, routeSpeed, 0);
+        }
+
+        Step(String id, Kind kind, int mask, int count, boolean loop, int catchM, int spinM, int speed,
+             int routeCatchM, int routeSpinM, int routeSpeed, int walkDistanceM) {
+            this.kind = kind;
+            if (walkDistanceM < 0 || walkDistanceM > 100_000 || (walkDistanceM != 0 && kind != Kind.WALK))
+                throw new IllegalArgumentException("Invalid walk distance");
+            this.walkDistanceM = walkDistanceM;
             if (!id.matches("[a-zA-Z0-9-]{1,48}")) throw new IllegalArgumentException("Invalid activity id");
             this.id = id;
-            if (mask < 0 || mask > 511 || count < 1 || count > 500 || catchM < -1 || catchM > 50
-                    || spinM < -1 || spinM > 80 || speed < -1 || speed > 30 || (mask != 0 && loop)
+            if (mask < 0 || mask > 511 || count < 1 || count > kind.maxCount || (mask != 0) != (kind == Kind.DAILIES) || catchM < -1 || catchM > 50
+                    || spinM < -1 || spinM > 80 || speed < -1 || speed > 30 || (kind != Kind.WALK && loop)
                     || routeCatchM < -1 || routeCatchM > 50 || routeSpinM < -1 || routeSpinM > 80
                     || routeSpeed < -1 || routeSpeed > 30)
                 throw new IllegalArgumentException("Invalid activity settings");
@@ -70,12 +117,36 @@ final class AutomationManagerPlan {
             this.routeSpeed = routeSpeed;
         }
 
-        boolean daily() { return dailyMask != 0; }
-        String title() { return daily() ? "EZ Button Dailies" : "Auto-walk"; }
+        static Step create(Kind kind) {
+            return new Step(java.util.UUID.randomUUID().toString(), kind, 0, kind.defaultCount, false,
+                0, 0, 0, -1, -1, -1);
+        }
+
+        boolean daily() { return kind == Kind.DAILIES; }
+        boolean walk() { return kind == Kind.WALK; }
+        String typeId() { return kind.id; }
+        String title() { return kind.title; }
+
+        String summary() {
+            if (kind == Kind.BREAK) {
+                return count + " min" + (catchM != 0 ? " · Catch" : "") + (spinM != 0 ? " · Spin" : "");
+            }
+            if (kind == Kind.GIFTS) return "Send and open gifts";
+            if (walk()) return count + " nearby stops" + (walkDistanceM > 0 ? " · " + walkDistanceM + " m limit" : "")
+                + (loop ? " · Loop" : "");
+            return kind.quantity + " · " + count;
+        }
+
+        /** Creates an independent copy with a fresh step ID (non-final copies clear {@code loop}). */
+        Step duplicate(boolean keepLoop) {
+            return new Step(java.util.UUID.randomUUID().toString(), kind, dailyMask, count,
+                keepLoop && loop, catchM, spinM, speed, routeCatchM, routeSpinM, routeSpeed, walkDistanceM);
+        }
 
         String encode() {
             return dailyMask + "," + count + "," + (loop ? 1 : 0) + "," + catchM + "," + spinM + "," + speed + "," + id
-                + "," + routeCatchM + "," + routeSpinM + "," + routeSpeed;
+                + "," + routeCatchM + "," + routeSpinM + "," + routeSpeed
+                + (walkDistanceM != 0 ? "," + kind.id + "," + walkDistanceM : walk() || daily() ? "" : "," + kind.id);
         }
     }
 
@@ -86,14 +157,16 @@ final class AutomationManagerPlan {
         try {
             for (String row : value.split(";", -1)) {
                 String[] f = row.split(",", -1);
-                if (steps.size() >= LIMIT || (f.length != 6 && f.length != 7 && f.length != 10) || !("0".equals(f[2]) || "1".equals(f[2])))
+                if (steps.size() >= LIMIT || (f.length != 6 && f.length != 7 && f.length != 10 && f.length != 11 && f.length != 12) || !("0".equals(f[2]) || "1".equals(f[2])))
                     throw new IllegalArgumentException();
                 int catchM = Integer.parseInt(f[3]), spinM = Integer.parseInt(f[4]), speed = Integer.parseInt(f[5]);
+                int mask = Integer.parseInt(f[0]);
+                Kind kind = f.length >= 11 ? Kind.fromId(f[10]) : mask != 0 ? Kind.DAILIES : Kind.WALK;
                 steps.add(new Step(f.length >= 7 ? f[6] : "legacy-" + steps.size(),
-                    Integer.parseInt(f[0]), Integer.parseInt(f[1]), "1".equals(f[2]), catchM, spinM, speed,
-                    f.length == 10 ? Integer.parseInt(f[7]) : catchM,
-                    f.length == 10 ? Integer.parseInt(f[8]) : spinM,
-                    f.length == 10 ? Integer.parseInt(f[9]) : speed));
+                    kind, mask, Integer.parseInt(f[1]), "1".equals(f[2]), catchM, spinM, speed,
+                    f.length >= 10 ? Integer.parseInt(f[7]) : catchM,
+                    f.length >= 10 ? Integer.parseInt(f[8]) : spinM,
+                    f.length >= 10 ? Integer.parseInt(f[9]) : speed, f.length == 12 ? Integer.parseInt(f[11]) : 0));
             }
         } catch (IllegalArgumentException invalid) {
             steps.clear();
