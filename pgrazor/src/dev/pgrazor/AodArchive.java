@@ -47,6 +47,10 @@ final class AodArchive {
         return run!=null&&!run.managed&&run.account.equals(account)?run:null;
     }
 
+    static synchronized boolean hasLiveStandalone(){
+        return liveStandalone(AccountProfiles.currentId())!=null;
+    }
+
     // The switch restarts the game. Only the intended profile may restore this
     // display preference. No statistics, running tasks or account labels cross over.
     private static File switchFile(){

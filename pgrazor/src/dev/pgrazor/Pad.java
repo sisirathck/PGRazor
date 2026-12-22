@@ -638,7 +638,7 @@ public final class Pad {
             if(!settings.isVisible())screenBlank.returnFromSettings();
         }
         if(moon!=null){
-            boolean visible=!Control.screenBlankActive()&&!settings.isVisible()&&!overlaysHidden
+            boolean visible=Control.amoledIconVisible()&&!Control.screenBlankActive()&&!settings.isVisible()&&!overlaysHidden
                 &&(quickMenu==null||!quickMenu.isShowing());
             moon.setVisibility(visible?View.VISIBLE:View.GONE);
         }

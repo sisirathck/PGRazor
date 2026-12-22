@@ -80,7 +80,7 @@ final class SettingsPanel {
     private Switch skipTeleportSwitch;
     private Switch idleWalkSwitch, locationSwitch, vgpSwitch, joystickSwitch, cooldownSwitch, localTimeSwitch, encounterCounterSwitch, encounterOverlaySwitch, spawnSwitch, autoTransferSwitch,
         quickSpinSwitch, bulkTransferSwitch, radiusSpinSwitch, showRewardsSwitch, berrySwitch, quickSummarySwitch, catchPreviewSwitch, luckyEggSwitch, starPieceSwitch, curveSwitch, alwaysHitSwitch, arSwitch, blockNonShinySwitch, transferOverlaySwitch, catchChanceSwitch, autoBallSwitch, autoThrowSwitch, autoThrowMapSwitch, skipCutscenesSwitch, friendEggSwitch, concealUsernameSwitch, routeGiftSwitch,
-        batteryResSwitch, batteryFpsSwitch, batteryQualitySwitch, batteryWorldSwitch, proximityPocketSwitch;
+        batteryResSwitch, batteryFpsSwitch, batteryQualitySwitch, batteryWorldSwitch, proximityPocketSwitch, amoledIconSwitch, amoledResetSwitch;
     private Button autoBallTarget, berryPriority, areaCatch;
     // Transfer keep-IV cutoff: a slider and a number field that mirror each other.
     private LinearLayout transferKeepIvRow;
@@ -1078,6 +1078,12 @@ final class SettingsPanel {
             Control.setPowerMode(2);
             host.refresh();
         });
+        amoledIconSwitch = switchRow(battery, "Display icon on screen"); amoledIconSwitch.setChecked(Control.amoledIconVisible());
+        amoledIconSwitch.setOnCheckedChangeListener((v,checked) -> { if(checked!=Control.amoledIconVisible()){ Control.setAmoledIconVisible(checked); host.refresh(); } });
+        caption(battery, "Shows the floating moon button on the map to open Minimal AMOLED.");
+        amoledResetSwitch = switchRow(battery, "Reset stats on Return to game"); amoledResetSwitch.setChecked(Control.amoledResetOnReturn());
+        amoledResetSwitch.setOnCheckedChangeListener((v,checked) -> { if(checked!=Control.amoledResetOnReturn())Control.setAmoledResetOnReturn(checked); });
+        caption(battery, "Starts AMOLED stats, catches, and elapsed time at zero after Return to game. Turn off to keep the session running until the app closes or Automation Manager starts/stops.");
         proximityPocketSwitch = switchRow(battery, "Proximity pocket mode"); proximityPocketSwitch.setChecked(Control.proximityPocketMode());
         proximityPocketSwitch.setOnCheckedChangeListener((v,checked) -> { if(checked!=Control.proximityPocketMode()){ Control.setProximityPocketMode(checked); host.refresh(); } });
         caption(battery, "Turns the screen off after 5 s in your pocket. The game and automation keep running.");
@@ -1464,6 +1470,7 @@ final class SettingsPanel {
         routeGiftSwitch.setChecked(Control.routeGiftExchange());
         batteryWorldSwitch.setChecked(Control.batteryNoWorld());
         batteryResSwitch.setChecked(Control.batteryLowRes());batteryFpsSwitch.setChecked(Control.batteryFps20());batteryQualitySwitch.setChecked(Control.batteryLowQuality());proximityPocketSwitch.setChecked(Control.proximityPocketMode());
+        amoledIconSwitch.setChecked(Control.amoledIconVisible());amoledResetSwitch.setChecked(Control.amoledResetOnReturn());
         status(cutsceneStatus,Control.cutsceneSkipStatus());
         refreshHealing();
         refreshSmartBattle();

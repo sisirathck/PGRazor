@@ -112,20 +112,26 @@ final class ScreenBlankOverlay {
 
     private long nextInventory;
     private String sessionAccount;
-    private AutomationManager.DashboardSession run;
+    private AutomationManager.DashboardSession run, returnedFromRun;
+    private boolean freshSession, detachedBaseline;
     private FrameLayout dashboardHost;
     private int renderedMode;
     private void captureBaseline(long nowMs) {
         sessionAccount=AccountProfiles.currentId();
         run=AutomationManager.dashboardSession();
         boolean sameAccount=run!=null && sessionAccount.equals(run.account);
-        AodArchive.Run live=sameAccount?null:AodArchive.liveStandalone(sessionAccount);
-        sessionActivatedAtMs=sameAccount?run.started:(live!=null?live.start:nowMs);
-        baselineValues=sameAccount && run.baseline!=null?run.baseline:(live!=null?live.baseline:SessionStats.snapshotLatest());
+        boolean reset=freshSession && run==returnedFromRun;
+        freshSession=false;
+        returnedFromRun=null;
+        detachedBaseline=reset && sameAccount;
+        AodArchive.Run live=(sameAccount||reset)?null:AodArchive.liveStandalone(sessionAccount);
+        sessionActivatedAtMs=(sameAccount&&!reset)?run.started:(live!=null?live.start:nowMs);
+        baselineValues=(sameAccount&&!reset&&run.baseline!=null)?run.baseline
+            :(live!=null?live.baseline:SessionStats.snapshotLatest());
         sessionCatchTotal=0;
-        if(!sameAccount && live==null){
+        if(reset||(!sameAccount&&live==null)){
             Control.aodCatches.reset();
-            AodArchive.begin(nowMs,false,baselineValues);
+            AodArchive.begin(nowMs,sameAccount,baselineValues);
         }
         Control.aodBoosts.reset();
         nextInventory=0;
@@ -1182,7 +1188,7 @@ final class ScreenBlankOverlay {
         String elapsed = formatElapsed(Math.max(0L, nowMs - sessionActivatedAtMs));
         textIfChanged(sessionVal, elapsed);
         if(baselineValues==null)
-            baselineValues=run!=null && sessionAccount.equals(run.account) && run.baseline!=null
+            baselineValues=!detachedBaseline && run!=null && sessionAccount.equals(run.account) && run.baseline!=null
                 ?run.baseline:SessionStats.snapshotLatest();
         SessionStatsHistory.Change change=SessionStats.since(baselineValues);
         if(change==null){setStatValues("—","—","—","—","—");return;}
@@ -1249,9 +1255,11 @@ final class ScreenBlankOverlay {
         }
         handler.removeCallbacks(refreshTick);
         if(showing){
-            if(!AutomationManager.active()&&Control.powerMode()==0){
-                AodArchive.finish(false);
+            if(Control.powerMode()==0 && Control.amoledResetOnReturn()){
+                AodArchive.finish(AutomationManager.active());
                 Control.aodCatches.reset();
+                freshSession=true;
+                returnedFromRun=AutomationManager.dashboardSession();
             }else AodArchive.save(false);
             Control.aodBoosts.reset();
         }
@@ -1269,7 +1277,8 @@ final class ScreenBlankOverlay {
         caughtVal = null;
         stopsVal = null;
         kmVal = null;
-        if(run==null || run!=AutomationManager.dashboardSession())baselineValues=null;
+        if(freshSession || run==null || run!=AutomationManager.dashboardSession())baselineValues=null;
+        if(freshSession){run=null;detachedBaseline=false;}
         battlePanel=null;
         map=null;
 

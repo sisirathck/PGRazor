@@ -50,6 +50,9 @@ public class SettingsBackupRulesTest {
         JSONObject pocket=valid();pocket.getJSONObject("settings").put("proximityPocketMode","true");SettingsBackupRules.validate(pocket);
         pocket.getJSONObject("settings").put("proximityPocketMode","false");SettingsBackupRules.validate(pocket);
         pocket.getJSONObject("settings").put("proximityPocketMode","yes");rejects(pocket);
+        JSONObject amoled=valid();amoled.getJSONObject("settings").put("amoledIconVisible","false").put("amoledResetOnReturn","false");SettingsBackupRules.validate(amoled);
+        amoled.getJSONObject("settings").put("amoledIconVisible","true").put("amoledResetOnReturn","true");SettingsBackupRules.validate(amoled);
+        amoled.getJSONObject("settings").put("amoledResetOnReturn","yes");rejects(amoled);
 
         JSONObject legacyTrigger=valid();legacyTrigger.getJSONObject("settings").put("vgpTriggerEnabled","true").put("vgpTriggerMetric","2").put("vgpTriggerWindow","0").put("vgpTriggerOff","100000").put("vgpTriggerOn","0");
         SettingsBackupRules.validate(legacyTrigger);

@@ -993,7 +993,7 @@ public final class Control {
     public static String bulkTransferConfig(){return "B1|"+(bulkTransferSpecials?1:0);}
     // Auto-tag catches (Automation Manager, slot 32): tags kept catches across all matching rules
     // (IV multiples of 10, 0% IV, Lv N+, GL/UL/ML Top N, Shiny, Shadow, Dynamax, Gigantamax, Raid,
-    // Research, Legendary, BG, Costume, Event, XXL/XXS, #Evolve, #Gym, and country via Geocoder).
+    // Research, Legendary, BG, Costume, Event, XXL/XXS, evolve, Gym, and country via Geocoder).
     private static final java.util.concurrent.ConcurrentHashMap<String,String> autoTagCountryCache=new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.Set<String> autoTagGeoPending=java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
     private static final java.util.concurrent.ExecutorService autoTagGeo=java.util.concurrent.Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"auto-tag-geo");t.setDaemon(true);return t;});
@@ -1155,6 +1155,7 @@ public final class Control {
     // values back when a setting is turned off.
     private static volatile boolean batteryLowRes, batteryFps20, batteryLowQuality, proximityPocketMode, pocketBlackout;
     private static volatile boolean batteryNoWorld;
+    private static volatile boolean amoledIconVisible = true, amoledResetOnReturn = true;
     private static volatile int powerMode;
     static final AodCatches aodCatches = new AodCatches();
     static final AodBoosts aodBoosts = new AodBoosts();
@@ -1176,6 +1177,18 @@ public final class Control {
     public static void setBatteryFps20(boolean on){batteryFps20=on;saveSettings();event("battery","20 fps cap "+(on?"ON":"OFF"));}
     public static void setBatteryLowQuality(boolean on){batteryLowQuality=on;saveSettings();event("battery","minimal graphics "+(on?"ON":"OFF"));}
     public static void setProximityPocketMode(boolean on){proximityPocketMode=on;if(!on)pocketBlackout=false;saveSettings();event("battery","proximity pocket mode "+(on?"ON":"OFF"));}
+    public static boolean amoledIconVisible(){return amoledIconVisible;}
+    public static void setAmoledIconVisible(boolean on){amoledIconVisible=on;saveSettings();event("battery","amoled icon "+(on?"ON":"OFF"));}
+    public static boolean amoledResetOnReturn(){return amoledResetOnReturn;}
+    public static void setAmoledResetOnReturn(boolean on){
+        amoledResetOnReturn=on;
+        if(on&&!screenBlankActive()&&!AutomationManager.active()){
+            AodArchive.finish(false);
+            aodCatches.reset();
+        }
+        saveSettings();
+        event("battery","amoled reset on return "+(on?"ON":"OFF"));
+    }
     static void setPocketBlackout(boolean on){pocketBlackout=on;}
     /** "B3|lowRes|fps20|minimalGraphics|blackScreen|noWorld" for the native graphics module (transport slot 20). */
     public static String batteryConfig(){
@@ -1936,6 +1949,8 @@ public final class Control {
                 batteryLowQuality=Boolean.parseBoolean(p.getProperty("batteryLowQuality","false"));
                 batteryNoWorld=Boolean.parseBoolean(p.getProperty("batteryNoWorld","false"));
                 proximityPocketMode=Boolean.parseBoolean(p.getProperty("proximityPocketMode","false"));
+                amoledIconVisible=Boolean.parseBoolean(p.getProperty("amoledIconVisible","true"));
+                amoledResetOnReturn=Boolean.parseBoolean(p.getProperty("amoledResetOnReturn","true"));
                 healEnabled=Boolean.parseBoolean(p.getProperty("smartHealEnabled","false"));
                 smartBattle=Boolean.parseBoolean(p.getProperty("smartBattle","false"));
                 healRevive=Boolean.parseBoolean(p.getProperty("smartHealRevive","true"));
@@ -2057,6 +2072,7 @@ public final class Control {
         p.setProperty("catchChance",String.valueOf(catchChanceShown)); p.setProperty("catchPreview",String.valueOf(catchPreview)); p.setProperty("autoLuckyEgg",String.valueOf(autoLuckyEgg)); p.setProperty("autoStarPiece",String.valueOf(autoStarPiece)); p.setProperty("eggPreview",String.valueOf(eggPreview)); p.setProperty("autoBall",String.valueOf(autoBall)); p.setProperty("autoBallTarget",String.valueOf(autoBallTarget)); p.setProperty("autoThrow",String.valueOf(autoThrow)); p.setProperty("autoThrowOnMap",String.valueOf(autoThrowOnMap)); p.setProperty("blockNonShiny",String.valueOf(blockNonShiny)); p.setProperty("areaCatch",String.valueOf(areaCatch)); p.setProperty("radiusSpin",String.valueOf(radiusSpin)); p.setProperty("showRewards",String.valueOf(showRewards));
         p.setProperty("pvpKeepLeagues",String.valueOf(pvpKeepLeagues)); p.setProperty("skipCutscenes",String.valueOf(skipCutscenes)); p.setProperty("friendLevelUpLuckyEgg",String.valueOf(friendLevelUpLuckyEgg)); p.setProperty("concealUsername",String.valueOf(concealUsername)); p.setProperty("bulkTransferSpecials",String.valueOf(bulkTransferSpecials)); p.setProperty("concealUsernameText",concealUsernameText); p.setProperty("routeGiftExchange",String.valueOf(routeGiftExchange));
         p.setProperty("batteryLowRes",String.valueOf(batteryLowRes)); p.setProperty("batteryFps20",String.valueOf(batteryFps20)); p.setProperty("batteryLowQuality",String.valueOf(batteryLowQuality)); p.setProperty("batteryNoWorld",String.valueOf(batteryNoWorld)); p.setProperty("proximityPocketMode",String.valueOf(proximityPocketMode));
+        p.setProperty("amoledIconVisible",String.valueOf(amoledIconVisible)); p.setProperty("amoledResetOnReturn",String.valueOf(amoledResetOnReturn));
         p.setProperty("smartBattle",String.valueOf(smartBattle));
         p.setProperty("smartHealEnabled",String.valueOf(healEnabled)); p.setProperty("smartHealRevive",String.valueOf(healRevive)); p.setProperty("smartHealFull",String.valueOf(healFull));
         p.setProperty("smartHealWhen",String.valueOf(healWhen)); p.setProperty("smartHealThreshold",String.valueOf(healThreshold));
@@ -2161,7 +2177,7 @@ public final class Control {
     /** The current encounter's class (lowercased), for naming a hand-thrown catch's kind on the live map. */
     static String encounterClass(){return cooldownEncounter;}
     private static boolean recordDashboardEvent(){
-        return (screenBlankActive()||AutomationManager.active()) && AccountProfiles.allowed();
+        return (screenBlankActive()||AutomationManager.active()||(!amoledResetOnReturn&&AodArchive.hasLiveStandalone())) && AccountProfiles.allowed();
     }
     public static void event(String kind, String detail) {
         if("catch-record".equals(kind)){if(recordDashboardEvent()){aodCatches.add(detail,SystemClock.elapsedRealtime());AutomationManager.lastCatchTime=System.currentTimeMillis();}Cooldown.noteCatch(detail);LiveShare.recordCatchJson(detail);return;}  // not logged: one per catch, sent on only when sharing; Cooldown history shows the Pokémon

@@ -505,9 +505,9 @@ public final class AutomationManagerDialog {
         });
 
         final TextView[] gymCpVal = new TextView[1];
-        final LinearLayout gymCpRow = AutomationDesign.subRow(ui, container, "#Gym min CP", gymCpVal, false, true, v ->
-            promptBoostNumber(activity, ui, "#Gym minimum CP",
-                "Tag kept Pokémon at or above this CP with #Gym (" + AutoTagPreferences.MIN_GYM_CP
+        final LinearLayout gymCpRow = AutomationDesign.subRow(ui, container, "Gym min CP", gymCpVal, false, true, v ->
+            promptBoostNumber(activity, ui, "Gym minimum CP",
+                "Tag kept Pokémon at or above this CP with Gym (" + AutoTagPreferences.MIN_GYM_CP
                     + "–" + AutoTagPreferences.MAX_GYM_CP + ").",
                 AutomationManager.autoTagGymMinCp(),
                 AutoTagPreferences.MIN_GYM_CP, AutoTagPreferences.MAX_GYM_CP, n -> {
