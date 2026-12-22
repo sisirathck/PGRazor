@@ -32,10 +32,9 @@ final class SmartItemsDialog {
     private final AlertDialog dialog;
     private final TextView[] groups = new TextView[SmartItems.GROUP_NAMES.length];
     private final boolean[] expanded = new boolean[SmartItems.GROUP_NAMES.length];
-    private boolean nonRecyclableExpanded;
     private final List<SmartItems.ItemDef> items = new ArrayList<>();
     private final List<TextView> itemLabels = new ArrayList<>();
-    private TextView summary, target, minimum, preset, nonRecyclableHeader;
+    private TextView summary, target, minimum, preset;
     private ProgressBar bar;
     private int builtItemCount = -1;
 
@@ -230,17 +229,6 @@ final class SmartItemsDialog {
                 }
             }
         }
-        LinearLayout protectedSection = column(ui);
-        nonRecyclableHeader = line(root, (nonRecyclableExpanded ? "▾  " : "▸  ") + "Non-recyclable (protected)", v -> {
-            nonRecyclableExpanded = !nonRecyclableExpanded;
-            protectedSection.setVisibility(nonRecyclableExpanded ? View.VISIBLE : View.GONE);
-            nonRecyclableHeader.setText((nonRecyclableExpanded ? "▾  " : "▸  ") + "Non-recyclable (protected)");
-        });
-        root.addView(protectedSection);
-        protectedSection.setVisibility(nonRecyclableExpanded ? View.VISIBLE : View.GONE);
-        for (String protectedName : SmartItems.NON_RECYCLABLE)
-            line(protectedSection, protectedName + "   Always kept", null);
-        line(protectedSection, "Items without a trash icon in Pokémon GO cannot be discarded.", null);
         line(root, "Boost reserves · % of total bag", null);
         for (AutomationManagerPreferences.BoostItem item : AutomationManagerPreferences.BoostItem.values()) {
             if (!item.hasReserve) continue;

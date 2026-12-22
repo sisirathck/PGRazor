@@ -74,9 +74,6 @@ final class SmartItems {
         new ItemDef(1404, "Star Piece", GROUP_BOOSTS),
         new ItemDef(707, "Poffin", GROUP_BOOSTS),
     };
-    static final String[] NON_RECYCLABLE = {
-        "Master Ball", "Camera", "Explorer Gadget", "Rocket Radar", "Shadow Shard", "Gimmighoul Coins"
-    };
 
     boolean enabled, smart = true;
     int target = 97, minimum = 30;
