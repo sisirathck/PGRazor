@@ -19,7 +19,7 @@ constexpr size_t kMaxJsonBytes = 96 * 1024; // keeps the shared transport queue 
 constexpr uint64_t kMaxSession = (1ULL << 53) - 1;
 
 // "Y1|<session>|<on>". session is 1..2^53-1 (an exact Java long); on is 0 or 1.
-struct Command { uint64_t session = 0; bool on = false; };
+struct Command { uint64_t session = 0; bool on = false; uint64_t request=0, encounter=0; int action=0; };
 
 inline bool parse_uint(const char *&p, const char *end, uint64_t max, uint64_t &out) {
   if (p >= end || *p < '0' || *p > '9') return false;
@@ -35,6 +35,16 @@ inline bool parse_uint(const char *&p, const char *end, uint64_t max, uint64_t &
 
 inline bool parse_command(const char *s, size_t n, Command &out) {
   out = Command{};
+  if(s&&n>=12&&n<=90&&std::memcmp(s,"Y2|",3)==0){
+    const char *p=s+3,*end=s+n;uint64_t session=0,on=0,request=0,id=0,keep=0;
+    auto separator=[&](){if(p>=end||*p!='|')return false;++p;return true;};
+    if(!parse_uint(p,end,kMaxSession,session)||!session||!separator()||
+       !parse_uint(p,end,1,on)||on!=1||!separator()||
+       !parse_uint(p,end,kMaxSession,request)||!request||!separator()||
+       !parse_uint(p,end,UINT64_MAX,id)||!id||!separator()||
+       !parse_uint(p,end,2,keep)||p!=end)return false;
+    out.session=session;out.on=true;out.request=request;out.encounter=id;out.action=int(keep);return true;
+  }
   if (!s || n < 6 || n > 40 || std::memcmp(s, "Y1|", 3) != 0) return false;
   const char *p = s + 3, *end = s + n;
   uint64_t session = 0, on = 0;

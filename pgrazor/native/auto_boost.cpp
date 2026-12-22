@@ -13,8 +13,7 @@
 
 // Runtime. Every 10 s on the map the player's active buffs (IPlayerBuffService.ActiveBuffs) and
 // active incense (IPlayerBuffService.get_ActiveIncense) are read.
-// - Lucky Egg & Star Piece use IPlayerBuffService.SelectBuff + PlayerBuffSelectionGuiController.PressUse.
-// - Regular Incense & Daily Adventure Incense use IPlayerBuffService.ActivateBuffItem (matching dailies.cpp).
+// All four items use IPlayerBuffService.ActivateBuffItem. Confirm via active buffs.
 // Each item respects its configured reserve (stock > reserve) and minimum interval (minutes).
 namespace {
 using namespace pgr_shared_meta;
@@ -68,12 +67,20 @@ void status(const char *phase,const std::string &message){event(std::string("{\"
 
 // Slot 26 settings, honoured only with a fresh snapshot while the game is active, the account ready
 // and the map showing (the same gates Smart healing uses).
-Config configured(bool &on_map){
+Config configured(bool &on_map,bool &dashboard,int &request,uint64_t &serial){
  Config c;on_map=false;auto tr=transport();PgrRuntimeTransportSample a{};char s[128]{};uint32_t n=0;
  if(!tr||tr->sample(&a)||!a.snapshot_fresh||a.fault||tr->get_string(26,s,sizeof(s)-1,&n)||n>=sizeof(s))return {};
- s[n]=0;c=parse(s);if(!c.valid)return {};
+ s[n]=0;
+ const char *settings=s;
+ if(!std::memcmp(s,"B4|",3)){
+  unsigned long long value=0;int offset=0;
+  if(std::sscanf(s,"B4|%d|%llu|%n",&request,&value,&offset)!=2||offset<=0||request<0||request>4)return {};
+  serial=uint64_t(value);settings=s+offset;dashboard=true;
+ }
+ c=parse(settings);if(!c.valid){dashboard=false;return {};}
  int active=0,ready=0,map=0;tr->get_bool(3,&active);tr->get_bool(16,&ready);tr->get_bool(38,&map);
  if(!active||!ready){
+  dashboard=false;request=0;
   c.egg=c.star=c.incense=c.daily_incense=false;
   for(auto &r:c.rules)r.enabled=false;
  }
@@ -87,11 +94,11 @@ struct Boost {
  uint64_t not_before=0;uint64_t last_used_ms=0;int misses=0;bool pending=false;
 };
 struct State {
- Root buffs_service,items,master,daily_service;
- void *buff_iface=nullptr,*buff_base=nullptr,*is_active=nullptr;int main_menu=0;
- void *screen_class=nullptr,*state_field=nullptr,*find_all=nullptr,*alive=nullptr;
+ Root buffs_service,items,daily_service;
+ void *buff_iface=nullptr,*buff_base=nullptr,*is_active=nullptr;
+ void *incense_class=nullptr,*server_now=nullptr;
  void *activate_buff_item=nullptr,*get_active_incense=nullptr,*daily_is_usable=nullptr;
- int confirm=-1;uint64_t confirm_until=0,next_confirm=0;
+ uint64_t last_request=0;
  Boost boost[4]={
   {"Lucky Egg","LuckyEgg",false,false},
   {"Star Piece","StarPiece",false,false},
@@ -102,30 +109,23 @@ struct State {
 } st;
 
 void prepare(){
- if(st.buffs_service&&st.items&&st.master)return;
+ if(st.buffs_service&&st.items&&st.boost[3].item>0)return;
  st.buffs_service=resolve(cls("Niantic.Holoholo.Items","IPlayerBuffService"));
  st.items=resolve(cls("Niantic.Holoholo","IItemBag"));
- st.master=resolve(cls("","IGameMasterData"));
- require(st.buffs_service&&st.items&&st.master,"buff service, item bag or game data unavailable");
+ require(st.buffs_service&&st.items,"buff service, item bag or game data unavailable");
  if(!st.daily_service){
   void *dc=cls_opt("Items.PlayerBuffs.Incense","IDailyIncenseService");
   if(dc){st.daily_service=resolve(dc);if(st.daily_service)st.daily_is_usable=method_opt(klass(st.daily_service.get()),"get_IsUsable",0);}
  }
- if(!st.buff_iface){
+ if(!st.boost[3].item){
   st.buff_iface=cls("Niantic.Holoholo.Items","IPlayerBuff");
   st.buff_base=cls("Niantic.Holoholo.Items","ItemBuffBase");
   st.is_active=method(st.buff_base,"get_IsActive",0);
-  void *select=method(klass(st.buffs_service.get()),"SelectBuff",3);
-  void *source_type=const_cast<void*>(fn<const void*(*)(void*,uint32_t)>(boot.meta.method_get_param)(select,1));require(source_type,"SelectBuff source type");
-  void *source_class=fn<void*(*)(const void*)>(exp("class_from_type"))(source_type);require(source_class,"SelectionSource");
-  st.main_menu=literal(source_class,"MainMenu");
-  st.screen_class=cls("Niantic.Holoholo.Items","PlayerBuffSelectionGuiController");
-  st.state_field=fn<void*(*)(void*,const char*)>(boot.meta.class_get_field_from_name)(cls("Niantic.Holoholo.NUI","GuiController"),"currentState");require(st.state_field,"GuiController.currentState");
-  st.find_all=method(cls("UnityEngine","Resources"),"FindObjectsOfTypeAll",1);
-  st.alive=method(cls("UnityEngine","Object"),"op_Implicit",1);
-  st.activate_buff_item=method_opt(klass(st.buffs_service.get()),"ActivateBuffItem",1);
-  st.get_active_incense=method_opt(klass(st.buffs_service.get()),"get_ActiveIncense",0);
+  st.activate_buff_item=method(klass(st.buffs_service.get()),"ActivateBuffItem",1);
+  st.get_active_incense=method(klass(st.buffs_service.get()),"get_ActiveIncense",0);
   void *item=cls("Holoholo.Rpc","Item");
+  st.incense_class=cls_opt("Niantic.Holoholo.Items","Incense");
+  st.server_now=method_opt(cls_opt("Niantic.Holoholo","TimeUtil"),"ServerNowMs",0);
   st.boost[0].klass=cls("Niantic.Holoholo.Items","LuckyEgg");
   st.boost[1].klass=cls("Niantic.Holoholo.Items","StarPiece");
   for(auto &b:st.boost){b.item=literal(item,b.item_field);require(b.item>0,b.item_field);}
@@ -133,9 +133,26 @@ void prepare(){
 }
 
 // Which boosts are currently running (active[2] and active[3] are true if ANY incense is active).
-void running(bool active[4]){
+int aod_seconds_left(void *buff){
+ try{
+  int64_t end=unbox<int64_t>(call(buff,"get_EndTimestamp"));
+  if(end>0&&end<100000000000LL)end*=1000;
+  // A missing server clock leaves the duration unknown.
+  if(!st.server_now)return -1;
+  int64_t wall=unbox<int64_t>(invoke(st.server_now,nullptr));
+  if(wall<=0)return -1;
+  if(end<=wall||end-wall>24LL*60*60*1000)return -1;
+  return int((end-wall+999)/1000);
+ }catch(const Failure&){return -1;}
+}
+void running(bool active[4],int *left){
  active[0]=active[1]=active[2]=active[3]=false;
+ const int inc=unbox<int32_t>(invoke(st.get_active_incense,st.buffs_service.get()));
+ const int incenseIndex=inc==st.boost[2].item?2:inc==st.boost[3].item?3:-1;
+ active[2]=active[3]=inc!=0;
+ if(incenseIndex>=0)left[incenseIndex]=-1;
  Root list(call(st.buffs_service.get(),"get_ActiveBuffs"));
+ require(bool(list),"Active buffs unavailable");
  if(list){
   void *k=klass(list.get());
   const int n=unbox<int32_t>(invoke(method(k,"get_Count",0),list.get()));require(n>=0&&n<=256,"buff list size");
@@ -145,27 +162,24 @@ void running(bool active[4]){
    for(int i=0;i<n;++i){
     void *b=at<void*>(array.get(),0x20+size_t(i)*8);if(!b)continue;
     void *bk=klass(b);
-    for(int j=0;j<2;++j)if(bk==st.boost[j].klass&&unbox<bool>(invoke(st.is_active,b)))active[j]=true;
+    if(incenseIndex>=0&&st.incense_class)try{
+     if(bk==st.incense_class||fn<bool(*)(void*,void*,bool)>(exp("class_is_subclass_of"))(bk,st.incense_class,false)){
+      auto field=fn<void*(*)(void*,const char*)>(boot.meta.class_get_field_from_name)(bk,"itemId");
+      if(field){
+       int32_t item=0;
+       fn<void(*)(void*,void*,void*)>(boot.runtime.field_get_value)(b,field,&item);
+       if(item==inc)left[incenseIndex]=aod_seconds_left(b);
+      }
+     }
+    }catch(const Failure&){}
+    for(int j=0;j<2;++j)if(bk==st.boost[j].klass&&unbox<bool>(invoke(st.is_active,b))){
+     active[j]=true;
+     if(left)left[j]=aod_seconds_left(b);
+    }
    }
   }
  }
- if(st.get_active_incense){
-  const int inc=unbox<int32_t>(invoke(st.get_active_incense,st.buffs_service.get()));
-  if(inc!=0){active[2]=true;active[3]=true;}
- }
-}
 
-// The open buff screen (GuiController.currentState 2), if any.
-Root open_screen(){
- Root type=type_object(st.screen_class);void *args[]={type.get()};Root arr(invoke(st.find_all,nullptr,args));if(!arr)return {};
- const size_t n=fn<size_t(*)(void*)>(exp("array_length"))(arr.get());
- for(size_t i=0;i<n&&i<8;++i){
-  void *o=at<void*>(arr.get(),0x20+i*8);if(!o)continue;
-  void *a[]={o};if(!unbox<bool>(invoke(st.alive,nullptr,a)))continue;
-  int32_t state=0;fn<void(*)(void*,void*,void*)>(boot.runtime.field_get_value)(o,st.state_field,&state);
-  if(state==2)return Root(o);
- }
- return {};
 }
 
 int stock(const Boost &b){
@@ -176,31 +190,13 @@ int stock(const Boost &b){
  int id=b.item;void *a[]={&id};const int n=unbox<int32_t>(call(st.items.get(),"GetItemCount",1,a));return n>0?n:0;
 }
 
-constexpr uint64_t kConfirmMs=8000,kConfirmPollMs=300;
-void use_popup_buff(int j,uint64_t now){
- Boost &b=st.boost[j];
- int id=b.item;void *a[]={&id};Root settings(call(st.master.get(),"GetItemSettings",1,a));require(bool(settings),"item settings unavailable");
- int source=st.main_menu;void *args[]={settings.get(),&source,nullptr};
- call(st.buffs_service.get(),"SelectBuff",3,args);
- b.pending=true;b.not_before=now+kSettleMs;st.confirm=j;st.confirm_until=now+kConfirmMs;st.next_confirm=now;
-}
-
-void confirm(uint64_t now){
- Boost &b=st.boost[st.confirm];
- if(Root screen=open_screen()){
-  call(screen.get(),"PressUse");st.confirm=-1;b.not_before=now+kSettleMs;b.last_used_ms=now;
-  status("used",std::string(b.name)+" used");return;
- }
- if(now>=st.confirm_until){st.confirm=-1;status("warning",std::string(b.name)+" screen did not open");}
-}
-
-void use_incense(int j,uint64_t now){
+void activate(int j,uint64_t now){
  Boost &b=st.boost[j];
  require(st.activate_buff_item!=nullptr,"ActivateBuffItem unavailable");
  int arg=b.item;void *args[]={&arg};
  invoke(st.activate_buff_item,st.buffs_service.get(),args);
  b.pending=true;b.not_before=now+kSettleMs;b.last_used_ms=now;
- status("used",std::string(b.name)+" used");
+ status("pending",std::string(b.name)+" requested");
 }
 
 void ensure_init(const PgrSharedMetadataOutput *metadata,uint64_t tid){
@@ -209,24 +205,41 @@ void ensure_init(const PgrSharedMetadataOutput *metadata,uint64_t tid){
  require(api&&api->snapshot(&boot)==0,"runtime unavailable");md=metadata;require(md,"shared metadata");owner=tid;initialized=true;
 }
 
-void tick(const Config &c,uint64_t now){
+void tick(const Config &c,uint64_t now,bool on_map,bool dashboard,int request,uint64_t serial){
  prepare();
- bool active[4];running(active);
+ bool active[4];int left[4]{},counts[4]{-1,-1,-1,-1};
+ running(active,left);
+ if(dashboard){
+  std::string data;
+  for(int i=0;i<4;++i){
+   try{if(!st.boost[i].is_daily||(st.daily_service&&st.daily_is_usable))counts[i]=stock(st.boost[i]);}catch(const Failure&){}
+   data+=std::to_string(counts[i])+"|"+std::to_string(left[i])+"|";
+  }
+  data+=active[2]?"1":"0";
+  data+=on_map?"|1":"|0";
+  PgrRuntimeTransportString fields[]={{"aod-boosts",10},{data.c_str(),uint32_t(data.size())}};
+  transport()->emit(19,nullptr,0,fields,2);
+  if(on_map&&request>0&&serial>st.last_request&&now>=serial&&now-serial<12000){
+   st.last_request=serial;
+   const int i=request-1;
+   Boost &b=st.boost[i];
+   if(counts[i]>0&&!active[i]&&now>=b.not_before&&(!b.is_incense||!st.boost[5-i].pending||now>=st.boost[5-i].not_before)){activate(i,now);st.next_poll=now+2000;return;}
+  }
+ }
+ if(!on_map)return;
  for(int j=0;j<4;++j){
   Boost &b=st.boost[j];
   const ItemRule &rule=c.rules[j];
-  if(active[j]){b.pending=false;b.misses=0;continue;}
+  if(active[j]){if(b.pending&&left[j]!=0)status("used",std::string(b.name)+" active");b.pending=false;b.misses=0;continue;}
   if(b.pending&&now>=b.not_before){
    b.pending=false;
    if(++b.misses>=kMaxMisses){b.misses=0;b.not_before=now+kBackoffMs;status("warning",std::string(b.name)+" did not start; trying again in 10 minutes");continue;}
   }
   if(!rule.enabled||b.pending)continue;
-  if(b.is_incense&&!st.activate_buff_item)continue;
+  if(b.is_incense&&st.boost[5-j].pending&&now<st.boost[5-j].not_before)continue;
   if(b.is_daily&&(!st.daily_service||!st.daily_is_usable))continue;
-  if(should_use_rule(true,false,stock(b),rule.reserve,now,b.not_before,b.last_used_ms,rule.interval_min)){
-   if(b.is_incense){use_incense(j,now);return;}
-   if(open_screen())return;
-   use_popup_buff(j,now);return;
+  if(should_use_rule(true,false,dashboard?counts[j]:stock(b),rule.reserve,now,b.not_before,b.last_used_ms,rule.interval_min)){
+   activate(j,now);return;
   }
  }
 }
@@ -235,31 +248,25 @@ void tick(const Config &c,uint64_t now){
 void pgr_auto_boost_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata){
  if(busy||faulted||!tid||tid!=uint64_t(gettid())||(owner&&owner!=tid))return;
  struct Guard{Guard(){busy=true;}~Guard(){busy=false;}}guard;
- bool on_map=false;const Config c=configured(on_map);const uint64_t now=clock_ms();
+ bool on_map=false,dashboard=false;int request=0;uint64_t serial=0;
+ const Config c=configured(on_map,dashboard,request,serial);const uint64_t now=clock_ms();
+ const bool new_request=dashboard&&on_map&&request>0&&serial>st.last_request&&now>=serial&&now-serial<12000;
  try{
-  if(st.confirm>=0){
-   if(!c.valid){
-    if(now>=st.confirm_until){st.boost[st.confirm].pending=false;st.confirm=-1;}
-    return;
-   }
-   if(!c.rules[st.confirm].enabled){st.boost[st.confirm].pending=false;st.confirm=-1;return;}
-   if(now<st.next_confirm)return;st.next_confirm=now+kConfirmPollMs;
-   require(fn<void*(*)()>(boot.runtime.thread_current)()!=nullptr,"owner thread not attached");
-   confirm(now);return;
-  }
-  if((!c.egg&&!c.star&&!c.incense&&!c.daily_incense)||!on_map||now<st.next_poll)return;
+  if(!dashboard&&((!c.egg&&!c.star&&!c.incense&&!c.daily_incense)||!on_map))return;
+  if(now<st.next_poll&&!new_request)return;
   st.next_poll=now+kPollMs;
   ensure_init(metadata,tid);
   require(fn<void*(*)()>(boot.runtime.thread_current)()!=nullptr,"owner thread not attached");
-  tick(c,now);
+  tick(c,now,on_map,dashboard,request,serial);
  }catch(const Failure &f){
-  st.buffs_service.reset();st.items.reset();st.master.reset();st.daily_service.reset();st.confirm=-1;st.next_poll=now+kPollMs*6;
+  st.buffs_service.reset();st.items.reset();st.daily_service.reset();st.next_poll=now+kPollMs*6;
+  if(new_request)st.last_request=serial;
   status("error",std::string("Auto boosts paused: ")+f.where);
  }catch(...){faulted=true;status("error","Auto boosts stopped after an unexpected error");}
 }
 
 void pgr_auto_boost_stop(uint64_t tid){
  if(!initialized||tid!=owner||tid!=uint64_t(gettid()))return;
- st.buffs_service.reset();st.items.reset();st.master.reset();st.daily_service.reset();st.confirm=-1;
+ st.buffs_service.reset();st.items.reset();st.daily_service.reset();
  for(auto &b:st.boost){b.pending=false;b.misses=0;b.not_before=0;b.last_used_ms=0;}
 }

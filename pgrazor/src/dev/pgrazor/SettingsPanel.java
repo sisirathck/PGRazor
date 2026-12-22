@@ -1068,6 +1068,14 @@ final class SettingsPanel {
         batteryWorldSwitch = switchRow(battery, "Hide the 3D world"); batteryWorldSwitch.setChecked(Control.batteryNoWorld());
         batteryWorldSwitch.setOnCheckedChangeListener((v,checked) -> { if(checked!=Control.batteryNoWorld())Control.setBatteryNoWorld(checked); });
         caption(battery, "Menus only. For unattended runs.");
+        launch(battery, "AMOLED · Minimal", () -> {
+            Control.setPowerMode(1);
+            host.refresh();
+        });
+        launch(battery, "AMOLED · Detailed 2D map", () -> {
+            Control.setPowerMode(2);
+            host.refresh();
+        });
         proximityPocketSwitch = switchRow(battery, "Proximity pocket mode"); proximityPocketSwitch.setChecked(Control.proximityPocketMode());
         proximityPocketSwitch.setOnCheckedChangeListener((v,checked) -> { if(checked!=Control.proximityPocketMode()){ Control.setProximityPocketMode(checked); host.refresh(); } });
         caption(battery, "Turns the screen off after 5 s in your pocket. The game and automation keep running.");

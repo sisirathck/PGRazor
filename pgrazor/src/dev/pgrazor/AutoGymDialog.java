@@ -55,7 +55,11 @@ public final class AutoGymDialog {
         final Button stop = new Button(ui); stop.setAllCaps(false); stop.setText("Stop"); body.addView(stop);
 
         final boolean[] refreshing = {false};
-        final View[] config = {area, travel, maxGyms, deploy, tag, fallback, feed};
+        final CheckBox maintain = new CheckBox(ui);
+        maintain.setText("Maintain five defenders"); body.addView(maintain);
+        final CheckBox coinCap = new CheckBox(ui);
+        coinCap.setText("Skip Auto Gym at 50 earned or projected PokéCoins today"); body.addView(coinCap);
+        final View[] config = {area, travel, maxGyms, deploy, tag, fallback, feed, maintain, coinCap};
         final Runnable update = () -> {
             refreshing[0] = true;
             boolean running = AutoGym.running() || multi.running();
@@ -67,6 +71,9 @@ public final class AutoGymDialog {
             deploy.setChecked(draft.deploy);
             fallback.setChecked(GymAutomationSettings.fallback());
             feed.setChecked(draft.feed);
+            maintain.setChecked(draft.maintainFiveDefenders);
+            coinCap.setChecked(draft.skipAtCoinCap);
+            if (draft.checksToday()) AutoGym.requestToday();
             for (View v : config) SettingsUi.enabled(v, !running);
             if (!draft.deploy) { SettingsUi.enabled(tag, false); SettingsUi.enabled(fallback, false); }
             start.setEnabled(!running);
@@ -88,6 +95,8 @@ public final class AutoGymDialog {
         maxGyms.setOnClickListener(v -> intInput(activity, draft, update, "Gyms to take down (0 = no limit)",
             AutoGymPreferences.MAX_GYMS_MIN, AutoGymPreferences.MAX_GYMS_MAX, draft.maxGyms, n -> draft.maxGyms = n));
         deploy.setOnCheckedChangeListener((v, on) -> { if (!refreshing[0]) { draft.deploy = on; apply(activity, draft, update); } });
+        maintain.setOnCheckedChangeListener((v, on) -> { if (!refreshing[0]) { draft.maintainFiveDefenders = on; apply(activity, draft, update); } });
+        coinCap.setOnCheckedChangeListener((v, on) -> { if (!refreshing[0]) { draft.skipAtCoinCap = on; apply(activity, draft, update); } });
         feed.setOnCheckedChangeListener((v, on) -> { if (!refreshing[0]) { draft.feed = on; apply(activity, draft, update); } });
         fallback.setOnCheckedChangeListener((v, on) -> { if (!refreshing[0]) { GymAutomationSettings.setFallback(on); update.run(); } });
 

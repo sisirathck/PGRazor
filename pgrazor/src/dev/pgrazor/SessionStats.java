@@ -20,6 +20,7 @@ public final class SessionStats {
     private static long savedAt;
     private static long version;
     private static boolean dirty;
+    private static TrainerXpProgress trainer;
 
     private static String key() {
         String id = AccountProfiles.currentId();
@@ -41,6 +42,7 @@ public final class SessionStats {
         if (current.equals(account)) return;
         if (store != null && !account.isEmpty() && dirty) store.edit().putString(account, history.save()).apply();
         account = current;
+        trainer = null;
         history.load(store == null ? "" : store.getString(current, ""), now);
         version++;
         dirty = false; savedAt = now;
@@ -48,10 +50,12 @@ public final class SessionStats {
     /** A native "session-stats" event: the counters read just now. */
     static void publish(String detail) {
         double[] values = new double[SessionStatsHistory.READ_COUNT];
+        int level;
         try {
             JSONObject o = new JSONObject(detail);
             if (!o.has("xp")) return;
             values[SessionStatsHistory.XP] = o.getDouble("xp");
+            level = o.optInt("level");
             values[SessionStatsHistory.CAUGHT] = o.getDouble("caught");
             values[SessionStatsHistory.SEEN] = o.getDouble("seen");
             values[SessionStatsHistory.STOPS] = o.getDouble("stops");
@@ -63,6 +67,7 @@ public final class SessionStats {
         synchronized (LOCK) {
             follow(now);
             if (!history.record(now, values)) return;
+            trainer = TrainerXpProgress.of(level, (long) values[SessionStatsHistory.XP]);
             version++;
             dirty = true;
             if (store != null && now - savedAt >= SAVE_MS) { store.edit().putString(account, history.save()).apply(); savedAt = now; dirty = false; }
@@ -71,6 +76,9 @@ public final class SessionStats {
     /** The change over the last {@code windowMs} for the signed-in account, or null before the first reading. */
     static SessionStatsHistory.Change change(long windowMs) {
         synchronized (LOCK) { follow(System.currentTimeMillis()); return history.change(windowMs); }
+    }
+    static TrainerXpProgress trainerProgress() {
+        synchronized (LOCK) { follow(System.currentTimeMillis()); return trainer; }
     }
     /** Increments whenever the active account's readings change. */
     static long version() {

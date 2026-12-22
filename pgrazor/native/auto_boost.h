@@ -4,9 +4,7 @@
 struct PgrSharedMetadataOutput;
 // Auto inventory boosts: Lucky Egg, Star Piece, Incense, and Daily Adventure Incense.
 // While the map shows, uses an enabled item whenever it is not active, stock exceeds its reserve,
-// and its minimum interval has elapsed. Lucky Egg and Star Piece use
-// IPlayerBuffService.SelectBuff (item bag flow); Incense and Daily Adventure Incense use
-// IPlayerBuffService.ActivateBuffItem (matching dailies.cpp).
+// and its minimum interval has elapsed. All four use IPlayerBuffService.ActivateBuffItem.
 // Settings ride transport string slot 26:
 //   B1|egg|star (legacy)
 //   B2|egg|eggRes|eggInt|star|starRes|starInt|inc|incRes|incInt|dai|daiInt

@@ -89,7 +89,67 @@ public final class Control {
         public long monotonicMs(){return SystemClock.elapsedRealtime();}
         public long unixMs(){return System.currentTimeMillis();}
     });
-    public static String nearbyConfig(){return nearby.config(hostLive());}
+    private static volatile String aodCatchCommand="",aodCatchStatus="";
+    private static volatile long aodCatchAt;
+    static final class AodDetails {
+        final String id;
+        final Double level;
+        final NearbyData.Ivs ivs;
+        AodDetails(String id,Double level,NearbyData.Ivs ivs){this.id=id;this.level=level;this.ivs=ivs;}
+    }
+    private static volatile AodDetails aodDetails;
+    static AodDetails aodDetails(String id){
+        AodDetails d=aodDetails;return d!=null&&d.id.equals(id)?d:null;
+    }
+    private static void acceptAodDetails(String detail){
+        try{
+            org.json.JSONObject o=new org.json.JSONObject(detail);
+            String id=NearbyData.normalizeEncounterId(o.optString("id"));
+            if(id==null)return;
+            aodDetails=new AodDetails(id,PokemonLevel.fromMultiplier(o.optDouble("multiplier",0)),
+                NearbyData.Ivs.of(o.optInt("attack",-1),o.optInt("defense",-1),o.optInt("stamina",-1)));
+        }catch(org.json.JSONException ignored){}
+    }
+    public static String nearbyConfig(){
+        String command=aodCatchCommand;
+        if(!command.isEmpty()&&screenBlankActive()&&hostLive()&&SystemClock.elapsedRealtime()-aodCatchAt<8000)
+            return "Y2|"+nearby.session()+"|1|"+command;
+        return nearby.config(hostLive());
+    }
+    static synchronized void requestAodCatch(String id,boolean keep){
+        if (Cooldown.remaining() > 0) { aodCatchStatus = "Waiting for cooldown"; return; }
+        requestAodAction(id,keep?1:0);
+    }
+    static synchronized void requestAodInspect(String id){
+        aodDetails = null;
+        requestAodAction(id,2);
+    }
+    private static void requestAodAction(String id,int action){
+        String valid=NearbyData.normalizeEncounterId(id);
+        if(valid==null||!screenBlankActive()||!hostLive()){aodCatchStatus="Game unavailable";return;}
+        if(!aodCatchCommand.isEmpty()&&SystemClock.elapsedRealtime()-aodCatchAt<8000){
+            aodCatchStatus="A catch request is already pending";return;
+        }
+        long serial=Math.max(SystemClock.elapsedRealtime(),aodCatchAt+1);
+        aodCatchAt=serial;aodCatchCommand=serial+"|"+valid+"|"+action;
+        aodCatchStatus=action==2?"Reading Pokémon details":action==1?"Catch and keep requested":"Catch requested";
+    }
+    static String aodCatchStatus(){
+        if(!aodCatchCommand.isEmpty()&&SystemClock.elapsedRealtime()-aodCatchAt>=8000){
+            aodCatchCommand="";aodCatchStatus="Catch request timed out";
+        }
+        return SystemClock.elapsedRealtime()-aodCatchAt<30_000L?aodCatchStatus:"";
+    }
+    private static synchronized void acceptAodCatch(String detail){
+        try{
+            org.json.JSONObject result=new org.json.JSONObject(detail);
+            String command=aodCatchCommand;
+            if(command.isEmpty()||!command.startsWith(result.getLong("request")+"|"))return;
+            boolean inspect=command.endsWith("|2");
+            aodCatchCommand="";
+            aodCatchStatus=result.getBoolean("accepted")?(inspect?"Reading Pokémon details":"Catch queued"):"Request unavailable or Pokémon gone";
+        }catch(org.json.JSONException ignored){}
+    }
     /** True while the game is up and usable; the Nearby overlay shows (and keeps feeds running) only then. */
     static boolean nearbyLive(){return hostLive();}
     public static final MotionEngine engine = new MotionEngine();
@@ -408,7 +468,11 @@ public final class Control {
     public static boolean automationPlanning(){return autoWalkPlanning||gameRoutesPlanning;}
     public static String oneShotAutomationConfig(){String raid=AutoRaid.config();if(raid!=null)return raid;String rocket=AutoRocket.config();if(rocket!=null)return rocket;String max=AutoMax.config();if(max!=null)return max;String gym=AutoGym.config();if(gym!=null)return gym;String stamp=StampRally.config();if(stamp!=null)return stamp;String dailies=EzDailies.config();if(dailies!=null)return dailies;String gift=GiftBatchSettings.config();if(gift!=null)return gift;String trade=Trade.config();if(trade!=null)return trade;String friends=Friends.config();if(friends!=null)return friends;
         String team=TrainerTeam.config();
-        return team!=null&&!OneShotAutomation.enabled()?team:OneShotAutomation.config();}
+        if (!OneShotAutomation.enabled()) {
+            if (team != null) return team;
+            if (AutoGym.todayRequested()) return "GYM-TODAY";
+        }
+        return OneShotAutomation.config();}
     public static String batchEvolutionConfig(){return BatchEvolutionSettings.config();}
     public static String pokemonDumpConfig(){return PokemonDumpSettings.config();}
     public static String researchConfig(){return ResearchSettings.config();}
@@ -886,7 +950,8 @@ public final class Control {
     public static boolean autoStarPiece(){return autoStarPiece;}
     public static void setAutoStarPiece(boolean on){autoStarPiece=on;saveSettings();event("auto-star-piece",on?"ON":"OFF");}
     public static String autoBoostConfig(){
-        return AutomationManager.boostConfigString(autoLuckyEgg, autoStarPiece);
+        String settings = AutomationManager.boostConfigString(autoLuckyEgg, autoStarPiece);
+        return screenBlankActive() ? aodBoosts.config(settings, SystemClock.elapsedRealtime()) : settings;
     }
     // Conceal username (off by default): replaces the active account's trainer name in game UI text
     // with "PGRazor" or a custom 1..24 alphanumeric name. Slot 30, "U2|enabled|name".
@@ -1029,6 +1094,16 @@ public final class Control {
     // values back when a setting is turned off.
     private static volatile boolean batteryLowRes, batteryFps20, batteryLowQuality, proximityPocketMode, pocketBlackout;
     private static volatile boolean batteryNoWorld;
+    private static volatile int powerMode;
+    static final AodCatches aodCatches = new AodCatches();
+    static final AodBoosts aodBoosts = new AodBoosts();
+    static final BattleFeed aodBattles = new BattleFeed();
+    static int powerMode() { return powerMode; }
+    static void setPowerMode(int mode) {
+        powerMode = mode >= 1 && mode <= 2 ? mode : 0;
+        if (powerMode == 0) { aodCatchCommand = ""; aodCatchStatus = ""; aodDetails = null; }
+    }
+    static boolean screenBlankActive() { return powerMode != 0 && foreground; }
     public static boolean batteryNoWorld(){return batteryNoWorld;}
     public static void setBatteryNoWorld(boolean on){batteryNoWorld=on;saveSettings();event("battery","hide 3D world "+(on?"ON":"OFF"));}
     public static boolean batteryLowRes(){return batteryLowRes;}
@@ -1043,8 +1118,11 @@ public final class Control {
     static void setPocketBlackout(boolean on){pocketBlackout=on;}
     /** "B3|lowRes|fps20|minimalGraphics|blackScreen|noWorld" for the native graphics module (transport slot 20). */
     public static String batteryConfig(){
-        StringBuilder s=new StringBuilder("B3|").append(batteryLowRes?1:0).append('|').append(batteryFps20?1:0).append('|').append(batteryLowQuality?1:0).append('|').append((ShundoSniper.dark()||pocketBlackout)?1:0);
-        s.append('|').append(batteryNoWorld?1:0);
+        boolean aod = screenBlankActive();
+        StringBuilder s=new StringBuilder("B3|").append(batteryLowRes?1:0).append('|')
+            .append((batteryFps20||aod)?1:0).append('|').append((batteryLowQuality||aod)?1:0).append('|')
+            .append((ShundoSniper.dark()||pocketBlackout||aod)?1:0);
+        s.append('|').append((batteryNoWorld&&!aod)?1:0);
         return s.toString();}
     // Smart healing (off by default): the native module heals with the cheapest mix of potions and
     // revives. healWhen: 0 after battles, 1 periodically, 2 both. healThreshold: heal below this percent
@@ -1475,7 +1553,7 @@ public final class Control {
         StampRally.reset();
         GiftBatchSettings.reset();Friends.reset();Trade.reset();AccountSwitcher.reset();
         EzDailies.reset();
-        foreground = false; autoWalkPlanning=false;mapPoiOpen=false;mapPoiLeaseAt=0;mapPoiSnapshot="";mapPoiAt=0; mapTapEpoch++; invalidateQuickBallOutcome(); cameraSampleRequest.set(false); invalidateCameraHeading("App backgrounded");
+        foreground = false; setPowerMode(0); autoWalkPlanning=false;mapPoiOpen=false;mapPoiLeaseAt=0;mapPoiSnapshot="";mapPoiAt=0; mapTapEpoch++; invalidateQuickBallOutcome(); cameraSampleRequest.set(false); invalidateCameraHeading("App backgrounded");
         // Losing the foreground switches VGP off, clears any target, and never auto-resumes.
         vgp.suspend();
         AutomationManager.resetRuntime();
@@ -2020,7 +2098,7 @@ public final class Control {
     /** The current encounter's class (lowercased), for naming a hand-thrown catch's kind on the live map. */
     static String encounterClass(){return cooldownEncounter;}
     public static void event(String kind, String detail) {
-        if("catch-record".equals(kind)){Cooldown.noteCatch(detail);LiveShare.recordCatchJson(detail);return;}  // not logged: one per catch, sent on only when sharing; Cooldown history shows the Pokémon
+        if("catch-record".equals(kind)){if(screenBlankActive())aodCatches.add(detail,SystemClock.elapsedRealtime());Cooldown.noteCatch(detail);LiveShare.recordCatchJson(detail);return;}  // not logged: one per catch, sent on only when sharing; Cooldown history shows the Pokémon
         if("encounter-record".equals(kind)){LiveShare.recordEncounterJson(detail);return;}  // not logged: wild/scanned encounters, sent only when sharing
         if("raid-lobby".equals(kind)){LiveShare.recordRaidLobby(detail);return;}  // not logged: Auto-Raid lobby size, sent only when sharing
         if("nearby".equals(kind)){nearby.accept(detail);return;}  // not logged: a snapshot every 1.5 s while Nearby is open
@@ -2047,7 +2125,23 @@ public final class Control {
         if("auto-raid".equals(kind))AutoRaid.publish(detail);
         if("auto-rocket".equals(kind))AutoRocket.publish(detail);
         if("auto-max".equals(kind))AutoMax.publish(detail);
-        if("auto-gym".equals(kind))AutoGym.publish(detail);
+        if (screenBlankActive() && kind != null && detail != null) {
+            long now = SystemClock.elapsedRealtime();
+            if (kind.startsWith("transfer-")) aodCatches.transfer(kind, detail);
+            if (kind.startsWith("auto-") || kind.startsWith("battle-") || kind.startsWith("rocket-") || "aod-battle".equals(kind))
+                aodBattles.accept(kind, detail, now);
+        }
+        if ("aod-battle".equals(kind)) return;
+        if ("aod-catch-request".equals(kind)) { acceptAodCatch(detail); return; }
+        if ("aod-pokemon-details".equals(kind)) { if (screenBlankActive()) acceptAodDetails(detail); return; }
+        if ("aod-boosts".equals(kind)) {
+            if (screenBlankActive() && detail != null) aodBoosts.accept(detail, SystemClock.elapsedRealtime());
+            return;
+        }
+        if("auto-gym".equals(kind)){
+            AutoGym.publish(detail);
+            if (detail != null && detail.startsWith("{\"phase\":\"today-goal\"")) return;
+        }
         if("trainer-level".equals(kind))try{AccountProfiles.level(Integer.parseInt(detail.trim()));}catch(RuntimeException ignored){}
         if("trainer-team".equals(kind))TrainerTeam.publish(detail);
         if("ez-dailies".equals(kind))EzDailies.publish(detail);

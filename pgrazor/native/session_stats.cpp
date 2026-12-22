@@ -81,6 +81,8 @@ void step(){
  Root stats(call(player.get(),"get_PlayerStats"));if(!stats)return;  // not loaded yet after sign-in
  require(class_name(stats.get())=="PlayerStatsProto","Player stats identity");
  const long long xp=field<int64_t>(stats.get(),"Experience","System.Int64");
+ int level=0;
+ try{level=field<int32_t>(stats.get(),"Level","System.Int32");}catch(const Failure&){}
  const int caught=field<int32_t>(stats.get(),"NumPokemonCaptured","System.Int32");
  const int seen=field<int32_t>(stats.get(),"NumPokemonEncountered","System.Int32");
  const int stops=field<int32_t>(stats.get(),"PokeStopVisits","System.Int32");
@@ -97,7 +99,7 @@ void step(){
     if(v>=0)dust=v;}}}
  catch(const Failure&){}
  char json[256];
- std::snprintf(json,sizeof(json),"{\"xp\":%lld,\"caught\":%d,\"seen\":%d,\"stops\":%d,\"km\":%.3f,\"hatched\":%d,\"dust\":%lld}",xp,caught,seen,stops,double(km),hatched,dust);
+ std::snprintf(json,sizeof(json),"{\"xp\":%lld,\"level\":%d,\"caught\":%d,\"seen\":%d,\"stops\":%d,\"km\":%.3f,\"hatched\":%d,\"dust\":%lld}",xp,level,caught,seen,stops,double(km),hatched,dust);
  if(sent!=json||now-sent_at>=kResendMs){event(json);sent=json;sent_at=now;}
  next_sample=now+kSampleMs;
 }

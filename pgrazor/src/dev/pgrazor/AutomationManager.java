@@ -27,7 +27,12 @@ public final class AutomationManager {
         return t;
     });
     private static ScheduledFuture<?> speedTask = null;
-    private static long activityDeadline;
+    private static long activityDeadline, gymReadDeadline;
+    private static AutoGymPreferences gymMaintenance;
+    private static MotionEngine.RouteSnapshot maintenanceWalk;
+    private static double maintenanceDistance;
+    private static long nextMaintenanceCheck, nextMaintenanceVisit;
+    private static boolean maintenanceStopping;
     private static double[] sniperOrigin;
     private static boolean sniperFinishing;
     private static volatile boolean waitingAfterSniper;
@@ -90,6 +95,8 @@ public final class AutomationManager {
         int targetCycles = prefs.planCycles();
         String prefix = step == null ? "" : "Cycle " + planCycle + "/" + (targetCycles <= 0 ? "∞" : targetCycles)
             + "  ·  " + (cursor + 1) + "/" + plan.size() + "  ·  ";
+        if (maintenanceWalk != null) return prefix + "Defender maintenance · " + AutoGym.status();
+        if (gymReadDeadline != 0) return prefix + "Auto Gym · Waiting for Today data";
         if (waitingAfterSniper) return prefix + "Back at starting position · " + Cooldown.label();
         if (sniperFinishing) return prefix + "Finishing encounter · " + ShundoSniper.statusText();
         if (activityDeadline != 0) {
@@ -145,6 +152,106 @@ public final class AutomationManager {
         }
     }
 
+    private static AutoGymPreferences gymSettings(Step step) {
+        AutoGymPreferences settings = AutoGym.preferences();
+        java.util.Properties options = step.battleOptions();
+        if (!options.isEmpty()) settings.read(options);
+        settings.maxGyms = step.count;
+        return settings;
+    }
+
+    private static void startGymWhenReady(Step step) {
+        AutoGymPreferences settings = gymSettings(step);
+        String block = AutoGym.goalBlock(settings);
+        if (block != null) {
+            lastResult = "Auto Gym skipped · " + block;
+            return;
+        }
+        if (!AutoGym.goalReady(settings)) {
+            AutoGym.requestToday();
+            gymReadDeadline = android.os.SystemClock.elapsedRealtime() + 30_000L;
+            return;
+        }
+        startController(step);
+        cycleMadeProgress = true;
+    }
+
+    private static AutoGymPreferences planMaintenance() {
+        for (Step step : plan) {
+            if (step.kind != AutomationManagerPlan.Kind.GYM) continue;
+            AutoGymPreferences settings = gymSettings(step);
+            if (!settings.maintainFiveDefenders) continue;
+            settings.walk = true;
+            settings.deploy = true;
+            settings.feed = false;
+            settings.maxGyms = 1;
+            return settings;
+        }
+        return null;
+    }
+
+    private static void checkDefenderMaintenance(long now) {
+        if (gymMaintenance == null || now < nextMaintenanceCheck || !Control.engine.walking) return;
+        nextMaintenanceCheck = now + 5000L;
+        AutoGym.requestToday();
+        if (now < nextMaintenanceVisit || Cooldown.remaining() > 0 || AutoGym.running()
+                || AutoGym.goalBlock(gymMaintenance) != null || !AutoGym.goalReady(gymMaintenance)) return;
+        if (activityDeadline != 0 && activityDeadline - now < 15_000L) return;
+
+        MotionEngine.RouteSnapshot route = Control.engine.routeSnapshot();
+        if (route == null || route.generation != walkGeneration || route.visited >= route.points.length) return;
+        double distance = Control.engine.routeDistanceRemaining();
+        if (!Control.engine.stopRoute(route.generation)) return;
+        maintenanceWalk = route;
+        maintenanceDistance = distance;
+        managerStartedWalk = false;
+        // Leave time for the deployed roster to refresh before starting another visit.
+        nextMaintenanceVisit = now + 60_000L;
+        try {
+            AutoGym.startMaintenance(gymMaintenance);
+        } catch (IllegalStateException | IllegalArgumentException unavailable) {
+            resumeMaintenanceWalk();
+        }
+    }
+
+    private static void resumeMaintenanceWalk() {
+        MotionEngine.RouteSnapshot route = maintenanceWalk;
+        maintenanceWalk = null;
+        maintenanceStopping = false;
+        if (Control.engine.walking || AutoGym.maintenanceInterrupted()) {
+            endPlan("Walk interrupted during defender maintenance");
+            return;
+        }
+        try {
+            Control.startAutoWalk(java.util.Arrays.copyOfRange(route.points, route.visited, route.points.length), false);
+            walkGeneration = Control.engine.routeGeneration();
+            if (Double.isFinite(maintenanceDistance)) Control.engine.limitRouteDistance(walkGeneration, maintenanceDistance);
+            lastSpinSnapshot = null;
+            managerStartedWalk = true;
+        } catch (IllegalArgumentException unavailable) {
+            endPlan(unavailable.getMessage());
+        }
+    }
+
+    private static void tickDefenderMaintenance(long now) {
+        boolean expired = activityDeadline != 0 && now >= activityDeadline;
+        if (AutoGym.running()) {
+            if (expired && !maintenanceStopping) {
+                AutoGym.stop();
+                maintenanceStopping = true;
+            }
+            return;
+        }
+        if (AutoGym.maintenanceInterrupted()) {
+            endPlan("Walk interrupted during defender maintenance");
+        } else if (expired) {
+            maintenanceWalk = null;
+            maintenanceStopping = false;
+            managerWalkRoute = null;
+            nextActivity(null);
+        } else resumeMaintenanceWalk();
+    }
+
     private static void startController(Step step) {
         if (controllerRunning(step.kind)) throw new IllegalStateException(step.title() + " is already running");
         java.util.Properties options = step.battleOptions();
@@ -171,10 +278,7 @@ public final class AutomationManager {
                 break;
             }
             case GYM: {
-                AutoGymPreferences settings = AutoGym.preferences();
-                if (!options.isEmpty()) settings.read(options);
-                settings.maxGyms = step.count;
-                AutoGym.start(settings, false);
+                AutoGym.start(gymSettings(step), false);
                 break;
             }
             case ROUTE: Control.startGameRoutes(step.count); break;
@@ -259,6 +363,7 @@ public final class AutomationManager {
 
     private static void nextActivity(double[][] points) {
         activityDeadline = 0;
+        gymReadDeadline = 0;
         prefs.dailyRouteActive = false;
         dailyOwner = null;
         managerStartedWalk = false;
@@ -297,6 +402,13 @@ public final class AutomationManager {
                 cycleMadeProgress = true;
                 routeStartDeadline = android.os.SystemClock.elapsedRealtime() + 15_000L;
                 Control.setManagedRouteDiscovery(true);
+            } else if (step.kind == AutomationManagerPlan.Kind.GYM) {
+                try {
+                    startGymWhenReady(step);
+                    if (ownedController == null && gymReadDeadline == 0) continue;
+                } catch (IllegalStateException | IllegalArgumentException refused) {
+                    endPlan(refused.getMessage());
+                }
             } else if (!step.walk()) {
                 cycleMadeProgress = true;
                 try {
@@ -332,6 +444,8 @@ public final class AutomationManager {
         if (cursor < 0 || !active()) return;
         if (manual) {
             endPlan("Stopped · manual movement");
+        } else if (maintenanceWalk != null) {
+            tickDefenderMaintenance(android.os.SystemClock.elapsedRealtime());
         } else if (waitingAfterSniper) {
             if (Control.canEnable() && Cooldown.remaining() <= 0) {
                 waitingAfterSniper = false;
@@ -352,6 +466,21 @@ public final class AutomationManager {
             walkSpunCount = 0;
             walkPasses = 0;
             nextActivity(null);
+        } else if (gymReadDeadline != 0) {
+            AutoGymPreferences settings = gymSettings(prefs.activity);
+            String block = AutoGym.goalBlock(settings);
+            if (block != null || android.os.SystemClock.elapsedRealtime() >= gymReadDeadline) {
+                lastResult = "Auto Gym skipped · " + (block == null ? "Today data unavailable" : block);
+                nextActivity(null);
+            } else if (AutoGym.goalReady(settings)) {
+                gymReadDeadline = 0;
+                try {
+                    startController(prefs.activity);
+                    cycleMadeProgress = true;
+                } catch (IllegalStateException | IllegalArgumentException refused) {
+                    endPlan(refused.getMessage());
+                }
+            } else AutoGym.requestToday();
         } else if (routeStartDeadline != 0) {
             if (Control.gameRoutesReady() && Control.gameRoutesHaveFreshSnapshot()) {
                 clearRouteDiscovery();
@@ -389,7 +518,7 @@ public final class AutomationManager {
                 finishWalkPass();
             } else if (!Control.engine.walking) {
                 finishWalkPass();
-            }
+            } else checkDefenderMaintenance(android.os.SystemClock.elapsedRealtime());
         }
     }
 
@@ -580,12 +709,19 @@ public final class AutomationManager {
         if (on) savedStandaloneWalkSpeedKmh = Control.walkSpeedKmh();
         prefs.setActive(on, actionPreset);
         if (on) {
+            gymMaintenance = planMaintenance();
+            nextMaintenanceCheck = nextMaintenanceVisit = 0;
             planCycle = 1;
             cycleMadeProgress = false;
             applyCurrentWalkSpeed();
             rescheduleWalkSpeedTimer();
         } else {
             activityDeadline = 0;
+            gymReadDeadline = 0;
+            if (maintenanceWalk != null) AutoGym.stop();
+            maintenanceWalk = null;
+            maintenanceStopping = false;
+            gymMaintenance = null;
             sniperOrigin = null;
             sniperFinishing = false;
             waitingAfterSniper = false;

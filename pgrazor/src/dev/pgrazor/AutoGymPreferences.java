@@ -24,6 +24,7 @@ public final class AutoGymPreferences {
     public boolean deploy = true;
     /** Feed berries to the player's defenders in gyms it comes near (the slotter's berry reserves apply). */
     public boolean feed = false;
+    public boolean maintainFiveDefenders, skipAtCoinCap;
 
     public static boolean validRadius(int m) {
         for (int choice : RADIUS_CHOICES_M) if (choice == m) return true;
@@ -31,9 +32,13 @@ public final class AutoGymPreferences {
     }
     public static String radiusSummary(int m) { return m >= 1000 ? (m / 1000) + " km" : m + " m"; }
 
+    boolean checksToday() { return maintainFiveDefenders || skipAtCoinCap; }
+
     public synchronized AutoGymPreferences copy() {
         AutoGymPreferences c = new AutoGymPreferences();
         c.radiusM = radiusM; c.maxGyms = maxGyms; c.walk = walk; c.deploy = deploy; c.feed = feed;
+        c.maintainFiveDefenders = maintainFiveDefenders;
+        c.skipAtCoinCap = skipAtCoinCap;
         return c;
     }
 
@@ -60,6 +65,8 @@ public final class AutoGymPreferences {
         walk = flag(p, "Walk", true);
         deploy = flag(p, "Deploy", true);
         feed = flag(p, "Feed", false);
+        maintainFiveDefenders = flag(p, "MaintainFiveDefenders", false);
+        skipAtCoinCap = flag(p, "SkipAtCoinCap", false);
     }
 
     public synchronized void write(Properties p) {
@@ -68,5 +75,7 @@ public final class AutoGymPreferences {
         p.setProperty("autoGymWalk", String.valueOf(walk));
         p.setProperty("autoGymDeploy", String.valueOf(deploy));
         p.setProperty("autoGymFeed", String.valueOf(feed));
+        p.setProperty("autoGymMaintainFiveDefenders", String.valueOf(maintainFiveDefenders));
+        p.setProperty("autoGymSkipAtCoinCap", String.valueOf(skipAtCoinCap));
     }
 }

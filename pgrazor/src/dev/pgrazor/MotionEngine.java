@@ -74,6 +74,8 @@ public final class MotionEngine {
         if (generation == routeGeneration && walking && metres > 0) routeDistanceRemaining = metres;
     }
 
+    synchronized double routeDistanceRemaining() { return routeDistanceRemaining; }
+
     synchronized boolean routeDistanceLimitReached() { return routeDistanceRemaining <= 1e-6; }
     /** Nonzero only for an active planned route, including a one-stop GPX/Autowalk. */
     public synchronized long activeRouteToken() {return walking&&plannedRoute?routeGeneration:0;}

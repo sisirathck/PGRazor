@@ -60,6 +60,8 @@ final class ManagerBattleOptions {
                 IntSupplier mode = movement(p.walk);
                 flag("Place defenders", p.deploy, v -> p.deploy = v);
                 flag("Feed berries to defenders", p.feed, v -> p.feed = v);
+                flag("Maintain five defenders", p.maintainFiveDefenders, v -> p.maintainFiveDefenders = v);
+                flag("Skip Auto Gym at 50 earned or projected PokéCoins today", p.skipAtCoinCap, v -> p.skipAtCoinCap = v);
                 serialize = count -> {
                     p.maxGyms = count;
                     p.radiusM = radius.getAsInt();

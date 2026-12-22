@@ -235,6 +235,13 @@ void pgr_map_auto_throw_tick(uint64_t tid,const PgrSharedMetadataOutput* metadat
         rewards_flush();
     }catch(const Failure& f){map_block_all(f.where);}catch(...){map_block_all("Unexpected native failure; not retried");}
 }
+extern "C" int pgr_map_requested_catch(void* target,int action,uint64_t tid){
+    if(!target||busy||!boot_ready||tid!=owner||tid!=uint64_t(gettid())||!map_gate||!map_command_free()
+       ||map_tap_catching()||action<0||action>2)return 0;
+    try{
+        return map_tap_consume(target,true,map_vgp_busy(),0,true,action==1,action==2)?1:0;
+    }catch(...){return 0;}
+}
 extern "C" void pgr_map_area_seed(void* target, int radius, int base_radius){
     if(owner!=uint64_t(gettid())||busy)return;
     try{area_batch_offer(target,radius,base_radius);}catch(const Failure& f){map_event("am-batch",f.where);}catch(...){}

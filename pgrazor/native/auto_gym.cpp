@@ -9,6 +9,7 @@
 #include "scene_cache.h"
 #include "shared_metadata.h"
 #include "vgp_controller.h"
+#include "vgp_results.h"
 #include <cstdio>
 #include <cstring>
 #include <dlfcn.h>
@@ -147,7 +148,7 @@ Root service(const char *ns,const char *name){
 
 // --- Transport ------------------------------------------------------------------------------
 const PgrRuntimeTransportApi *transport(){return static_cast<const PgrRuntimeTransportApi*>(pgrazor_runtime_transport_api(1));}
-struct Permission {bool coherent=false,empty=false,valid=false,foreground=false,map_ready=false,coords=false;double lat=0,lon=0;Command command;};
+struct Permission {bool coherent=false,empty=false,valid=false,foreground=false,map_ready=false,coords=false,today=false;double lat=0,lon=0;Command command;};
 Permission read_permission(){
  Permission p;auto tr=transport();
  if(!tr||!tr->sample||!tr->get_string||!tr->get_bool||!tr->get_double)return p;
@@ -159,6 +160,7 @@ Permission read_permission(){
  p.coherent=true;p.foreground=fg==1;p.map_ready=map==1;
  p.coords=hl==1&&ho==1&&valid_coordinates(lat,lon);p.lat=lat;p.lon=lon;
  if(!n){p.empty=true;return p;}
+ p.today=n==9&&!std::memcmp(raw,"GYM-TODAY",9);
  p.valid=parse_command(raw,n,p.command);
  return p;
 }
@@ -192,7 +194,7 @@ struct Session {
  bool vgp_closed=false;int64_t arrive_ms=0,close_ms=0;
  Gym target;Kind kind=Kind::Skip;int taps=0,presses=0;
  // The battle at the current gym: Battle presses, whether a repeat session took it, rounds seen.
- int starts=0,restarts=0,rounds=0,refusals_in_row=0;bool battled=false,repeat_armed=false;uint64_t repeat_sessions=0;
+ int starts=0,restarts=0,rounds=0,completed_rounds=0,refusals_in_row=0;bool battled=false,repeat_armed=false;uint64_t repeat_sessions=0;
  int64_t battle_ms=0,blocked_ms=0,gym_ms=0;
  Why why=Why::Failed;std::string leave_message;
  int64_t deploy_from=0,deploy_started=0,lockout_end=0,winner_lock=0;bool won=false;
@@ -216,6 +218,7 @@ std::string quote(const std::string &s){std::string o="\"";for(unsigned char c:s
 void status(const char *phase,const std::string &message,const std::string &extra=""){
  if(!session.command.token)return;
  emit("{\"token\":"+quote(std::to_string(session.command.token))+",\"phase\":"+quote(phase)+",\"message\":"+quote(message)+
+      ",\"completedRounds\":"+std::to_string(session.completed_rounds)+
       ",\"defeated\":"+std::to_string(session.tally.defeated)+",\"deployed\":"+std::to_string(session.tally.deployed)+extra+"}");
  session.phase=phase;session.message=message;session.last_heartbeat=clock_ms();
 }
@@ -241,7 +244,7 @@ void next(int64_t now,const std::string &why){
  }
  if(session.stop_requested){finish("stopped","Stopped after "+gyms_text(session.tally.defeated));return;}
  session.target=Gym{};session.kind=Kind::Skip;
- session.starts=session.restarts=session.rounds=0;session.battled=session.repeat_armed=false;session.battle_ms=session.gym_ms=0;
+ session.starts=session.restarts=session.completed_rounds=session.rounds=0;session.battled=session.repeat_armed=false;session.battle_ms=session.gym_ms=0;
  session.deploy_from=session.deploy_started=session.lockout_end=session.winner_lock=0;session.won=false;pgr_gym_battle_won("");session.vgp_closed=false;session.arrive_ms=session.close_ms=0;
  enter(Stage::Settle,now);if(!why.empty())status("scanning",why);
 }
@@ -378,11 +381,9 @@ void note_modal(){
 
 // The player's defenders, from the Pokémon bag: one CopyTo of get_AllPokemon (the path Smart healing
 // uses; the bag's enumerator failed on a live game), every kDefenderRescanMs. Always returns false.
-bool step_defenders(int64_t now){
- if(defenders.failures>=2)return false;
- if(defenders.done_ms&&now-defenders.done_ms<kDefenderRescanMs)return false;
- try{
-  Root bag=service("Niantic.Holoholo","IPokemonBag");if(!bag)return false;
+#include "defender_today.inc"
+std::set<std::string> read_defending(int &scanned,std::string *roster=nullptr,const TodayData *data=nullptr,std::string *names=nullptr){
+  Root bag=service("Niantic.Holoholo","IPokemonBag");require(bool(bag),"Pokémon bag");
   Root all(call(bag.get(),"get_AllPokemon"));require(bool(all),"Pokémon list");
   static void *pokemon_k=nullptr,*fort_f=nullptr;
   if(!fort_f){pokemon_k=cls("Holoholo.Rpc","PokemonProto");fort_f=field_info(pokemon_k,"deployedFortId_");}
@@ -394,8 +395,73 @@ bool step_defenders(int64_t now){
   for(int i=0;i<n;++i){
    void *pk=*reinterpret_cast<void**>(static_cast<char*>(array.get())+0x20+size_t(i)*8);
    if(!pk||klass(pk)!=pokemon_k)continue;
-   const std::string id=text(read<void*>(pk,fort_f));if(!id.empty())forts.insert(id);
+   const std::string id=text(read<void*>(pk,fort_f));if(id.empty()||!forts.insert(id).second||!roster)continue;
+   try{
+    uint64_t key=today_number<uint64_t>(pk,"id_","UInt64");
+    int species=today_number<int32_t>(pk,"pokemonId_","Int32");
+    int64_t age=-1;
+    if(data&&data->ages.count(key))age=data->ages.at(key);
+    else{
+     try{int64_t duration=today_number<int64_t>(pk,"deployedDurationMs_","Int64");
+     if(duration>0)age=duration/1000;}catch(const Failure&){}
+    }
+    if(!roster->empty())*roster+=",";
+    *roster+=std::to_string(key)+":"+std::to_string(species)+":"+std::to_string(age);
+   }catch(const Failure&){ /* Keep the count even when details are unavailable. */ }
   }
+  // Match Today IDs in timer order when the bag lacks deployed fort IDs.
+  if(forts.empty()&&data&&names&&!data->order.empty()){
+   std::map<uint64_t,int> species;
+   try{
+    for(int i=0;i<n&&species.size()<data->ages.size();++i){
+     void *pk=*reinterpret_cast<void**>(static_cast<char*>(array.get())+0x20+size_t(i)*8);
+     if(!pk||klass(pk)!=pokemon_k)continue;
+     auto key=today_number<uint64_t>(pk,"id_","UInt64");
+     if(data->ages.count(key))species[key]=today_number<int32_t>(pk,"pokemonId_","Int32");
+    }
+   }catch(const Failure&){}
+   for(auto id:data->order){
+    if(!names->empty())*names+=",";
+    *names+=std::to_string(species[id]);
+   }
+  }
+  scanned=n;return forts;
+}
+void observe_today(int64_t now){
+ static int64_t next_read=0,next_bag=0;
+ if(now<next_read)return;
+ next_read=now+500;
+ if(!md)return;
+ if(now<next_bag&&!today.request&&(session.active||now<today.next))return;
+ next_read=now+1600;
+ if(!ready){auto api=static_cast<const PgrBootApi*>(pgrazor_runtime_bootstrap_api(1));boot.version=1;boot.size=sizeof(boot);require(api&&api->snapshot(&boot)==0,"Runtime unavailable");ready=true;}
+ TodayData data;bool direct=false;
+ try{direct=refresh_today(now,data);}catch(const Failure&){today.request=Root();}
+ if(!today.request)today.service=Root();
+ const auto &timers=data.timers;
+ const int amount=direct?data.coins:-1;
+ if(amount<0&&!data.gyms&&now<next_bag)return;
+ int scanned=0;
+ std::string roster,names;
+ std::set<std::string> forts;
+ // A valid Today result must survive an unavailable or still-loading inventory.
+ try{forts=read_defending(scanned,&roster,data.gyms?&data:nullptr,&names);}
+ catch(const Failure&){scanned=0;roster.clear();names.clear();}
+ if(forts.empty()&&data.gyms&&!data.order.empty())today.next=now+90000;
+ next_bag=now+(scanned?30000:5000);
+ if(!scanned&&amount<0&&!data.gyms)return;
+ if(scanned&&session.active){
+  defenders.forts=forts;defenders.done_ms=now;defenders.scanned=scanned;defenders.failures=0;
+ }
+ std::string ids;
+ for(auto &id:forts){if(!ids.empty())ids+=",";ids+=id;}
+ emit("{\"phase\":\"today-goal\",\"bagRead\":"+std::to_string(scanned>0)+",\"gymsRead\":"+std::to_string(data.gyms)+",\"direct\":"+std::to_string(direct?1:0)+",\"todaySpecies\":"+quote(names)+",\"todayTimers\":"+quote(timers)+",\"roster\":"+quote(roster)+",\"ids\":"+quote(ids)+",\"coins\":"+std::to_string(amount)+",\"timers\":"+quote(timers)+"}");
+}
+bool step_defenders(int64_t now){
+ if(defenders.failures>=2)return false;
+ if(defenders.done_ms&&now-defenders.done_ms<kDefenderRescanMs)return false;
+ try{
+  int n=0;auto forts=read_defending(n);
   defenders.forts.swap(forts);defenders.done_ms=now;defenders.failures=0;defenders.scanned=n;
   diag("defenders",gyms_text(int(defenders.forts.size()))+" already defended, "+std::to_string(n)+" Pokémon checked");
   return false;
@@ -466,7 +532,7 @@ void step_scan(const Permission &p,int64_t now){
  }
  session.returned_to_anchor=false;
  session.target=found[size_t(pick)];session.kind=kind;session.vgp_closed=false;session.arrive_ms=session.close_ms=0;
- session.starts=session.restarts=session.rounds=0;session.battled=session.repeat_armed=false;
+ session.starts=session.restarts=session.completed_rounds=session.rounds=0;session.battled=session.repeat_armed=false;
  diag("target",std::string(kind==Kind::Battle?"battle ":"fill ")+session.target.fort_id+(session.target.neutral?" (neutral)":"")+
       (session.target.raid_battle_ms>wall?" (egg)":"")+", slots "+std::to_string(session.target.slots));
  const double d=distance_m(p.lat,p.lon,session.target.lat,session.target.lon);
@@ -626,7 +692,7 @@ void step_battle(const Permission &p,int64_t now){
  if(rep&&session.repeat_armed&&repeat_running(s)){
   const int rounds=int(s.rounds);
   if(rounds!=session.rounds||session.message.rfind("Battling",0)!=0){
-   if(rounds>session.rounds)on_round_won(session.tally);
+   if(rounds>session.rounds){session.completed_rounds+=rounds-session.rounds;on_round_won(session.tally);}
    session.rounds=rounds;status("battle",rounds>0?"Battling the gym ("+std::to_string(rounds)+(rounds==1?" round won)":" rounds won)"):"Battling the gym");
   }
   if(gym_time_up(now)){skip(session.target.fort_id,now+kSlowGymSkipMs);begin_leave(now,Why::Failed,"Gym not falling; trying another");}
@@ -642,6 +708,7 @@ void step_battle(const Permission &p,int64_t now){
     // A lost round: heal and go again at the same gym; kMaxLossesInRow in a row ends the session.
     if(session.stop_requested){begin_leave(now,Why::Stop,"Stopping");return;}
     on_loss(session.tally);
+    ++session.completed_rounds;
     if(session.tally.losses_in_row>=kMaxLossesInRow){begin_leave(now,Why::Loss,"Lost "+std::to_string(kMaxLossesInRow)+" rounds in a row; stopping");return;}
     if(gym_time_up(now)){skip(session.target.fort_id,now+kSlowGymSkipMs);begin_leave(now,Why::Failed,"Gym not falling; trying another");return;}
     status("battle","Lost a round; trying again");enter(Stage::Heal,now);return;
@@ -802,6 +869,9 @@ bool pgr_auto_gym_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata){
  const Permission p=read_permission();
  if(!p.coherent)return session.active;
  const int64_t now=clock_ms();
+ if(p.foreground&&p.coords&&(p.today||p.valid)){
+  try{observe_today(now);}catch(const Failure&){today=TodayRefresh{};}
+ }else if(today.request){today=TodayRefresh{};}
  if(!session.active){
   if(!p.valid||!p.command.running||p.command.token<=finished_token)return false;
   if(!p.foreground||!p.coords)return false;
