@@ -234,6 +234,7 @@ public final class AreaRing {
     'dev/pgrazor/ShundoSniper.java': '''package dev.pgrazor;
 public final class ShundoSniper {
  static String statusText(){return "";}
+ static boolean finishManagedEncounter(){return false;}
  static void setEnabled(android.content.Context context,boolean on){}
  public static boolean active(){return false;}
  static boolean dark(){return false;}
@@ -271,6 +272,7 @@ public final class Cooldown {
  public static void init(android.app.Application app){}
  public static void flush() throws java.io.IOException {}
  public static long remaining(){return remaining;}
+ static String label(){return "";}
  public static void record(String action){recorded.add(action);}
  static void noteCatch(String json){}
 }''',

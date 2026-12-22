@@ -269,8 +269,11 @@ final class ManagerActivities {
                 textCol.addView(pillRow, prlp);
 
                 TextView statusPill = allDoneToday
-                    ? AutomationDesign.successPill(ui, "✓ Done today · Skips")
-                    : AutomationDesign.tealPill(ui, "● Pending today · " + Integer.bitCount(pendingBits));
+                    ? AutomationDesign.successPill(ui, "✓ Completed today")
+                    : AutomationDesign.tealPill(ui, Integer.bitCount(step.dailyMask & ~pendingBits)
+                        + "/" + Integer.bitCount(step.dailyMask) + " completed today");
+                if (step.timeLimitMinutes > 0)
+                    statusPill.append(" · " + step.timeLimitMinutes + " min max");
                 statusPill.setTextSize(10.5f);
                 statusPill.setPadding(Theme.dp(ui, 6), Theme.dp(ui, 1.5f), Theme.dp(ui, 6), Theme.dp(ui, 1.5f));
                 pillRow.addView(statusPill);
@@ -288,32 +291,13 @@ final class ManagerActivities {
             }
             row.addView(textCol, new LinearLayout.LayoutParams(0, -2, 1f));
 
-            // One-tap ⧉ Duplicate button
             if (!active) {
-                TextView dup = new TextView(ui);
-                dup.setText("⧉");
-                dup.setTextSize(15f);
-                dup.setGravity(Gravity.CENTER);
-                dup.setTextColor(AutomationDesign.teal());
-                dup.setContentDescription("Duplicate " + step.title());
-                dup.setBackground(SettingsUi.ripple(AutomationDesign.tealSoftBackground(ui, 7f)));
-                dup.setClickable(true);
-                dup.setFocusable(true);
-                dup.setOnClickListener(v -> duplicateAt(index));
-                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(Theme.dp(ui, 30), Theme.dp(ui, 30));
-                dlp.leftMargin = Theme.dp(ui, 6);
-                row.addView(dup, dlp);
-            }
-
-            if (!active) {
-                TextView gear = AutomationDesign.tealPill(ui, "⚙");
-                gear.setGravity(Gravity.CENTER);
-                gear.setContentDescription("Configure " + step.title());
-                LinearLayout.LayoutParams gearSize =
-                    new LinearLayout.LayoutParams(Theme.dp(ui, 44), Theme.dp(ui, 44));
-                gearSize.leftMargin = Theme.dp(ui, 6);
-                row.addView(gear, gearSize);
-                gear.setOnClickListener(v -> edit(index, step));
+                addRowAction(row, "⚙", "Configure " + step.title(), AutomationDesign.teal(),
+                    () -> edit(index, step));
+                addRowAction(row, "⧉", "Duplicate " + step.title(), AutomationDesign.teal(),
+                    () -> duplicateAt(index));
+                addRowAction(row, "×", "Delete " + step.title(), AutomationDesign.danger(),
+                    () -> confirmDelete(step));
             }
 
             row.setClickable(true);
@@ -328,7 +312,34 @@ final class ManagerActivities {
         }
     }
 
+    private void addRowAction(LinearLayout row, String icon, String label, int color, Runnable action) {
+        TextView button = AutomationDesign.tealPill(ui, icon);
+        button.setGravity(Gravity.CENTER);
+        button.setTextSize(16f);
+        button.setTextColor(color);
+        button.setPadding(0, 0, 0, 0);
+        button.setContentDescription(label);
+        button.setFocusable(true);
+        button.setOnClickListener(v -> action.run());
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(Theme.dp(ui, 40), Theme.dp(ui, 44));
+        size.leftMargin = Theme.dp(ui, 3);
+        row.addView(button, size);
+    }
+
+    private void confirmDelete(Step step) {
+        if (AutomationManager.active()) return;
+        show(new AlertDialog.Builder(ui)
+            .setTitle("Delete " + step.title() + "?")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Delete", (d, which) -> {
+                if (AutomationManager.active()) return;
+                List<Step> steps = AutomationManager.activities();
+                if (steps.removeIf(item -> item.id.equals(step.id))) save(steps);
+            }).create());
+    }
+
     private void duplicateAt(int index) {
+        if (AutomationManager.active()) return;
         List<Step> steps = AutomationManager.activities();
         if (index < 0 || index >= steps.size()) return;
         if (steps.size() >= AutomationManagerPlan.LIMIT) {
@@ -406,6 +417,7 @@ final class ManagerActivities {
         box.setPadding(pad, Theme.dp(ui, 6), pad, pad);
 
         final List<CheckBox> tasks = new ArrayList<>();
+        final List<TextView> completion = new ArrayList<>();
         final android.widget.EditText routeCycles = new android.widget.EditText(ui);
         final android.widget.EditText stops = new android.widget.EditText(ui);
         final android.widget.EditText distance = new android.widget.EditText(ui);
@@ -421,15 +433,26 @@ final class ManagerActivities {
 
         if (step.daily()) {
             sectionLabel(box, "Daily Tasks · Current account");
-            int pending = EzDailies.pending(EzDailies.ALL);
+            TextView hint = new TextView(ui);
+            hint.setText("Check tasks to include them. AM skips tasks completed today.");
+            hint.setTextColor(AutomationDesign.textMuted());
+            hint.setTextSize(12f);
+            box.addView(hint);
             for (EzDailies.Step task : EzDailies.ORDER) {
+                LinearLayout row = new LinearLayout(ui);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                box.addView(row);
                 CheckBox check = new CheckBox(ui);
-                check.setText(task.label + ((pending & task.bit()) == 0 ? "  ·  Done today" : ""));
+                check.setText(task.label);
                 check.setTextSize(12.5f);
                 check.setTextColor(AutomationDesign.textPrimary());
                 check.setChecked((step.dailyMask & task.bit()) != 0);
                 tasks.add(check);
-                box.addView(check);
+                row.addView(check, new LinearLayout.LayoutParams(0, -2, 1f));
+                TextView state = new TextView(ui);
+                state.setTextSize(12f);
+                completion.add(state);
+                row.addView(state);
             }
 
             // Scoped sub-card for Daily Route overrides (existing routeCatchM / routeSpinM / routeSpeed fields)
@@ -529,29 +552,7 @@ final class ManagerActivities {
             ? slider(box, "Route walk speed", step.routeSpeed, -1, 30, " km/h")
             : null;
 
-        final AlertDialog[] dialogRef = new AlertDialog[1];
-        if (index >= 0) {
-            LinearLayout manageRow = new LinearLayout(ui);
-            manageRow.setOrientation(LinearLayout.HORIZONTAL);
-            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(-1, -2);
-            mlp.topMargin = Theme.dp(ui, 12);
-            box.addView(manageRow, mlp);
-
-            Button dupBtn = miniButton(manageRow, "⧉  Duplicate step", AutomationDesign.teal(), false);
-            dupBtn.setOnClickListener(v -> {
-                if (dialogRef[0] != null) dialogRef[0].dismiss();
-                duplicateAt(index);
-            });
-            Button delBtn = miniButton(manageRow, "Remove step", AutomationDesign.danger(), true);
-            delBtn.setOnClickListener(v -> {
-                if (dialogRef[0] != null) dialogRef[0].dismiss();
-                List<Step> copy = AutomationManager.activities();
-                if (index < copy.size()) {
-                    copy.remove(index);
-                    save(copy);
-                }
-            });
-        }
+        final android.widget.EditText timeLimit = addTimeLimit(box, step);
 
         ScrollView scroll = new ScrollView(ui);
         scroll.setVerticalScrollBarEnabled(false);
@@ -562,9 +563,35 @@ final class ManagerActivities {
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Save", null)
             .create();
-        dialogRef[0] = dialog;
-        show(dialog);
+        if (step.daily()) {
+            Runnable refresh = new Runnable() {
+                int previous = -1;
+                public void run() {
+                    if (!dialog.isShowing()) return;
+                    int pending = EzDailies.pending(EzDailies.ALL);
+                    if (pending != previous) {
+                        previous = pending;
+                        for (int i = 0; i < completion.size(); i++) {
+                            boolean done = (pending & EzDailies.ORDER[i].bit()) == 0;
+                            TextView state = completion.get(i);
+                            state.setText(done ? "✓ Completed" : "Pending");
+                            state.setTextColor(done ? AutomationDesign.success() : AutomationDesign.textMuted());
+                        }
+                    }
+                    box.postDelayed(this, 1000);
+                }
+            };
+            DialogLifecycle.bind(activity, dialog, () -> box.removeCallbacks(refresh));
+            dialog.show();
+            Theme.chrome(dialog);
+            refresh.run();
+        } else {
+            show(dialog);
+        }
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (AutomationManager.active()) return;
+            int minutes = readTimeLimit(timeLimit);
+            if (minutes < 0) return;
             int mask = 0;
             for (int i = 0; i < tasks.size(); i++) {
                 if (tasks.get(i).isChecked()) mask |= EzDailies.ORDER[i].bit();
@@ -609,7 +636,7 @@ final class ManagerActivities {
                 speed.getProgress() - 1,
                 nextRouteCatch,
                 nextRouteSpin,
-                nextRouteSpeed, meters);
+                nextRouteSpeed, meters).withTimeLimit(minutes);
             List<Step> steps = AutomationManager.activities();
             if (index >= 0 && index < steps.size()) {
                 steps.set(index, changed);
@@ -647,6 +674,13 @@ final class ManagerActivities {
             box.addView(repeats);
         }
 
+        final android.widget.EditText timeLimit = step.kind.usesDuration() ? null : addTimeLimit(box, step);
+        CheckBox returnAfterSniper = new CheckBox(ui);
+        if (step.kind == AutomationManagerPlan.Kind.SNIPER) {
+            returnAfterSniper.setText("Return to starting position");
+            returnAfterSniper.setChecked(step.returnAfterSniper);
+            box.addView(returnAfterSniper);
+        }
         ManagerBattleOptions options = battle ? new ManagerBattleOptions(activity, box, step) : null;
         CheckBox catchDuringBreak = new CheckBox(ui);
         CheckBox spinDuringBreak = new CheckBox(ui);
@@ -692,19 +726,13 @@ final class ManagerActivities {
             .setTitle(step.title())
             .setView(content)
             .setNegativeButton("Cancel", null)
-            .setNeutralButton(index < 0 ? null : "Remove", (d, which) -> {
-                List<Step> steps = AutomationManager.activities();
-                if (!AutomationManager.active() && index >= 0 && index < steps.size()
-                        && steps.get(index).id.equals(step.id)) {
-                    steps.remove(index);
-                    save(steps);
-                }
-            })
             .setPositiveButton("Save", null)
             .create();
         show(dialog);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             if (AutomationManager.active()) return;
+            int minutes = readTimeLimit(timeLimit);
+            if (minutes < 0) return;
             int quantity;
             try { quantity = Integer.parseInt(count.getText().toString().trim()); }
             catch (NumberFormatException invalid) { quantity = 0; }
@@ -716,7 +744,8 @@ final class ManagerActivities {
             boolean laneChoices = isBreak || step.kind == AutomationManagerPlan.Kind.GIFTS;
             Step changed = new Step(step.id, step.kind, 0, quantity, false,
                 laneChoices && !catchDuringBreak.isChecked() ? 0 : -1,
-                laneChoices && !spinDuringBreak.isChecked() ? 0 : -1, isBreak ? 0 : -1, -1, -1, -1);
+                laneChoices && !spinDuringBreak.isChecked() ? 0 : -1, isBreak ? 0 : -1, -1, -1, -1).withTimeLimit(minutes)
+                .withSniperReturn(returnAfterSniper.isChecked());
             if (options != null) {
                 try { changed = changed.withOptions(options.save(quantity)); }
                 catch (IllegalArgumentException invalid) {
@@ -737,19 +766,28 @@ final class ManagerActivities {
         });
     }
 
-    private Button miniButton(LinearLayout row, String label, int textColor, boolean right) {
-        Button b = new Button(ui);
-        b.setAllCaps(false);
-        b.setText(label);
-        b.setTextSize(12f);
-        b.setTypeface(Theme.medium());
-        b.setTextColor(textColor);
-        b.setStateListAnimator(null);
-        b.setElevation(0);
-        b.setBackground(SettingsUi.ripple(AutomationDesign.tier2Background(ui)));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, Theme.dp(ui, 38), 1f);
-        if (right) lp.leftMargin = Theme.dp(ui, 8);
-        row.addView(b, lp);
-        return b;
+    private android.widget.EditText addTimeLimit(LinearLayout box, Step step) {
+        TextView label = new TextView(ui);
+        label.setText("Time limit in minutes (0 = no limit)");
+        box.addView(label);
+        android.widget.EditText input = new android.widget.EditText(ui);
+        input.setId(View.generateViewId());
+        label.setLabelFor(input.getId());
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        input.setText(Integer.toString(step.timeLimitMinutes));
+        box.addView(input);
+        return input;
+    }
+
+    private int readTimeLimit(android.widget.EditText input) {
+        if (input == null) return 0;
+        String text = input.getText().toString().trim();
+        if (text.isEmpty()) return 0;
+        int minutes;
+        try { minutes = Integer.parseInt(text); }
+        catch (NumberFormatException invalid) { minutes = -1; }
+        if (minutes >= 0 && minutes <= AutomationManagerPlan.MAX_TIME_LIMIT_MINUTES) return minutes;
+        input.setError("Enter 0–" + AutomationManagerPlan.MAX_TIME_LIMIT_MINUTES);
+        return -1;
     }
 }

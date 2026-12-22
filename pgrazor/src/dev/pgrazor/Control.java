@@ -78,6 +78,7 @@ public final class Control {
     public static void setAutoWalkPlanning(boolean open){autoWalkPlanning=open;if(!open&&!mapPoiOpen&&!mapPoiLeased()){mapPoiSnapshot="";mapPoiAt=0;}}
     public static boolean mapPoiAllowed(){return (mapPoiOpen||autoWalkPlanning||mapPoiLeased())&&hostLive();}
     public static void setMapPoiSnapshot(String value){if((mapPoiOpen||autoWalkPlanning||mapPoiLeased())&&value!=null&&value.length()<160000){mapPoiSnapshot=value;mapPoiAt=SystemClock.elapsedRealtime();}}
+    static void clearMapPoiSnapshot(){mapPoiSnapshot="";mapPoiAt=0;}
     public static String mapPoiSnapshot(){return SystemClock.elapsedRealtime()-mapPoiAt<10000?mapPoiSnapshot:"";}
     /** When the current map snapshot arrived (elapsedRealtime), 0 for none. */
     public static long mapPoiAt(){return mapPoiAt;}
@@ -1607,7 +1608,7 @@ public final class Control {
         MultiAccount.tick();
         PtcImport.tick();
         LiveShare.tick();
-        engine.setIdleWalkingAllowed(!AutomationManager.breaking()&&!managedRouteDiscovery&&hostLive()&&desiredEnabled&&!joystickHeld&&!OneShotAutomation.idleBlocked()&&!MultiAccount.running(MultiAccount.Kind.RAID)&&!AutoRaid.running()&&!AutoRocket.running()&&!AutoMax.running()&&!AutoGym.running()&&!StampRally.running()
+        engine.setIdleWalkingAllowed(!AutomationManager.breaking()&&!AutomationManager.waitingAfterSniper()&&!managedRouteDiscovery&&hostLive()&&desiredEnabled&&!joystickHeld&&!OneShotAutomation.idleBlocked()&&!MultiAccount.running(MultiAccount.Kind.RAID)&&!AutoRaid.running()&&!AutoRocket.running()&&!AutoMax.running()&&!AutoGym.running()&&!StampRally.running()
             &&!autoWalkPlanning&&!gameRoutesPlanning&&!gameRoutes.running()
             &&!cameraSamplePending()&&!interactionDiagnosticRunning());
         if(!OneShotAutomation.birdPausesWalk())engine.step(seconds);

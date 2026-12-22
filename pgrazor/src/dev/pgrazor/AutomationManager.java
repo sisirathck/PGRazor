@@ -27,7 +27,10 @@ public final class AutomationManager {
         return t;
     });
     private static ScheduledFuture<?> speedTask = null;
-    private static long breakUntil;
+    private static long activityDeadline;
+    private static double[] sniperOrigin;
+    private static boolean sniperFinishing;
+    private static volatile boolean waitingAfterSniper;
     private static Double savedStandaloneWalkSpeedKmh = null;
     private static volatile boolean managerStartedWalk = false;
     private static boolean awaitingPresetPois;
@@ -87,9 +90,12 @@ public final class AutomationManager {
         int targetCycles = prefs.planCycles();
         String prefix = step == null ? "" : "Cycle " + planCycle + "/" + (targetCycles <= 0 ? "∞" : targetCycles)
             + "  ·  " + (cursor + 1) + "/" + plan.size() + "  ·  ";
-        if (step != null && step.kind == AutomationManagerPlan.Kind.BREAK) {
-            long remaining = Math.max(0L, breakUntil - android.os.SystemClock.elapsedRealtime());
-            return prefix + "Break · " + (remaining + 999) / 1000 + " s remaining";
+        if (waitingAfterSniper) return prefix + "Back at starting position · " + Cooldown.label();
+        if (sniperFinishing) return prefix + "Finishing encounter · " + ShundoSniper.statusText();
+        if (activityDeadline != 0) {
+            long seconds = (Math.max(0L, activityDeadline - android.os.SystemClock.elapsedRealtime()) + 999) / 1000;
+            if (breaking()) return prefix + "Break · " + seconds + " s remaining";
+            prefix += (seconds / 60) + "m " + (seconds % 60) + "s left · ";
         }
         if (traveling()) return prefix + "Traveling · "
             + (ownedController == AutomationManagerPlan.Kind.ROUTE ? Control.gameRoutesStatus() : EzDailies.status());
@@ -176,18 +182,22 @@ public final class AutomationManager {
             case SCANNER: ShinyScanner.startManaged(); break;
             case SNIPER:
                 if (Control.accountActivity() == null) throw new IllegalStateException("Game is not ready");
+                if (step.returnAfterSniper) {
+                    double lat = Control.currentLatitude(), lon = Control.currentLongitude();
+                    if (!Control.locationKnown() || !CooldownState.valid(lat, lon))
+                        throw new IllegalStateException("Shiny Sniper needs a starting location");
+                    sniperOrigin = new double[]{lat, lon};
+                }
                 ShundoSniper.setEnabled(Control.accountActivity(), true);
                 break;
             default: throw new IllegalArgumentException("Unsupported activity");
         }
         if (!controllerRunning(step.kind)) throw new IllegalStateException(controllerStatus(step.kind));
         ownedController = step.kind;
-        controllerDeadline = step.kind == AutomationManagerPlan.Kind.SCANNER || step.kind == AutomationManagerPlan.Kind.SNIPER
-            ? android.os.SystemClock.elapsedRealtime() + step.count * 60_000L : 0;
     }
 
     private static volatile AutomationManagerPlan.Kind ownedController;
-    private static long routeStartDeadline, controllerDeadline;
+    private static long routeStartDeadline;
 
     private static void clearRouteDiscovery() {
         if (routeStartDeadline == 0) return;
@@ -218,7 +228,37 @@ public final class AutomationManager {
         return step != null && step.kind == AutomationManagerPlan.Kind.BREAK;
     }
 
+    static boolean waitingAfterSniper() { return waitingAfterSniper; }
+
+    private static void finishSniperActivity() {
+        lastResult = ShundoSniper.statusText();
+        activityDeadline = 0;
+        sniperFinishing = false;
+        waitingAfterSniper = sniperOrigin != null;
+        stopController(); // Also cancels a pending standalone restart after a feed or map failure.
+        if (sniperOrigin == null) {
+            nextActivity(null);
+            return;
+        }
+
+        double lat = Control.currentLatitude(), lon = Control.currentLongitude();
+        double startLat = sniperOrigin[0], startLon = sniperOrigin[1];
+        sniperOrigin = null;
+        if (!Control.canEnable()) {
+            endPlan("Shiny Sniper could not return · location is unavailable");
+            return;
+        }
+        Control.event("automation-manager-sniper-return", String.format(java.util.Locale.US,
+            "Finish %.6f, %.6f · start %.6f, %.6f", lat, lon, startLat, startLon));
+        if (lat != startLat || lon != startLon) {
+            Control.teleport(startLat, startLon);
+            Control.clearMapPoiSnapshot();
+        }
+        // Wait at the returned location before starting the next activity or its time limit.
+    }
+
     private static void nextActivity(double[][] points) {
+        activityDeadline = 0;
         prefs.dailyRouteActive = false;
         dailyOwner = null;
         managerStartedWalk = false;
@@ -227,9 +267,12 @@ public final class AutomationManager {
             Step step = plan.get(cursor);
             prefs.activity = step;
             applyCurrentWalkSpeed();
+            int minutes = step.durationMinutes();
+            if (minutes > 0) activityDeadline = android.os.SystemClock.elapsedRealtime() + minutes * 60_000L;
             if (step.daily()) {
                 int pending = EzDailies.pending(step.dailyMask);
                 if (pending == 0) {
+                    activityDeadline = 0;
                     lastResult = "EZ Button · already done today";
                     continue;
                 }
@@ -246,7 +289,6 @@ public final class AutomationManager {
                     return;
                 }
                 cycleMadeProgress = true;
-                breakUntil = android.os.SystemClock.elapsedRealtime() + step.count * 60_000L;
             } else if (step.kind == AutomationManagerPlan.Kind.ROUTE) {
                 if (Control.gameRoutesRunning()) {
                     endPlan("Route Map is already running");
@@ -290,8 +332,26 @@ public final class AutomationManager {
         if (cursor < 0 || !active()) return;
         if (manual) {
             endPlan("Stopped · manual movement");
-        } else if (breaking()) {
-            if (android.os.SystemClock.elapsedRealtime() >= breakUntil) nextActivity(null);
+        } else if (waitingAfterSniper) {
+            if (Control.canEnable() && Cooldown.remaining() <= 0) {
+                waitingAfterSniper = false;
+                nextActivity(null);
+            }
+        } else if (activityDeadline != 0 && android.os.SystemClock.elapsedRealtime() >= activityDeadline) {
+            if (ownedController == AutomationManagerPlan.Kind.SNIPER) {
+                sniperFinishing = ShundoSniper.finishManagedEncounter();
+                if (!sniperFinishing) finishSniperActivity();
+                return;
+            }
+            clearRouteDiscovery();
+            stopController();
+            if (dailyOwner != null) EzDailies.stopManaged(dailyOwner);
+            cancelPendingPresetWalk();
+            if (managerStartedWalk && walkGeneration == Control.engine.routeGeneration()) Control.stopManagedWalk();
+            managerWalkRoute = null;
+            walkSpunCount = 0;
+            walkPasses = 0;
+            nextActivity(null);
         } else if (routeStartDeadline != 0) {
             if (Control.gameRoutesReady() && Control.gameRoutesHaveFreshSnapshot()) {
                 clearRouteDiscovery();
@@ -304,15 +364,13 @@ public final class AutomationManager {
                 endPlan("Route Map · no fresh route list");
             }
         } else if (ownedController != null) {
-            if (controllerDeadline > 0 && android.os.SystemClock.elapsedRealtime() >= controllerDeadline) {
-                stopController();
-                nextActivity(null);
-            } else if (!controllerRunning(ownedController)) {
+            if (!controllerRunning(ownedController)) {
                 lastResult = controllerStatus(ownedController);
-                // Sniper can schedule its own restart after a feed failure.
-                if (ownedController == AutomationManagerPlan.Kind.SNIPER) stopController();
-                else ownedController = null;
-                nextActivity(null);
+                if (ownedController == AutomationManagerPlan.Kind.SNIPER) finishSniperActivity();
+                else {
+                    ownedController = null;
+                    nextActivity(null);
+                }
             }
         } else if (dailyOwner != null) {
             boolean route = EzDailies.routeRunning();
@@ -527,6 +585,10 @@ public final class AutomationManager {
             applyCurrentWalkSpeed();
             rescheduleWalkSpeedTimer();
         } else {
+            activityDeadline = 0;
+            sniperOrigin = null;
+            sniperFinishing = false;
+            waitingAfterSniper = false;
             clearRouteDiscovery();
             stopController();
             if (dailyOwner != null) EzDailies.stopManaged(dailyOwner);
@@ -895,7 +957,7 @@ public final class AutomationManager {
     }
 
     public static boolean cooldownPaused() {
-        return prefs.isCooldownPaused(Cooldown.remaining() > 0);
+        return waitingAfterSniper || prefs.isCooldownPaused(Cooldown.remaining() > 0);
     }
 
     /**

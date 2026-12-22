@@ -26,6 +26,15 @@ public final class AutomationManagerPlanCyclesTest {
         check(decoded.size() == 1 && decoded.get(0).routeCycles == 100, "Legacy unlimited loops become capped");
         Step noLoop = new Step("single-walk", 0, 50, false, -1, -1, -1);
         check(noLoop.routeCycles == 1, "New walk defaults to one route pass");
+        Step sniper = new Step("sniper", Kind.SNIPER, 0, 15, false, -1, -1, -1, -1, -1, -1);
+        saved.setProperty(AutomationManagerPlan.KEY, sniper.encode());
+        check(!AutomationManagerPlan.read(saved).get(0).returnAfterSniper, "Existing sniper steps keep return off");
+        Step copy = sniper.withSniperReturn(true).duplicate(true);
+        AutomationManagerPlan.write(saved, java.util.Arrays.asList(copy, route.withTimeLimit(30)));
+        decoded = AutomationManagerPlan.read(saved);
+        check(decoded.size() == 2 && decoded.get(0).returnAfterSniper, "Duplicated sniper return setting survives saving");
+        check(decoded.get(0).durationMinutes() == 15, "Sniper return does not change the duration");
+        check(decoded.get(1).timeLimitMinutes == 30, "Timed walk still decodes alongside sniper");
         AutomationManagerPreferences preferences = new AutomationManagerPreferences();
         check(preferences.planCycles() == 0, "Full plan defaults to unlimited (0)");
         check("∞".equals(AutomationManagerPreferences.formatPlanCycles(0)), "Unlimited formats as ∞");

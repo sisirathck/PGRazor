@@ -151,6 +151,7 @@ final class ManagerPreview {
 
             if (step.daily()) {
                 hasDailies = true;
+                if (step.timeLimitMinutes > 0) entry.lines.add("Time limit · " + step.timeLimitMinutes + " min");
                 for (EzDailies.Step task : EzDailies.ORDER) {
                     if ((step.dailyMask & task.bit()) == 0) continue;
                     String line;
@@ -179,6 +180,7 @@ final class ManagerPreview {
                         : "Up to " + (long) step.count * planCycles + " across the full plan");
                 time.add(0, -1);
             } else {
+                if (step.timeLimitMinutes > 0) entry.lines.add("Time limit · " + step.timeLimitMinutes + " min");
                 if (!hasWalk) points = ManagerPois.current().points;
                 hasWalk = true;
                 walkStepCount++;
@@ -205,10 +207,17 @@ final class ManagerPreview {
                         time.low *= step.routeCycles;
                         if (time.high >= 0) time.high *= step.routeCycles;
                         double[] end = route.route[route.route.length - 1];
-                        lat = end[0];
-                        lon = end[1];
+                        boolean mayStopEarly = step.timeLimitMinutes > 0
+                            && (time.high < 0 || time.high > step.timeLimitMinutes * 60L);
+                        lat = mayStopEarly ? Double.NaN : end[0];
+                        lon = mayStopEarly ? Double.NaN : end[1];
                     }
                 }
+            }
+            if (step.durationMinutes() > 0) {
+                long limit = step.durationMinutes() * 60L;
+                time.low = Math.min(time.low, limit);
+                time.high = time.high < 0 ? limit : Math.min(time.high, limit);
             }
             total.add(time.low, time.high);
             Entry done = new Entry(entry.index, entry.title, entry.status,

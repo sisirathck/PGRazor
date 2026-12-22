@@ -89,6 +89,7 @@ public final class ShundoSniper {
 
     private static final Object LOCK = new Object();
     private static volatile boolean enabled;
+    private static boolean finishingEncounter;
     private static boolean useFeed = true, useLive = true, usePogo = true;
     // The species to search for (dex numbers); empty means every species.
     private static final java.util.TreeSet<Integer> species = new java.util.TreeSet<>();
@@ -438,9 +439,23 @@ public final class ShundoSniper {
         Control.event("shundo-sniper", on ? "ON" : "OFF");
     }
 
+    /** At the AM deadline, leave a held shiny or a submitted catch in place until its result. */
+    static boolean finishManagedEncounter() {
+        synchronized (LOCK) {
+            finishingEncounter = true;
+            return enabled && canFinishEncounter();
+        }
+    }
+
+    // Under LOCK.
+    private static boolean canFinishEncounter() {
+        return holding && (heldShiny || go);
+    }
+
     // Under LOCK: forget the spawn in progress and every timer, as a fresh start does.
     private static void resetRunLocked() {
         dark = false; readinessWait = "";
+        finishingEncounter = false;
         holding = go = heldShiny = heldBackground = false; targetSince = 0;
         if (walk != null) walk.cancel(Control.engine);
         walk = null; destination = target = null;
@@ -500,7 +515,7 @@ public final class ShundoSniper {
             JSONObject o = new JSONObject(detail);
             if ("blocked".equals(o.optString("phase"))) { blockedToast(o.optString("what")); return; }
             synchronized (LOCK) {
-                if (target == null || o.optLong("request") != request) return;
+                if (target == null || (finishingEncounter && !canFinishEncounter()) || o.optLong("request") != request) return;
                 String phase = o.optString("phase"), name = target.name, message = o.optString("message");
                 switch (phase) {
                     case "throttle": case "refresh-failed": case "blocked": case "block-unavailable": case "probe": case "probe-error": case "spawn": return;  // diagnostics, not a result
@@ -596,6 +611,7 @@ public final class ShundoSniper {
             synchronized (LOCK) {
                 // The start delay counts from when the map is ready, not from the tap.
                 if (!CooldownState.valid(startLat, startLon) && CooldownState.valid(lat, lon)) { startLat = lat; startLon = lon; startAt = now + START_DELAY_MS; }
+                if (!enabled || (finishingEncounter && !canFinishEncounter())) return;
                 if (destination != null) {
                     if (walk != null) advanceWalk(now, lat, lon);
                     return;
@@ -963,7 +979,7 @@ public final class ShundoSniper {
     private static void pick(long now, double lat, double lon) {
         Target best, locked; double bestKm; boolean walking;
         synchronized (LOCK) {
-            if (!enabled || destination != null || target != null) return;
+            if (!enabled || finishingEncounter || destination != null || target != null) return;
             walking = walkToTargets;
             if (walking && Control.engine.speedKmh == 0) {
                 status = "Walking paused · increase speed to continue";

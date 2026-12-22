@@ -36,6 +36,8 @@ final class AutomationManagerPlan {
         }
     }
 
+    static final int MAX_TIME_LIMIT_MINUTES = 1440;
+
     enum Kind {
         WALK("auto_walk", "Auto-walk", "Maximum nearby stops", 150, AutoWalkPlanner.MAX_STOPS),
         DAILIES("ez_dailies", "EZ Button Dailies", "", 150, 500),
@@ -60,6 +62,10 @@ final class AutomationManagerPlan {
             this.maxCount = maxCount;
         }
 
+        boolean usesDuration() {
+            return this == BREAK || this == SCANNER || this == SNIPER;
+        }
+
         static Kind fromId(String id) {
             for (Kind kind : values()) if (kind.id.equals(id)) return kind;
             throw new IllegalArgumentException("Unknown activity");
@@ -70,8 +76,8 @@ final class AutomationManagerPlan {
         final String id;
         final int dailyMask, count, catchM, spinM, speed;
         final int routeCatchM, routeSpinM, routeSpeed;
-        final int walkDistanceM, routeCycles;
-        final boolean loop;
+        final int walkDistanceM, routeCycles, timeLimitMinutes;
+        final boolean loop, returnAfterSniper;
         final Kind kind;
         private final String options;
 
@@ -93,7 +99,7 @@ final class AutomationManagerPlan {
                 out.append(key).append('=').append(values.getProperty(key).replace(',', '~'));
             }
             return new Step(id, kind, dailyMask, count, routeCycles, catchM, spinM, speed,
-                routeCatchM, routeSpinM, routeSpeed, walkDistanceM, out.toString());
+                routeCatchM, routeSpinM, routeSpeed, walkDistanceM, out.toString(), timeLimitMinutes, returnAfterSniper);
         }
 
         Step(int mask, int count, boolean loop, int catchM, int spinM, int speed) {
@@ -122,15 +128,21 @@ final class AutomationManagerPlan {
 
         Step(String id, Kind kind, int mask, int count, int routeCycles, int catchM, int spinM, int speed,
              int routeCatchM, int routeSpinM, int routeSpeed, int walkDistanceM) {
-            this(id, kind, mask, count, routeCycles, catchM, spinM, speed, routeCatchM, routeSpinM, routeSpeed, walkDistanceM, "");
+            this(id, kind, mask, count, routeCycles, catchM, spinM, speed, routeCatchM, routeSpinM, routeSpeed, walkDistanceM, "", 0, false);
         }
 
         private Step(String id, Kind kind, int mask, int count, int routeCycles, int catchM, int spinM, int speed,
-                     int routeCatchM, int routeSpinM, int routeSpeed, int walkDistanceM, String options) {
+                     int routeCatchM, int routeSpinM, int routeSpeed, int walkDistanceM, String options, int timeLimitMinutes,
+                     boolean returnAfterSniper) {
             if (!options.isEmpty()) for (String pair : options.split("&", -1))
                 if (!pair.matches("auto[A-Za-z]+=[a-z0-9:~]*")) throw new IllegalArgumentException("Invalid activity options");
             this.options = options;
             this.kind = kind;
+            if (timeLimitMinutes < 0 || timeLimitMinutes > MAX_TIME_LIMIT_MINUTES
+                    || (kind.usesDuration() && timeLimitMinutes != 0))
+                throw new IllegalArgumentException("Invalid activity time limit");
+            this.timeLimitMinutes = timeLimitMinutes;
+            this.returnAfterSniper = kind == Kind.SNIPER && returnAfterSniper;
             if (walkDistanceM < 0 || walkDistanceM > 100_000 || (walkDistanceM != 0 && kind != Kind.WALK)
                     || routeCycles < 1 || routeCycles > 999 || (kind != Kind.WALK && routeCycles != 1))
                 throw new IllegalArgumentException("Invalid walk distance");
@@ -164,26 +176,43 @@ final class AutomationManagerPlan {
         String typeId() { return kind.id; }
         String title() { return kind.title; }
 
+        int durationMinutes() { return kind.usesDuration() ? count : timeLimitMinutes; }
+
+        Step withTimeLimit(int minutes) {
+            return new Step(id, kind, dailyMask, count, routeCycles, catchM, spinM, speed,
+                routeCatchM, routeSpinM, routeSpeed, walkDistanceM, options, minutes, returnAfterSniper);
+        }
+
+        Step withSniperReturn(boolean enabled) {
+            return new Step(id, kind, dailyMask, count, routeCycles, catchM, spinM, speed,
+                routeCatchM, routeSpinM, routeSpeed, walkDistanceM, options, timeLimitMinutes, enabled);
+        }
+
         String summary() {
+            String limit = timeLimitMinutes == 0 ? "" : " · " + timeLimitMinutes + " min max";
             if (kind == Kind.BREAK) {
                 return count + " min" + (catchM != 0 ? " · Catch" : "") + (spinM != 0 ? " · Spin" : "");
             }
-            if (kind == Kind.GIFTS) return "Send and open gifts";
+            if (kind == Kind.GIFTS) return "Send and open gifts" + limit;
             if (walk()) return count + " nearby stops" + (walkDistanceM > 0 ? " · " + walkDistanceM + " m limit" : "")
-                + " · " + routeCycles + (routeCycles == 1 ? " cycle" : " cycles");
-            return kind.quantity + " · " + count;
+                + " · " + routeCycles + (routeCycles == 1 ? " cycle" : " cycles") + limit;
+            if (kind.usesDuration()) return count + " min" + (returnAfterSniper ? " · Return to start" : "");
+            if (daily()) return Integer.bitCount(dailyMask) + " tasks" + limit;
+            return kind.quantity + " · " + count + limit;
         }
 
         /** Creates an independent copy with a fresh step ID (non-final copies clear {@code loop}). */
         Step duplicate(boolean keepLoop) {
             return new Step(java.util.UUID.randomUUID().toString(), kind, dailyMask, count,
-                keepLoop ? routeCycles : 1, catchM, spinM, speed, routeCatchM, routeSpinM, routeSpeed, walkDistanceM, options);
+                keepLoop ? routeCycles : 1, catchM, spinM, speed, routeCatchM, routeSpinM, routeSpeed, walkDistanceM, options, timeLimitMinutes, returnAfterSniper);
         }
 
         String encode() {
             return dailyMask + "," + count + "," + (loop ? 1 : 0) + "," + catchM + "," + spinM + "," + speed + "," + id
                 + "," + routeCatchM + "," + routeSpinM + "," + routeSpeed + "," + kind.id + "," + walkDistanceM
-                + "," + routeCycles + (options.isEmpty() ? "" : "," + options);
+                + "," + routeCycles + (returnAfterSniper ? "," + options + ",0,1"
+                    : timeLimitMinutes > 0 ? "," + options + "," + timeLimitMinutes
+                    : options.isEmpty() ? "" : "," + options);
         }
     }
 
@@ -194,7 +223,7 @@ final class AutomationManagerPlan {
         try {
             for (String row : value.split(";", -1)) {
                 String[] f = row.split(",", -1);
-                if (steps.size() >= LIMIT || (f.length != 6 && f.length != 7 && f.length != 10 && f.length != 11 && f.length != 12 && f.length != 13 && f.length != 14) || !("0".equals(f[2]) || "1".equals(f[2])))
+                if (steps.size() >= LIMIT || (f.length != 6 && f.length != 7 && f.length != 10 && f.length != 11 && f.length != 12 && f.length != 13 && f.length != 14 && f.length != 15 && f.length != 16) || !("0".equals(f[2]) || "1".equals(f[2])))
                     throw new IllegalArgumentException();
                 int catchM = Integer.parseInt(f[3]), spinM = Integer.parseInt(f[4]), speed = Integer.parseInt(f[5]);
                 int mask = Integer.parseInt(f[0]);
@@ -203,7 +232,8 @@ final class AutomationManagerPlan {
                 if (f.length >= 13) {
                     steps.add(new Step(f[6], kind, mask, Integer.parseInt(f[1]), Integer.parseInt(f[12]),
                         catchM, spinM, speed, Integer.parseInt(f[7]), Integer.parseInt(f[8]),
-                        Integer.parseInt(f[9]), distance, f.length == 14 ? f[13] : ""));
+                        Integer.parseInt(f[9]), distance, f.length >= 14 ? f[13] : "",
+                        f.length >= 15 ? Integer.parseInt(f[14]) : 0, f.length == 16 && "1".equals(f[15])));
                 } else {
                     steps.add(new Step(f.length >= 7 ? f[6] : "legacy-" + steps.size(),
                         kind, mask, Integer.parseInt(f[1]), "1".equals(f[2]), catchM, spinM, speed,
