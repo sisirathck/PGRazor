@@ -603,7 +603,9 @@ public final class Control {
         if (bagAt == 0 || catalogAt == 0 || now - bagAt > 15000 || now - catalogAt > 15000) return null;
         int[] counts = new int[SmartItems.IDS.length];
         for (int i = 0; i < counts.length; i++) counts[i] = berryCount(SmartItems.IDS[i]);
-        return data.plan(itemBagMax, itemBagTotal, counts);
+        java.util.Map<Integer, Integer> extraCounts = new java.util.HashMap<>();
+        for (Integer id : data.extra.keySet()) extraCounts.put(id, berryCount(id));
+        return data.plan(itemBagMax, itemBagTotal, counts, extraCounts);
     }
 
     public static boolean itemTransferEnabled(){

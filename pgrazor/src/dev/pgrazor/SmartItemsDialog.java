@@ -15,7 +15,11 @@ import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.function.IntConsumer;
 
 final class SmartItemsDialog {
@@ -26,13 +30,14 @@ final class SmartItemsDialog {
     private final Runnable refresh;
     private final LinearLayout root;
     private final AlertDialog dialog;
-    private final TextView[] labels = new TextView[SmartItems.IDS.length];
-    private final TextView[] groups = new TextView[3];
-    private final boolean[] expanded = new boolean[3];
-    private final int[] boundaries = {0,3,6,12};
-    private final String[] names = {"Poké Balls","Berries","Medicine"};
-    private TextView summary, target, minimum, preset;
+    private final TextView[] groups = new TextView[SmartItems.GROUP_NAMES.length];
+    private final boolean[] expanded = new boolean[SmartItems.GROUP_NAMES.length];
+    private boolean nonRecyclableExpanded;
+    private final List<SmartItems.ItemDef> items = new ArrayList<>();
+    private final List<TextView> itemLabels = new ArrayList<>();
+    private TextView summary, target, minimum, preset, nonRecyclableHeader;
     private ProgressBar bar;
+    private int builtItemCount = -1;
 
     static void show(Activity activity, Context ui, Runnable refresh) {
         new SmartItemsDialog(activity, ui, refresh);
@@ -71,11 +76,35 @@ final class SmartItemsDialog {
         poll.run();
     }
 
+    private List<SmartItems.ItemDef> collectItems() {
+        Map<Integer, SmartItems.ItemDef> merged = new LinkedHashMap<>();
+        for (SmartItems.ItemDef def : SmartItems.CATALOG) merged.put(def.id, def);
+        String catalog = Control.itemCatalog();
+        if (catalog != null && !catalog.isEmpty()) {
+            for (String row : catalog.split("\n")) {
+                String[] parts = row.split("\\|", -1);
+                if (parts.length != 3) continue;
+                try {
+                    int id = Integer.parseInt(parts[0].trim());
+                    String name = parts[1].trim();
+                    if (id > 0 && !merged.containsKey(id))
+                        merged.put(id, new SmartItems.ItemDef(id, name.isEmpty() ? "Item " + id : name, SmartItems.GROUP_OTHER));
+                } catch (NumberFormatException ignored) {}
+            }
+        }
+        for (Integer id : draft.extra.keySet()) {
+            if (id > 0 && !merged.containsKey(id))
+                merged.put(id, new SmartItems.ItemDef(id, "Item " + id, SmartItems.GROUP_OTHER));
+        }
+        return new ArrayList<>(merged.values());
+    }
+
     private final Runnable poll = new Runnable() {
         public void run() {
             if (!dialog.isShowing()) return;
             Control.requestItemCatalog();
-            paint();
+            if (draft.smart && collectItems().size() != builtItemCount) build();
+            else paint();
             root.postDelayed(this, 1000);
         }
     };
@@ -122,6 +151,8 @@ final class SmartItemsDialog {
 
     private void build() {
         root.removeAllViews();
+        items.clear();
+        itemLabels.clear();
         bar = new ProgressBar(ui, null, android.R.attr.progressBarStyleHorizontal);
         root.addView(bar);
         summary = line(root, "", null);
@@ -168,8 +199,16 @@ final class SmartItemsDialog {
             draft.shares = SmartItems.SHARES[n].clone();
             build();
         }));
+        List<SmartItems.ItemDef> allItems = collectItems();
+        builtItemCount = allItems.size();
         for (int group = 0; group < groups.length; group++) {
             final int g = group;
+            List<SmartItems.ItemDef> groupItems = new ArrayList<>();
+            for (SmartItems.ItemDef def : allItems) if (def.group == g) groupItems.add(def);
+            if (g == SmartItems.GROUP_OTHER && groupItems.isEmpty()) {
+                groups[g] = null;
+                continue;
+            }
             LinearLayout section = column(ui);
             groups[g] = line(root, "", v -> {
                 expanded[g] = !expanded[g];
@@ -178,16 +217,30 @@ final class SmartItemsDialog {
             });
             root.addView(section);
             section.setVisibility(expanded[g] ? View.VISIBLE : View.GONE);
-            for (int index = boundaries[g]; index < boundaries[g + 1]; index++) {
-                final int i = index;
-                labels[i] = line(section, "", v -> edit(i));
-                if (draft.shares[i] >= 0 && draft.shares[i] != SmartItems.KEEP)
-                    slider(section, 1000, draft.shares[i], n -> {
-                        draft.shares[i] = n;
+            for (SmartItems.ItemDef def : groupItems) {
+                items.add(def);
+                TextView row = line(section, "", v -> edit(def));
+                itemLabels.add(row);
+                int rule = draft.ruleFor(def.id);
+                if (rule >= 0 && rule != SmartItems.KEEP) {
+                    slider(section, 1000, rule, n -> {
+                        draft.setRule(def.id, n);
                         paint();
                     });
+                }
             }
         }
+        LinearLayout protectedSection = column(ui);
+        nonRecyclableHeader = line(root, (nonRecyclableExpanded ? "▾  " : "▸  ") + "Non-recyclable (protected)", v -> {
+            nonRecyclableExpanded = !nonRecyclableExpanded;
+            protectedSection.setVisibility(nonRecyclableExpanded ? View.VISIBLE : View.GONE);
+            nonRecyclableHeader.setText((nonRecyclableExpanded ? "▾  " : "▸  ") + "Non-recyclable (protected)");
+        });
+        root.addView(protectedSection);
+        protectedSection.setVisibility(nonRecyclableExpanded ? View.VISIBLE : View.GONE);
+        for (String protectedName : SmartItems.NON_RECYCLABLE)
+            line(protectedSection, protectedName + "   Always kept", null);
+        line(protectedSection, "Items without a trash icon in Pokémon GO cannot be discarded.", null);
         line(root, "Boost reserves · % of total bag", null);
         for (AutomationManagerPreferences.BoostItem item : AutomationManagerPreferences.BoostItem.values()) {
             if (!item.hasReserve) continue;
@@ -202,7 +255,7 @@ final class SmartItemsDialog {
                     });
                 }));
         }
-        line(root, "All other items are protected. Select Smart in each boost’s reserve settings to use surplus.", null);
+        line(root, "New items default to Keep all. Select Smart in each boost’s reserve settings to use surplus.", null);
         paint();
     }
 
@@ -225,42 +278,67 @@ final class SmartItemsDialog {
         minimum.setText("Minimum free slots   " + draft.minimum + "  ›");
         String name = "Custom";
         for (int i = 0; i < SmartItems.SHARES.length; i++)
-            if (Arrays.equals(draft.shares, SmartItems.SHARES[i])) name = SmartItems.PRESETS[i];
+            if (Arrays.equals(draft.shares, SmartItems.SHARES[i]) && draft.extra.isEmpty())
+                name = SmartItems.PRESETS[i];
         preset.setText("Preset   " + name + "  ▾");
         String detail = allocated > 1000 ? "Reduce shares to 100% or less"
             : plan == null ? "Paused · needs current bag data and space after protected items and fixed caps"
             : plan.protectedCount + " protected · " + plan.available + " to allocate · "
                 + draft.free(max) + " reserved\n" + plan.discard + " above limits";
         summary.setText(bag + "   ·   " + percent(allocated) + " allocated\n" + detail);
-        for (int g = 0; g < groups.length; g++) {
-            int sum = 0;
-            for (int i = boundaries[g]; i < boundaries[g + 1]; i++) {
-                int n = draft.shares[i];
-                String rule = "Keep all";
-                if (n < 0) rule = "Fixed · " + (-n - 1);
-                else if (n != SmartItems.KEEP) {
-                    sum += n;
-                    rule = percent(n) + (plan == null ? "" : " · keep " + plan.caps[i]);
-                }
-                labels[i].setText(SmartItems.NAMES[i] + "   " + rule + "  ›");
+        int[] groupSums = new int[SmartItems.GROUP_NAMES.length];
+        int[] groupCounts = new int[SmartItems.GROUP_NAMES.length];
+        for (int idx = 0; idx < items.size(); idx++) {
+            SmartItems.ItemDef def = items.get(idx);
+            int n = draft.ruleFor(def.id);
+            String rule = "Keep all";
+            if (n < 0) rule = "Fixed · " + (-n - 1);
+            else if (n != SmartItems.KEEP) {
+                groupSums[def.group] += n;
+                rule = percent(n) + (plan == null ? "" : " · keep " + plan.capFor(def.id));
             }
-            groups[g].setText((expanded[g] ? "▾  " : "▸  ") + names[g] + "   " + percent(sum));
+            groupCounts[def.group]++;
+            int count = Control.berryCount(def.id);
+            String qty = count > 0 ? " ×" + count : "";
+            itemLabels.get(idx).setText(def.name + qty + "   " + rule + "  ›");
+        }
+        for (int g = 0; g < groups.length; g++) {
+            if (groups[g] == null) continue;
+            String right = groupSums[g] > 0 ? percent(groupSums[g]) : groupCounts[g] + " items";
+            groups[g].setText((expanded[g] ? "▾  " : "▸  ") + SmartItems.GROUP_NAMES[g] + "   " + right);
         }
     }
 
-    private void edit(int i) {
-        choose(SmartItems.NAMES[i], new String[]{"Smart %","Fixed count","Keep all"}, mode -> {
+    private void edit(SmartItems.ItemDef def) {
+        int core = SmartItems.coreIndex(def.id);
+        if (core < 0) {
+            choose(def.name, new String[]{"Fixed count","Keep all"}, mode -> {
+                if (mode == 1) {
+                    draft.setRule(def.id, SmartItems.KEEP);
+                    build();
+                    return;
+                }
+                int value = draft.ruleFor(def.id);
+                int initial = value < 0 ? -value - 1 : Control.berryCount(def.id);
+                number(activity, ui, "Keep count", initial, false, 10000, n -> {
+                    draft.setRule(def.id, -n - 1);
+                    build();
+                });
+            });
+            return;
+        }
+        choose(def.name, new String[]{"Smart %","Fixed count","Keep all"}, mode -> {
             if (mode == 2) {
-                draft.shares[i] = SmartItems.KEEP;
+                draft.setRule(def.id, SmartItems.KEEP);
                 build();
                 return;
             }
-            int value = draft.shares[i];
+            int value = draft.ruleFor(def.id);
             boolean share = mode == 0;
-            int initial = share ? (value >= 0 && value <= 1000 ? value : SmartItems.SHARES[0][i])
-                : (value < 0 ? -value - 1 : Control.berryCount(SmartItems.IDS[i]));
+            int initial = share ? (value >= 0 && value <= 1000 ? value : SmartItems.SHARES[0][core])
+                : (value < 0 ? -value - 1 : Control.berryCount(def.id));
             number(activity, ui, share ? "Share (%)" : "Keep count", initial, share, share ? 1000 : 10000, n -> {
-                draft.shares[i] = share ? n : -n - 1;
+                draft.setRule(def.id, share ? n : -n - 1);
                 build();
             });
         });

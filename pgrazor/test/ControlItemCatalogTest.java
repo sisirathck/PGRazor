@@ -21,12 +21,27 @@ public final class ControlItemCatalogTest {
         }
         data.shares[0] = SmartItems.KEEP;
         data.shares[1] = -26;
+        data.setRule(1301, -11);
+        data.setRule(1102, -3);
+        data.setRule(1302, 50); // ignored: non-core items only accept Fixed count or Keep all
         data.enabled = true;
         data.linked[0] = true;
         SmartItems restored = data.copy();
+        java.util.Map<Integer, Integer> extraCounts = new java.util.HashMap<>();
+        extraCounts.put(1301, 20);
+        extraCounts.put(1102, 5);
+        plan = restored.plan(1000, 470, counts, extraCounts);
+        check(restored.enabled && restored.linked[0] && restored.ruleFor(1301) == -11 && restored.ruleFor(1102) == -3,
+            "Profile retains boost link, fixed space, and extra item caps");
+        check(plan.rules.startsWith("2:25;") && plan.rules.contains("1301:10;") && plan.rules.contains("1102:2;"),
+            "Extra items included in plan rules");
+        check(restored.ruleFor(1302) == SmartItems.KEEP, "Non-core percentage shares ignored; default Keep all");
+        data.setRule(1301, SmartItems.KEEP);
+        data.setRule(1102, SmartItems.KEEP);
+        data.linked[0] = false;
+        restored = data.copy();
         plan = restored.plan(1000, 470, counts);
-        check(restored.enabled && restored.linked[0] && plan.available == 475, "Profile retains boost link and fixed space");
-        check(plan.rules.startsWith("2:25;") && plan.discard == 0, "Protected items omitted from recycling");
+        check(plan.available == 475 && plan.discard == 0, "Keep all omits items from recycling");
         Control.configureQuickSummary(true);Control.setQuickSummaryReady(true,"Ready");
         flag("foreground",true);Control.connect();Control.setItemReady(true,"Ready");
         check(Control.itemAccessAllowed(),"Shared item readiness remains available with auto-discard off");
