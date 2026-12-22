@@ -64,6 +64,7 @@ public final class AutomationManager {
     private static boolean runningRetry;
     private static final java.util.Set<Integer> retriedSteps = new java.util.HashSet<>();
     private static long idleTargetSince, raidEmptySince;
+    private static boolean allowMissingGymToday;
     private static long cycleStarted,previousCycleMs;
     private static int completedActivities,skippedActivities;
     private static String lastSkipped="—";
@@ -455,7 +456,11 @@ public final class AutomationManager {
                 break;
             }
             case GYM: {
-                AutoGym.start(gymSettings(step), false);
+                AutoGymPreferences settings = gymSettings(step);
+                if (allowMissingGymToday) {
+                    allowMissingGymToday = false;
+                    AutoGym.startWithoutToday(settings);
+                } else AutoGym.start(settings, false);
                 break;
             }
             case ROUTE: Control.startGameRoutes(step.count); break;
@@ -714,16 +719,21 @@ public final class AutomationManager {
         } else if (gymReadDeadline != 0) {
             AutoGymPreferences settings = gymSettings(prefs.activity);
             String block = AutoGym.goalBlock(settings);
-            if (block != null || android.os.SystemClock.elapsedRealtime() >= gymReadDeadline) {
-                lastResult = "Auto Gym skipped · " + (block == null ? "Today data unavailable" : block);
+            if (block != null) {
+                gymReadDeadline = 0;
+                lastResult = "Auto Gym skipped · " + block;
                 recordSkip(lastResult);
                 nextActivity(null);
-            } else if (AutoGym.goalReady(settings)) {
+            } else if (AutoGym.goalReady(settings) || android.os.SystemClock.elapsedRealtime() >= gymReadDeadline) {
+                boolean missingToday = !AutoGym.goalReady(settings);
                 gymReadDeadline = 0;
                 try {
+                    allowMissingGymToday = missingToday;
                     startController(prefs.activity);
                     cycleMadeProgress = true;
+                    if (missingToday) lastResult = "Auto Gym started · Today data unavailable (proceeding without coin/defender check)";
                 } catch (IllegalStateException | IllegalArgumentException refused) {
+                    allowMissingGymToday = false;
                     skipCurrent(refused.getMessage());
                     nextActivity(null);
                 }

@@ -109,6 +109,7 @@ public final class AutoGym {
     }
     /** save=false: a multi-account run uses its own settings without writing them into this account's. */
     static void start(AutoGymPreferences value,boolean save){ start(value, save, false); }
+    static void startWithoutToday(AutoGymPreferences value){ start(value, false, false, "", true); }
 
     static void startMaintenance(AutoGymPreferences settings) {
         synchronized (LOCK) { maintenanceInterrupted = false; }
@@ -128,12 +129,16 @@ public final class AutoGym {
         start(settings,false,false,id);
     }
     private static void start(AutoGymPreferences value,boolean save,boolean maintenance,String id){
+        start(value,save,maintenance,id,false);
+    }
+    private static void start(AutoGymPreferences value,boolean save,boolean maintenance,String id,boolean allowMissingToday){
         AutoGymPreferences copy=value.copy();validateStart(copy);
         String block = goalBlock(copy);
         if (block != null) throw new IllegalStateException(block);
         if (!goalReady(copy)) {
             requestToday();
-            throw new IllegalStateException("Waiting for Today gym data. Try Start again after it refreshes.");
+            if (!allowMissingToday)
+                throw new IllegalStateException("Waiting for Today gym data. Try Start again after it refreshes.");
         }
         if (copy.maintainFiveDefenders) copy.deploy = true;
         int count = copy.maintainFiveDefenders ? Math.max(0, defenderDisplay().count) : 0;
