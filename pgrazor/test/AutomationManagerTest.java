@@ -85,9 +85,11 @@ public final class AutomationManagerTest {
         check(prefs.isAutoAreaCatchSuspended(true), "Suspension flag must be reported");
         check(prefs.savedAutoAreaCatchRadiusM() == 30 && prefs.savedAutoAreaSpinRadiusM() == 45, "Suspension/override must preserve saved radii");
 
+        check(prefs.catchAndSpinWhileTraveling(), "Traveling defaults to catch and spin");
+        prefs.setCatchAndSpinWhileTraveling(false);
         Properties written = new Properties();
         prefs.write(written);
-        check(written.size() == 14, "Only saved manager settings may persist: " + written);
+        check(written.size() == 15, "Only saved manager settings may persist: " + written);
         check("true".equals(written.getProperty("automationManagerBatchCatch")), "AM must default to Batch Catch");
         check("false".equals(written.getProperty("automationManagerShowActionButton")), "Saved action button key mismatch");
         check("true".equals(written.getProperty("automationManagerPauseDuringCooldown")), "Saved cooldown pause key mismatch");
@@ -107,6 +109,7 @@ public final class AutomationManagerTest {
 
         AutomationManagerPreferences restored = new AutomationManagerPreferences();
         restored.read(written);
+        check(!restored.catchAndSpinWhileTraveling(), "Travel catch and spin preference survives reload");
         check(!restored.active() && restored.savedAutoAreaCatchRadiusM() == 30 && restored.savedAutoAreaSpinRadiusM() == 45,
             "Reload must stay inactive with saved 30/45 m");
         check(restored.resolveAutoAreaCatchRadiusM(false) == -1 && restored.resolveAutoAreaSpinRadiusM() == -1,
@@ -132,12 +135,15 @@ public final class AutomationManagerTest {
         check(prefs.runtimeAutoAreaCatchOverrideM() == null && prefs.runtimeAutoAreaSpinOverrideM() == null,
             "Deactivating manager must release temporary overrides");
 
-        // Randomize radii on start (Catch 15..50 m, Spin 15..80 m); 0 m lanes stay paused.
+        // Randomize radii after the startup minute (Catch 15..50 m, Spin 15..80 m); 0 m lanes stay paused.
         prefs.setAutoAreaCatchRadiusM(30);
         prefs.setAutoAreaSpinRadiusM(30);
         prefs.setRandomizeRadii(true);
         for (int i = 0; i < 20; i++) {
             prefs.setActive(true);
+            check(prefs.resolveAutoAreaCatchRadiusM(false) == 30 && prefs.resolveAutoAreaSpinRadiusM() == 30,
+                "Initial scan must use configured radii");
+            prefs.finishStartupRanges();
             int rc = prefs.resolveAutoAreaCatchRadiusM(false);
             int rs = prefs.resolveAutoAreaSpinRadiusM();
             check(rc >= 15 && rc <= 50, "Random catch out of range: " + rc);
@@ -148,6 +154,7 @@ public final class AutomationManagerTest {
         }
         prefs.setAutoAreaCatchRadiusM(0);
         prefs.setActive(true);
+        prefs.finishStartupRanges();
         check(prefs.resolveAutoAreaCatchRadiusM(false) == 0, "Randomize must leave 0 m paused catch lane Off");
         check(prefs.resolveAutoAreaSpinRadiusM() >= 15 && prefs.resolveAutoAreaSpinRadiusM() <= 80,
             "Randomize must still roll enabled spin lane");
@@ -232,6 +239,12 @@ public final class AutomationManagerTest {
             "The AM preset must send its 30 m batch radius");
         check(!Control.autoThrow() && !Control.autoThrowOnMap() && Control.areaCatch() == 0,
             "Batch Catch must leave all manual catch options off");
+        check(Control.smartCatchConfig().startsWith("14;1;"),
+            "Batch Catch must enable its Smart Catch seed without changing the saved settings");
+        Control.setVgpOptions(2);
+        check((Control.vgpOptions() & 1) != 0 && Control.vgpOptionsSetting() == 2,
+            "Batch Catch supplies its own seed lane without changing standalone Autopilot");
+        Control.setVgpOptions(3);
         MultiAccount.paused = true;
         check((Control.vgpOptions() >>> 8) == 1, "Manual raid review must suspend new batches");
         MultiAccount.paused = false;
@@ -285,7 +298,7 @@ public final class AutomationManagerTest {
         check("1 hr 5 min".equals(AutomationManagerPlan.Duration.format(3900)), "Format long plans");
 
         // The controller fixture exposes pending tasks and completion independently.
-        AutomationManagerPlan.Step daily = new AutomationManagerPlan.Step(7, 150, false, 0, 16, 5);
+        AutomationManagerPlan.Step daily = new AutomationManagerPlan.Step("daily", 7 | 64, 150, false, 0, 16, 5, -1, 22, 11);
         AutomationManagerPlan.Step walk = new AutomationManagerPlan.Step(0, 3, false, -1, -1, 8);
         AutomationManager.replaceActivities(java.util.Arrays.asList(daily, walk));
         Properties roundTrip = new Properties();
@@ -293,13 +306,24 @@ public final class AutomationManagerTest {
         AutomationManager.read(roundTrip);
         check(AutomationManager.activities().size() == 2, "Save both activities in priority order");
         int original = AutomationManager.savedAutoAreaCatchRadiusM();
-        EzDailies.pendingMask = 6;
+        EzDailies.pendingMask = daily.dailyMask & ~1;
         AutomationManager.togglePreset(cluster);
-        check(EzDailies.started == 6 && !AutomationManager.awaitingPresetPois(), "Only pending tasks run before walking");
+        check(EzDailies.started == EzDailies.pendingMask && !AutomationManager.awaitingPresetPois(), "Only pending tasks run before walking");
         check(AutomationManager.effectiveAutoAreaCatchRadiusM() == 0 && AutomationManager.effectiveWalkSpeedKmh() == 5,
             "Apply activity overrides including explicit zero");
         AutomationManager.tickPlan(false);
         check(AutomationManager.currentActivity() == 0, "Do not pass an unfinished checklist");
+        EzDailies.routeActive = true;
+        AutomationManager.tickPlan(false);
+        check(AutomationManager.effectiveAutoAreaCatchRadiusM() == original
+                && AutomationManager.effectiveAutoAreaSpinRadiusM() == 22
+                && AutomationManager.effectiveWalkSpeedKmh() == 11 && Control.engine.speedKmh == 11,
+            "Daily Route inherits global catch and applies its own spin and walking speed");
+        EzDailies.routeActive = false;
+        AutomationManager.tickPlan(false);
+        check(AutomationManager.effectiveAutoAreaCatchRadiusM() == 0
+                && AutomationManager.effectiveAutoAreaSpinRadiusM() == 16 && Control.engine.speedKmh == 5,
+            "The next daily task uses the checklist settings again");
         EzDailies.state = 1;
         AutomationManager.tickPlan(false);
         check(AutomationManager.currentActivity() == 1 && AutomationManager.awaitingPresetPois(),

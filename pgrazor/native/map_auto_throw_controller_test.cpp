@@ -91,7 +91,12 @@ int main(){
  // One transfer at a time, a step apart.
  while(!map_taps.empty()){const int before=transfers;tick(false,kMapTransferStepMs);assert(transfers<=before+1);}assert(roots.empty());
  for(int i=0;i<5;i++)assert(map_left.count({"one",uint64_t(i)+1})&&mon[i].size==2); // known to be gone, and full size for reuse
- // AM supplies its own radius and permission. Manual taps still require both switches.
+ // A standalone Area Catch radius authorizes catches with both throw switches off.
+ reset();settings="C9|0|1|75|0|0|0|0|0|0|0|30|0|0";
+ begin_capture();mon[0].rc=PGR_VR_DONE;tick();assert(mon[0].removes==1);
+ settings="C9|0|1|75|0|0|0|0|0|0|0|0|0|0";
+ assert(!tap(1));
+ // AM supplies its own radius and permission with standalone Area Catch off.
  for(auto raw:{"C4|0|1|75|0|0|0|0|0","C4|0|1|75|0|0|1|0|0","C4|0|1|75|0|0|0|0|1"}){
     reset();settings=raw;assert(!tap(0));
     assert(map_tap_consume(&mon[0].self,true,false,30));

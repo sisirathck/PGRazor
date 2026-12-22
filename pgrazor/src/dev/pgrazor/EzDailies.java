@@ -242,14 +242,25 @@ public final class EzDailies {
                 String text = event.optString("message", "");
                 if ("running".equals(phase)) { message = s.label + ": " + text; since = SystemClock.elapsedRealtime(); return; }
                 if ("done".equals(phase) && s == Step.INCENSE) {
-                    // The incense is going; the walk follows ("... · 490 s" left, or "... · 15 min" from older
-                    // native code). Its end is fixed now, so a slow start of the walk doesn't move it.
-                    int seconds = 15 * 60;
-                    java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d+) (s|min)$").matcher(text);
-                    if (m.find()) seconds = Integer.parseInt(m.group(1)) * ("min".equals(m.group(2)) ? 60 : 1);
-                    seconds = Math.max(1, Math.min(3600, seconds));
-                    incenseSeconds = seconds; incenseUntil = SystemClock.elapsedRealtime() + seconds * 1000L; incenseWalkStarted = false;
-                    message = s.label + ": incense on, walking " + clock(seconds);
+                    long now = SystemClock.elapsedRealtime();
+                    long end = event.optLong("incenseEndElapsedMs", 0);
+                    if (end == 0) {
+                        // Older controllers provide the time left as a suffix.
+                        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d{1,4}) (s|min)$").matcher(text);
+                        if (m.find()) end = now + Long.parseLong(m.group(1)) * ("min".equals(m.group(2)) ? 60000L : 1000L);
+                    }
+                    if (end == 0 || end - now > 3600000L) {
+                        finishStep(s, "Error: Daily Adventure Incense timer unavailable", false);
+                        return;
+                    }
+                    if (end - now < 1000) {
+                        finishStep(s, "Daily Adventure Incense ended", true);
+                        return;
+                    }
+                    incenseUntil = end;
+                    incenseSeconds = (int) ((end - now) / 1000L);
+                    incenseWalkStarted = false;
+                    message = s.label + ": incense on, walking " + clock(incenseSeconds);
                     return;
                 }
                 if ("done".equals(phase)) finishStep(s, text, true);
@@ -321,7 +332,16 @@ public final class EzDailies {
         if (begin) {
             long left;
             double chosen;
-            synchronized (LOCK) { if (!current(Step.INCENSE)) return; left = incenseUntil - SystemClock.elapsedRealtime(); incenseWalkStarted = true; chosen = incenseHeading; }
+            synchronized (LOCK) {
+                if (!current(Step.INCENSE)) return;
+                left = incenseUntil - SystemClock.elapsedRealtime();
+                if (left < 1000) {
+                    finishStep(Step.INCENSE, "Daily Adventure Incense ended", true);
+                    return;
+                }
+                incenseWalkStarted = true;
+                chosen = incenseHeading;
+            }
             double bearing = Double.isFinite(chosen) ? chosen : Control.engine.bearing;
             double heading = Double.isFinite(bearing) ? ((Math.round(bearing) % 360) + 360) % 360 : 0;
             try { OneShotAutomation.startDailiesIncense(heading, left); }

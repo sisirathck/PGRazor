@@ -144,7 +144,7 @@ bool map_mode_on(const MapTapPermission& p,int batch_radius=0){
     if(!p.coherent||!p.foreground)return false;
     // Only manager-created sessions receive a radius. Manual taps retain their own permission.
     if(batch_radius!=0)return batch_radius>0&&batch_radius<=50;
-    return p.config.autothrow&&p.config.onmap;
+    return p.config.area_m>0||(p.config.autothrow&&p.config.onmap);
 }
 bool map_tap_consume(void* tapped,bool gate,bool vgp_busy=false,int batch_radius=0){
     if(!tapped)return false;

@@ -216,7 +216,7 @@ extern "C" int pgr_map_catch_transfer(void* response,uint64_t tid){
 }
 
 void pgr_map_auto_throw_tick(uint64_t tid,const PgrSharedMetadataOutput* metadata,bool blocked,bool window,
-                            int batch_radius,double lat,double lon) {
+                            int batch_radius) {
     if(!tid||tid!=uint64_t(gettid())||(owner&&owner!=tid)||busy)return;
     owner=tid;md=metadata;map_gate=!blocked;
     // A running map catch pauses the automation's own tick, so its window is not reported then: keep the
@@ -230,10 +230,14 @@ void pgr_map_auto_throw_tick(uint64_t tid,const PgrSharedMetadataOutput* metadat
         map_ghost_tick();
         if(map_hook_ready)map_press_tick();
         if(map_hook_ready)area_tick(tid);else area_taps.clear();
-        if(batch_radius>0)try{area_batch_tick(batch_radius,lat,lon);}catch(const Failure& f){map_event("am-batch",f.where);}
+        try{area_batch_tick(batch_radius);}catch(const Failure& f){map_event("am-batch",f.where);}
         step_map_auto_throw(tid,blocked||!map_command_free(),map_vgp_busy(),batch_radius);
         rewards_flush();
     }catch(const Failure& f){map_block_all(f.where);}catch(...){map_block_all("Unexpected native failure; not retried");}
+}
+extern "C" void pgr_map_area_seed(void* target){
+    if(owner!=uint64_t(gettid())||busy)return;
+    try{area_batch_offer(target);}catch(const Failure& f){map_event("am-batch",f.where);}catch(...){}
 }
 bool pgr_map_auto_throw_active(){return map_tap_active();}
 // map_tap.cpp: ground taps between two quick catches are misses, not a place to walk to.
@@ -247,6 +251,6 @@ void* pgr_map_auto_throw_target(){
 }
 void pgr_map_auto_throw_stop(){
     if(owner!=uint64_t(gettid()))return;
-    map_gate=false;gate_live=false;gate_checks.clear();gate_marks.clear();area_taps.clear();next_area_batch_ms=0;catch_rewards=PgrRewards{};map_block_all("Runtime stopped; no retry");
+    map_gate=false;gate_live=false;gate_checks.clear();gate_marks.clear();area_taps.clear();area_batch_seed={};authorized_batch_radius=0;catch_rewards=PgrRewards{};map_block_all("Runtime stopped; no retry");
     if(!busy)map_prune();
 }

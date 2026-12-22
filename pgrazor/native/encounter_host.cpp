@@ -1146,7 +1146,7 @@ static const char *vgp_status_string(uint32_t code) {
   static const char *const kStatuses[32] = {
     "Off","Waiting for game readiness","Waiting for inventory","Out of red Poke Balls",
     "Pokemon storage full","Item bag full","Waiting for Pokemon retry / new targets",
-    "Nearby Pokemon outside 40m catch range","Watching nearby Pokemon and PokeStops","Catching nearby Pokemon",
+    "Nearby Pokemon outside catch range","Watching nearby Pokemon and PokeStops","Catching nearby Pokemon",
     "Spinning nearby PokeStop","Pokemon caught","Pokemon not caught","PokeStop spun","Spin unsuccessful",
     "Request rejected","Response timed out; resuming in 1 minute","Paused: native Autopilot error","Checking auto-transfer",
     "Transferring caught Pokemon","Transferred","Transfer error","Kept: protected","Caught; transfer inventory update timed out",
@@ -1634,9 +1634,9 @@ static void sync_from_transport(uint64_t tid) {
   next_opts.transfer_protect = ival(8);
 
   int32_t vgp_mask = ival(9);
-  // The manager batch owns catching while selected. The VGP controller still owns spinning.
+  // Batch Catch uses the VGP Smart Catch lane for the first catch. Code 1 holds the lane.
   const int batch_code = (vgp_mask >> 8) & 63;
-  next_opts.vgp_catch_allowed = (vgp_mask & 1) && !batch_code ? 1u : 0u;
+  next_opts.vgp_catch_allowed = (vgp_mask & 1) && (batch_code == 0 || (batch_code > 1 && batch_code <= 51)) ? 1u : 0u;
   next_opts.vgp_spin_allowed = (vgp_mask & 2) ? 1u : 0u;
   const bool pending_max_particles = (vgp_mask & 8) != 0;
   next_opts.lat = dval(0, g_opts.lat);
@@ -2879,7 +2879,7 @@ static int api_tick(uint64_t proven_tid) {
   const int batch_radius = rem_lease && g_opts.vgp_allowed && g_opts.vgp_enabled && g_opts.vgp_map_visible
       ? g_am_batch_radius : 0;
   pgr_map_auto_throw_tick(os_tid,&g_md,(!map_block&&raid_block)||bird_block||rocket_vgp_block,travel_window,
-                         batch_radius,g_opts.lat,g_opts.lon);
+                         batch_radius);
   PGR_LAP(lap,"map_auto_throw");
   pgr_radius_spin_tick(os_tid,&g_md);
   PGR_LAP(lap,"radius_spin");

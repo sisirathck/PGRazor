@@ -249,6 +249,12 @@ public final class AutomationManagerDialog {
         pauseCooldown.setPadding(Theme.dp(ui, 4), Theme.dp(ui, 6), 0, Theme.dp(ui, 4));
         controlsBox.addView(pauseCooldown);
 
+        final CheckBox travelCatchSpin = new CheckBox(ui);
+        travelCatchSpin.setText("Catch & Spin while traveling");
+        travelCatchSpin.setTextSize(13.5f);
+        travelCatchSpin.setPadding(Theme.dp(ui, 4), Theme.dp(ui, 6), 0, Theme.dp(ui, 4));
+        controlsBox.addView(travelCatchSpin);
+
         // Catch & spin
         final String[] catchModes = {"Batch Catch", "Smart Catch"};
         final TextView[] catchModeVal = new TextView[1];
@@ -304,7 +310,7 @@ public final class AutomationManagerDialog {
         lanes.addView(spinRadiusSlider);
 
         final CheckBox randomize = new CheckBox(ui);
-        randomize.setText("Randomize radii on start (Catch 15–50 m, Spin 15–80 m)");
+        randomize.setText("Randomize radii after 1 minute (Catch 15–50 m, Spin 15–80 m)");
         randomize.setTextSize(13);
         randomize.setPadding(Theme.dp(ui, 4), Theme.dp(ui, 8), 0, Theme.dp(ui, 2));
         lanes.addView(randomize);
@@ -445,9 +451,10 @@ public final class AutomationManagerDialog {
             showActionBtn.setChecked(AutomationManager.showActionButton());
             boolean batch = AutomationManager.batchCatch();
             catchModeVal[0].setText(catchModes[batch ? 0 : 1]);
-            batchHelp.setText(batch ? "Catch multiple Pokémon within the selected radius."
+            batchHelp.setText(batch ? "Catch one Pokémon with Smart Catch, then catch nearby Pokémon within its radius."
                 : "Catch one at a time using Autopilot’s catch rules.");
             pauseCooldown.setChecked(AutomationManager.pauseDuringCooldown());
+            travelCatchSpin.setChecked(AutomationManager.catchAndSpinWhileTraveling());
             randomize.setChecked(AutomationManager.randomizeRadii());
             randomizeSpeed.setChecked(AutomationManager.randomizeWalkSpeed());
             intervals.setVisibility(randomizeSpeed.isChecked() ? View.VISIBLE : View.GONE);
@@ -518,6 +525,11 @@ public final class AutomationManagerDialog {
         showActionBtn.setOnCheckedChangeListener((v, checked) -> {
             if (refreshing[0]) return;
             AutomationManager.setShowActionButton(checked);
+            update.run();
+        });
+        travelCatchSpin.setOnCheckedChangeListener((v, checked) -> {
+            if (refreshing[0]) return;
+            AutomationManager.setCatchAndSpinWhileTraveling(checked);
             update.run();
         });
         pauseCooldown.setOnCheckedChangeListener((v, checked) -> {

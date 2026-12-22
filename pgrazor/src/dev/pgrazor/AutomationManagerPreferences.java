@@ -48,9 +48,11 @@ public final class AutomationManagerPreferences {
     static final String KEY_PAUSE_DURING_COOLDOWN = "automationManagerPauseDuringCooldown";
 
     volatile AutomationManagerPlan.Step activity;
+    volatile boolean dailyRouteActive;
     private int savedAutoAreaCatchRadiusM = AUTO_AREA_CATCH_DEFAULT_M;
     private int savedAutoAreaSpinRadiusM = AUTO_AREA_SPIN_DEFAULT_M;
     private boolean randomizeRadii = false;
+    private boolean pendingCatchRoll, pendingSpinRoll;
     private int savedWalkSpeedKmh = WALK_SPEED_DEFAULT_KMH;
     private boolean randomizeWalkSpeed = false;
     private int walkSpeedRandomMinKmh = WALK_SPEED_RANDOM_MIN_DEFAULT_KMH;
@@ -61,6 +63,8 @@ public final class AutomationManagerPreferences {
     private boolean autoWalkLoop = true;
     private boolean showActionButton = false;
     private boolean pauseDuringCooldown = true;
+    private static final String KEY_TRAVEL_CATCH_SPIN = "automationManagerTravelCatchSpin";
+    private boolean catchAndSpinWhileTraveling = true;
     private boolean batchCatch = true;
     private boolean actionPreset;
     private int smartCatchSpeed = -1;
@@ -117,6 +121,7 @@ public final class AutomationManagerPreferences {
             autoWalkLoop = true;
             showActionButton = false;
             pauseDuringCooldown = true;
+            catchAndSpinWhileTraveling = true;
             batchCatch = true;
             smartCatchSpeed = -1;
             return;
@@ -155,6 +160,7 @@ public final class AutomationManagerPreferences {
         autoWalkLoop = Boolean.parseBoolean(p.getProperty(KEY_AUTO_WALK_LOOP, "true"));
         showActionButton = Boolean.parseBoolean(p.getProperty(KEY_SHOW_ACTION_BUTTON, "false"));
         pauseDuringCooldown = Boolean.parseBoolean(p.getProperty(KEY_PAUSE_DURING_COOLDOWN, "true"));
+        catchAndSpinWhileTraveling = Boolean.parseBoolean(p.getProperty(KEY_TRAVEL_CATCH_SPIN, "true"));
         batchCatch = Boolean.parseBoolean(p.getProperty("automationManagerBatchCatch", "true"));
         smartCatchSpeed = readBounded(p, "automationManagerSmartCatchSpeed", 0, 4, -1);
     }
@@ -186,6 +192,7 @@ public final class AutomationManagerPreferences {
         p.setProperty(KEY_AUTO_WALK_LOOP, String.valueOf(autoWalkLoop));
         p.setProperty(KEY_SHOW_ACTION_BUTTON, String.valueOf(showActionButton));
         p.setProperty(KEY_PAUSE_DURING_COOLDOWN, String.valueOf(pauseDuringCooldown));
+        p.setProperty(KEY_TRAVEL_CATCH_SPIN, String.valueOf(catchAndSpinWhileTraveling));
         p.setProperty("automationManagerBatchCatch", String.valueOf(batchCatch));
         if (smartCatchSpeed >= 0) p.setProperty("automationManagerSmartCatchSpeed", String.valueOf(smartCatchSpeed));
         else p.remove("automationManagerSmartCatchSpeed");
@@ -201,6 +208,7 @@ public final class AutomationManagerPreferences {
                 "Auto Area Catch radius must be between " + AUTO_AREA_CATCH_MIN_M + " and " + AUTO_AREA_CATCH_MAX_M + " m.");
         }
         savedAutoAreaCatchRadiusM = meters;
+        pendingCatchRoll = false;
         // A manual slider change takes precedence over this session's randomized radius.
         runtimeAutoAreaCatchOverrideM = null;
     }
@@ -215,6 +223,7 @@ public final class AutomationManagerPreferences {
                 "Auto Area Spin radius must be between " + AUTO_AREA_SPIN_MIN_M + " and " + AUTO_AREA_SPIN_MAX_M + " m.");
         }
         savedAutoAreaSpinRadiusM = meters;
+        pendingSpinRoll = false;
         runtimeAutoAreaSpinOverrideM = null;
     }
 
@@ -342,12 +351,14 @@ public final class AutomationManagerPreferences {
     public synchronized int resolveWalkSpeedKmh() {
         if (!active) return UNMANAGED_RADIUS_M;
         AutomationManagerPlan.Step step = activity;
-        if (step != null && step.speed >= 0) return step.speed;
+        int override = step == null ? -1 : dailyRouteActive ? step.routeSpeed : step.speed;
+        if (override >= 0) return override;
         if (runtimeWalkSpeedOverrideKmh != null) return runtimeWalkSpeedOverrideKmh;
         return savedWalkSpeedKmh;
     }
 
     public synchronized void setRandomizeRadii(boolean on) {
+        pendingCatchRoll = pendingSpinRoll = false;
         randomizeRadii = on;
         if (!active) return;
         if (on) rollRandomOverrides();
@@ -357,13 +368,20 @@ public final class AutomationManagerPreferences {
         }
     }
 
+    synchronized void finishStartupRanges() {
+        if (!active || !randomizeRadii) return;
+        if (pendingCatchRoll) runtimeAutoAreaCatchOverrideM = randomRadius(savedAutoAreaCatchRadiusM, AUTO_AREA_CATCH_MAX_M);
+        if (pendingSpinRoll) runtimeAutoAreaSpinOverrideM = randomRadius(savedAutoAreaSpinRadiusM, AUTO_AREA_SPIN_MAX_M);
+        pendingCatchRoll = pendingSpinRoll = false;
+    }
+
+    private Integer randomRadius(int saved, int max) {
+        return saved > 0 ? RANDOM_RADIUS_MIN_M + random.nextInt(max - RANDOM_RADIUS_MIN_M + 1) : null;
+    }
+
     private void rollRandomOverrides() {
-        runtimeAutoAreaCatchOverrideM = savedAutoAreaCatchRadiusM > 0
-            ? RANDOM_RADIUS_MIN_M + random.nextInt(AUTO_AREA_CATCH_MAX_M - RANDOM_RADIUS_MIN_M + 1)
-            : null;
-        runtimeAutoAreaSpinOverrideM = savedAutoAreaSpinRadiusM > 0
-            ? RANDOM_RADIUS_MIN_M + random.nextInt(AUTO_AREA_SPIN_MAX_M - RANDOM_RADIUS_MIN_M + 1)
-            : null;
+        runtimeAutoAreaCatchOverrideM = randomRadius(savedAutoAreaCatchRadiusM, AUTO_AREA_CATCH_MAX_M);
+        runtimeAutoAreaSpinOverrideM = randomRadius(savedAutoAreaSpinRadiusM, AUTO_AREA_SPIN_MAX_M);
     }
 
     public synchronized boolean active() {
@@ -386,7 +404,7 @@ public final class AutomationManagerPreferences {
             runtimeAutoAreaSpinOverrideM = null;
             runtimeWalkSpeedOverrideKmh = null;
         } else if (changed) {
-            if (randomizeRadii) rollRandomOverrides();
+            pendingCatchRoll = pendingSpinRoll = randomizeRadii;
             if (randomizeWalkSpeed) rollRandomWalkSpeedOverride();
         }
     }
@@ -400,6 +418,7 @@ public final class AutomationManagerPreferences {
             throw new IllegalArgumentException(
                 "Temporary Auto Area Catch radius must be between " + AUTO_AREA_CATCH_MIN_M + " and " + AUTO_AREA_CATCH_MAX_M + " m.");
         }
+        pendingCatchRoll = false;
         runtimeAutoAreaCatchOverrideM = meters;
     }
 
@@ -412,10 +431,12 @@ public final class AutomationManagerPreferences {
             throw new IllegalArgumentException(
                 "Temporary Auto Area Spin radius must be between " + AUTO_AREA_SPIN_MIN_M + " and " + AUTO_AREA_SPIN_MAX_M + " m.");
         }
+        pendingSpinRoll = false;
         runtimeAutoAreaSpinOverrideM = meters;
     }
 
     public synchronized void releaseTemporaryOverrides() {
+        pendingCatchRoll = pendingSpinRoll = false;
         runtimeAutoAreaCatchOverrideM = null;
         runtimeAutoAreaSpinOverrideM = null;
         runtimeWalkSpeedOverrideKmh = null;
@@ -437,7 +458,8 @@ public final class AutomationManagerPreferences {
         if (!active) return UNMANAGED_RADIUS_M;
         if (shinyScannerActive) return 0;
         AutomationManagerPlan.Step step = activity;
-        if (step != null && step.catchM >= 0) return step.catchM;
+        int override = step == null ? -1 : dailyRouteActive ? step.routeCatchM : step.catchM;
+        if (override >= 0) return override;
         if (runtimeAutoAreaCatchOverrideM != null) return runtimeAutoAreaCatchOverrideM;
         return savedAutoAreaCatchRadiusM;
     }
@@ -452,7 +474,8 @@ public final class AutomationManagerPreferences {
     public synchronized int resolveAutoAreaSpinRadiusM() {
         if (!active) return UNMANAGED_RADIUS_M;
         AutomationManagerPlan.Step step = activity;
-        if (step != null && step.spinM >= 0) return step.spinM;
+        int override = step == null ? -1 : dailyRouteActive ? step.routeSpinM : step.spinM;
+        if (override >= 0) return override;
         if (runtimeAutoAreaSpinOverrideM != null) return runtimeAutoAreaSpinOverrideM;
         return savedAutoAreaSpinRadiusM;
     }
@@ -468,6 +491,10 @@ public final class AutomationManagerPreferences {
     public synchronized boolean isSpinLaneHeld() {
         return active && resolveAutoAreaSpinRadiusM() == 0;
     }
+
+    synchronized boolean catchAndSpinWhileTraveling() { return catchAndSpinWhileTraveling; }
+
+    synchronized void setCatchAndSpinWhileTraveling(boolean enabled) { catchAndSpinWhileTraveling = enabled; }
 
     public synchronized boolean pauseDuringCooldown() {
         return pauseDuringCooldown;

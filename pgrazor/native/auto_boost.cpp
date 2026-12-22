@@ -187,6 +187,12 @@ void pgr_auto_boost_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata){
  bool on_map=false;const Config c=configured(on_map);const uint64_t now=clock_ms();
  try{
   if(st.confirm>=0){  // the screen opened by use() leaves the map: follow it regardless of the map gate
+   // A fresh snapshot can withdraw permission after the screen opens, including on entry to Traveling.
+   if(!c.valid){
+    if(now>=st.confirm_until){st.boost[st.confirm].pending=false;st.confirm=-1;}
+    return;
+   }
+   if(!(st.confirm==0?c.egg:c.star)){st.boost[st.confirm].pending=false;st.confirm=-1;return;}
    if(now<st.next_confirm)return;st.next_confirm=now+kConfirmPollMs;
    require(fn<void*(*)()>(boot.runtime.thread_current)()!=nullptr,"owner thread not attached");
    confirm(now);return;

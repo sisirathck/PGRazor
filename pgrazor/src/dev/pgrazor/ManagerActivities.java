@@ -363,6 +363,18 @@ final class ManagerActivities {
         SeekBar catchM = slider(box, "Catch radius", step.catchM, -1, 50, " m");
         SeekBar spinM = slider(box, "Spin radius", step.spinM, -1, 80, " m");
         SeekBar speed = slider(box, "Walk speed", step.speed, -1, 30, " km/h");
+        LinearLayout routeSettings = column();
+        label(routeSettings, "Daily Route overrides · Slide fully left to use global settings.");
+        SeekBar routeCatch = slider(routeSettings, "Route catch radius", step.routeCatchM, -1, 50, " m");
+        SeekBar routeSpin = slider(routeSettings, "Route spin radius", step.routeSpinM, -1, 80, " m");
+        SeekBar routeSpeed = slider(routeSettings, "Route walk speed", step.routeSpeed, -1, 30, " km/h");
+        if (step.daily()) {
+            CheckBox route = tasks.get(java.util.Arrays.asList(EzDailies.ORDER).indexOf(EzDailies.Step.ROUTE));
+            box.addView(routeSettings);
+            routeSettings.setVisibility(route.isChecked() ? View.VISIBLE : View.GONE);
+            route.setOnCheckedChangeListener((button, checked) ->
+                routeSettings.setVisibility(checked ? View.VISIBLE : View.GONE));
+        }
         ScrollView scroll = new ScrollView(ui);
         scroll.addView(box);
         AlertDialog dialog = new AlertDialog.Builder(ui).setTitle(step.title()).setView(scroll)
@@ -376,7 +388,8 @@ final class ManagerActivities {
                 return;
             }
             Step changed = new Step(step.id, mask, stops == null ? 150 : stops.getProgress() + 1, loop.isChecked(),
-                catchM.getProgress() - 1, spinM.getProgress() - 1, speed.getProgress() - 1);
+                catchM.getProgress() - 1, spinM.getProgress() - 1, speed.getProgress() - 1,
+                routeCatch.getProgress() - 1, routeSpin.getProgress() - 1, routeSpeed.getProgress() - 1);
             List<Step> steps = AutomationManager.activities();
             if (index >= 0) steps.set(index, changed);
             else if (step.daily()) steps.add(0, changed);

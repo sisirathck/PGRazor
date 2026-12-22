@@ -100,6 +100,7 @@ public final class Control {
     public static void setGameRoutesPlanning(boolean open) { gameRoutesPlanning=open; gameRoutes.setPlanning(open); }
     public static boolean gameRoutesReady() { return gameRoutes.ready(); }
     public static boolean gameRoutesRunning() { return gameRoutes.running(); }
+    static boolean gameRouteWalkingToStart() { return gameRoutes.walkingToStart(); }
     public static String gameRoutesStatus() { return gameRoutes.ready()?gameRoutes.status():gameRoutesReadiness; }
     public static String gameRoutesSnapshot() { return gameRoutes.snapshot(); }
     public static String gameRoutesLastReward() { return gameRoutes.lastReward(); }
@@ -260,11 +261,16 @@ public final class Control {
         int held = SmartCatchSettings.vgpHeldLanes();
         if (AutomationManager.catchLaneHeld()) held |= 1;
         if (AutomationManager.spinLaneHeld()) held |= 2;
+        if (AutomationManager.traveling() && (!AutomationManager.catchAndSpinWhileTraveling() || engine.speedKmh <= 0)) held |= 3;
         return held;
     }
+    private static int requestedVgpLanes(boolean batch) {
+        return batch ? vgpOptions | 1 : vgpOptions;
+    }
     public static int vgpOptions() {
-        int options = vgpOptions & ~heldVgpLanes();
-        if (AutomationManager.batchCatchActive()) {
+        boolean batch = AutomationManager.batchCatchActive();
+        int options = requestedVgpLanes(batch) & ~heldVgpLanes();
+        if (batch) {
             // Int slot 9 keeps the existing low option bits. Bits 8–13 encode batch radius + 1.
             int radius = (options & 1) != 0 && mapThrowSessionAllowed() ? AutomationManager.autoAreaCatchRadiusM() : 0;
             options |= (radius + 1) << 8;
@@ -312,7 +318,8 @@ public final class Control {
     public static boolean vgpMapVisible(){long age=SystemClock.elapsedRealtime()-buddyMapSample;return buddyMapSample>0&&age>=0&&age<1500;}
     // The same icon marks a Pokemon being caught by a map tap, which works with VGP+ off as well.
     public static boolean vgpTargetVisible(){return vgp.targetVisible(vgpAllowed()||mapCatching(),vgpMapVisible());}
-    private static boolean mapCatching(){return autoThrow&&autoThrowOnMap&&hostLive()&&mapCatchStatus.catching(SystemClock.elapsedRealtime());}
+    private static boolean mapCatchFeedbackEnabled(){return areaCatch>0||(autoThrow&&autoThrowOnMap)||AutomationManager.batchCatchActive();}
+    private static boolean mapCatching(){return mapCatchFeedbackEnabled()&&hostLive()&&mapCatchStatus.catching(SystemClock.elapsedRealtime());}
     public static float vgpTargetX(){return vgp.targetX();}
     public static float vgpTargetY(){return vgp.targetY();}
     public static boolean vgpTargetSpin(){return vgp.targetSpin();}
@@ -321,7 +328,7 @@ public final class Control {
     // and Power Spots, which no trigger holds, keep collecting).
     private static boolean vgpTriggerHoldsAll(){
         int held = heldVgpLanes();
-        return held != 0 && (vgpOptions & VGP_LANES & ~held) == 0;
+        return held != 0 && (requestedVgpLanes(AutomationManager.batchCatchActive()) & VGP_LANES & ~held) == 0;
     }
     public static boolean vgpAllowed(){if(!locationKnown())return false;guardVgpCooldown();return vgpEnabled&&vgpReady&&itemAccessAllowed()&&!ShundoSniper.active()&&!AutoRaid.running()&&!AutoRocket.pausesVgp()&&!AutoMax.pausesVgp()&&!AutoGym.pausesVgp()&&!StampRally.pausesVgp()&&!vgpTriggerHoldsAll();}  // Shiny Sniper pauses VGP+; walking Auto Rocket and Auto Max run it between stops; the VGP+ auto off trigger holds it off
     public static void vgpResult(String action,boolean success){vgp.result(action,success);}
@@ -368,9 +375,10 @@ public final class Control {
         int autoAreaCatch=AutomationManager.effectiveAutoAreaCatchRadiusM();
         int autoAreaSpin=AutomationManager.effectiveAutoAreaSpinRadiusM();
         boolean managed=autoAreaCatch>=0&&autoAreaSpin>=0&&base.startsWith("5;");
-        if(base.startsWith("5;"))base=(managed?"14;":"12;")+base.substring(2);
+        boolean batch = managed && AutomationManager.batchCatchActive();
+        if(base.startsWith("5;"))base=batch?"14;1;"+base.substring(4):(managed?"14;":"12;")+base.substring(2);
         Application app=hostApplication;
-        int speed = AutomationManager.presetActive() && !AutomationManager.batchCatchActive()
+        int speed = AutomationManager.presetActive()
             ? AutomationManager.smartCatchSpeed() : SmartCatchSettings.speed();
         String config=base+";"+(app!=null&&dev.pgrazor.events.EventSettings.wildVgpSafari(app)?1:0)+";"+speed+";"+(SmartCatchSettings.shinyOnly()?1:0)+";"+(SmartCatchSettings.backgroundOnly()?1:0)+";"+(SmartCatchSettings.premiumIv()?1:0)+";"+(SmartCatchSettings.premiumRare()?1:0)+";"+SmartCatchSettings.maxBall();
         return managed?config+";"+autoAreaCatch+";"+autoAreaSpin:config;
@@ -536,7 +544,7 @@ public final class Control {
         detail -> event("quick-ball-toast",detail));
     private static final CatchOutcomeController mapThrowOutcome = new CatchOutcomeController(
         main, () -> pad==null ? null : pad.activity,
-        () -> catchPreview() && autoThrow() && autoThrowOnMap() && hostLive(), () -> false,
+        () -> catchPreview() && mapCatchFeedbackEnabled() && hostLive(), () -> false,
         detail -> event("map-throw-toast",detail));
     private static final Object stateLock = new Object();
     private static final Object logLock = new Object();
@@ -787,7 +795,10 @@ public final class Control {
     public static void setAutoLuckyEgg(boolean on){autoLuckyEgg=on;saveSettings();event("auto-lucky-egg",on?"ON":"OFF");}
     public static boolean autoStarPiece(){return autoStarPiece;}
     public static void setAutoStarPiece(boolean on){autoStarPiece=on;saveSettings();event("auto-star-piece",on?"ON":"OFF");}
-    public static String autoBoostConfig(){return "B1|"+(autoLuckyEgg?1:0)+"|"+(autoStarPiece?1:0);}
+    public static String autoBoostConfig(){
+        if(AutomationManager.traveling()) return "B1|0|0";
+        return "B1|"+(autoLuckyEgg?1:0)+"|"+(autoStarPiece?1:0);
+    }
     // Conceal username (off by default): replaces the active account's trainer name in game UI text
     // with "PGRazor" or a custom 1..24 alphanumeric name. Slot 30, "U2|enabled|name".
     static final String CONCEAL_USERNAME_DEFAULT="PGRazor";
@@ -826,7 +837,7 @@ public final class Control {
     /** Block non-shiny: a tapped map Pokémon opens only when its encounter says it is shiny (native shiny_gate.inc). */
     public static boolean blockNonShiny(){return blockNonShiny;}
     public static void setBlockNonShiny(boolean on){blockNonShiny=on;saveSettings();event("block-non-shiny",on?"ON":"OFF");}
-    /** Area catch radii in metres; 0 is off. Tapping a Pokémon also catches every Pokémon within it (needs Catch on map). */
+    /** Area catch radii in metres; 0 is off. Tapping a Pokémon also catches every Pokémon within it. */
     public static final int[] AREA_CATCH_RADII={0,15,30,50};
     private static volatile int areaCatch;
     public static int areaCatch(){return areaCatch;}
@@ -861,7 +872,7 @@ public final class Control {
         long cooldownMs=StampRally.catchesRewards()?0:Math.max(0,Cooldown.remaining());
         // Keep global Auto Throw from taking over during a multi-account raid or manual review.
         boolean manualThrow = autoThrow && mapThrowSessionAllowed();
-        return "C9|"+(catchChanceShown&&!overlaysHidden?1:0)+"|"+(autoBall?1:0)+"|"+autoBallTarget+"|"+autoBerry()+"|"+(safari?1:0)+"|"+(manualThrow||PtcImport.settingUp()||AutoRocket.running()||AutoMax.running()||StampRally.catchesRewards()?1:0)+"|"+cooldownMs+"|"+(autoThrowOnMap?1:0)+"|"+(catchPreview&&!overlaysHidden?1:0)+"|"+(blockNonShiny?1:0)+"|"+areaCatch+"|"+(radiusSpin?RADIUS_SPIN_M:0)+"|"+(showRewards?1:0);
+        return "C9|"+(catchChanceShown&&!overlaysHidden?1:0)+"|"+(autoBall?1:0)+"|"+autoBallTarget+"|"+autoBerry()+"|"+(safari?1:0)+"|"+(manualThrow||PtcImport.settingUp()||AutoRocket.running()||AutoMax.running()||StampRally.catchesRewards()?1:0)+"|"+cooldownMs+"|"+(autoThrowOnMap?1:0)+"|"+(catchPreview&&!overlaysHidden?1:0)+"|"+(blockNonShiny?1:0)+"|"+(mapThrowSessionAllowed()?areaCatch:0)+"|"+(radiusSpin?RADIUS_SPIN_M:0)+"|"+(showRewards?1:0);
     }
     // PvP keep for auto-transfer, per league (0 Great, 1 Ultra, 2 Master): a catch is kept when its
     // stat-product rank is at or below that league's rank for a species in PvPoke's top PVP_META.
@@ -1905,7 +1916,7 @@ public final class Control {
         }catch(Exception ignored){return null;}
     }
     private static final MapCatchStatus mapCatchStatus = new MapCatchStatus();
-    public static String mapCatchLabel(){return autoThrow && autoThrowOnMap && hostLive() ? mapCatchStatus.label(android.os.SystemClock.elapsedRealtime()) : "";}
+    public static String mapCatchLabel(){return mapCatchFeedbackEnabled() && hostLive() ? mapCatchStatus.label(android.os.SystemClock.elapsedRealtime()) : "";}
     /** The current encounter's class (lowercased), for naming a hand-thrown catch's kind on the live map. */
     static String encounterClass(){return cooldownEncounter;}
     public static void event(String kind, String detail) {

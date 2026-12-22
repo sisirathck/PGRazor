@@ -1,4 +1,4 @@
-// Area catch (Catching > Auto throw). With Catch on map on and a radius chosen, tapping a Pokemon catches it
+// Area catch (Catching > Auto throw). With a radius chosen, tapping a Pokemon catches it
 // and every other wild, lure and incense Pokemon within that radius of it, each as its own Catch on map catch
 // (they run side by side like fast taps). A ring is shown around the tapped Pokemon. Ground taps are left
 // alone (walk / teleport keep working). With Block non-shiny on, the others are taken only when already
@@ -108,10 +108,10 @@ Root area_find_all(){
 }
 
 using AreaTargets=std::vector<std::pair<double,Root>>;
-AreaTargets area_targets(AreaLatLng center,int radius,void* tapped,const AreaVec3* center_pos,double& scale){
+AreaTargets area_targets(AreaLatLng center,int radius,void* tapped,const AreaVec3* center_pos,double& scale,uint64_t seed_id=0){
     Root all=area_find_all();
     if(!all)return {};
-    const uint64_t tapped_id=tapped?map_real_id(tapped):0;
+    const uint64_t tapped_id=tapped?map_real_id(tapped):seed_id;
     auto length=fn<size_t(*)(void*)>(exp_sym("array_length"));
     const size_t n=std::min<size_t>(length(all.get()),kAreaScan);
     AreaTargets near;
@@ -180,23 +180,49 @@ void area_catch(const AreaTap& a,uint64_t tid){
     map_event("area",msg,started);
 }
 
-// Leave time for Autopilot to spin between batches. Map catches and VGP keep their existing
-// exclusive ownership while requests are open.
-int64_t next_area_batch_ms=0;
-void area_batch_tick(int radius,double lat,double lon){
-    if(radius<=0||!map_gate||!map_hook_ready||!map_command_free())return;
-    const int64_t now=clock_ms();
-    if(map_tap_count()!=0){next_area_batch_ms=now+1000;return;}
-    if(now<next_area_batch_ms||map_vgp_busy())return;
+// A successful Smart Catch supplies the center before its spawn disappears. The same
+// radius search and map catch queue used for a manual Area Catch handle its neighbors.
+struct AreaBatchSeed {
+    AreaLatLng center{};
+    uint64_t id=0;
+    int radius=0;
+    int64_t expires=0;
+    std::string account;
+};
+AreaBatchSeed area_batch_seed;
+int authorized_batch_radius=0;
+
+void area_batch_offer(void* target){
+    if(!target||authorized_batch_radius<=0||!map_gate||!map_hook_ready||!map_command_free())return;
     const auto p=map_permission();
-    if(!map_mode_on(p,radius)||p.config.cooldown_ms)return;
-    if(!std::isfinite(lat)||!std::isfinite(lon)||std::fabs(lat)>90||std::fabs(lon)>180)return;
-    next_area_batch_ms=now+1000;
+    if(!map_mode_on(p,authorized_batch_radius)||p.config.cooldown_ms)return;
+    AreaBatchSeed seed;
+    if(!area_location(target,seed.center))return;
+    seed.id=map_real_id(target);
+    seed.account=real_read_account_id();
+    if(!seed.id||seed.account.empty())return;
+    seed.radius=authorized_batch_radius;
+    seed.expires=clock_ms()+5000;
+    area_batch_seed=std::move(seed);
+}
+
+void area_batch_tick(int radius){
+    authorized_batch_radius=map_gate&&map_hook_ready?radius:0;
+    if(area_batch_seed.radius==0)return;
+    if(authorized_batch_radius!=area_batch_seed.radius||clock_ms()>=area_batch_seed.expires){
+        area_batch_seed={};
+        return;
+    }
+    if(!map_command_free()||map_tap_count()!=0||map_vgp_busy())return;
+    AreaBatchSeed seed=std::move(area_batch_seed);
+    area_batch_seed={};
+    const auto p=map_permission();
+    if(!map_mode_on(p,radius)||p.config.cooldown_ms||real_read_account_id()!=seed.account)return;
     double scale=0;
-    auto near=area_targets({lat,lon},radius,nullptr,nullptr,scale);
+    auto near=area_targets(seed.center,radius,nullptr,nullptr,scale,seed.id);
     int skipped=0;
     const int started=area_start_targets(near,p,radius,skipped);
-    if(started)map_event("am-batch",std::to_string(started)+" started within "+std::to_string(radius)+" m of player",started);
+    if(started)map_event("am-batch",std::to_string(started)+" started within "+std::to_string(radius)+" m of the Smart Catch",started);
 }
 // One waiting area tap per map tick.
 void area_tick(uint64_t tid){

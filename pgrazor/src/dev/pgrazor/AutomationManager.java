@@ -27,6 +27,7 @@ public final class AutomationManager {
         return t;
     });
     private static ScheduledFuture<?> speedTask = null;
+    private static ScheduledFuture<?> startupRanges;
     private static Double savedStandaloneWalkSpeedKmh = null;
     private static boolean managerStartedWalk = false;
     private static boolean awaitingPresetPois;
@@ -35,7 +36,7 @@ public final class AutomationManager {
 
     private static volatile List<Step> plan = new ArrayList<>();
     private static volatile int cursor = -1;
-    private static Object dailyOwner;
+    private static volatile Object dailyOwner;
     private static long walkGeneration;
     private static volatile String lastResult = "";
 
@@ -71,6 +72,7 @@ public final class AutomationManager {
         if (!active()) return lastResult;
         Step step = prefs.activity;
         String prefix = step == null ? "" : (cursor + 1) + "/" + plan.size() + "  ·  ";
+        if (traveling()) return prefix + "Traveling · " + EzDailies.status();
         if (dailyOwner != null) return prefix + "EZ Button · " + EzDailies.status();
         if (awaitingPresetPois) return prefix + "Looking for nearby stops";
         if (managerStartedWalk) {
@@ -88,6 +90,7 @@ public final class AutomationManager {
     }
 
     private static void nextActivity(double[][] points) {
+        prefs.dailyRouteActive = false;
         dailyOwner = null;
         managerStartedWalk = false;
         autoWalkNote = "";
@@ -123,6 +126,11 @@ public final class AutomationManager {
         if (manual) {
             endPlan("Stopped · manual movement");
         } else if (dailyOwner != null) {
+            boolean route = EzDailies.routeRunning();
+            if (prefs.dailyRouteActive != route) {
+                prefs.dailyRouteActive = route;
+                applyCurrentWalkSpeed();
+            }
             int state = EzDailies.managedState(dailyOwner);
             if (state < 0) endPlan("EZ Button · " + EzDailies.status());
             else if (state > 0) nextActivity(null);
@@ -136,6 +144,17 @@ public final class AutomationManager {
     }
 
     public static boolean active() { return prefs.active(); }
+
+    static boolean traveling() {
+        return active() && dailyOwner != null && EzDailies.routeRunning() && Control.gameRouteWalkingToStart();
+    }
+
+    static boolean catchAndSpinWhileTraveling() { return prefs.catchAndSpinWhileTraveling(); }
+
+    static void setCatchAndSpinWhileTraveling(boolean enabled) {
+        prefs.setCatchAndSpinWhileTraveling(enabled);
+        Control.saveSettings();
+    }
     static Object sessionToken() { return prefs.sessionToken(); }
 
     public static synchronized void setActive(boolean on) {
@@ -146,6 +165,15 @@ public final class AutomationManager {
         if (prefs.active() == on) return;
         if (on) savedStandaloneWalkSpeedKmh = Control.walkSpeedKmh();
         prefs.setActive(on, actionPreset);
+        if (startupRanges != null) startupRanges.cancel(false);
+        if (on && prefs.randomizeRadii()) {
+            Object session = prefs.sessionToken();
+            startupRanges = speedScheduler.schedule(() -> {
+                synchronized (AutomationManager.class) {
+                    if (session == prefs.sessionToken()) prefs.finishStartupRanges();
+                }
+            }, 60, TimeUnit.SECONDS);
+        }
         if (on) {
             applyCurrentWalkSpeed();
             rescheduleWalkSpeedTimer();
@@ -153,6 +181,7 @@ public final class AutomationManager {
             if (dailyOwner != null) EzDailies.stopManaged(dailyOwner);
             dailyOwner = null;
             cursor = -1;
+            prefs.dailyRouteActive = false;
             prefs.activity = null;
             cancelPendingPresetWalk();
             cancelWalkSpeedTimer();

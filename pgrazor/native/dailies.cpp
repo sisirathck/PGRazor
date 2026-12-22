@@ -172,7 +172,7 @@ struct Session {
  // STAMP
  std::string quest_template;
  // INCENSE
- bool incense_sent=false;uint64_t incense_ms=0;
+ bool incense_sent=false;uint64_t incense_ms=0, incense_timer_since=0;
  // LEADER
  int lstage=0,hub_tries=0,submits=0,taps=0,charged=0;uint64_t lstage_ms=0,last_tap=0,fast_ms=0,charge_ms=0,status_ms=0,league_ms=0,flow_ms=0,flow_cost=0,flow_polls=0;bool stuck_logged=false,charge_check=false;
  Found found_gui,found_resolve,found_shield,found_displays;bool searched=false;
@@ -192,7 +192,10 @@ void status(const char *phase,const std::string &message){emit(head(phase)+",\"m
 // Diagnostics only go to the log.
 void diag(const std::string &detail){emit(head("info")+",\"detail\":"+quote(detail)+"}");}
 std::atomic<bool> training_battle{false};  // read from other threads by pgr_dailies_training_battle
-void finish(const char *phase,const std::string &message){status(phase,message);finished_token=session.command.token;session=Session{};training_battle.store(false,std::memory_order_release);}
+void finish(const char *phase,const std::string &message,uint64_t incense_end=0){
+ if(incense_end)emit(head(phase)+",\"message\":"+quote(message)+",\"incenseEndElapsedMs\":"+std::to_string(incense_end)+"}");
+ else status(phase,message);
+ finished_token=session.command.token;session=Session{};training_battle.store(false,std::memory_order_release);}
 void check_permission(){
  auto p=permission();if(!p.valid)p=permission();
  require(p.valid&&p.allowed&&p.command.token==session.command.token&&p.command.step==session.command.step&&!session.canceled,"Stopped before the request");
@@ -675,24 +678,26 @@ int64_t incense_left_ms(void *buffs,int item){
  }
  return -1;
 }
-// Finishes with the seconds to walk ("... · 490 s"): what's left on the incense, read from the game, so a
-// session that is already running is walked only for its remaining time. Unreadable: the full length.
-void incense_done(void *daily,void *buffs,int item,const char *what){
- int64_t left=-1;try{left=incense_left_ms(buffs,item);}catch(const Failure&e){diag(std::string("incense end unreadable: ")+e.where);}
- diag("incense left ms "+std::to_string(left));
- if(left>=0&&left<60000){finish("skipped","The incense has under a minute left");return;}
- // Seconds, not whole minutes: rounding down to minutes ended the walk up to a minute before the incense.
- int secs=0;
- if(left>0)secs=int(left/1000);
- else{int mins=0;try{mins=get<int32_t>(daily,"get_IncenseLifetimeMins");}catch(const Failure&){} if(mins<=0||mins>60)mins=15;secs=mins*60;}
- finish("done",std::string(what)+" · "+std::to_string(secs)+" s");
+// Use the same boot clock as Java's elapsedRealtime so delivery latency cannot extend the walk.
+void incense_done(void *buffs,int item,const char *what){
+ const uint64_t now=clock_ms();
+ int64_t left=-1;
+ try{left=incense_left_ms(buffs,item);}catch(const Failure&e){diag(std::string("incense end unreadable: ")+e.where);}
+ if(left>0){
+  finish("done",std::string(what)+" · "+std::to_string(left/1000)+" s",now+uint64_t(left));
+  return;
+ }
+ if(!session.incense_timer_since)session.incense_timer_since=now;
+ if(now-session.incense_timer_since>=5000){finish("error","Could not read the active Daily Adventure Incense timer");return;}
+ session.next=now+500;
+ status("running","Waiting for the Daily Adventure Incense timer");
 }
 void incense_step(){
  Root daily=resolve("Items.PlayerBuffs.Incense","IDailyIncenseService");require(bool(daily),"Daily incense service unavailable");
  Root buffs=resolve("Niantic.Holoholo.Items","IPlayerBuffService");require(bool(buffs),"Buff service unavailable");
  const int item=literal(cls("Holoholo.Rpc","Item"),"IncenseDailyAdventure");
  const int active=get<int32_t>(buffs.get(),"get_ActiveIncense");
- if(active==item){incense_done(daily.get(),buffs.get(),item,session.incense_sent?"Started":"Already active");return;}
+ if(active==item){incense_done(buffs.get(),item,session.incense_sent?"Started":"Already active");return;}
  if(session.incense_sent){
   if(clock_ms()-session.incense_ms>15000){finish("error","The incense did not start");return;}
   session.next=clock_ms()+500;return;

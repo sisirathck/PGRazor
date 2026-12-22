@@ -117,6 +117,13 @@ final class GameRoutesController {
     void setReady(boolean value) { synchronized(lock) { ready=value; if(!value) { halt("Waiting for Route support."); snapshotReceived=false; } } }
     boolean ready() { return ready; }
     boolean running() { synchronized (lock) { return running; } }
+
+    boolean walkingToStart() {
+        synchronized (lock) {
+            return running && phase == Phase.WALK_TO_START && freshSnapshot()
+                && ownedToken != 0 && engine.activeRouteToken() == ownedToken;
+        }
+    }
     String status() { synchronized (lock) { return status; } }
     String lastReward() { synchronized(lock) { return lastReward; } }
     String takeRewardNotice() { synchronized(lock) { String value=pendingReward; pendingReward=""; return value; } }

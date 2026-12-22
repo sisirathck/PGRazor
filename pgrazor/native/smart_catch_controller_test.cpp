@@ -10,6 +10,7 @@
 namespace {
 std::string smart_text="1;1;3;0;1;1500;30;3;1;";
 int selected_calls=0,berry_calls=0,berry_confirmations=0,plans=0;
+void* last_area_seed=nullptr;
 int desired_berry=705;
 int berry_result=PGR_SMART_ISSUED;
 int encounter_accepted=1;
@@ -78,6 +79,7 @@ int capture_inspect(const PgrVgpCandidateRequest *req,PgrVgpCandidateResult *out
  }else{last_inspect_max_catch=-1;}
  return cnd_inspect(req,out);
 }
+extern "C" void pgr_map_area_seed(void* target){last_area_seed=target;}
 extern "C" int pgr_smart_parse_settings(const char *text,size_t len,PgrSmartSettings *out){
  if(!out)return PGR_SMART_ERR_NULL_ARG;*out={};out->auto_area_catch_m=-1;out->auto_area_spin_m=-1;
  if(!text||len<=3)return 0;
@@ -168,7 +170,12 @@ int main(){
   assert(refused.phase==PGR_VGC_PH_SMART_WAIT && refused.error==0 && !(refused.flags&PGR_VGC_EV_SMART_BERRY));
   next_poll();assert(step().phase==PGR_VGC_PH_CATCH && berry_calls==5 && selected_calls==5);
   berry_result=PGR_SMART_ISSUED;g_due=false;g_pollRc=PGR_VR_DONE;g_statusKnown=true;g_catchStatus=1;g_success=true;
-  next_poll();step();assert_clean();}
+  next_poll();
+  assert(!last_area_seed);
+  auto completion=smart_tick();completion.flags|=PGR_VGC_TF_MAP_VISIBLE;
+  auto caught=run(completion);
+  assert((caught.flags&PGR_VGC_EV_CATCH_RESULT)&&caught.success&&last_area_seed==candObj.p());
+  assert_clean();}
  // Ludicrous: five Pokemon from one scan are encountered together, each lane waits Fastest's time, then
  // the five balls go out one at a time (never two unanswered) and all resolve well inside the 3 s or
  // more five Fastest catches in a row would take.

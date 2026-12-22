@@ -25,6 +25,7 @@
 
 // Live map catch and encounter records (auto_raid.cpp); weak so harnesses without them still link.
 extern "C" void pgr_catch_record(void *response, void *target, const char *kind) __attribute__((weak));
+extern "C" void pgr_map_area_seed(void *target) __attribute__((weak));
 extern "C" void pgr_encounter_record_map(void *target, void *pokemon) __attribute__((weak));
 #include <map>
 #include <algorithm>
@@ -130,6 +131,7 @@ bool anyCatchActive() { for (const Pending &l : catchLanes) if (l.active) return
 Pending spinPend;
 uint64_t spinNextAt = 0;   // the spin lane's delay after its last result/refusal (CLOCK_BOOTTIME ms)
 uint64_t spinScanAt = 0;   // pacing of the extra spin-only scans between policy-timed scans
+bool managedScanStarted = false;
 bool policyBlocked = false;  // mirrors POL->block()/clear_block()/reset(): spin-only scans honour a pause too
 // A spin marks its stop seen for 5 minutes when it is issued. A failed or rejected spin (often the edge of
 // the range while walking past) is tried again soon instead: 8 s, then 30 s; a third failure keeps the
@@ -463,6 +465,7 @@ void freeAllRoots(PgrVgpControllerOut *o) {
   spinSweepDrop();
   dropAllCatch(o);
   dropSpin(o);
+  managedScanStarted = false;
   spinNextAt = spinScanAt = 0;
   spinFailsClear();
   spinDone.clear();
@@ -852,6 +855,9 @@ void tickPending(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_
   // expire), as map tap-to-catch found; remove a caught one the same way, wild spawns included.
   if (isCatch && success) {
     void *target = rootGet(cur->target);
+    // Read the seed location while the caught spawn still exists on the map.
+    if (cur->smart && !stale && (in->mask & 1) && (in->flags & PGR_VGC_TF_MAP_VISIBLE)
+        && remaining(in->lease_ms) && pgr_map_area_seed) pgr_map_area_seed(target);
     if (pgr_catch_record && value) pgr_catch_record(rootGet(value), target, nullptr);
     const PgrVgpIncense *kind = pgr_vgp_kind_where([&](void *k) { return exactClass(target, k); });
     void *destroy = kind ? kind->m_destroy
@@ -972,6 +978,14 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
      if(manualTarget){setStatus(o,PGR_VGC_ST_WAIT_READY);return false;}}
     int bound=pgr_smart_ensure_bound(owner);
     if(bound!=0){setStatus(o,PGR_VGC_ST_NATIVE_UNAVAILABLE);o->error=bound;return false;}
+  }
+  // Discard the previous idle scan deadlines once, preserving cooldowns and seen targets.
+  if (!managedScanStarted && !policyBlocked && smartAutoAreaCatchM(smartConfig()) >= 0) {
+    const int armed = POL->arm(owner, 0);
+    if (armed < 0) { pauseError(o, armed); return false; }
+    spinNextAt = spinScanAt = 0;
+    spinSweepDrop();
+    managedScanStarted = true;
   }
   const int due = POL->due(owner);
   if (due < 0) { pauseError(o, due); return false; }
@@ -1454,6 +1468,7 @@ int tick(const PgrVgpControllerTick *in, PgrVgpControllerOut *out) {
   }
 
   const bool stale = in->generation != generationCounter.load();
+  if (!in->allowed_ms || smartAutoAreaCatchM(smartConfig()) < 0) managedScanStarted = false;
   const int policyRc = POL->update(in->epoch, in->owner);
   if (policyRc < 0) { pauseError(out, policyRc); finalize(out); return PGR_VGC_OK; }
 

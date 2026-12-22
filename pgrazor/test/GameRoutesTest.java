@@ -92,7 +92,7 @@ public final class GameRoutesTest {
         // Game confirms the session; controller begins walking the ordered geometry once.
         check(c.acceptSnapshot(snap(STARTED)), "Started snapshot accepted");
         c.tick(true);
-        check(engine.routeProgress().active, "Walking the route after start confirmation");
+        check(engine.routeProgress().active && !c.walkingToStart(), "Route traversal is separate from the approach");
         stepUntilIdle(engine);
 
         // Endpoint arrival alone is not success; completion is requested only once eligible.
@@ -162,6 +162,9 @@ public final class GameRoutesTest {
             "{\"id\":\"N\",\"reversible\":false,\"distanceMeters\":5000,\"cooldownFinishMs\":0,\"points\":[[0.001,0.0],[0.02,0.0]]}],\"current\":null}");
         c.start(1);
         check(c.running() && c.status().startsWith("Walking 0.1 km to the start of"), "Near Route picked once listed: " + c.status());
+        check(c.walkingToStart(), "Owned walk to the Route is Traveling");
+        for (int i = 0; i < 80 && engine.walking; i++) engine.step(1);
+        check(!engine.walking && !c.walkingToStart(), "Travel ends on arrival before the game starts the Route");
     }
 
     /** Manual joystick input replaces the engine route; automation must cancel, not forge progress. */

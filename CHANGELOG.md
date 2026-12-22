@@ -2,14 +2,24 @@
 
 ## Unreleased
 
+- Automation Manager requests both scans immediately, starts with configured ranges for one minute and displays live ranges and waiting reasons on the map.
+
+- The floating AM control shows Start or Stop, the current plan activity, and live catch status.
+
+- Automation Manager shows Traveling while walking to a Daily Route. Catch and Spin can run during the approach. New Lucky Egg and Star Piece activations wait until the approach ends.
+
+- Automation Manager lets Daily Route inherit or override walking speed and catch and spin radii. Daily Adventure Incense walks use the actual time left on the active incense.
+
+- Standalone Area Catch works with Auto Throw and Catch on Map off.
+
 - Automation Manager adds ordered EZ Button Dailies and Auto-walk activities, per-step overrides, saved Global Rules sections, live progress and named presets.
 
-- Automation Manager’s **Batch Catch** uses its own radius even when Auto Throw, Catch on Map and manual Area Catch are off. **Smart Catch** uses Autopilot’s catch rules with an independent, single-encounter speed setting.
+- Automation Manager’s **Batch Catch** uses Smart Catch to pick and catch the first Pokémon, then catches nearby Pokémon within its radius even when Auto Throw, Catch on Map and manual Area Catch are off. **Smart Catch** uses Autopilot’s catch rules with an independent, single-encounter speed setting.
 
 ### New features
 
 - **Shiny Sniper** can walk to each target at your selected speed. Turn on **Walk to each Pokémon** to skip targets you can't reach in time and check each one on arrival. Teleporting remains the default.
-- **Automation Manager** adds a manager-owned **Auto Area Catch** radius for Autopilot. In **Settings → Automation → Automation Manager**, enable the manager and choose 0–50 m. While it is active, Autopilot only catches within that distance of your current position; 0 pauses catching while spinning continues. Shiny Scanner temporarily suspends the catch radius and keeps the saved value. Standalone Autopilot and manual Area Catch are unchanged.
+- **Automation Manager** adds a manager-owned **Auto Area Catch** radius for Autopilot. In **Settings → Automation → Automation Manager**, enable the manager and choose 0–50 m. While it is active, Autopilot only catches within that distance of your current position; 0 pauses catching while spinning continues. Shiny Scanner temporarily suspends the catch radius and keeps the saved value. Standalone Autopilot keeps its own settings.
 
 ## v0.3.28
 
