@@ -10,7 +10,7 @@ int main(){
  assert(star.valid&&!star.egg&&star.star);
  assert(off.valid&&!off.egg&&!off.star);
  const char *const bads[]={nullptr,"","B1|1","B1|2|0","B1|1|0|1","B2|1|1","B1|1|1x","b1|1|1",
-  "B2|2|0|0|0|0|0|0|0|0|0|0","B2|1|1000|0|0|0|0|0|0|0|0|0","B2|1|0|1441|0|0|0|0|0|0|0|0","B2|1|0|0|0|0|0|0|0|0|0|0x"};
+  "B2|2|0|0|0|0|0|0|0|0|0|0","B2|1|100001|0|0|0|0|0|0|0|0|0","B2|1|0|1441|0|0|0|0|0|0|0|0","B2|1|0|0|0|0|0|0|0|0|0|0x"};
  for(const char *bad:bads){const Config c=parse(bad);assert(!c.valid&&!c.egg&&!c.star&&!c.incense&&!c.daily_incense);}
 
  // Extended B2 parsing.
@@ -20,6 +20,9 @@ int main(){
  assert(b2.rules[1].reserve==2&&b2.rules[1].interval_min==60);
  assert(b2.rules[2].reserve==10&&b2.rules[2].interval_min==45);
  assert(b2.rules[3].reserve==0&&b2.rules[3].interval_min==0);
+ const Config large=parse("B2|1|12000|15|1|25|30|1|3000|60|1|0");
+ assert(large.valid&&large.rules[0].reserve==12000&&large.rules[2].reserve==3000);
+ assert(!parse("B2|1|100001|15|1|25|30|1|3000|60|1|0").valid);
 
  // Legacy decision helper.
  assert(should_use(true,false,3,100,100));

@@ -4,6 +4,9 @@ public final class ControlItemCatalogTest {
     static void flag(String name,boolean value)throws Exception{java.lang.reflect.Field f=Control.class.getDeclaredField(name);f.setAccessible(true);f.setBoolean(null,value);}
     public static void main(String[] args)throws Exception{
         SmartItems data = new SmartItems();
+        check(data.boostPercent[0] == 30 && data.boostMinimum[0] == 10, "Boost reserve defaults to 3% and 10 items");
+        check(data.boostReserve(0, 375) == 12 && data.boostReserve(0, 200) == 10,
+            "Boost reserve uses the greater of percentage and minimum");
         check(!data.enabled && data.free(350) == 30, "Small bags retain minimum space");
         check(data.free(2000) == 60 && data.free(2001) == 61, "Reserve scales and rounds up");
         int[] counts = new int[SmartItems.IDS.length];

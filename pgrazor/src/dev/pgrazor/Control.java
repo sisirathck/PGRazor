@@ -342,7 +342,10 @@ public final class Control {
         return held != 0 && (requestedVgpLanes(AutomationManager.batchCatchActive()) & VGP_LANES & ~held) == 0;
     }
     public static boolean vgpAllowed(){if(!locationKnown())return false;guardVgpCooldown();return vgpEnabled&&vgpReady&&itemAccessAllowed()&&!ShundoSniper.active()&&!ShinyScanner.managed()&&!AutoRaid.running()&&!AutoRocket.pausesVgp()&&!AutoMax.pausesVgp()&&!AutoGym.pausesVgp()&&!StampRally.pausesVgp()&&!vgpTriggerHoldsAll();}  // Shiny Sniper pauses VGP+; walking Auto Rocket and Auto Max run it between stops; the VGP+ auto off trigger holds it off
-    public static void vgpResult(String action,boolean success){vgp.result(action,success);}
+    public static void vgpResult(String action,boolean success){
+        vgp.result(action,success);
+        if(success && "spin".equals(action)) AutomationManager.recordSpin();
+    }
     private static volatile boolean autoIncubate, incubateLongest, incubatorReady;
     private static volatile String incubatorStatus="Waiting for incubation support";
     public static boolean autoIncubate(){return autoIncubate;}

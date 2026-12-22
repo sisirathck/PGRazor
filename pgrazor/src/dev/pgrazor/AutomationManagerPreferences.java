@@ -43,6 +43,7 @@ public final class AutomationManagerPreferences {
     static final String KEY_AUTO_WALK_ENABLED = "automationManagerAutoWalkEnabled";
     static final String KEY_AUTO_WALK_POI_COUNT = "automationManagerAutoWalkPoiCount";
     static final String KEY_AUTO_WALK_LOOP = "automationManagerAutoWalkLoop";
+    static final String KEY_PLAN_CYCLES = "automationManagerPlanCycles";
     static final String KEY_SHOW_ACTION_BUTTON = "automationManagerShowActionButton";
     static final String KEY_PAUSE_DURING_COOLDOWN = "automationManagerPauseDuringCooldown";
 
@@ -59,6 +60,7 @@ public final class AutomationManagerPreferences {
     private boolean autoWalkEnabled = false;
     private int autoWalkPoiCount = AUTO_WALK_POI_DEFAULT;
     private boolean autoWalkLoop = true;
+    private int planCycles = 0; // 0 = unlimited
     private boolean showActionButton = false;
     private boolean pauseDuringCooldown = true;
     private static final String KEY_TRAVEL_CATCH_SPIN = "automationManagerTravelCatchSpin";
@@ -115,7 +117,7 @@ public final class AutomationManagerPreferences {
     public static final int BOOST_COND_GYM    = 32;
     public static final int BOOST_COND_TRAVEL = 64;
     public static final int BOOST_COND_ALL    = 127;
-    public static final int BOOST_MAX_RESERVE = 999;
+    public static final int BOOST_MAX_RESERVE = 100000;
     public static final int BOOST_MAX_INTERVAL_MIN = 1440;
 
     static final int[] BOOST_COND_FLAGS = {
@@ -150,7 +152,7 @@ public final class AutomationManagerPreferences {
         boolean enabled;
         int conditions;   // bitmask of BOOST_COND_*; 0 = anytime active during plan
         int intervalMin;  // 0..1440; 0 = as soon as it ends / ready
-        int reserve;      // 0..999; keep at least this many in bag (ignored for Daily Adventure Incense)
+        int reserve;      // 0..100000; keep at least this many in bag (ignored for Daily Adventure Incense)
     }
 
     private final BoostRule[] boostRules = {
@@ -283,7 +285,8 @@ public final class AutomationManagerPreferences {
             walkSpeedIntervalS = WALK_SPEED_INTERVAL_DEFAULT_S;
             autoWalkEnabled = false;
             autoWalkPoiCount = AUTO_WALK_POI_DEFAULT;
-            autoWalkLoop = true;
+            autoWalkLoop = false;
+            planCycles = 0;
             showActionButton = false;
             pauseDuringCooldown = true;
             catchAndSpinWhileTraveling = true;
@@ -322,7 +325,8 @@ public final class AutomationManagerPreferences {
         walkSpeedIntervalS = readBounded(p, KEY_WALK_SPEED_INTERVAL_S, WALK_SPEED_INTERVAL_MIN_S, WALK_SPEED_INTERVAL_MAX_S, WALK_SPEED_INTERVAL_DEFAULT_S);
         autoWalkEnabled = Boolean.parseBoolean(p.getProperty(KEY_AUTO_WALK_ENABLED, "false"));
         autoWalkPoiCount = readBounded(p, KEY_AUTO_WALK_POI_COUNT, AUTO_WALK_POI_MIN, AUTO_WALK_POI_MAX, AUTO_WALK_POI_DEFAULT);
-        autoWalkLoop = Boolean.parseBoolean(p.getProperty(KEY_AUTO_WALK_LOOP, "true"));
+        autoWalkLoop = Boolean.parseBoolean(p.getProperty(KEY_AUTO_WALK_LOOP, "false"));
+        planCycles = readBounded(p, KEY_PLAN_CYCLES, 0, 999, 0);
         showActionButton = Boolean.parseBoolean(p.getProperty(KEY_SHOW_ACTION_BUTTON, "false"));
         pauseDuringCooldown = Boolean.parseBoolean(p.getProperty(KEY_PAUSE_DURING_COOLDOWN, "true"));
         catchAndSpinWhileTraveling = Boolean.parseBoolean(p.getProperty(KEY_TRAVEL_CATCH_SPIN, "true"));
@@ -366,6 +370,7 @@ public final class AutomationManagerPreferences {
         p.setProperty(KEY_AUTO_WALK_ENABLED, String.valueOf(autoWalkEnabled));
         p.setProperty(KEY_AUTO_WALK_POI_COUNT, String.valueOf(autoWalkPoiCount));
         p.setProperty(KEY_AUTO_WALK_LOOP, String.valueOf(autoWalkLoop));
+        p.setProperty(KEY_PLAN_CYCLES, String.valueOf(planCycles));
         p.setProperty(KEY_SHOW_ACTION_BUTTON, String.valueOf(showActionButton));
         p.setProperty(KEY_PAUSE_DURING_COOLDOWN, String.valueOf(pauseDuringCooldown));
         p.setProperty(KEY_TRAVEL_CATCH_SPIN, String.valueOf(catchAndSpinWhileTraveling));
@@ -431,6 +436,16 @@ public final class AutomationManagerPreferences {
 
     public synchronized void setAutoWalkLoop(boolean loop) {
         autoWalkLoop = loop;
+    }
+
+    synchronized int planCycles() { return planCycles; }
+    synchronized void setPlanCycles(int cycles) {
+        if (cycles < 0 || cycles > 999) throw new IllegalArgumentException("Plan cycles must be 0–999 (0 = unlimited).");
+        planCycles = cycles;
+    }
+
+    static String formatPlanCycles(int cycles) {
+        return cycles <= 0 ? "∞" : cycles + "×";
     }
 
     public synchronized boolean showActionButton() {

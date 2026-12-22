@@ -183,6 +183,44 @@ public final class MotionEngine {
         drainCoincident();
         return true;
     }
+    /** Removes every remaining route target already spun, preserving the current distance budget. */
+    public synchronized int pruneCoolingStops(double[][] coolingPoints) {
+        if (!plannedRoute || !walking || route == null || route.length == 0
+                || coolingPoints == null || coolingPoints.length == 0) return 0;
+        int first = Math.max(0, Math.min(visitedStops, route.length));
+        int removed = 0;
+        for (int i = first; i < route.length; i++) {
+            if (cooling(route[i], coolingPoints)) removed++;
+        }
+        if (removed == 0) return 0;
+        double[][] remaining = new double[route.length - first - removed][];
+        int next = 0;
+        for (int i = first; i < route.length; i++) {
+            if (!cooling(route[i], coolingPoints)) remaining[next++] = route[i];
+        }
+        route = remaining;
+        visitedStops = 0;
+        remainingLegMeters = new double[remaining.length];
+        for (int i = remaining.length - 2; i >= 0; i--)
+            remainingLegMeters[i] = remainingLegMeters[i + 1]
+                + angle(unit(remaining[i][0], remaining[i][1]), unit(remaining[i + 1][0], remaining[i + 1][1])) * EARTH_RADIUS_METERS;
+        if (remaining.length == 0) {
+            walking = false;
+        } else {
+            targetLatitude = remaining[0][0];
+            targetLongitude = remaining[0][1];
+        }
+        return removed;
+    }
+
+    private static boolean cooling(double[] stop, double[][] coolingPoints) {
+        for (double[] cooling : coolingPoints) {
+            if (cooling != null && cooling.length >= 2
+                    && angle(unit(stop[0], stop[1]), unit(cooling[0], cooling[1])) * EARTH_RADIUS_METERS <= 5.0)
+                return true;
+        }
+        return false;
+    }
     /** Settle stops already at the current position; bounded to one lap so a fully coincident loop can't spin. */
     private void drainCoincident() {
         for (int guard=route.length; guard>0 && walking

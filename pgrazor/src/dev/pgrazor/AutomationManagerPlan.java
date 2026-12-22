@@ -70,7 +70,7 @@ final class AutomationManagerPlan {
         final String id;
         final int dailyMask, count, catchM, spinM, speed;
         final int routeCatchM, routeSpinM, routeSpeed;
-        final int walkDistanceM;
+        final int walkDistanceM, routeCycles;
         final boolean loop;
         final Kind kind;
 
@@ -95,20 +95,27 @@ final class AutomationManagerPlan {
 
         Step(String id, Kind kind, int mask, int count, boolean loop, int catchM, int spinM, int speed,
              int routeCatchM, int routeSpinM, int routeSpeed, int walkDistanceM) {
+            this(id, kind, mask, count, loop ? 100 : 1, catchM, spinM, speed, routeCatchM, routeSpinM, routeSpeed, walkDistanceM);
+        }
+
+        Step(String id, Kind kind, int mask, int count, int routeCycles, int catchM, int spinM, int speed,
+             int routeCatchM, int routeSpinM, int routeSpeed, int walkDistanceM) {
             this.kind = kind;
-            if (walkDistanceM < 0 || walkDistanceM > 100_000 || (walkDistanceM != 0 && kind != Kind.WALK))
+            if (walkDistanceM < 0 || walkDistanceM > 100_000 || (walkDistanceM != 0 && kind != Kind.WALK)
+                    || routeCycles < 1 || routeCycles > 100 || (kind != Kind.WALK && routeCycles != 1))
                 throw new IllegalArgumentException("Invalid walk distance");
             this.walkDistanceM = walkDistanceM;
             if (!id.matches("[a-zA-Z0-9-]{1,48}")) throw new IllegalArgumentException("Invalid activity id");
             this.id = id;
             if (mask < 0 || mask > 511 || count < 1 || count > kind.maxCount || (mask != 0) != (kind == Kind.DAILIES) || catchM < -1 || catchM > 50
-                    || spinM < -1 || spinM > 80 || speed < -1 || speed > 30 || (kind != Kind.WALK && loop)
+                    || spinM < -1 || spinM > 80 || speed < -1 || speed > 30 || (kind != Kind.WALK && routeCycles != 1)
                     || routeCatchM < -1 || routeCatchM > 50 || routeSpinM < -1 || routeSpinM > 80
                     || routeSpeed < -1 || routeSpeed > 30)
                 throw new IllegalArgumentException("Invalid activity settings");
             this.dailyMask = mask;
             this.count = count;
-            this.loop = loop;
+            this.routeCycles = routeCycles;
+            this.loop = kind == Kind.WALK && routeCycles > 1;
             this.catchM = catchM;
             this.spinM = spinM;
             this.speed = speed;
@@ -133,20 +140,20 @@ final class AutomationManagerPlan {
             }
             if (kind == Kind.GIFTS) return "Send and open gifts";
             if (walk()) return count + " nearby stops" + (walkDistanceM > 0 ? " · " + walkDistanceM + " m limit" : "")
-                + (loop ? " · Loop" : "");
+                + " · " + routeCycles + (routeCycles == 1 ? " cycle" : " cycles");
             return kind.quantity + " · " + count;
         }
 
         /** Creates an independent copy with a fresh step ID (non-final copies clear {@code loop}). */
         Step duplicate(boolean keepLoop) {
             return new Step(java.util.UUID.randomUUID().toString(), kind, dailyMask, count,
-                keepLoop && loop, catchM, spinM, speed, routeCatchM, routeSpinM, routeSpeed, walkDistanceM);
+                keepLoop ? routeCycles : 1, catchM, spinM, speed, routeCatchM, routeSpinM, routeSpeed, walkDistanceM);
         }
 
         String encode() {
             return dailyMask + "," + count + "," + (loop ? 1 : 0) + "," + catchM + "," + spinM + "," + speed + "," + id
-                + "," + routeCatchM + "," + routeSpinM + "," + routeSpeed
-                + (walkDistanceM != 0 ? "," + kind.id + "," + walkDistanceM : walk() || daily() ? "" : "," + kind.id);
+                + "," + routeCatchM + "," + routeSpinM + "," + routeSpeed + "," + kind.id + "," + walkDistanceM
+                + "," + routeCycles;
         }
     }
 
@@ -157,16 +164,23 @@ final class AutomationManagerPlan {
         try {
             for (String row : value.split(";", -1)) {
                 String[] f = row.split(",", -1);
-                if (steps.size() >= LIMIT || (f.length != 6 && f.length != 7 && f.length != 10 && f.length != 11 && f.length != 12) || !("0".equals(f[2]) || "1".equals(f[2])))
+                if (steps.size() >= LIMIT || (f.length != 6 && f.length != 7 && f.length != 10 && f.length != 11 && f.length != 12 && f.length != 13) || !("0".equals(f[2]) || "1".equals(f[2])))
                     throw new IllegalArgumentException();
                 int catchM = Integer.parseInt(f[3]), spinM = Integer.parseInt(f[4]), speed = Integer.parseInt(f[5]);
                 int mask = Integer.parseInt(f[0]);
                 Kind kind = f.length >= 11 ? Kind.fromId(f[10]) : mask != 0 ? Kind.DAILIES : Kind.WALK;
-                steps.add(new Step(f.length >= 7 ? f[6] : "legacy-" + steps.size(),
-                    kind, mask, Integer.parseInt(f[1]), "1".equals(f[2]), catchM, spinM, speed,
-                    f.length >= 10 ? Integer.parseInt(f[7]) : catchM,
-                    f.length >= 10 ? Integer.parseInt(f[8]) : spinM,
-                    f.length >= 10 ? Integer.parseInt(f[9]) : speed, f.length == 12 ? Integer.parseInt(f[11]) : 0));
+                int distance = f.length >= 12 ? Integer.parseInt(f[11]) : 0;
+                if (f.length == 13) {
+                    steps.add(new Step(f[6], kind, mask, Integer.parseInt(f[1]), Integer.parseInt(f[12]),
+                        catchM, spinM, speed, Integer.parseInt(f[7]), Integer.parseInt(f[8]),
+                        Integer.parseInt(f[9]), distance));
+                } else {
+                    steps.add(new Step(f.length >= 7 ? f[6] : "legacy-" + steps.size(),
+                        kind, mask, Integer.parseInt(f[1]), "1".equals(f[2]), catchM, spinM, speed,
+                        f.length >= 10 ? Integer.parseInt(f[7]) : catchM,
+                        f.length >= 10 ? Integer.parseInt(f[8]) : spinM,
+                        f.length >= 10 ? Integer.parseInt(f[9]) : speed, distance));
+                }
             }
         } catch (IllegalArgumentException invalid) {
             steps.clear();

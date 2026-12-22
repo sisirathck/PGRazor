@@ -124,7 +124,17 @@ final class ManagerPreview {
     }
 
     private void calculate() {
+        entries.clear();
+        total.low = 0;
+        total.high = 0;
+        pending = outstanding;
+        walkStepCount = 0;
+        totalWalkStops = 0;
+        hasWalk = false;
+        hasDailies = false;
         double[][] points = null;
+        int planCycles = AutomationManager.planCycles();
+        repeats = planCycles <= 0 || planCycles > 1;
         for (int i = 0; i < steps.size(); i++) {
             if (Thread.currentThread().isInterrupted()) return;
             Step step = steps.get(i);
@@ -169,7 +179,7 @@ final class ManagerPreview {
                 hasWalk = true;
                 walkStepCount++;
                 totalWalkStops += step.count;
-                repeats |= step.loop && step.walkDistanceM == 0;
+                repeats |= step.routeCycles > 1;
                 if (max == 0) {
                     entry.lines.add("Paused · set a walk speed to continue");
                     time.add(0, -1);
@@ -184,10 +194,12 @@ final class ManagerPreview {
                     } else {
                         double meters = AutoWalkPlanner.routeLengthMeters(lat, lon, route.route, false);
                         entry.lines.add("○  " + route.selected() + " stops  ·  " + Math.round(meters) + " m"
-                            + (step.loop ? "  ·  First pass, then repeats" : "  ·  One pass"));
+                            + "  ·  " + step.routeCycles + (step.routeCycles == 1 ? " pass" : " passes"));
                         double estimate = step.walkDistanceM == 0 ? meters
                             : step.loop ? step.walkDistanceM : Math.min(meters, step.walkDistanceM);
                         time.walk(estimate, min, max);
+                        time.low *= step.routeCycles;
+                        if (time.high >= 0) time.high *= step.routeCycles;
                         double[] end = route.route[route.route.length - 1];
                         lat = end[0];
                         lon = end[1];
@@ -199,6 +211,13 @@ final class ManagerPreview {
                 "Done".equals(status) ? "Done" : time.range(), entry.settings);
             done.lines.addAll(entry.lines);
             entries.add(done);
+        }
+        if (!steps.isEmpty()) {
+            int cycles = AutomationManager.planCycles();
+            if (cycles > 0) {
+                total.low *= cycles;
+                if (total.high >= 0) total.high *= cycles;
+            }
         }
     }
 
@@ -254,23 +273,27 @@ final class ManagerPreview {
         hlp.bottomMargin = Theme.dp(ui, 10);
         body.addView(hero, hlp);
 
+        int planCycles = AutomationManager.planCycles();
         TextView heroLabel = new TextView(ui);
-        heroLabel.setText(steps.isEmpty() || repeats ? "Estimated per-cycle duration" : "Estimated total completion");
+        heroLabel.setText(planCycles <= 0 ? "Per-cycle estimate" : "Estimated completion");
         heroLabel.setTextSize(11.5f);
         heroLabel.setTextColor(AutomationDesign.textMuted());
         hero.addView(heroLabel);
 
         TextView heroValue = new TextView(ui);
-        heroValue.setText(steps.isEmpty() || repeats ? "Runs until stopped" : total.range());
+        heroValue.setText(steps.isEmpty() ? "No activities"
+            : planCycles <= 0 ? "Runs until stopped" : total.range());
         heroValue.setTextSize(20f);
         heroValue.setTypeface(Theme.medium());
         heroValue.setTextColor(AutomationDesign.teal());
         heroValue.setPadding(0, Theme.dp(ui, 2), 0, Theme.dp(ui, 3));
         hero.addView(heroValue);
 
-        if (repeats) {
+        if (repeats && !steps.isEmpty()) {
             TextView firstPass = new TextView(ui);
-            firstPass.setText("First pass  ·  " + total.range());
+            firstPass.setText(planCycles <= 0
+                ? "Full plan cycles  ·  ∞ Unlimited  (" + total.range() + " / cycle)"
+                : "Full plan cycles  ·  " + planCycles + "×");
             firstPass.setTextSize(12f);
             firstPass.setTextColor(AutomationDesign.textPrimary());
             firstPass.setPadding(0, 0, 0, Theme.dp(ui, 3));

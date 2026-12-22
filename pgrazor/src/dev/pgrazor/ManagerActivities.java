@@ -156,7 +156,7 @@ final class ManagerActivities {
                 } else {
                     AutomationManagerPlan.Kind kind = AutomationManagerPlan.Kind.fromId(adapter.id());
                     edit(-1, kind == AutomationManagerPlan.Kind.WALK
-                        ? new Step(0, 150, false, -1, -1, -1) : Step.create(kind));
+                        ? new Step(java.util.UUID.randomUUID().toString(), kind, 0, 150, 3, -1, -1, -1, -1, -1, -1, 0) : Step.create(kind));
                 }
             });
 
@@ -336,21 +336,13 @@ final class ManagerActivities {
             return;
         }
         Step source = steps.get(index);
-        Step copy = source.duplicate(false);
+        Step copy = source.duplicate(true);
         steps.add(index + 1, copy);
         save(steps);
         Toast.makeText(ui, "Duplicated " + source.title(), Toast.LENGTH_SHORT).show();
     }
 
     private void save(List<Step> steps) {
-        for (int i = 0; i + 1 < steps.size(); i++) {
-            if (steps.get(i).loop && steps.get(i).walkDistanceM == 0) {
-                Toast.makeText(ui, "Only the last walk can repeat. Turn off repeat or move it last.", Toast.LENGTH_LONG).show();
-                rendered = null;
-                if (update != null) update.run();
-                return;
-            }
-        }
         rendered = null;
         AutomationManager.replaceActivities(steps);
         if (update != null) update.run();
@@ -414,7 +406,7 @@ final class ManagerActivities {
         box.setPadding(pad, Theme.dp(ui, 6), pad, pad);
 
         final List<CheckBox> tasks = new ArrayList<>();
-        final CheckBox loop = new CheckBox(ui);
+        final SeekBar[] routeCycles = new SeekBar[1];
         final SeekBar[] stopsHolder = new SeekBar[1];
         final android.widget.EditText distance = new android.widget.EditText(ui);
         final int[] routeCatchVal = {step.routeCatchM};
@@ -509,11 +501,7 @@ final class ManagerActivities {
             distance.setText(Integer.toString(step.walkDistanceM));
             distance.setContentDescription("Distance limit in meters");
             box.addView(distance);
-            loop.setText("Repeat route · final activity unless distance is set");
-            loop.setTextSize(12.5f);
-            loop.setTextColor(AutomationDesign.textPrimary());
-            loop.setChecked(step.loop);
-            box.addView(loop);
+            routeCycles[0] = slider(box, "Route cycles (1–100)", step.routeCycles, 1, 100, "");
         }
 
         sectionLabel(box, "Activity Overrides · Slide left for global");
@@ -584,7 +572,7 @@ final class ManagerActivities {
                 step.id, step.kind,
                 mask,
                 stopsHolder[0] == null ? 150 : stopsHolder[0].getProgress() + 1,
-                loop.isChecked(),
+                step.walk() ? (routeCycles[0].getProgress() + 1) : 1,
                 catchM.getProgress() - 1,
                 spinM.getProgress() - 1,
                 speed.getProgress() - 1,
@@ -597,7 +585,7 @@ final class ManagerActivities {
             } else if (step.daily()) {
                 steps.add(0, changed);
             } else {
-                steps.add(!steps.isEmpty() && steps.get(steps.size() - 1).loop ? steps.size() - 1 : steps.size(), changed);
+                steps.add(changed);
             }
             save(steps);
             dialog.dismiss();
@@ -689,7 +677,7 @@ final class ManagerActivities {
                 steps.set(index, changed);
             } else {
                 if (steps.size() >= AutomationManagerPlan.LIMIT) return;
-                steps.add(!steps.isEmpty() && steps.get(steps.size() - 1).loop ? steps.size() - 1 : steps.size(), changed);
+                steps.add(changed);
             }
             save(steps);
             dialog.dismiss();

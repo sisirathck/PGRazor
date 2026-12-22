@@ -36,6 +36,11 @@ public final class AutomationManager {
 
     private static volatile List<Step> plan = new ArrayList<>();
     private static volatile int cursor = -1;
+    private static volatile int planCycle = 1;
+    private static volatile boolean cycleMadeProgress = false;
+    private static volatile int walkPasses = 0;
+    private static volatile double[][] managerWalkRoute;
+    private static int walkSpunCount;
     private static volatile Object dailyOwner;
     private static long walkGeneration;
     private static volatile String lastResult = "";
@@ -77,7 +82,9 @@ public final class AutomationManager {
     static synchronized String liveAction() {
         if (!active()) return lastResult;
         Step step = prefs.activity;
-        String prefix = step == null ? "" : (cursor + 1) + "/" + plan.size() + "  ·  ";
+        int targetCycles = prefs.planCycles();
+        String prefix = step == null ? "" : "Cycle " + planCycle + "/" + (targetCycles <= 0 ? "∞" : targetCycles)
+            + "  ·  " + (cursor + 1) + "/" + plan.size() + "  ·  ";
         if (step != null && step.kind == AutomationManagerPlan.Kind.BREAK) {
             long remaining = Math.max(0L, breakUntil - android.os.SystemClock.elapsedRealtime());
             return prefix + "Break · " + (remaining + 999) / 1000 + " s remaining";
@@ -88,9 +95,10 @@ public final class AutomationManager {
         if (dailyOwner != null) return prefix + "EZ Button · " + EzDailies.status();
         if (awaitingPresetPois) return prefix + "Looking for nearby stops";
         if (managerStartedWalk) {
-            MotionEngine.RouteProgress r = Control.engine.routeProgress();
             return prefix + (effectiveWalkSpeedKmh() == 0 ? "Walk paused" : "Walking")
-                + " · " + r.visited + "/" + r.total + " stops · " + effectiveWalkSpeedKmh() + " km/h";
+                + " · " + walkSpunCount + "/" + spinTarget() + " spun"
+                + (step == null ? "" : " · Pass " + walkPasses + "/" + step.routeCycles)
+                + " · " + effectiveWalkSpeedKmh() + " km/h";
         }
         if (cooldownPaused()) return "Catch and spin paused · cooldown";
         return Control.vgpEnabled() ? Control.vgpStatus() : "Autopilot off";
@@ -218,6 +226,7 @@ public final class AutomationManager {
                     lastResult = "EZ Button · already done today";
                     continue;
                 }
+                cycleMadeProgress = true;
                 dailyOwner = new Object();
                 try {
                     EzDailies.startManaged(pending, dailyOwner);
@@ -229,28 +238,44 @@ public final class AutomationManager {
                     endPlan("Stop the current walk before starting a break");
                     return;
                 }
+                cycleMadeProgress = true;
                 breakUntil = android.os.SystemClock.elapsedRealtime() + step.count * 60_000L;
             } else if (step.kind == AutomationManagerPlan.Kind.ROUTE) {
                 if (Control.gameRoutesRunning()) {
                     endPlan("Route Map is already running");
                     return;
                 }
+                cycleMadeProgress = true;
                 routeStartDeadline = android.os.SystemClock.elapsedRealtime() + 15_000L;
                 Control.setManagedRouteDiscovery(true);
             } else if (!step.walk()) {
+                cycleMadeProgress = true;
                 try {
                     startController(step);
                 } catch (IllegalStateException | IllegalArgumentException refused) {
                     endPlan(refused.getMessage());
                 }
             } else {
+                cycleMadeProgress = true;
                 awaitingPresetPois = true;
                 autoWalkNote = "Waiting for nearby POIs…";
                 onPresetPois(points);
             }
             return;
         }
-        endPlan(lastResult.isEmpty() ? "Plan complete" : "Plan complete · " + lastResult);
+        int targetCycles = prefs.planCycles();
+        if (!cycleMadeProgress) {
+            endPlan("All activities skipped · nothing pending");
+            return;
+        }
+        if (targetCycles <= 0 || planCycle < targetCycles) {
+            planCycle++;
+            cursor = -1;
+            cycleMadeProgress = false;
+            nextActivity(points);
+            return;
+        }
+        endPlan("Plan complete · " + planCycle + (planCycle == 1 ? " cycle" : " cycles"));
     }
 
     // Driven by the movement loop even with the dashboard closed.
@@ -294,13 +319,31 @@ public final class AutomationManager {
         } else if (managerStartedWalk) {
             if (Control.engine.routeGeneration() != walkGeneration) {
                 endPlan("Walk interrupted");
-            } else if (Control.engine.routeDistanceLimitReached()) {
+            } else if (walkSpunCount >= spinTarget() || Control.engine.routeDistanceLimitReached()) {
                 Control.stopManagedWalk();
-                nextActivity(null);
+                finishWalkPass();
             } else if (!Control.engine.walking) {
-                nextActivity(null);
+                finishWalkPass();
             }
         }
+    }
+
+    private static void finishWalkPass() {
+        Step step = prefs.activity;
+        int target = step == null ? (prefs.autoWalkLoop() ? 100 : 1) : step.routeCycles;
+        if (walkPasses < target && managerWalkRoute != null) {
+            try {
+                startWalkPass(managerWalkRoute, step == null ? 0 : step.walkDistanceM);
+                return;
+            } catch (IllegalArgumentException refused) {
+                endPlan(refused.getMessage());
+                return;
+            }
+        }
+        managerWalkRoute = null;
+        walkSpunCount = 0;
+        walkPasses = 0;
+        nextActivity(null);
     }
 
     public static boolean active() { return prefs.active(); }
@@ -356,6 +399,12 @@ public final class AutomationManager {
     }
 
     static int activeBoostCount() { return prefs.activeBoostCount(); }
+    static int currentCycle() { return planCycle; }
+    static int planCycles() { return prefs.planCycles(); }
+    static synchronized void setPlanCycles(int cycles) {
+        prefs.setPlanCycles(cycles);
+        Control.saveSettings();
+    }
 
     static boolean anyBoostEnabled() { return prefs.activeBoostCount() > 0; }
 
@@ -423,8 +472,7 @@ public final class AutomationManager {
         SmartItems data = Control.inventory;
         if (!item.hasReserve || !data.linked[item.ordinal()]) return prefs.boostReserve(item);
         if (!data.enabled || !data.smart || Control.inventoryPlan(data) == null) return -1;
-        int reserve = (Control.itemBagMax() * data.boostPercent[item.ordinal()] + 999) / 1000;
-        return reserve > AutomationManagerPreferences.BOOST_MAX_RESERVE ? -1 : reserve;
+        return data.boostReserve(item.ordinal(), Control.itemBagMax());
     }
 
     static String boostConfigString(boolean standaloneEgg, boolean standaloneStar) {
@@ -467,6 +515,8 @@ public final class AutomationManager {
         if (on) savedStandaloneWalkSpeedKmh = Control.walkSpeedKmh();
         prefs.setActive(on, actionPreset);
         if (on) {
+            planCycle = 1;
+            cycleMadeProgress = false;
             applyCurrentWalkSpeed();
             rescheduleWalkSpeedTimer();
         } else {
@@ -475,6 +525,8 @@ public final class AutomationManager {
             if (dailyOwner != null) EzDailies.stopManaged(dailyOwner);
             dailyOwner = null;
             cursor = -1;
+            planCycle = 1;
+            cycleMadeProgress = false;
             prefs.dailyRouteActive = false;
             prefs.activity = null;
             cancelPendingPresetWalk();
@@ -528,6 +580,8 @@ public final class AutomationManager {
             }
         }
         setActive(true, true);
+        planCycle = 1;
+        cycleMadeProgress = false;
         if (!Control.vgpEnabled()) {
             Control.setVgpEnabled(true);
             managerStartedVgp = Control.vgpEnabled();
@@ -721,7 +775,7 @@ public final class AutomationManager {
         }
         Step activity = prefs.activity;
         int count = activity == null ? prefs.autoWalkPoiCount() : activity.count;
-        boolean loop = activity == null ? prefs.autoWalkLoop() : activity.loop;
+        boolean loop = activity == null ? prefs.autoWalkLoop() : activity.routeCycles > 1;
         double coverM = prefs.resolveAutoAreaSpinRadiusM() > 0 ? prefs.resolveAutoAreaSpinRadiusM() : 0;
         AutoWalkPlanner.Plan plan;
         try {
@@ -737,10 +791,9 @@ public final class AutomationManager {
             return autoWalkNote;
         }
         try {
-            Control.startAutoWalk(plan.route, loop);
-            walkGeneration = Control.engine.routeGeneration();
-            if (activity != null && activity.walkDistanceM > 0)
-                Control.engine.limitRouteDistance(walkGeneration, activity.walkDistanceM);
+            managerWalkRoute = plan.route;
+            walkPasses = 0;
+            startWalkPass(plan.route, activity == null ? 0 : activity.walkDistanceM);
         } catch (IllegalArgumentException e) {
             autoWalkNote = e.getMessage();
             return autoWalkNote;
@@ -748,35 +801,36 @@ public final class AutomationManager {
         managerStartedWalk = true;
         autoWalkNote = "Walking " + plan.selected() + " POIs"
             + (plan.fewerThanRequested() ? " (of " + plan.available + " loaded)" : "")
-            + (loop ? " · loop" : "");
+            + " · " + (activity == null ? (prefs.autoWalkLoop() ? 100 : 1) : activity.routeCycles)
+                + " route cycles";
         Control.event("automation-manager-autowalk-started", autoWalkNote);
         return autoWalkNote;
     }
 
-    /**
-     * Advances the active manager route straight-line past any stop marked cooling in the live POI list.
-     * Each entry in {@code coolingPoints} is {@code [lat, lon]}.
-     */
+    private static void startWalkPass(double[][] route, int distanceM) {
+        Control.startAutoWalk(route, false);
+        walkGeneration = Control.engine.routeGeneration();
+        walkSpunCount = 0;
+        walkPasses++;
+        if (distanceM > 0) Control.engine.limitRouteDistance(walkGeneration, distanceM);
+    }
+
+    private static int spinTarget() {
+        return prefs.activity == null ? prefs.autoWalkPoiCount() : prefs.activity.count;
+    }
+
+    static synchronized void recordSpin() {
+        if (managerStartedWalk && active() && walkGeneration == Control.engine.routeGeneration()
+                && walkSpunCount < spinTarget()) walkSpunCount++;
+    }
+
+    // Only prune the current pass. Later passes reuse the complete route.
     public static synchronized int advancePastCoolingStops(double[][] coolingPoints, int maxSkips) {
-        if (walkGeneration != Control.engine.routeGeneration()) return 0;
-        if (!prefs.active() || !managerStartedWalk || coolingPoints == null || coolingPoints.length == 0) return 0;
-        int skipped = 0;
-        for (int s = 0; s < Math.max(1, maxSkips); s++) {
-            double[] target = Control.currentRouteTarget();
-            if (target == null) break;
-            boolean isCooling = false;
-            for (double[] cp : coolingPoints) {
-                if (cp == null || cp.length < 2) continue;
-                if (AutoWalkPlanner.meters(target[0], target[1], cp[0], cp[1]) <= 5.0) {
-                    isCooling = true;
-                    break;
-                }
-            }
-            if (!isCooling) break;
-            if (!Control.skipCurrentWalkStop()) break;
-            skipped++;
+        if (!active() || !managerStartedWalk || maxSkips <= 0) return 0;
+        synchronized (Control.engine) {
+            if (walkGeneration != Control.engine.routeGeneration()) return 0;
+            return Control.engine.pruneCoolingStops(coolingPoints);
         }
-        return skipped;
     }
 
     public static void stop() { setActive(false); }

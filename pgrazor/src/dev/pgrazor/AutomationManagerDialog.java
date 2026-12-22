@@ -140,14 +140,12 @@ public final class AutomationManagerDialog {
         int dailySteps = 0;
         int walkSteps = 0;
         int totalStops = 0;
-        boolean repeats = false;
         for (Step s : steps) {
             if (s.daily()) {
                 dailySteps++;
             } else if (s.walk()) {
                 walkSteps++;
-                totalStops += s.count;
-                if (s.loop) repeats = true;
+                totalStops += s.count * s.routeCycles;
             }
         }
         StringBuilder sb = new StringBuilder();
@@ -156,7 +154,12 @@ public final class AutomationManagerDialog {
             if (sb.length() > 0) sb.append(" · ");
             sb.append("Auto-walk ").append(totalStops).append(" stops");
             if (walkSteps > 1) sb.append(" (").append(walkSteps).append(" steps)");
-            if (repeats) sb.append(" · Loop");
+            int cycles = AutomationManager.planCycles();
+            sb.append(" · ").append(cycles <= 0 ? "∞" : cycles + "× cycles");
+        } else if (!steps.isEmpty()) {
+            int cycles = AutomationManager.planCycles();
+            if (sb.length() > 0) sb.append(" · ");
+            sb.append(cycles <= 0 ? "∞" : cycles + "× cycles");
         }
         int otherSteps = steps.size() - dailySteps - walkSteps;
         if (otherSteps > 0) {
@@ -673,13 +676,53 @@ public final class AutomationManagerDialog {
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         final ManagerActivities[] editorRef = new ManagerActivities[1];
-        final ManagerRules rules = new ManagerRules(body, () -> {
-            if (editorRef[0] != null) editorRef[0].openAddPicker();
-        });
+        final Runnable[] refreshRef = new Runnable[1];
+        final ManagerRules rules = new ManagerRules(body,
+            () -> {
+                if (editorRef[0] != null) editorRef[0].openAddPicker();
+            },
+            () -> {
+                if (AutomationManager.active()) {
+                    android.widget.Toast.makeText(ui, "Stop the active session to change plan cycles.", android.widget.Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                final int[] presets = {0, 1, 2, 3, 5, 10};
+                String[] labels = {
+                    "∞   Unlimited (0 — repeat until stopped)",
+                    "1×  Once",
+                    "2×  2 times",
+                    "3×  3 times",
+                    "5×  5 times",
+                    "10× 10 times",
+                    "Custom number (0–999)…"
+                };
+                int cur = AutomationManager.planCycles();
+                int sel = -1;
+                for (int i = 0; i < presets.length; i++) if (presets[i] == cur) sel = i;
+                AlertDialog dlg = new AlertDialog.Builder(ui)
+                    .setTitle("Repeat full plan")
+                    .setSingleChoiceItems(labels, sel, (d, which) -> {
+                        d.dismiss();
+                        if (which < presets.length) {
+                            AutomationManager.setPlanCycles(presets[which]);
+                            if (refreshRef[0] != null) refreshRef[0].run();
+                        } else {
+                            promptBoostNumber(activity, ui, "Repeat full plan (cycles)",
+                                "Run all activities in order this many times. Enter 0 for unlimited (max 999).",
+                                cur, 0, 999, n -> {
+                                    AutomationManager.setPlanCycles(n);
+                                    if (refreshRef[0] != null) refreshRef[0].run();
+                                });
+                        }
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .create();
+                DialogLifecycle.bind(activity, dlg, () -> {});
+                dlg.show();
+                Theme.chrome(dlg);
+            });
         final ManagerActivities editor = new ManagerActivities(activity, rules.activities.content);
         editorRef[0] = editor;
-
-        final Runnable[] refreshRef = new Runnable[1];
 
         // --- 1. Catch & spin (Tier-2 Card) ---
         LinearLayout lanes = rules.area.content;

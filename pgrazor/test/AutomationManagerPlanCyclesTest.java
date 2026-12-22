@@ -1,0 +1,45 @@
+package dev.pgrazor;
+
+import dev.pgrazor.AutomationManagerPlan.Kind;
+import dev.pgrazor.AutomationManagerPlan.Step;
+import java.util.List;
+import java.util.Properties;
+
+public final class AutomationManagerPlanCyclesTest {
+    private static void check(boolean value, String message) {
+        if (!value) throw new AssertionError(message);
+    }
+
+    public static void main(String[] args) {
+        Step route = new Step("walk-route", Kind.WALK, 0, 50, 3,
+            -1, -1, -1, -1, -1, -1, 0);
+        Properties saved = new Properties();
+        saved.setProperty(AutomationManagerPlan.KEY, route.encode());
+        List<Step> decoded = AutomationManagerPlan.read(saved);
+        check(decoded.size() == 1 && decoded.get(0).routeCycles == 3, "Finite route cycles round trip");
+        check(decoded.get(0).walkDistanceM == 0, "No distance limit survives encoding");
+        check(decoded.get(0).summary().contains("3 cycles"), "Route summary uses finite cycle count");
+
+        Step legacyLoop = new Step("legacy-walk", 0, 50, true, -1, -1, -1);
+        saved.setProperty(AutomationManagerPlan.KEY, legacyLoop.encode());
+        decoded = AutomationManagerPlan.read(saved);
+        check(decoded.size() == 1 && decoded.get(0).routeCycles == 100, "Legacy unlimited loops become capped");
+        Step noLoop = new Step("single-walk", 0, 50, false, -1, -1, -1);
+        check(noLoop.routeCycles == 1, "New walk defaults to one route pass");
+        AutomationManagerPreferences preferences = new AutomationManagerPreferences();
+        check(preferences.planCycles() == 0, "Full plan defaults to unlimited (0)");
+        check("∞".equals(AutomationManagerPreferences.formatPlanCycles(0)), "Unlimited formats as ∞");
+        check("3×".equals(AutomationManagerPreferences.formatPlanCycles(3)), "Finite cycles format with ×");
+        preferences.setPlanCycles(17);
+        Properties managerSettings = new Properties();
+        preferences.write(managerSettings);
+        AutomationManagerPreferences restored = new AutomationManagerPreferences();
+        restored.read(managerSettings);
+        check(restored.planCycles() == 17, "Full plan cycle count persists");
+        preferences.setPlanCycles(0);
+        preferences.write(managerSettings);
+        restored.read(managerSettings);
+        check(restored.planCycles() == 0, "Unlimited (0) plan cycle count persists");
+        System.out.println("PASS: finite and unlimited AM route/plan cycle persistence");
+    }
+}

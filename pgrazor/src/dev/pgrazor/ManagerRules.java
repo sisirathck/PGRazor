@@ -32,8 +32,13 @@ final class ManagerRules {
     private final List<TextView> eyebrows = new ArrayList<>();
     final Group global, area, speed, controls, items, activities;
     final TextView activitiesAddPill;
+    final TextView activitiesCyclesPill;
 
     ManagerRules(LinearLayout parent, Runnable onAddActivity) {
+        this(parent, onAddActivity, null);
+    }
+
+    ManagerRules(LinearLayout parent, Runnable onAddActivity, Runnable onPickCycles) {
         Context ui = parent.getContext();
         store = layout(ui);
 
@@ -44,16 +49,16 @@ final class ManagerRules {
         parent.addView(globalEyebrow, gep);
         eyebrows.add(globalEyebrow);
 
-        global = new Group(parent, "global", "Global Settings", "Shared defaults for all activities", true, -1, null);
+        global = new Group(parent, "global", "Global Settings", "Shared defaults for all activities", true, -1, null, null);
         // Real Global Settings sections — all default to collapsed!
         area = new Group(global.content, "catch-spin", "Catch & spin", null, false,
-            AutomationDesign.SectionIcon.KIND_CATCH, null);
+            AutomationDesign.SectionIcon.KIND_CATCH, null, null);
         speed = new Group(global.content, "walk-speed", "Walk speed", null, false,
-            AutomationDesign.SectionIcon.KIND_WALK, null);
+            AutomationDesign.SectionIcon.KIND_WALK, null, null);
         controls = new Group(global.content, "controls", "Controls & cooldown", null, false,
-            AutomationDesign.SectionIcon.KIND_BREAKS, null);
+            AutomationDesign.SectionIcon.KIND_BREAKS, null, null);
         items = new Group(global.content, "inventory-items", "Inventory items", null, false,
-            AutomationDesign.SectionIcon.KIND_BAG, null);
+            AutomationDesign.SectionIcon.KIND_BAG, null, null);
 
         TextView actEyebrow = AutomationDesign.eyebrow(ui, "Activities · Execution order");
         LinearLayout.LayoutParams aep = new LinearLayout.LayoutParams(-1, -2);
@@ -63,8 +68,9 @@ final class ManagerRules {
         parent.addView(actEyebrow, aep);
         eyebrows.add(actEyebrow);
 
-        activities = new Group(parent, "activities", "Activities", "Drag to prioritize", true, -1, onAddActivity);
+        activities = new Group(parent, "activities", "Activities", "Drag to prioritize", true, -1, onAddActivity, onPickCycles);
         activitiesAddPill = activities.headerAction;
+        activitiesCyclesPill = activities.headerCycles;
 
         global.update("4 sections", false);
     }
@@ -109,6 +115,7 @@ final class ManagerRules {
         final LinearLayout content;
         final LinearLayout card;
         final TextView headerAction;
+        final TextView headerCycles;
         private final String key;
         private final String titleText;
         private final boolean outer;
@@ -123,7 +130,7 @@ final class ManagerRules {
         private final StringBuilder searchKeywords = new StringBuilder();
 
         Group(LinearLayout parent, String key, String title, String subtitle,
-              boolean outer, int iconKind, Runnable headerAddClick) {
+              boolean outer, int iconKind, Runnable headerAddClick, Runnable headerCyclesClick) {
             this.key = key;
             this.titleText = title;
             this.outer = outer;
@@ -177,16 +184,32 @@ final class ManagerRules {
             }
             header.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1f));
 
+            if (headerCyclesClick != null) {
+                headerCycles = AutomationDesign.mutedPill(ui, "∞");
+                headerCycles.setTextSize(11.5f);
+                headerCycles.setPadding(Theme.dp(ui, 9), Theme.dp(ui, 5), Theme.dp(ui, 9), Theme.dp(ui, 5));
+                headerCycles.setContentDescription("Plan cycles (0 = unlimited)");
+                headerCycles.setClickable(true);
+                headerCycles.setFocusable(true);
+                headerCycles.setOnClickListener(v -> headerCyclesClick.run());
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, -2);
+                clp.leftMargin = Theme.dp(ui, 4);
+                clp.rightMargin = Theme.dp(ui, 2);
+                header.addView(headerCycles, clp);
+            } else {
+                headerCycles = null;
+            }
+
             if (headerAddClick != null) {
                 headerAction = AutomationDesign.tealPill(ui, "+ Add");
                 headerAction.setTextSize(12f);
-                headerAction.setPadding(Theme.dp(ui, 11), Theme.dp(ui, 5), Theme.dp(ui, 11), Theme.dp(ui, 5));
+                headerAction.setPadding(Theme.dp(ui, 10), Theme.dp(ui, 5), Theme.dp(ui, 10), Theme.dp(ui, 5));
                 headerAction.setClickable(true);
                 headerAction.setFocusable(true);
                 headerAction.setOnClickListener(v -> headerAddClick.run());
                 LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(-2, -2);
-                alp.leftMargin = Theme.dp(ui, 6);
-                alp.rightMargin = Theme.dp(ui, 6);
+                alp.leftMargin = Theme.dp(ui, 4);
+                alp.rightMargin = Theme.dp(ui, 4);
                 header.addView(headerAction, alp);
             } else {
                 headerAction = null;
@@ -290,6 +313,23 @@ final class ManagerRules {
     void refresh() {
         int count = AutomationManager.activities().size();
         activities.update(count == 0 ? "0" : String.valueOf(count), false);
+        if (activitiesCyclesPill != null) {
+            boolean running = AutomationManager.active();
+            int target = AutomationManager.planCycles();
+            int cur = AutomationManager.currentCycle();
+            String label = running && count > 0
+                ? cur + "/" + (target <= 0 ? "∞" : target + "×")
+                : AutomationManagerPreferences.formatPlanCycles(target);
+            activitiesCyclesPill.setText(label);
+            activitiesCyclesPill.setAlpha(running ? 0.85f : 1f);
+            if (target > 0 || (running && count > 0)) {
+                AutomationDesign.stylePill(activitiesCyclesPill.getContext(), activitiesCyclesPill,
+                    AutomationDesign.teal(), AutomationDesign.tealSoft(), AutomationDesign.tealSoftStroke());
+            } else {
+                AutomationDesign.stylePill(activitiesCyclesPill.getContext(), activitiesCyclesPill,
+                    AutomationDesign.textMuted(), AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke());
+            }
+        }
         if (activitiesAddPill != null) {
             boolean canAdd = !AutomationManager.active() && count < AutomationManagerPlan.LIMIT;
             activitiesAddPill.setVisibility(canAdd ? View.VISIBLE : View.GONE);

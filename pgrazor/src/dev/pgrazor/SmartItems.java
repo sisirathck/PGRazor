@@ -19,7 +19,8 @@ final class SmartItems {
     boolean enabled, smart = true;
     int target = 97, minimum = 30;
     int[] shares = SHARES[0].clone();
-    final int[] boostPercent = {10,10,10};
+    final int[] boostPercent = {30,30,30};
+    final int[] boostMinimum = {10,10,10};
     final boolean[] linked = new boolean[3];
 
     int allocated() {
@@ -30,6 +31,11 @@ final class SmartItems {
 
     int free(int max) {
         return Math.min(max, Math.max(minimum, (max * (100 - target) + 99) / 100));
+    }
+
+    int boostReserve(int item, int capacity) {
+        int percentage = (capacity * boostPercent[item] + 999) / 1000;
+        return Math.min(100000, Math.max(percentage, boostMinimum[item]));
     }
 
     static final class Plan {
@@ -64,6 +70,7 @@ final class SmartItems {
     }
 
     void write(Properties p) {
+        p.setProperty("amItemsVersion", "2");
         p.setProperty("amItemsEnabled", Boolean.toString(enabled));
         p.setProperty("amItemsSmart", Boolean.toString(smart));
         p.setProperty("amItemsTarget", Integer.toString(target));
@@ -73,6 +80,7 @@ final class SmartItems {
         for (int i = 0; i < linked.length; i++) {
             p.setProperty("amBoostLinked" + i, Boolean.toString(linked[i]));
             p.setProperty("amBoostShare" + i, Integer.toString(boostPercent[i]));
+            p.setProperty("amBoostMinimum" + i, Integer.toString(boostMinimum[i]));
         }
     }
 
@@ -80,6 +88,7 @@ final class SmartItems {
         SmartItems data = new SmartItems();
         if (!p.containsKey("amItemsEnabled")) return data;
         try {
+            int version = Integer.parseInt(p.getProperty("amItemsVersion", "1"));
             data.target = Integer.parseInt(p.getProperty("amItemsTarget"));
             data.minimum = Integer.parseInt(p.getProperty("amItemsMinimum"));
             if (data.target < 80 || data.target > 100 || data.minimum < 0 || data.minimum > 9999)
@@ -92,7 +101,10 @@ final class SmartItems {
             for (int i = 0; i < data.linked.length; i++) {
                 data.linked[i] = Boolean.parseBoolean(p.getProperty("amBoostLinked" + i));
                 data.boostPercent[i] = Integer.parseInt(p.getProperty("amBoostShare" + i));
-                if (data.boostPercent[i] < 0 || data.boostPercent[i] > 1000) return new SmartItems();
+                if (version < 2 && data.boostPercent[i] == 10) data.boostPercent[i] = 30;
+                data.boostMinimum[i] = Integer.parseInt(p.getProperty("amBoostMinimum" + i, "10"));
+                if (data.boostPercent[i] < 0 || data.boostPercent[i] > 1000
+                        || data.boostMinimum[i] < 0 || data.boostMinimum[i] > 100000) return new SmartItems();
             }
             data.smart = Boolean.parseBoolean(p.getProperty("amItemsSmart"));
             data.enabled = data.allocated() <= 1000 && Boolean.parseBoolean(p.getProperty("amItemsEnabled"));

@@ -15,7 +15,7 @@ void pgr_auto_boost_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata);
 void pgr_auto_boost_stop(uint64_t tid);
 
 namespace pgr_auto_boost {
-static constexpr int kMaxReserve = 999;
+static constexpr int kMaxReserve = 100000;
 static constexpr int kMaxIntervalMin = 1440;
 
 struct ItemRule {

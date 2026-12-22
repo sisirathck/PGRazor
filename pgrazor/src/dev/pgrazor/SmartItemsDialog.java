@@ -146,7 +146,7 @@ final class SmartItemsDialog {
             draft.target = n + 80;
             paint();
         });
-        minimum = line(root, "", v -> number("Minimum free slots", draft.minimum, false, 9999, n -> {
+        minimum = line(root, "", v -> number(activity, ui, "Minimum free slots", draft.minimum, false, 9999, n -> {
             draft.minimum = n;
             paint();
         }));
@@ -178,10 +178,14 @@ final class SmartItemsDialog {
         for (AutomationManagerPreferences.BoostItem item : AutomationManagerPreferences.BoostItem.values()) {
             if (!item.hasReserve) continue;
             int i = item.ordinal();
-            line(root, item.label + "   " + percent(draft.boostPercent[i]) + "  ›",
-                v -> number(item.label + " reserve (%)", draft.boostPercent[i], true, 1000, n -> {
-                    draft.boostPercent[i] = n;
-                    build();
+            line(root, item.label + "   " + percent(draft.boostPercent[i]) + " · minimum "
+                    + draft.boostMinimum[i] + "  ›",
+                v -> number(activity, ui, item.label + " reserve (%)", draft.boostPercent[i], true, 1000, n -> {
+                    number(activity, ui, item.label + " minimum reserve", draft.boostMinimum[i], false, 100000, minimum -> {
+                        draft.boostPercent[i] = n;
+                        draft.boostMinimum[i] = minimum;
+                        build();
+                    });
                 }));
         }
         line(root, "All other items are protected. Select Smart in each boost’s reserve settings to use surplus.", null);
@@ -241,14 +245,15 @@ final class SmartItemsDialog {
             boolean share = mode == 0;
             int initial = share ? (value >= 0 && value <= 1000 ? value : SmartItems.SHARES[0][i])
                 : (value < 0 ? -value - 1 : Control.berryCount(SmartItems.IDS[i]));
-            number(share ? "Share (%)" : "Keep count", initial, share, share ? 1000 : 10000, n -> {
+            number(activity, ui, share ? "Share (%)" : "Keep count", initial, share, share ? 1000 : 10000, n -> {
                 draft.shares[i] = share ? n : -n - 1;
                 build();
             });
         });
     }
 
-    private void number(String title, int value, boolean decimal, int max, IntConsumer change) {
+    private static void number(Activity activity, Context ui, String title, int value,
+            boolean decimal, int max, IntConsumer change) {
         EditText input = new EditText(ui);
         input.setInputType(InputType.TYPE_CLASS_NUMBER | (decimal ? InputType.TYPE_NUMBER_FLAG_DECIMAL : 0));
         input.setText(decimal ? String.valueOf(value / 10.0) : String.valueOf(value));
@@ -287,16 +292,24 @@ final class SmartItemsDialog {
             Runnable refresh, Runnable fixed) {
         int index = item.ordinal();
         SmartItems data = Control.inventory;
-        String[] choices = {"Fixed quantity", "Smart Transfer · " + percent(data.boostPercent[index])};
+        String[] choices = {"Fixed quantity", "Smart Transfer · " + percent(data.boostPercent[index])
+            + " · minimum " + data.boostMinimum[index]};
         showBox(activity, new AlertDialog.Builder(ui).setTitle(item.label + " · Reserve in bag")
             .setItems(choices, (d, i) -> {
                 if (i == 0) fixed.run();
                 else if (data == Control.inventory) {
                     SmartItems next = data.copy();
-                    next.linked[index] = true;
-                    Control.inventory = next;
-                    Control.saveSettings();
-                    if (refresh != null) refresh.run();
+                    number(activity, ui, item.label + " reserve (%)", next.boostPercent[index], true, 1000, share -> {
+                        next.boostPercent[index] = share;
+                        number(activity, ui, item.label + " minimum reserve", next.boostMinimum[index], false, 100000, minimum -> {
+                            if (data != Control.inventory) return;
+                            next.boostMinimum[index] = minimum;
+                            next.linked[index] = true;
+                            Control.inventory = next;
+                            Control.saveSettings();
+                            if (refresh != null) refresh.run();
+                        });
+                    });
                 }
             }).setNegativeButton("Cancel", null).create());
     }

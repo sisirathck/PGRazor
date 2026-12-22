@@ -9,6 +9,14 @@ public final class ControlIdleWalkingTest {
     static void idle(){for(int i=0;i<40;i++)Control.stepMotion(.1,false);}
     static void stopped(){check(!Control.engine.idleWalkingActive()&&Control.engine.metersPerSecond()==0,"Idle motion not stopped");}
     public static void main(String[] args)throws Exception{
+        MotionEngine route = new MotionEngine();
+        route.position(0,0);
+        route.walkRoute(new double[][]{{0.001,0},{0.002,0},{0.003,0}});
+        check(route.pruneCoolingStops(new double[][]{{0.002,0},{0.003,0}})==2,
+            "All already-spun stops should be removed, including future waypoints");
+        check(route.routeProgress().total==1&&route.walking,"Unspun waypoint remains in route");
+        check(route.pruneCoolingStops(new double[][]{{0.001,0}})==1&&!route.walking,
+            "A fully spun route completes without walking to its stops");
         check(!Control.idleWalking(),"Must default off");
         flag("foreground",true);Control.connect();Control.engine.enabled=true;Control.engine.position(0,0);
         idle();stopped();Control.setIdleWalking(true);idle();check(Control.engine.idleWalkingActive(),"Ready idle motion starts");
