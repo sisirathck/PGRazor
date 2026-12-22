@@ -1069,10 +1069,12 @@ final class SettingsPanel {
         batteryWorldSwitch.setOnCheckedChangeListener((v,checked) -> { if(checked!=Control.batteryNoWorld())Control.setBatteryNoWorld(checked); });
         caption(battery, "Menus only. For unattended runs.");
         launch(battery, "AMOLED · Minimal", () -> {
+            AodArchive.chooseManually();
             Control.setPowerMode(1);
             host.refresh();
         });
         launch(battery, "AMOLED · Detailed 2D map", () -> {
+            AodArchive.chooseManually();
             Control.setPowerMode(2);
             host.refresh();
         });

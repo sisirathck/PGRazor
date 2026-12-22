@@ -1,4 +1,5 @@
 #include "auto_raid.h"
+#include "fled_record.h"
 #include "pulse_perf.h"
 #include "scene_cache.h"
 #include "auto_throw.h"
@@ -501,6 +502,7 @@ Root find_tick_encounter_gui() {
 
 void real_validate_catch_bindings();
 // Live map catch record for a confirmed capture (defined below, after the catch controllers).
+uint64_t map_pokemon_encounter_id(void* target);
 void live_catch_record(void* response,void* target,const char* kind=nullptr);
 #include "catch_helpers.inc"
 #include "auto_raid_game_map.inc"
@@ -1603,12 +1605,13 @@ void catch_record_queue(void* response,const std::string& kind,void* target=null
     if(catch_records.size()>=16)catch_records.erase(catch_records.begin());  // oldest gives way
     CatchRecordPending pending;pending.response=Root(response);pending.kind=kind;pending.id=id;pending.since=clock_ms();
     pending.encounter_id=map_pokemon_encounter_id(target);
+    if(pending.encounter_id)pgr_caught_encounter(pending.encounter_id);
     pending.placed=map_pokemon_place(target,pending.lat,pending.lon);
     pending.need_encounter=!target&&need_encounter;
     catch_records.push_back(std::move(pending));
 }
 
-bool emit_pokemon_record(const char* event_kind,void* pk,const std::string& kind,uint64_t encounter_id,bool placed,double lat,double lon){
+bool emit_pokemon_record(const char* event_kind,void* pk,const std::string& kind,uint64_t encounter_id,bool placed,double lat,double lon,uint64_t caught_id=0){
     if(!pk)return false;
     auto i32=[&](const char* getter){return unbox_val<int32_t>(call_obj(pk,getter));};
     const int dex=i32("get_PokemonId"),cp=i32("get_Cp");
@@ -1624,8 +1627,12 @@ bool emit_pokemon_record(const char* event_kind,void* pk,const std::string& kind
         form=read_field_val<int32_t>(display.get(),find_field_by_name_checked(dk,"Form"));
         costume=read_field_val<int32_t>(display.get(),find_field_by_name_checked(dk,"Costume"));
     }
-    char eid_part[48]="";
+    char eid_part[96]="";
     if(encounter_id)std::snprintf(eid_part,sizeof(eid_part),",\"eid\":\"%llu\"",static_cast<unsigned long long>(encounter_id));
+    if(caught_id){
+        const size_t used=std::strlen(eid_part);
+        std::snprintf(eid_part+used,sizeof(eid_part)-used,",\"caughtId\":\"%llu\"",static_cast<unsigned long long>(caught_id));
+    }
     char place[80]="";
     if(placed&&std::isfinite(lat)&&std::isfinite(lon)&&std::fabs(lat)<=90&&std::fabs(lon)<=180&&!(lat==0&&lon==0))
         std::snprintf(place,sizeof(place),",\"lat\":%.7f,\"lon\":%.7f",lat,lon);
@@ -1642,7 +1649,7 @@ bool emit_pokemon_record(const char* event_kind,void* pk,const std::string& kind
 void emit_catch_record(void* pk,uint64_t id,const CatchRecordPending& p){
     if(!pk||!id||catch_record_was_sent(id))return;
     catch_record_sent[catch_record_next]=id;catch_record_next=(catch_record_next+1)%64;
-    emit_pokemon_record("catch-record",pk,p.kind,p.encounter_id,p.placed,p.lat,p.lon);
+    emit_pokemon_record("catch-record",pk,p.kind,p.encounter_id,p.placed,p.lat,p.lon,id);
 }
 
 // Extracts the confirmed PokemonProto from a map Pokemon's stored *EncounterOutProto (never preview data).
@@ -1700,6 +1707,7 @@ void pump_catch_records(uint64_t tid){
         const std::string from_class=catch_kind_of_class(obj_class_name(found.get()));
         if(p.kind=="encounter"||from_class=="research")p.kind=from_class;  // a Max ball keeps "max" unless it is a reward
         if(!p.encounter_id)p.encounter_id=map_pokemon_encounter_id(found.get());
+        if(p.encounter_id)pgr_caught_encounter(p.encounter_id);
         p.placed=map_pokemon_place(found.get(),p.lat,p.lon);
     }
     Root bag=resolve_di_service("Niantic.Holoholo","IPokemonBag");if(!bag)return;
@@ -1736,6 +1744,36 @@ void live_catch_record(void* response,void* target,const char* kind){
     catch(...){}
 }
 } // namespace
+// Resolve a breakaway even if storage lookup or immediate transfer hides the catch record.
+extern "C" void pgr_caught_encounter(unsigned long long eid){
+    if(!eid||!boot_ready||owner!=static_cast<uint64_t>(gettid()))return;
+    auto tr=transport();if(!tr||!tr->emit)return;
+    char id[24];
+    std::snprintf(id,sizeof(id),"%llu",eid);
+    PgrRuntimeTransportString strings[]={{"caught-encounter",16},{id,uint32_t(std::strlen(id))}};
+    tr->emit(19,nullptr,0,strings,2);
+}
+// Read the confirmed encounter before the map target is released. A flee is
+// still a valid outcome when the game no longer exposes the IVs.
+extern "C" void pgr_fled_record(void* target,unsigned long long eid,int species){
+    if(!boot_ready||owner!=static_cast<uint64_t>(gettid()))return;
+    try{
+        if(target){
+            if(!eid)eid=map_pokemon_encounter_id(target);
+            try{
+                bool placed=false;double lat=0,lon=0;
+                Root pk=extract_confirmed_encounter(target,placed,lat,lon);
+                if(pk&&emit_pokemon_record("fled-record",pk.get(),"fled",eid,false,0,0))return;
+            }catch(...){}
+            if(!species)try{species=unbox_val<int32_t>(call_obj(target,"get_PokemonId"));}catch(...){}
+        }
+        auto tr=transport();if(!tr||!tr->emit)return;
+        char json[96];
+        std::snprintf(json,sizeof(json),"{\"eid\":\"%llu\",\"dex\":%d}",eid,species);
+        PgrRuntimeTransportString strings[]={{"fled-record",11},{json,uint32_t(std::strlen(json))}};
+        tr->emit(19,nullptr,0,strings,2);
+    }catch(...){}
+}
 // Called by the other catch paths (catch_observers, vgp_controller, research) on the Unity owner thread.
 // `target` is the caught MapPokemon when known (its class gives the kind), else `kind` is used.
 extern "C" void pgr_catch_record(void* response,void* target,const char* kind){
@@ -1773,6 +1811,9 @@ extern "C" void pgr_encounter_record_map(void* target,void* pokemon){
 // catch_observers.cpp: Quick catch threw a ball, the Pokemon fled and the (sped-up) ball animation has
 // finished. Like Auto throw, close the encounter now instead of playing the game's run-away scene.
 // Raid/Rocket, Max and reward encounters keep the game's own ending.
+// The ball observer must not invoke managed methods inside the callback.
+static std::atomic<int64_t> manual_flee_ms{0};
+extern "C" void pgr_manual_fled(){manual_flee_ms.store(clock_ms(),std::memory_order_release);}
 std::atomic<int64_t> quick_flee_ms{0};
 extern "C" void pgr_quick_catch_fled(){quick_flee_ms.store(clock_ms(),std::memory_order_release);}
 void step_quick_flee(){
@@ -1802,6 +1843,10 @@ void pgr_auto_throw_tick(uint64_t tid,const PgrSharedMetadataOutput* metadata,bo
             boot.version=1;boot.size=sizeof(boot);
             if(!md||!api||api->snapshot(&boot)!=0)return;
             boot_ready=true;
+        }
+        const auto fled_at=manual_flee_ms.exchange(0,std::memory_order_acq_rel);
+        if(fled_at&&clock_ms()-fled_at<1000){
+            try{Root target=encounter_map_pokemon();pgr_fled_record(target.get(),0,0);}catch(...){}
         }
         try{pump_catch_records(tid);}catch(...){if(!catch_records.empty())catch_records.erase(catch_records.begin());}
         try{step_quick_flee();}catch(...){throw_event("quick-flee","Could not close the fled encounter; left to the game");}

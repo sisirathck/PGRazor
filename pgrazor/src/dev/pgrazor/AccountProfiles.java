@@ -131,16 +131,23 @@ final class AccountProfiles {
     static void setGlobalSettings(boolean on,boolean syncLocation,String mainProfile,Runnable saved){
         if(store==null||!canSwitch())return;
         final boolean restartNeeded=settingsChangeNeedsRestart(on,syncLocation,mainProfile);
+        final int amoledMode=Control.powerMode();
         if(restartNeeded)switching=true;
         io.execute(()->{
             try{
-                if(restartNeeded)flush();
+                if(restartNeeded){
+                    flush();
+                    AodArchive.prepareSwitch(startupId,amoledMode);
+                }
                 store.setGlobalSettings(on,syncLocation,mainProfile);
                 diag("account-settings",(on?"global settings on":"global settings off")
                     +(syncLocation?"; sync location on":"; sync location off")
                     +(restartNeeded?"; restarting to load them":""));
                 main.post(()->{switching=false;saved.run();if(restartNeeded){message="Restarting to load settings...";restart();}});
-            }catch(Exception error){main.post(()->{switching=false;message="Could not save the global settings choice";diag("account-settings","save failed");});}
+            }catch(Exception error){
+                if(restartNeeded)AodArchive.prepareSwitch(null,0);
+                main.post(()->{switching=false;message="Could not save the global settings choice";diag("account-settings","save failed");});
+            }
         });
     }
     /** Favorites follow the settings: the main account's list while global settings are on. */
@@ -250,12 +257,14 @@ final class AccountProfiles {
     });}
     static void switchTo(Activity activity,String id) {
         if(!canSwitch())return;
+        final int amoledMode=Control.powerMode();
         switching=true;verified=false;generation++;diag("account-command","switch requested");
         try{Control.quiesceAccounts();}catch(IOException error){fail("Could not save outgoing location. Reopen the game.");return;}
         message="Saving account...";
         io.execute(()->{
             try{
                 flush();store.prepareSwitch(id);
+                AodArchive.prepareSwitch(id,amoledMode);
                 main.post(()->{
                     commands.issue("save-session:"+java.util.UUID.randomUUID());message="Saving sign-in...";
                     final String request=commands.current();diag("account-command","issued "+AccountCommandState.kind(request));
@@ -288,7 +297,7 @@ final class AccountProfiles {
     static void logoutFailed(){main.post(()->{
         commands.clear(); observed="";
         io.execute(()->{
-            try{if(store!=null)store.cancelPending();main.post(()->{
+            try{if(store!=null)store.cancelPending();AodArchive.prepareSwitch(null,0);main.post(()->{
                 switching=false;message="Sign-out did not finish. Return to the map to retry, or sign in if prompted.";diag("account-command","sign-out did not finish");
             });}catch(IOException error){main.post(()->fail("Could not cancel switching. Reopen the game."));}
         });

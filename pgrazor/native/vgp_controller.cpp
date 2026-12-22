@@ -1,3 +1,4 @@
+#include "fled_record.h"
 #include "vgp_controller.h"
 #include "pulse_perf.h"
 
@@ -177,7 +178,7 @@ int64_t spinDoneUntil(const char *key, uint32_t len, uint64_t now) {
 }
 void spinFailsClear() { for (auto &e : spinFails) { e.key.clear(); e.count = 0; } spinFailNext = 0; }
 bool tickPaused = false;     // pauseError()/a timeout ran this tick: no further lane work or scan
-int32_t smartEscapeStatus=-1;
+int32_t smartEscapeStatus=-1, fleeStatus=-1;
 // Stable FIFO discovery order, without retaining managed objects between scans.
 std::map<std::string,uint64_t> smartArrival;
 uint64_t smartArrivalSerial=0;
@@ -852,6 +853,9 @@ void tickPending(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_
 
   // catch or spin result.
   const bool isCatch = cur->phase == PGR_VGC_PH_CATCH;
+  if(isCatch && pr.status_known && !pr.success && pgr_fled_record &&
+     ((fleeStatus>0 && pr.status==fleeStatus) || (smartEscapeStatus>0 && pr.status==smartEscapeStatus)))
+    pgr_fled_record(rootGet(cur->target),0,0);
   if(isCatch&&cur->smart&&pr.status_known&&pr.status==smartEscapeStatus&&cur->attempts<4&&smartMayAct(in,stale)){
     if(value)rootFree(value);
     smartWait(now);setStatus(o,PGR_VGC_ST_SMART_WAIT);return;
@@ -1720,4 +1724,5 @@ extern "C" bool pgr_vgp_fort_cooling(const char *fort_id, size_t len, uint64_t n
 extern "C" const void *pgrazor_vgp_controller_api(uint32_t version) {
   return version == PGR_VGC_API_VERSION ? &api : nullptr;
 }
+extern "C" void pgr_vgp_flee_status(int32_t status){fleeStatus=status;}
 extern "C" void pgr_vgp_smart_escape_status(int32_t status){smartEscapeStatus=status;}

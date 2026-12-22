@@ -2121,6 +2121,7 @@ static int install_vgp_leaves(bool *out_has_marker) {
   vp_cfg.status_terminal[2] = -1;
   vp_cfg.status_terminal[3] = -1;
   vp_cfg.status_retry[0] = g_md.opt_ints[I_VGP_CS_ESCAPE];
+  pgr_vgp_flee_status(g_md.opt_ints[I_VGP_CS_FLEE]);
   pgr_vgp_smart_escape_status(g_md.opt_ints[I_VGP_CS_ESCAPE]);
   vp_cfg.status_retry[1] = g_md.opt_ints[I_VGP_CS_MISSED];
   vp_cfg.status_retry[2] = g_md.opt_ints[I_VGP_CS_ITEM_REPL];

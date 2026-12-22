@@ -40,6 +40,11 @@ public final class Control {
     public static void accountSessionSaved(){AccountProfiles.sessionSaved();}
     static Activity accountActivity(){return pad==null?null:pad.activity;}
     static void quiesceAccounts() throws IOException {
+        setPowerMode(0);
+        AodArchive.save(true);
+        aodCatches.reset();
+        aodBoosts.reset();
+        aodBattles.reset();
         TrainerTeam.reset();
         EzDailies.accountChanged();
         OneShotAutomation.reset();
@@ -58,6 +63,8 @@ public final class Control {
         if(stateWriteFailed)throw new IOException("Location save did not finish");
     }
     static void flushAccountWrites() throws IOException {
+        AodArchive.flushForSwitch();
+        SessionStats.flush();
         saveState();
         if(stateWriteFailed)throw new IOException("Location save did not finish");
         flushSettings(2500); Cooldown.flush();
@@ -1483,6 +1490,7 @@ public final class Control {
         new Thread(() -> recoverRunLogs(app),"pgrazor-log-recovery").start();
         event("session-start", connection);
         AccountProfiles.init(app);
+        AodArchive.loadSwitch();
         loadState(app);
         loadSettings(app);
         Cooldown.init(app);
@@ -1606,7 +1614,7 @@ public final class Control {
         StampRally.reset();
         GiftBatchSettings.reset();Friends.reset();Trade.reset();AccountSwitcher.reset();
         EzDailies.reset();
-        foreground = false; setPowerMode(0); autoWalkPlanning=false;mapPoiOpen=false;mapPoiLeaseAt=0;mapPoiSnapshot="";mapPoiAt=0; mapTapEpoch++; invalidateQuickBallOutcome(); cameraSampleRequest.set(false); invalidateCameraHeading("App backgrounded");
+        foreground = false; aodCatchCommand = ""; aodCatchStatus = ""; aodDetails = null; autoWalkPlanning=false;mapPoiOpen=false;mapPoiLeaseAt=0;mapPoiSnapshot="";mapPoiAt=0; mapTapEpoch++; invalidateQuickBallOutcome(); cameraSampleRequest.set(false); invalidateCameraHeading("App backgrounded");
         // Losing the foreground switches VGP off, clears any target, and never auto-resumes.
         vgp.suspend();
         AutomationManager.resetRuntime();
@@ -1735,6 +1743,7 @@ public final class Control {
         AutoGym.tick(joystickHeld);
         StampRally.tick(joystickHeld);
         AutomationManager.tickPlan(joystickHeld);
+        AodArchive.tick();
         EzDailies.tick(joystickHeld);
         MultiAccount.tick();
         PtcImport.tick();
@@ -2150,9 +2159,25 @@ public final class Control {
     public static String mapCatchLabel(){return mapCatchFeedbackEnabled() && hostLive() ? mapCatchStatus.label(android.os.SystemClock.elapsedRealtime()) : "";}
     /** The current encounter's class (lowercased), for naming a hand-thrown catch's kind on the live map. */
     static String encounterClass(){return cooldownEncounter;}
+    private static boolean recordDashboardEvent(){
+        return (screenBlankActive()||AutomationManager.active()) && AccountProfiles.allowed();
+    }
     public static void event(String kind, String detail) {
-        if("catch-record".equals(kind)){if(screenBlankActive() || AutomationManager.active()){aodCatches.add(detail,SystemClock.elapsedRealtime());AutomationManager.lastCatchTime=System.currentTimeMillis();}Cooldown.noteCatch(detail);LiveShare.recordCatchJson(detail);return;}  // not logged: one per catch, sent on only when sharing; Cooldown history shows the Pokémon
-        if("encounter-record".equals(kind)){LiveShare.recordEncounterJson(detail);return;}  // not logged: wild/scanned encounters, sent only when sharing
+        if("catch-record".equals(kind)){if(recordDashboardEvent()){aodCatches.add(detail,SystemClock.elapsedRealtime());AutomationManager.lastCatchTime=System.currentTimeMillis();}Cooldown.noteCatch(detail);LiveShare.recordCatchJson(detail);return;}  // not logged: one per catch, sent on only when sharing; Cooldown history shows the Pokémon
+        if("caught-encounter".equals(kind)){
+            if(recordDashboardEvent())aodCatches.caughtEncounter(detail);
+            return;
+        }
+        if("fled-record".equals(kind)){
+            if(detail!=null&&(recordDashboardEvent()))
+                aodCatches.addFled(detail,SystemClock.elapsedRealtime());
+            return;
+        }
+        if("encounter-record".equals(kind)){
+            if(detail!=null&&(recordDashboardEvent()))
+                aodCatches.encounter(detail,SystemClock.elapsedRealtime());
+            LiveShare.recordEncounterJson(detail);return;
+        }  // not logged: wild/scanned encounters, sent only when sharing
         if("raid-lobby".equals(kind)){LiveShare.recordRaidLobby(detail);return;}  // not logged: Auto-Raid lobby size, sent only when sharing
         if("nearby".equals(kind)){nearby.accept(detail);return;}  // not logged: a snapshot every 1.5 s while Nearby is open
         if("shiny-marks".equals(kind)){ShinyGate.marks(detail);return;}  // not logged: mark positions several times a second
@@ -2178,9 +2203,12 @@ public final class Control {
         if("auto-raid".equals(kind))AutoRaid.publish(detail);
         if("auto-rocket".equals(kind))AutoRocket.publish(detail);
         if("auto-max".equals(kind))AutoMax.publish(detail);
+        if (kind != null && detail != null && (kind.startsWith("transfer-") || "aod-transfer".equals(kind))) {
+            if (recordDashboardEvent()) aodCatches.transfer(kind, detail);
+            if ("aod-transfer".equals(kind)) return;
+        }
         if (screenBlankActive() && kind != null && detail != null) {
             long now = SystemClock.elapsedRealtime();
-            if (kind.startsWith("transfer-")) aodCatches.transfer(kind, detail);
             if (kind.startsWith("auto-") || kind.startsWith("battle-") || kind.startsWith("rocket-") || "aod-battle".equals(kind))
                 aodBattles.accept(kind, detail, now);
         }
@@ -2256,7 +2284,9 @@ public final class Control {
         if("trade".equals(kind)&&detail.startsWith("{"))Trade.publish(detail);
         if("research".equals(kind))ResearchSettings.publish(detail);
         if("session-stats".equals(kind)){
+            if(!AccountProfiles.allowed())return;
             SessionStats.publish(detail);
+            AodArchive.captureFirstReading();
             AutomationManager.DashboardSession run=AutomationManager.dashboardSession();
             if(run!=null)run.captureFirstReading();
         }

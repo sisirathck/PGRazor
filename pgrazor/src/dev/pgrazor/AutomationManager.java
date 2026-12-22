@@ -896,9 +896,11 @@ public final class AutomationManager {
         skipping=false;
         draining=null;
         if(on){
+            AodArchive.finish(false);
             Control.aodCatches.reset();
             lastCatchTime=lastSpinTime=0;
             dashboardSession=new DashboardSession();
+            AodArchive.begin(dashboardSession.started,true,dashboardSession.baseline);
             cycleStarted=android.os.SystemClock.elapsedRealtime();
             previousCycleMs=0;
             completedActivities=skippedActivities=0;
@@ -907,7 +909,10 @@ public final class AutomationManager {
             lastSkipped="—";
             outcomes.clear();
         }
-        if (!on) dashboardSession=null;
+        if (!on) {
+            AodArchive.finish(true);
+            dashboardSession=null;
+        }
         prefs.setActive(on, actionPreset);
         if (on) {
             gymMaintenance = planMaintenance();

@@ -306,7 +306,7 @@ public final class Pad {
         screenBlank=new ScreenBlankOverlay(host,this::refresh,this::openSettings);
         moon=new MatteBlackButton(host);
         moon.setContentDescription("Open Minimal AMOLED. Drag to reposition.");
-        moon.setOnClickListener(v->{Control.setPowerMode(1);refresh();});
+        moon.setOnClickListener(v->{AodArchive.chooseManually();Control.setPowerMode(1);refresh();});
         FrameLayout.LayoutParams moonLayout=new FrameLayout.LayoutParams(dp(48),dp(48),Gravity.TOP|Gravity.RIGHT);
         moonLayout.rightMargin=dp(12);
         moonLayout.topMargin=dp(262);
@@ -632,6 +632,8 @@ public final class Pad {
             if(black){blackHint.setVisibility(View.VISIBLE);handler.postDelayed(()->{if(blackHint!=null)blackHint.setVisibility(View.GONE);},4000);}
         }
         if(screenBlank!=null){
+            if(!closed&&!settings.isVisible()&&(quickMenu==null||!quickMenu.isShowing()))
+                AodArchive.restoreView();
             screenBlank.sync(Control.screenBlankActive());
             if(!settings.isVisible())screenBlank.returnFromSettings();
         }
@@ -949,7 +951,6 @@ public final class Pad {
         if(screenBlank!=null)screenBlank.close();
         moonDrag.detach();
         overlays.removeView(moon);
-        Control.setPowerMode(0);
         if(proximityPocketMode!=null)proximityPocketMode.close();
         ShundoSniper.setDark(false);  // leaving the game ends the black screen; it is not brought back on return
         settings.view().setOnApplyWindowInsetsListener(null);

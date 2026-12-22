@@ -1,3 +1,4 @@
+#include "fled_record.h"
 // Game 0.435.2 catch adapter; verified signatures in catch-owner-summary.txt.
 int32_t g_premier_ball=0, g_beast_ball=0;
 // --- il2cpp method type-introspection (metadata reads only) ---------------------------------
@@ -252,13 +253,16 @@ int real_poll_catch_promise(void* promise, uint64_t tid, int& out_catch_status) 
     require(bool(session.coord_encounter),"Raid catch owner lost before completion");
     const int balls=unbox_val<int32_t>(call_obj(session.coord_encounter.get(),"get_RaidBallCount",0));
     emit_raw_event("{\"token\":"+json_quote(std::to_string(session.command.token))+",\"phase\":\"catch-result\",\"throw\":"+std::to_string(session.throws_made)+",\"status\":"+std::to_string(out_catch_status)+",\"bonusBallsRemaining\":"+std::to_string(balls)+"}");
+    if(out_catch_status==2&&pgr_fled_record)pgr_fled_record(session.raid_map_pokemon.get(),0,0);
     if(out_catch_status==1){
+        if(pgr_caught_encounter)pgr_caught_encounter(map_pokemon_encounter_id(session.raid_map_pokemon.get()));
         live_catch_record(val.get(),nullptr,"raid");
         // Complete the owned encounter with the confirmed game result. CaptureCompleted
         // opens EncounterViewPokemonState (the Pokemon detail page), not the catch summary.
         // Auto-Raid returns to the map through the game's completion/cleanup path instead.
         finish_owned_raid_encounter(true);
     }else if(out_catch_status==3){
+        if(pgr_fled_record)pgr_fled_record(session.raid_map_pokemon.get(),0,0);
         finish_owned_raid_encounter(false);
     }else if((out_catch_status==2 || out_catch_status==4) &&
              balls==0){

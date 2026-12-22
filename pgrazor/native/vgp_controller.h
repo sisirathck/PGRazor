@@ -284,6 +284,7 @@ static_assert(sizeof(PgrVgpControllerApi) == 72,
 const void *pgrazor_vgp_controller_api(uint32_t version);
 // Called once by the metadata owner with the validated CatchEscape literal.
 void pgr_vgp_smart_escape_status(int32_t status);
+void pgr_vgp_flee_status(int32_t status);
 
 #ifdef __cplusplus
 }

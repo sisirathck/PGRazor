@@ -1,3 +1,4 @@
+#include "fled_record.h"
 // Manual encounter controller. Shares rooted IL2CPP helpers and submit_auto_throw
 // with Auto-Raid, but no raid command, pass, target, or session state.
 struct ManualThrowSession {
@@ -121,6 +122,7 @@ void poll_manual_throw(uint64_t tid,int64_t now) {
         manual_throw.berry_prepared=!fallback;manual_throw.next_ms=now+500;return;
     }
     throw_event("catch-result","Confirmed capture response",result);
+    if((result==2||result==3)&&pgr_fled_record)pgr_fled_record(manual_throw.pokemon.get(),0,0);
     if(result==1)live_catch_record(response.get(),manual_throw.pokemon.get(),"encounter");
     // Completing the encounter directly skips the catch summary, which is where Quick catch hands a
     // catch to the transfer rules, so every Auto Throw catch is handed off here (Auto transfer, Keep All

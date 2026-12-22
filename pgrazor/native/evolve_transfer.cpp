@@ -19,6 +19,7 @@
 #include <unistd.h>
 #include <time.h>
 #include <cstring>
+#include <cstdio>
 #include <deque>
 #include <set>
 namespace {
@@ -116,7 +117,7 @@ struct Pending {
 };
 struct Job : Pending {
  unsigned completed=0;int original_species=0,candy_before=0,candy_awarded=0;
- uint64_t result_id=0,since=0,next=0,release_token=0;
+ uint64_t original_id=0,result_id=0,since=0,next=0,release_token=0;
  bool await_inventory=false,release_done=false,release_success=false;
  Candidate sending;Root promise;std::set<int> evolved_species;
 };
@@ -331,7 +332,7 @@ void pgr_evolve_transfer_tick(uint64_t tid,const PgrSharedMetadataOutput *metada
     Pending next=std::move(queue.front());queue.pop_front();
     if(!(next.config==settings.config)||(next.manual&&settings.keep_all))continue;
     if(next.research&&(!pgr_research_evolve_pending()||!pgr_research_evolve_enabled()||settings.keep_all))continue;
-    job=Job{};static_cast<Pending&>(job)=std::move(next);job.original_species=job.species;job.evolved_species.insert(job.species);break;
+    job=Job{};static_cast<Pending&>(job)=std::move(next);job.original_id=job.id;job.original_species=job.species;job.evolved_species.insert(job.species);break;
    }
   }
   if(job.id&&clock_ms()>=job.next)act();
@@ -340,7 +341,17 @@ void pgr_evolve_transfer_tick(uint64_t tid,const PgrSharedMetadataOutput *metada
 void pgr_evolve_transfer_stop(uint64_t tid){if(tid==owner&&tid==uint64_t(gettid())){queue.clear();job=Job{};}}
 bool pgr_evolve_transfer_event(const PgrTransferExecEvent *event){
  if(!event||uint64_t(gettid())!=owner||!job.release_token||job.release_token!=event->token)return false;
- if(event->kind!=PGR_TX_EVENT_REQUEST){job.release_done=true;job.release_success=event->kind==PGR_TX_EVENT_COMPLETE&&(event->aux&1);}
+ if(event->kind!=PGR_TX_EVENT_REQUEST){
+  job.release_done=true;
+  job.release_success=event->kind==PGR_TX_EVENT_COMPLETE&&(event->aux&1);
+  if(job.release_success&&job.original_id){
+   auto tr=static_cast<const PgrRuntimeTransportApi*>(pgrazor_runtime_transport_api(1));
+   char body[96];
+   std::snprintf(body,sizeof(body),"{\"id\":\"%llu\",\"state\":\"transferred\"}",(unsigned long long)job.original_id);
+   PgrRuntimeTransportString strings[]={{"aod-transfer",12},{body,uint32_t(std::strlen(body))}};
+   if(tr&&tr->emit)tr->emit(19,nullptr,0,strings,2);
+  }
+ }
  return true;
 }
 bool pgr_evolve_transfer_busy(){return bool(job.promise)||job.await_inventory||job.release_token!=0;}

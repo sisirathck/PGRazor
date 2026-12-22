@@ -1,3 +1,4 @@
+#include "fled_record.h"
 extern "C" void pgr_aod_pokemon_details(uint64_t,void*) __attribute__((weak));
 
 // Catch on map: every tap starts its own catch and several run side by side, so the player can tap as fast
@@ -206,6 +207,8 @@ bool map_poll(MapTapSession& s,uint64_t tid,int64_t now){
         s.phase=MapTapCapture;return true;
     }
     map_event(s,"catch-result","Confirmed capture response; "+std::to_string(now-s.tap_ms)+" ms after the tap",status);
+    if(status==1&&pgr_caught_encounter)pgr_caught_encounter(s.id);
+    if((status==2||status==3)&&pgr_fled_record)pgr_fled_record(s.target.get(),s.id,0);
     if(status==1&&response){live_catch_record(response.get(),s.target.get());catch_reward(response.get(),s.target.get());}
     if(status==1||status==3){
         // The game removes a wild spawn itself. A lure spawn stays standing after a map catch and

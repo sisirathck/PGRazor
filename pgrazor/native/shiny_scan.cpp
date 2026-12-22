@@ -1,3 +1,4 @@
+#include "fled_record.h"
 #include "shiny_scan.h"
 #include "scene_cache.h"
 #include "shiny_scan_policy.h"
@@ -16,6 +17,7 @@
 #include <unistd.h>
 #include <vector>
 // Live map encounter record (auto_raid.cpp); weak so harnesses without it still link.
+extern "C" void pgr_catch_record(void*,void*,const char*) __attribute__((weak));
 extern "C" void pgr_encounter_record(uint64_t encounter_id,void *pokemon,const char *kind,int placed,double lat,double lon) __attribute__((weak));
 // Shiny Scanner (see shiny_scan.h). Every call goes through the game's own objects on the Unity thread:
 // WildMapPokemon.SendEncounterRequest for the check and the encounter response the game keeps on the map
@@ -287,6 +289,9 @@ void feed_berry(uint64_t now){
 void read_catch(Root &response,uint64_t now){
  const std::string name=enum_name(response.get(),"Status");
  const std::string throws=std::to_string(st.throws)+(st.throws==1?" throw":" throws");
+ if((name=="CatchFlee"||name=="CatchEscape")&&pgr_fled_record)pgr_fled_record(st.shiny.get(),st.shiny_id,st.species);
+ if(name=="CatchSuccess"&&pgr_caught_encounter)pgr_caught_encounter(st.shiny_id);
+ if(name=="CatchSuccess"&&pgr_catch_record)pgr_catch_record(response.get(),st.shiny.get(),"wild");
  if(name=="CatchSuccess"){catch_event("caught","Caught after "+throws);release();return;}
  if((name=="CatchEscape"||name=="CatchMissed")&&st.throws<kMaxThrows){st.step=C_BERRY;st.catch_next=now+1200;return;}
  if(name=="CatchFlee"){catch_event("fled","Fled after "+throws);release();return;}

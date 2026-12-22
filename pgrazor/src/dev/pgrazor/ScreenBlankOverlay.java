@@ -64,7 +64,7 @@ final class ScreenBlankOverlay {
         for(Runnable update:layoutUpdates)update.run();
         if(!Control.screenBlankActive()||closed||dialog==null||activity.isDestroyed()||activity.isFinishing())return;
         if(renderedMode!=Control.powerMode()){
-            closeCatchHistory();
+            closeHistoryPages();
             renderMode(dashboardHost);
         }
         dialog.show();
@@ -124,10 +124,14 @@ final class ScreenBlankOverlay {
         sessionAccount=AccountProfiles.currentId();
         run=AutomationManager.dashboardSession();
         boolean sameAccount=run!=null && sessionAccount.equals(run.account);
-        sessionActivatedAtMs=sameAccount?run.started:nowMs;
-        baselineValues=sameAccount && run.baseline!=null?run.baseline:SessionStats.snapshotLatest();
+        AodArchive.Run live=sameAccount?null:AodArchive.liveStandalone(sessionAccount);
+        sessionActivatedAtMs=sameAccount?run.started:(live!=null?live.start:nowMs);
+        baselineValues=sameAccount && run.baseline!=null?run.baseline:(live!=null?live.baseline:SessionStats.snapshotLatest());
         sessionCatchTotal=0;
-        if(!sameAccount)Control.aodCatches.reset();
+        if(!sameAccount && live==null){
+            Control.aodCatches.reset();
+            AodArchive.begin(nowMs,false,baselineValues);
+        }
         Control.aodBoosts.reset();
         nextInventory=0;
     }
@@ -222,7 +226,7 @@ final class ScreenBlankOverlay {
         LinearLayout clockRow=new LinearLayout(activity);
         clockRow.setGravity(Gravity.CENTER_VERTICAL);
         FrameLayout.LayoutParams clockParams=new FrameLayout.LayoutParams(-1,dp(60),Gravity.TOP|Gravity.START);
-        clockParams.setMarginStart(dp(16));clockParams.setMarginEnd(dp(108));
+        clockParams.setMarginStart(dp(16));clockParams.setMarginEnd(dp(156));
         root.addView(clockRow,clockParams);
         clocks=clockCell(clockRow,0xffd4d8dc);
         clocks.setTypeface(Typeface.create("sans-serif-light",0));
@@ -241,6 +245,9 @@ final class ScreenBlankOverlay {
         View switchView=new AodIcon(activity,split?AodIcon.Symbol.DASHBOARD:AodIcon.Symbol.MAP,
                 split?"Show matte black dashboard":"Show detailed map");
         switchView.setOnClickListener(v->switchMode(host,split?1:2));
+        View historyIcon=new AodIcon(activity,AodIcon.Symbol.HISTORY,"Saved session history");
+        historyIcon.setOnClickListener(v->openArchive(root));
+        tools.addView(historyIcon,new LinearLayout.LayoutParams(dp(48),dp(48)));
         tools.addView(switchView,new LinearLayout.LayoutParams(dp(48),dp(48)));
         tools.addView(gear,new LinearLayout.LayoutParams(dp(48),dp(48)));
         activeBoosts=new LinearLayout(activity);
@@ -388,6 +395,7 @@ final class ScreenBlankOverlay {
         shinyStats[0].setLines(2);
         shinyStats[0].setEllipsize(android.text.TextUtils.TruncateAt.END);
         ((View)shinyStats[3].getParent()).setOnClickListener(v->showCatchHistory(root,true));
+        ((View)shinyStats[4].getParent()).setOnClickListener(v->showCatchHistory(root,true,true));
         TextView shinyNote=line(shiny,11,SOFT,6);
         shinyNote.setText("Area Catch is disabled while Shiny Scanner is on.");
         LinearLayout gyms=section(center,"Gym defence",10,64);
@@ -454,18 +462,159 @@ final class ScreenBlankOverlay {
         if (host.getChildCount() > 1) host.removeViewAt(0);
     }
 
+    private LinearLayout archivePage;
+    private AodCatches archivedRows;
+    private String archivedSummary;
+
+    private void closeHistoryPages(){
+        closeCatchHistory();
+        if(archivePage!=null&&archivePage.getParent() instanceof ViewGroup)
+            ((ViewGroup)archivePage.getParent()).removeView(archivePage);
+        archivePage=null;
+    }
+
+    private Button historyButton(String text){
+        Button button=new Button(activity);
+        button.setText(text);
+        button.setAllCaps(false);
+        button.setTextColor(MINT);
+        button.setBackground(Theme.shape(activity,0xff101514,0xff202927,12));
+        return button;
+    }
+
+    private String sessionDate(long time){
+        return new SimpleDateFormat(DateFormat.is24HourFormat(activity)
+            ?"MMM d, yyyy  ·  HH:mm:ss":"MMM d, yyyy  ·  h:mm:ss a",Locale.getDefault()).format(new Date(time));
+    }
+
+    private String savedSummary(org.json.JSONObject entry)throws org.json.JSONException{
+        long start=entry.getLong("start"),end=entry.getLong("end");
+        String summary=sessionDate(start)+"\n"+(entry.optBoolean("managed")?"Automation Manager":"AMOLED")
+            +"  ·  "+formatElapsed(Math.max(0,end-start))+(entry.optBoolean("finished")?"":"  ·  Last saved")
+            +"\nCaught "+entry.getLong("caught")+"  ·  Fled "+entry.getJSONArray("fled").length();
+        if(entry.has("xp"))summary+=String.format(Locale.getDefault(),
+            "\n+%,d XP  ·  +%,d Stardust\n%,d stops  ·  %.1f km",entry.getLong("xp"),entry.getLong("dust"),
+            entry.getLong("stops"),entry.getDouble("km"));
+        return summary;
+    }
+
+    private void openArchive(FrameLayout root){
+        closeHistoryPages();
+        final String account=AccountProfiles.currentId();
+        final LinearLayout page=archivePage=new LinearLayout(activity);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setBackgroundColor(Color.BLACK);
+        page.setClickable(true);
+        page.setPadding(dp(16),dp(8),dp(16),dp(12));
+        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-1,-1);
+        lp.topMargin=dp(60);
+        root.addView(page,lp);
+        LinearLayout header=new LinearLayout(activity);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        page.addView(header,new LinearLayout.LayoutParams(-1,-2));
+        Button back=historyButton("‹ Back");
+        back.setOnClickListener(v->closeHistoryPages());
+        header.addView(back,new LinearLayout.LayoutParams(dp(80),dp(44)));
+        TextView title=line(header,16,MINT,0);
+        title.setText("Session history");
+        title.setPadding(dp(12),0,0,0);
+        title.setTypeface(Theme.medium());
+        TextView note=line(page,12,SOFT,12);
+        note.setText("Loading saved sessions…");
+        android.widget.ListView list=new android.widget.ListView(activity);
+        list.setDivider(new android.graphics.drawable.ColorDrawable(0xff1a2624));
+        list.setDividerHeight(Math.max(1,dp(1)));
+        page.addView(list,new LinearLayout.LayoutParams(-1,0,1));
+        Button clear=historyButton("Clear saved history");
+        clear.setTextColor(0xffffa49b);
+        clear.setVisibility(View.GONE);
+        page.addView(clear,new LinearLayout.LayoutParams(-1,dp(44)));
+        final java.io.File directory;
+        if(!AodArchive.verified(account)){note.setText("Waiting for account verification.");return;}
+        try{directory=AodArchive.directory();}
+        catch(RuntimeException e){note.setText("Session storage unavailable.");return;}
+        AodArchive.IO.execute(()->{
+            try{
+                java.io.File[] files=AodArchive.list(directory);
+                handler.post(()->{
+                    if(page!=archivePage||!AodArchive.verified(account))return;
+                    String message=files.length==0?"No previous sessions saved.":"Newest first  ·  Tap a session for details";
+                    note.setText(AodArchive.writeFailed()?"Could not save the last update. Check storage.":message);
+                    list.setAdapter(new android.widget.BaseAdapter(){
+                        public int getCount(){return files.length;}
+                        public java.io.File getItem(int i){return files[i];}
+                        public long getItemId(int i){return i;}
+                        public View getView(int i,View recycled,ViewGroup parent){
+                            TextView label=recycled==null?new TextView(activity):(TextView)recycled;
+                            label.setTextColor(WHITE);
+                            size(label,14);
+                            label.setPadding(0,dp(18),0,dp(18));
+                            label.setText(sessionDate(AodArchive.start(files[i]))+"    ›");
+                            return label;
+                        }
+                    });
+                    list.setOnItemClickListener((parent,view,index,id)->{
+                        if(!AodArchive.verified(account))return;
+                        list.setEnabled(false);
+                        AodArchive.IO.execute(()->{
+                            try{
+                                org.json.JSONObject record=AodArchive.read(files[index]);
+                                AodCatches rows=AodCatches.restore(record);
+                                handler.post(()->{
+                                    if(page!=archivePage||!AodArchive.verified(account))return;
+                                    list.setEnabled(true);
+                                    try{
+                                        archivedSummary=savedSummary(record);
+                                        archivedRows=rows;
+                                        showCatchHistory(root,false);
+                                    }catch(org.json.JSONException e){note.setText("Session details unavailable.");}
+                                });
+                            }catch(Exception e){
+                                handler.post(()->{if(page==archivePage){list.setEnabled(true);note.setText("Could not read that session.");}});
+                            }
+                        });
+                    });
+                    if(files.length>0)clear.setVisibility(View.VISIBLE);
+                    clear.setOnClickListener(v->new android.app.AlertDialog.Builder(activity)
+                        .setTitle("Clear saved history?")
+                        .setMessage("Delete all "+files.length+" saved sessions for this account? The current session will continue.")
+                        .setNegativeButton("Cancel",null)
+                        .setPositiveButton("Clear",(d,which)->{
+                            if(page!=archivePage||!AodArchive.verified(account))return;
+                            clear.setEnabled(false);
+                            list.setEnabled(false);
+                            AodArchive.IO.execute(()->{
+                                boolean ok=true;
+                                for(java.io.File file:files)if(!file.delete()&&file.exists())ok=false;
+                                boolean cleared=ok;
+                                handler.post(()->{
+                                    if(page!=archivePage)return;
+                                    if(cleared)openArchive(root);
+                                    else{note.setText("Some sessions could not be deleted.");clear.setEnabled(true);list.setEnabled(true);}
+                                });
+                            });
+                        }).show());
+                });
+            }catch(Exception e){handler.post(()->{if(page==archivePage)note.setText("Could not read saved sessions.");});}
+        });
+    }
+
     private LinearLayout catchPage;
     private android.widget.ListView catchList;
     private TextView catchHeading;
     private CatchAdapter catchAdapter;
     private int catchRevision;
-    private boolean shinyHistoryOnly;
+    private boolean shinyHistoryOnly,showFled;
+    private Button catchesTab,fledTab;
+    private TextView historyEmpty;
     private long sessionCatchTotal;
 
     private void dpadBackForHistory(){
         dialog.setOnKeyListener((d,key,event)->{
-            if(key!=android.view.KeyEvent.KEYCODE_BACK||catchPage==null)return false;
-            if(event.getAction()==android.view.KeyEvent.ACTION_UP)closeCatchHistory();
+            if(key!=android.view.KeyEvent.KEYCODE_BACK||(catchPage==null&&archivePage==null))return false;
+            if(event.getAction()==android.view.KeyEvent.ACTION_UP){
+                if(catchPage!=null)closeCatchHistory();else closeHistoryPages();
+            }
             return true;
         });
     }
@@ -475,10 +624,15 @@ final class ScreenBlankOverlay {
         ViewGroup parent=(ViewGroup)catchPage.getParent();
         if(parent!=null)parent.removeView(catchPage);
         catchPage=null;catchAdapter=null;catchList=null;catchHeading=null;
+        catchesTab=fledTab=null;historyEmpty=null;
+        archivedRows=null;archivedSummary=null;
     }
 
     private void showCatchHistory(FrameLayout root){showCatchHistory(root,false);}
     private void showCatchHistory(FrameLayout root,boolean shinyOnly){
+        showCatchHistory(root,shinyOnly,false);
+    }
+    private void showCatchHistory(FrameLayout root,boolean shinyOnly,boolean fled){
         if(catchPage!=null)return;
         shinyHistoryOnly=shinyOnly;
         catchPage=new LinearLayout(activity);
@@ -498,6 +652,21 @@ final class ScreenBlankOverlay {
         catchHeading.setPadding(dp(14),0,0,0);
         catchHeading.setTypeface(Theme.medium());
         catchHeading.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+        if(archivedSummary!=null)line(catchPage,12,SOFT,10).setText(archivedSummary);
+        LinearLayout tabs=new LinearLayout(activity);
+        catchPage.addView(tabs,new LinearLayout.LayoutParams(-1,dp(44)));
+        catchesTab=new Button(activity);
+        fledTab=new Button(activity);
+        for(Button tab:new Button[]{catchesTab,fledTab}){
+            tab.setAllCaps(false);
+            tab.setTextSize(14);
+            tab.setStateListAnimator(null);
+            tabs.addView(tab,new LinearLayout.LayoutParams(0,-1,1));
+        }
+        catchesTab.setText("Catches");
+        fledTab.setText("Fled");
+        catchesTab.setOnClickListener(v->selectHistory(false));
+        fledTab.setOnClickListener(v->selectHistory(true));
         line(catchPage,12,SOFT,12).setText("Newest first  ·  IVs in Attack / Defense / HP order");
         divide(catchPage);
         catchList=new android.widget.ListView(activity);
@@ -506,25 +675,36 @@ final class ScreenBlankOverlay {
         catchList.setDivider(new android.graphics.drawable.ColorDrawable(0xff1a2624));
         catchList.setDividerHeight(Math.max(1,dp(1)));
         catchPage.addView(catchList,new LinearLayout.LayoutParams(-1,0,1));
-        TextView empty=line(catchPage,14,SOFT,18);
-        empty.setText(shinyOnly?"No shiny catches recorded yet.":"No catch details yet. New catches will appear here.");
-        catchList.setEmptyView(empty);
+        historyEmpty=line(catchPage,14,SOFT,18);
+        catchList.setEmptyView(historyEmpty);
         catchAdapter=new CatchAdapter();
         catchList.setAdapter(catchAdapter);
         catchRevision=-1;
         FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-1,-1);
         lp.topMargin=dp(60);
         root.addView(catchPage,lp);
+        selectHistory(fled);
+    }
+
+    private void selectHistory(boolean fled){
+        showFled=fled;
+        for(Button tab:new Button[]{catchesTab,fledTab}){
+            boolean selected=(tab==fledTab)==fled;
+            tab.setSelected(selected);
+            tab.setTextColor(selected?MINT:SOFT);
+            tab.setBackground(Theme.shape(activity,selected?0xff10241f:Color.BLACK,selected?MINT:0xff202927,10));
+        }
+        historyEmpty.setText(fled?(shinyHistoryOnly?"No shiny Pokémon have fled.":"No Pokémon have fled.")
+            :(shinyHistoryOnly?"No untransferred shiny catches.":"No untransferred catches."));
+        catchRevision=-1;
         refreshCatchHistory();
+        catchList.setSelection(0);
     }
 
     private void refreshCatchHistory(){
         if(catchPage==null)return;
-        AodCatches data=Control.aodCatches;
+        AodCatches data=archivedRows!=null?archivedRows:Control.aodCatches;
         int revision=data.revision();
-        int recorded=data.size();
-        String totals=sessionCatchTotal>recorded?recorded+" of "+sessionCatchTotal:Integer.toString(recorded);
-        textIfChanged(catchHeading,shinyHistoryOnly?"Shiny catches · "+catchAdapter.count:"Session catches · "+totals);
         if(revision==catchRevision)return;
         catchRevision=revision;
         int first=catchList.getFirstVisiblePosition();
@@ -533,7 +713,8 @@ final class ScreenBlankOverlay {
         int previous=catchAdapter.count;
         catchAdapter.rebuild(data);
         int added=catchAdapter.count-previous;
-        if(shinyHistoryOnly)textIfChanged(catchHeading,"Shiny catches · "+catchAdapter.count);
+        String title=showFled?(shinyHistoryOnly?"Shiny fled":"Fled"):(shinyHistoryOnly?"Shiny catches":"Session catches");
+        textIfChanged(catchHeading,title+" · "+catchAdapter.count);
         catchAdapter.notifyDataSetChanged();
         if(first>0&&added>0)catchList.setSelectionFromTop(first+added,offset);
     }
@@ -543,7 +724,7 @@ final class ScreenBlankOverlay {
         AodCatches.Notice[] rows=new AodCatches.Notice[0];
         int count;
         void rebuild(AodCatches data){
-            rows=data.recent(shinyHistoryOnly,400);
+            rows=data.recent(shinyHistoryOnly,showFled,400);
             count=rows.length;
         }
         public int getCount(){return count;}
@@ -569,8 +750,8 @@ final class ScreenBlankOverlay {
             ((TextView)title.getChildAt(0)).setText(item.name(names));
             TextView status=(TextView)title.getChildAt(1);
             status.setText(item.status());
-            status.setTextColor("transferred".equals(item.state)?SOFT:MINT);
-            ((TextView)row.getChildAt(1)).setText((item.cp>0?"CP "+item.cp+"   ·   ":"")
+            status.setTextColor(showFled?0xffffca81:MINT);
+            ((TextView)row.getChildAt(1)).setText(item.sum<0?"CP and IVs unavailable":(item.cp>0?"CP "+item.cp+"   ·   ":"")
                 +item.percent()+" IV   ·   "+item.atk+" / "+item.def+" / "+item.hp);
             return row;
         }
@@ -579,7 +760,7 @@ final class ScreenBlankOverlay {
     private void switchMode(FrameLayout host, int mode) {
         if (closed || !showing || dialog == null || !dialog.isShowing()
                 || activity.isFinishing() || activity.isDestroyed()) return;
-        closeCatchHistory();
+        closeHistoryPages();
         Control.setPowerMode(mode);
         renderMode(host);
     }
@@ -900,9 +1081,11 @@ final class ScreenBlankOverlay {
 
     private void refreshDashboard(){
         followSystemBrightness();
+        if(archivePage!=null&&!AodArchive.verified(sessionAccount))closeHistoryPages();
+        AodArchive.tick();
         AutomationManager.DashboardSession current=AutomationManager.dashboardSession();
         if(!sessionAccount.equals(AccountProfiles.currentId()) || (current!=null && current!=run)){
-            closeCatchHistory();
+            closeHistoryPages();
             captureBaseline(System.currentTimeMillis());
         }
         AutoGym.requestToday();
@@ -1027,7 +1210,7 @@ final class ScreenBlankOverlay {
             String shown=Control.aodCatches.size()>sessionCatchTotal?
                 String.format(Locale.US,"%,d",Control.aodCatches.size()):caught;
             textIfChanged(caughtVal,shown);
-            ((View)caughtVal.getParent()).setContentDescription("Caught "+shown+". Open session catches");
+            ((View)caughtVal.getParent()).setContentDescription("Caught "+shown+". Open catches and fled Pokémon");
         }
         if (stopsVal != null) stopsVal.setText(stops);
         if (kmVal != null) kmVal.setText(km);
@@ -1056,7 +1239,7 @@ final class ScreenBlankOverlay {
         }
     }
     private void dismiss() {
-        closeCatchHistory();
+        closeHistoryPages();
         if(gameBrightness>=0){
             Window game=activity.getWindow();
             if(game!=null&&game.getAttributes().screenBrightness<0){
@@ -1068,7 +1251,10 @@ final class ScreenBlankOverlay {
         }
         handler.removeCallbacks(refreshTick);
         if(showing){
-            if(!AutomationManager.active())Control.aodCatches.reset();
+            if(!AutomationManager.active()&&Control.powerMode()==0){
+                AodArchive.finish(false);
+                Control.aodCatches.reset();
+            }else AodArchive.save(false);
             Control.aodBoosts.reset();
         }
         dashboardHost=null;

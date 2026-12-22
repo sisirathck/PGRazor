@@ -1,3 +1,4 @@
+#include "fled_record.h"
 #include "shundo.h"
 #include "scene_cache.h"
 #include "game_bindings.h"
@@ -7,6 +8,7 @@
 #include "runtime_transport.h"
 #include "vgp_results.h"
 // Live map encounter record (auto_raid.cpp); weak so harnesses without it still link.
+extern "C" void pgr_catch_record(void*,void*,const char*) __attribute__((weak));
 extern "C" void pgr_encounter_record(uint64_t encounter_id,void *pokemon,const char *kind,int placed,double lat,double lon) __attribute__((weak));
 #include <cstdio>
 #include <cmath>
@@ -377,6 +379,9 @@ void throw_ball(uint64_t now){
 void read_catch(Root &response,uint64_t now){
  void *k=nullptr;const int v=enum_field(response.get(),"Status",&k);const std::string name=literal_name(k,v);
  const std::string throws=std::to_string(st.throws)+(st.throws==1?" throw":" throws");
+ if((name=="CatchFlee"||name=="CatchEscape")&&pgr_fled_record)pgr_fled_record(st.target.get(),st.id,st.species);
+ if(name=="CatchSuccess"&&pgr_caught_encounter)pgr_caught_encounter(st.id);
+ if(name=="CatchSuccess"&&pgr_catch_record)pgr_catch_record(response.get(),st.target.get(),"wild");
  if(name=="CatchSuccess"){finish("caught","Caught after "+throws,",\"species\":"+std::to_string(st.species));return;}
  if((name=="CatchEscape"||name=="CatchMissed")&&st.throws<kMaxThrows){st.step=BERRY;st.next=now+1200;return;}
  if(name=="CatchEscape"||name=="CatchMissed"||name=="CatchFlee"){finish("fled",(name=="CatchFlee"?"Fled after ":"Still free after ")+throws,",\"species\":"+std::to_string(st.species));return;}

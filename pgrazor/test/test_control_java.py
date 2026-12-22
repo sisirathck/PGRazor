@@ -137,7 +137,10 @@ public class NotificationManager {
 }''',
     'dev/pgrazor/AccountProfiles.java': """package dev.pgrazor;
 public class AccountProfiles {
- static String currentId(){return "default";}
+ static String profile="default";
+ static boolean confirmed=true;
+ static boolean verified(){return confirmed;}
+ static String currentId(){return profile;}
  public static final String LOCATION_FILE="pgrazor-location-state-v1.txt";
  public static void init(android.app.Application app){}
  public static boolean allowed(){return true;}
@@ -194,7 +197,9 @@ public final class CatchChance {
 }''',
     'dev/pgrazor/SessionStats.java': '''package dev.pgrazor;
 public final class SessionStats {
+ static void flush(){}
  static double[] snapshotLatest(){return null;}
+ static SessionStatsHistory.Change since(double[] start){return null;}
  public static void publish(String detail){}
 }''',
     'dev/pgrazor/ResearchSettings.java': '''package dev.pgrazor;
@@ -320,12 +325,12 @@ class ControlJavaTests(unittest.TestCase):
                 'CameraHeadingState.java', 'CameraSteering.java', 'JoystickVisibilityState.java',
                 'BerryPriority.java', 'MapTapSequence.java', 'CooldownState.java',
                 'VgpController.java', 'CatchOutcomeController.java', 'SettingsWriter.java', 'SmartCatchPreferences.java', 'AutoWalkPlanner.java', 'AutomationManagerPlan.java', 'AutomationManagerPreferences.java', 'AutoTagPreferences.java', 'AutomationManager.java', 'SmartItems.java', 'VgpTriggerPreferences.java', 'SessionStatsHistory.java', 'GymAutomationPreferences.java', 'BuddyEmotionPreferences.java', 'ResearchPreferences.java',
-                'AutoRaidPreferences.java', 'AutoRocketPreferences.java', 'AutoGymPreferences.java', 'AutoMaxPreferences.java', 'PokemonLevel.java', 'AodCatches.java', 'AodBoosts.java', 'BattleFeed.java', 'DefenderGoal.java',
+                'AutoRaidPreferences.java', 'AutoRocketPreferences.java', 'AutoGymPreferences.java', 'AutoMaxPreferences.java', 'PokemonLevel.java', 'AodCatches.java', 'AodArchive.java', 'AodBoosts.java', 'BattleFeed.java', 'DefenderGoal.java',
                 'NearbyController.java', 'NearbyData.java', 'NearbyMerger.java', 'NearbyItem.java', 'NearbyCombiner.java', 'PokemonTypes.java'))
             sources.extend([ROOT / 'test/ControlWildEventTest.java', ROOT / 'test/ControlEggInventoryTest.java', ROOT / 'test/ControlAdventureSyncTest.java', ROOT / 'test/ControlLogRetentionTest.java', ROOT / 'test/ControlQuickSummaryTest.java',ROOT / 'test/ControlQuickBallTest.java',
                             ROOT / 'test/ControlQuickBallOutcomeTest.java',ROOT / 'test/ControlSettingsTest.java',
                             ROOT / 'test/VgpControllerTest.java',ROOT / 'test/CooldownTest.java',ROOT / 'test/ControlCooldownTest.java',
-                            ROOT / 'test/ControlSettingsReloadTest.java',ROOT / 'test/ControlItemCatalogTest.java',ROOT / 'test/AutomationManagerPlanCyclesTest.java',ROOT / 'test/DefenderGoalTest.java',ROOT / 'test/AodBoostsTest.java',ROOT / 'test/ControlIdleWalkingTest.java',ROOT / 'test/ControlJoystickVisibilityTest.java'])
+                            ROOT / 'test/ControlSettingsReloadTest.java',ROOT / 'test/ControlItemCatalogTest.java',ROOT / 'test/AutomationManagerPlanCyclesTest.java',ROOT / 'test/DefenderGoalTest.java',ROOT / 'test/AodBoostsTest.java',ROOT / 'test/AodCatchesTest.java',ROOT / 'test/ControlIdleWalkingTest.java',ROOT / 'test/ControlJoystickVisibilityTest.java'])
             classes = work / 'classes'
             sdk = Path(os.environ.get('ANDROID_HOME', str(Path(os.environ['LOCALAPPDATA']) / 'Android/Sdk')))
             json_sources = sorted((sdk / 'sources').glob('android-*/org/json'), reverse=True)
@@ -384,6 +389,9 @@ class ControlJavaTests(unittest.TestCase):
             tested = subprocess.run([str(runtime), '-cp', str(classes), 'dev.pgrazor.ControlIdleWalkingTest'], capture_output=True, text=True, timeout=15)
             self.assertEqual(tested.returncode, 0, tested.stdout + tested.stderr)
             tested = subprocess.run([str(runtime), '-cp', str(classes), 'dev.pgrazor.ControlJoystickVisibilityTest'], capture_output=True, text=True, timeout=15)
+            self.assertEqual(tested.returncode, 0, tested.stdout + tested.stderr)
+            tested = subprocess.run([str(runtime), '-ea', '-cp', str(classes), 'dev.pgrazor.AodCatchesTest'],
+                                    capture_output=True, text=True, timeout=15)
             self.assertEqual(tested.returncode, 0, tested.stdout + tested.stderr)
             tested = subprocess.run([str(runtime), '-ea', '-cp', str(classes), 'dev.pgrazor.AodBoostsTest'],
                                     capture_output=True, text=True, timeout=15)

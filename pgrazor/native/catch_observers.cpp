@@ -57,6 +57,7 @@ typedef void  (*CompletionFn)(void *self, void *response, void *method);
 extern "C" void pgr_queue_caught_transfer(void *response) __attribute__((weak));
 // auto_raid.cpp: an ordinary Quick catch flee whose ball animation has finished; the encounter is closed
 // on the next Auto throw tick (as Auto throw does) so the game's run-away scene is skipped.
+extern "C" void pgr_manual_fled() __attribute__((weak));
 extern "C" void pgr_quick_catch_fled() __attribute__((weak));
 extern "C" void pgr_catch_record(void *response, void *target, const char *kind) __attribute__((weak));
 
@@ -365,6 +366,7 @@ void *btxu_replacement(void *self, void *method) {
         if (!exact(resp, g_config.class_response)) { latch_fault(); break; }
         int32_t status = read_i32(resp, g_config.field_status);
         outcome(resp, status);
+        if ((status == g_config.status_flee || status == g_config.status_escape) && pgr_manual_fled) pgr_manual_fled();
         // A Max Battle catch's summary is left to the game, so Quick catch never transfers it: hand it to
         // the transfer rules (Keep Dynamax / Keep Gigantamax decide there), thrown by hand or not.
         if (status == g_config.status_success && (pgr_queue_caught_transfer || pgr_catch_record)) {

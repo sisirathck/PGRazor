@@ -28,9 +28,11 @@ public static void next(){queue.remove().run();}}''',
     'android/os/StrictMode.java': '''package android.os; public class StrictMode {
 public static class ThreadPolicy{} public static ThreadPolicy allowThreadDiskWrites(){return null;}
 public static void setThreadPolicy(ThreadPolicy p){}}''',
+    'dev/pgrazor/AodArchive.java': 'package dev.pgrazor; class AodArchive {static void prepareSwitch(String id,int mode){}}',
     'dev/pgrazor/Control.java': '''package dev.pgrazor; public class Control {
 static android.app.Activity activity; static java.util.List<String> events=new java.util.ArrayList<>();
 static android.app.Activity accountActivity(){return activity;}
+static int powerMode(){return 0;}
 static void event(String k,String d){events.add(k+":"+d);}
 static void retargetSettings(java.io.File f){}
 static void retargetState(java.io.File f){}

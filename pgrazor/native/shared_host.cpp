@@ -403,6 +403,14 @@ void transfer_drain(){if(!(capabilities&PGR_SHH_TRANSFER))return;PgrTransferExec
   continue;
  }
  Record *matched=nullptr;for(auto &r:records)if(r.slot&&r.transfer_token==e.token){matched=&r;break;}
+ if(matched&&matched->id&&(cfg.transport_flags&1)&&transport&&transport->emit){
+  const char *state=e.kind==PGR_TX_EVENT_REQUEST?"pending":
+      (e.kind==PGR_TX_EVENT_COMPLETE&&(e.aux&1)?"transferred":"unconfirmed");
+  char body[96];
+  std::snprintf(body,sizeof(body),"{\"id\":\"%llu\",\"state\":\"%s\"}",(unsigned long long)matched->id,state);
+  PgrRuntimeTransportString strings[]={{"aod-transfer",12},{body,uint32_t(std::strlen(body))}};
+  transport->emit(19,nullptr,0,strings,2);
+ }
  if(matched&&e.kind!=PGR_TX_EVENT_REQUEST){matched->transfer_complete=e.kind==PGR_TX_EVENT_COMPLETE&&(e.aux&1);matched->transfer_failed=!matched->transfer_complete;uint64_t slot=0;sh->transfer_resolve(matched->key,tid(),&slot);}
  emit(e.kind==PGR_TX_EVENT_REQUEST?5:6,matched?matched->slot:0,e.kind,uint32_t(e.aux));}}
 int transfer_ready(){return ready&&!stopping&&!failed&&(capabilities&PGR_SHH_TRANSFER)?1:0;}
