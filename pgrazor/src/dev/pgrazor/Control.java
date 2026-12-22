@@ -504,7 +504,7 @@ public final class Control {
     public static boolean cooldownOverlay(){return cooldownOverlay;}
     public static void setCooldownOverlay(boolean value){cooldownOverlay=value;saveSettings();}
     /** Allow encounter Auto Throw for verified Galarian birds during a Daily Incense walk. */
-    private static volatile boolean incenseBirdAuto=true;
+    private static volatile boolean incenseBirdAuto;
     public static boolean incenseBirdAuto(){return incenseBirdAuto;}
     public static void setIncenseBirdAuto(boolean value){incenseBirdAuto=value;saveSettings();event("incense-bird-auto",value?"ON":"OFF");}
     // Skip the teleport cooldown confirmation: teleports start right away (a toast shows the cooldown).
@@ -1812,6 +1812,7 @@ public final class Control {
             quickMenuHidden=0;quickMenuOrder=parseQuickMenuOrder("");
             joystickRadius=JOYSTICK_RADIUS_AUTO;
             idleWalking=false;engine.setIdleWalking(false);
+            incenseBirdAuto=false; // A profile with no settings file starts with manual throws.
             SmartCatchSettings.read(new Properties());
             AutomationManager.read(new Properties());
             GymAutomationSettings.read(new Properties());
@@ -1853,7 +1854,7 @@ public final class Control {
                 idleWalking=Boolean.parseBoolean(p.getProperty("idleWalking","false"));engine.setIdleWalking(idleWalking);
                 cooldownOverlay=Boolean.parseBoolean(p.getProperty("cooldownOverlay","false"));
                 skipTeleportConfirm=Boolean.parseBoolean(p.getProperty("skipTeleportConfirm","false"));
-                incenseBirdAuto=Boolean.parseBoolean(p.getProperty("incenseBirdAuto","true"));
+                incenseBirdAuto=Boolean.parseBoolean(p.getProperty("incenseBirdAuto","false"));
                 localTimeOverlay=Boolean.parseBoolean(p.getProperty("localTimeOverlay","false"));
                 encounterCounter=Boolean.parseBoolean(p.getProperty("encounterCounter","true"));encounterOverlay=Boolean.parseBoolean(p.getProperty("encounterOverlay","false"));
                 quickSummaryEnabled=Boolean.parseBoolean(p.getProperty("autoDismiss","false"));
