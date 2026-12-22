@@ -52,6 +52,7 @@ static std::unordered_map<int, int> g_grunt_types;
 #include "evolve_transfer.h"
 #include "heal.h"
 #include "auto_boost.h"
+#include "auto_tag.h"
 #include "egg_preview.h"
 #include "trainer_level.h"
 #include "pokemon_dump.h"
@@ -861,6 +862,18 @@ static void handle_vgp_transfer_ready(const PgrVgpControllerOut &out, uint64_t t
   tp_in.keep_ids = g_keep_species_count ? g_keep_species : nullptr;
   tp_in.keep_iv = g_keep_iv;
 
+  // Helper to queue auto-tagging using full fact flags without altering transfer decisions.
+  auto queue_auto_tag = [&]() {
+    if (!pgr_auto_tag_enqueue) return;
+    PgrTransferFactsOut tag_facts = tf_out;
+    if ((protect_mask & PGR_TF_PROTECT_SIZE) != PGR_TF_PROTECT_SIZE) {
+      PgrTransferFactsRequest tag_req = req;
+      tag_req.protect = 8191u;
+      PgrTransferFactsOut full_out = {};
+      if (g_tf->inspect(&tag_req, &full_out) == PGR_TF_VALID) tag_facts = full_out;
+    }
+    pgr_auto_tag_enqueue(out.caught_id, pk_obj, gm_obj, &tag_facts, tid);
+  };
   int reason_code = g_tp->decide(&tp_in);
   // The keep-level, then PvP keep, run only when every other rule would transfer.
   if (reason_code == 0 && pgr_level_keep) {
@@ -869,6 +882,7 @@ static void handle_vgp_transfer_ready(const PgrVgpControllerOut &out, uint64_t t
       emit_eventf("transfer-kept", "{\"id\":\"%llu\",\"species\":%d,\"reasonCode\":24,\"level\":\"%s\"}",
                   static_cast<unsigned long long>(out.caught_id), tf_out.species, level);
       char text[128];snprintf(text,sizeof(text),"Kept: %s",level);notify_transfer_result(text);set_vgp_kept(level);
+      queue_auto_tag();
       if (g_vgc && out.transfer_token != 0) g_vgc->transfer_feedback(out.transfer_token, PGR_VGC_FB_KEPT, tid);
       clear_active_vgp_transfer();
       return;
@@ -881,6 +895,7 @@ static void handle_vgp_transfer_ready(const PgrVgpControllerOut &out, uint64_t t
       emit_eventf("transfer-kept", "{\"id\":\"%llu\",\"species\":%d,\"reasonCode\":18,\"pvp\":\"%s\"}",
                   static_cast<unsigned long long>(out.caught_id), tf_out.species, pvp);
       char text[128];snprintf(text,sizeof(text),"Kept: %s",pvp);notify_transfer_result(text);set_vgp_kept(pvp);
+      queue_auto_tag();
       if (g_vgc && out.transfer_token != 0) g_vgc->transfer_feedback(out.transfer_token, PGR_VGC_FB_KEPT, tid);
       clear_active_vgp_transfer();
       return;
@@ -900,6 +915,7 @@ static void handle_vgp_transfer_ready(const PgrVgpControllerOut &out, uint64_t t
                 static_cast<unsigned long long>(out.caught_id), tf_out.species, reason_code);
     char text[128];snprintf(text,sizeof(text),"Kept: %s",transfer_reason(reason_code));notify_transfer_result(text);
     set_vgp_kept(kept_label(reason_code));
+    queue_auto_tag();
     if (g_vgc && out.transfer_token != 0) {
       g_vgc->transfer_feedback(out.transfer_token, PGR_VGC_FB_KEPT, tid);
     }
@@ -2998,6 +3014,8 @@ static int api_tick(uint64_t proven_tid) {
   PGR_LAP(lap,"bulk_transfer");
   pgr_hatch_transfer_tick(os_tid, &g_md);
   PGR_LAP(lap,"hatch_transfer");
+  if(pgr_auto_tag_tick)pgr_auto_tag_tick(os_tid, &g_md);
+  PGR_LAP(lap,"auto_tag");
   if(!raid_block)pgr_buddy_emotion_tick(os_tid, &g_md);
   PGR_LAP(lap,"buddy_emotion");
 

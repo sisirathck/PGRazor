@@ -81,6 +81,12 @@ public final class SessionStats {
         synchronized (LOCK) { follow(System.currentTimeMillis()); return trainer; }
     }
     /** Increments whenever the active account's readings change. */
+    static double[] snapshotLatest() {
+        synchronized (LOCK) { follow(System.currentTimeMillis()); return history.snapshot(); }
+    }
+    static SessionStatsHistory.Change since(double[] start) {
+        synchronized (LOCK) { follow(System.currentTimeMillis()); return history.since(start); }
+    }
     static long version() {
         synchronized (LOCK) { return version; }
     }

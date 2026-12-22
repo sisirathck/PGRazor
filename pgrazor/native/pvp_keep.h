@@ -31,6 +31,11 @@ enum PgrPvpScreen { PGR_PVP_STORAGE = 0, PGR_PVP_ENCOUNTER = 1, PGR_PVP_DETAILS 
 extern "C" bool pgr_pvp_best(void *pokemon, int screen, int attack, int defense, int stamina, uint64_t owner,
                              PgrPvpBest *out) __attribute__((weak));
 
+// Computes Great/Ultra/Master League IV ranks and half-level (2=Lv1 .. 100=Lv50) for auto-tagging,
+// regardless of the storage IV display format. Returns true when the Pokemon's form was matched.
+extern "C" bool pgr_pvp_ranks(void *pokemon, int attack, int defense, int stamina, int species, uint64_t owner,
+                              int out_ranks[3], int *out_level_half) __attribute__((weak));
+
 // The Great (0), Ultra (1) or Master (2) League crest as a managed Sprite (iv_panel.cpp), or null.
 // Unity owner only.
 extern "C" void *pgr_pvp_crest(int league) __attribute__((weak));

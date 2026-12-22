@@ -49,6 +49,21 @@ public final class AutomationManagerPlanCyclesTest {
         preferences.write(managerSettings);
         restored.read(managerSettings);
         check(restored.planCycles() == 0, "Unlimited (0) plan cycle count persists");
+        ShinyScanner.scanning = true;
+        AutomationManager.setAutoAreaCatchRadiusM(30);
+        AutomationManager.setActive(true);
+        check(!AutomationManager.autoAreaCatchSuspended(), "Standalone Scanner must not pause AM");
+        check(AutomationManager.effectiveAutoAreaCatchRadiusM() == 30, "Use saved radius outside Scanner step");
+        ShinyScanner.startManaged();
+        check(AutomationManager.catchLaneHeld(), "Managed Scanner owns catch lane");
+        ShinyScanner.stopManaged();
+        check(!AutomationManager.catchLaneHeld(), "Resume catching when Scanner step ends");
+        AutomationManager.togglePause();
+        check(AutomationManager.catchLaneHeld() && AutomationManager.spinLaneHeld(), "Pause both lanes");
+        AutomationManager.togglePause();
+        check(!AutomationManager.catchLaneHeld(), "Resume catching after pause");
+        AutomationManager.stop();
+        check(ShinyScanner.enabled(), "Keep standalone preference");
         System.out.println("PASS: finite and unlimited AM route/plan cycle persistence");
     }
 }

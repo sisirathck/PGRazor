@@ -10,6 +10,7 @@
 #include <string>
 #include <time.h>
 #include <unistd.h>
+#include <utility>
 
 // Runtime. Every 10 s on the map the player's active buffs (IPlayerBuffService.ActiveBuffs) and
 // active incense (IPlayerBuffService.get_ActiveIncense) are read.
@@ -113,10 +114,6 @@ void prepare(){
  st.buffs_service=resolve(cls("Niantic.Holoholo.Items","IPlayerBuffService"));
  st.items=resolve(cls("Niantic.Holoholo","IItemBag"));
  require(st.buffs_service&&st.items,"buff service, item bag or game data unavailable");
- if(!st.daily_service){
-  void *dc=cls_opt("Items.PlayerBuffs.Incense","IDailyIncenseService");
-  if(dc){st.daily_service=resolve(dc);if(st.daily_service)st.daily_is_usable=method_opt(klass(st.daily_service.get()),"get_IsUsable",0);}
- }
  if(!st.boost[3].item){
   st.buff_iface=cls("Niantic.Holoholo.Items","IPlayerBuff");
   st.buff_base=cls("Niantic.Holoholo.Items","ItemBuffBase");
@@ -129,6 +126,23 @@ void prepare(){
   st.boost[0].klass=cls("Niantic.Holoholo.Items","LuckyEgg");
   st.boost[1].klass=cls("Niantic.Holoholo.Items","StarPiece");
   for(auto &b:st.boost){b.item=literal(item,b.item_field);require(b.item>0,b.item_field);}
+ }
+}
+
+void prepare_daily_incense(){
+ if(st.daily_service)return;
+ // The optional service can become available after the item bag and buff service.
+ try{
+  void *contract=cls_opt("Items.PlayerBuffs.Incense","IDailyIncenseService");
+  if(!contract)return;
+  Root service=resolve(contract);
+  if(!service)return;
+  void *is_usable=method_opt(klass(service.get()),"get_IsUsable",0);
+  if(!is_usable)return;
+  st.daily_is_usable=is_usable;
+  st.daily_service=std::move(service);
+ }catch(const Failure&){
+  // Retry on a later poll without pausing the other boosts.
  }
 }
 
@@ -184,8 +198,14 @@ void running(bool active[4],int *left){
 
 int stock(const Boost &b){
  if(b.is_daily){
-  if(!st.daily_service||!st.daily_is_usable)return 0;
-  return unbox<bool>(invoke(st.daily_is_usable,st.daily_service.get()))?1:0;
+  if(!st.daily_service||!st.daily_is_usable)return -1;
+  try{
+   return unbox<bool>(invoke(st.daily_is_usable,st.daily_service.get()))?1:0;
+  }catch(const Failure&){
+   st.daily_service.reset();
+   st.daily_is_usable=nullptr;
+   return -1;
+  }
  }
  int id=b.item;void *a[]={&id};const int n=unbox<int32_t>(call(st.items.get(),"GetItemCount",1,a));return n>0?n:0;
 }
@@ -194,8 +214,9 @@ void activate(int j,uint64_t now){
  Boost &b=st.boost[j];
  require(st.activate_buff_item!=nullptr,"ActivateBuffItem unavailable");
  int arg=b.item;void *args[]={&arg};
- invoke(st.activate_buff_item,st.buffs_service.get(),args);
+ // A managed exception can arrive after the request was submitted.
  b.pending=true;b.not_before=now+kSettleMs;b.last_used_ms=now;
+ invoke(st.activate_buff_item,st.buffs_service.get(),args);
  status("pending",std::string(b.name)+" requested");
 }
 
@@ -207,12 +228,13 @@ void ensure_init(const PgrSharedMetadataOutput *metadata,uint64_t tid){
 
 void tick(const Config &c,uint64_t now,bool on_map,bool dashboard,int request,uint64_t serial){
  prepare();
+ if(dashboard||c.daily_incense)prepare_daily_incense();
  bool active[4];int left[4]{},counts[4]{-1,-1,-1,-1};
  running(active,left);
  if(dashboard){
   std::string data;
   for(int i=0;i<4;++i){
-   try{if(!st.boost[i].is_daily||(st.daily_service&&st.daily_is_usable))counts[i]=stock(st.boost[i]);}catch(const Failure&){}
+   try{counts[i]=stock(st.boost[i]);}catch(const Failure&){}
    data+=std::to_string(counts[i])+"|"+std::to_string(left[i])+"|";
   }
   data+=active[2]?"1":"0";
@@ -237,7 +259,6 @@ void tick(const Config &c,uint64_t now,bool on_map,bool dashboard,int request,ui
   }
   if(!rule.enabled||b.pending)continue;
   if(b.is_incense&&st.boost[5-j].pending&&now<st.boost[5-j].not_before)continue;
-  if(b.is_daily&&(!st.daily_service||!st.daily_is_usable))continue;
   if(should_use_rule(true,false,dashboard?counts[j]:stock(b),rule.reserve,now,b.not_before,b.last_used_ms,rule.interval_min)){
    activate(j,now);return;
   }

@@ -77,7 +77,7 @@ public final class AutomationManagerDialog {
         return new State(
             AutomationManager.active(),
             Cooldown.remaining() > 0,
-            ShinyScanner.enabled(),
+            ShinyScanner.managed(),
             Control.vgpEnabled(),
             (vgpOpts & 1) != 0,
             (vgpOpts & 2) != 0,
@@ -399,6 +399,170 @@ public final class AutomationManagerDialog {
         };
     }
 
+    /**
+     * Builds the Auto-tag catches card inside Global Settings. Every rule (including Location /
+     * country) is checked by default; the master switch starts off until enabled by the user.
+     */
+    private static Runnable buildAutoTagSection(final Activity activity, final Context ui,
+            final LinearLayout container, final Runnable[] refreshRef) {
+        final boolean[] syncing = {false};
+
+        final android.widget.Switch enableSwitch = new android.widget.Switch(ui);
+        enableSwitch.setText("Auto-tag kept catches");
+        enableSwitch.setTextSize(13f);
+        enableSwitch.setPadding(Theme.dp(ui, 2), Theme.dp(ui, 4), 0, Theme.dp(ui, 6));
+        container.addView(enableSwitch);
+
+        AutoTagPreferences tags = AutomationManager.autoTag;
+        CheckBox create = new CheckBox(ui);
+        create.setText("Create tag if it doesn’t exist");
+        create.setOnCheckedChangeListener((v,checked)->{
+            if(syncing[0])return;
+            tags.create=checked;
+            Control.saveSettings();
+        });
+        container.addView(create);
+        android.widget.Button edit = new android.widget.Button(ui);
+        edit.setText("Edit tag names");
+        edit.setAllCaps(false);
+        container.addView(edit);
+        edit.setOnClickListener(v->{
+            String[] labels=AutoTagPreferences.TAGS.clone();
+            for(int i=0;i<labels.length;i++) {
+                String name=tags.label(labels[i]);
+                if(!name.equals(labels[i])) labels[i]+=" → "+name;
+            }
+            new android.app.AlertDialog.Builder(ui).setTitle("Tag names").setItems(labels,(dialog,index)->{
+                String key=AutoTagPreferences.TAGS[index];
+                android.widget.EditText input=new android.widget.EditText(ui);
+                input.setSingleLine(true);
+                input.setText(tags.label(key));
+                android.app.AlertDialog editor=new android.app.AlertDialog.Builder(ui).setTitle(key)
+                    .setMessage("Used for future matches. Clear to restore the default. Level and league names keep their thresholds.")
+                    .setView(input).setNegativeButton("Cancel",null).setPositiveButton("Save",null).show();
+                editor.getButton(-1).setOnClickListener(save->{
+                    String name=input.getText().toString().trim();
+                    if(!AutoTagPreferences.validName(name)){input.setError("Use up to 24 characters without |");return;}
+                    tags.rename(key,name);
+                    Control.saveSettings();
+                    editor.dismiss();
+                });
+            }).show();
+        });
+        android.widget.Button scan=new android.widget.Button(ui);
+        scan.setAllCaps(false);
+        scan.setText("Tag existing Pokémon");
+        container.addView(scan);
+        scan.setOnClickListener(v->{
+            if(tags.scan!=0){
+                tags.scan=0;
+                tags.setStatus("Storage scan cancelled");
+                scan.setText("Tag existing Pokémon");
+                return;
+            }
+            new android.app.AlertDialog.Builder(ui).setTitle("Tag existing Pokémon?")
+                .setMessage("Apply the selected rules to storage once. Existing tags are kept. Eggs and country rules are skipped.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Start",(dialog,which)->{
+                    tags.scan=android.os.SystemClock.elapsedRealtime();
+                    tags.setStatus("Starting storage scan…");
+                    scan.setText("Stop storage scan");
+                }).show();
+        });
+        final CheckBox locationCheck = new CheckBox(ui);
+        locationCheck.setText("Tag by location (country)");
+        locationCheck.setTextSize(12.5f);
+        locationCheck.setPadding(Theme.dp(ui, 2), Theme.dp(ui, 2), 0, Theme.dp(ui, 4));
+        container.addView(locationCheck);
+
+        final TextView[] rulesVal = new TextView[1];
+        final LinearLayout rulesRow = AutomationDesign.subRow(ui, container, "Tag rules", rulesVal, false, true, v -> {
+            final int current = AutomationManager.autoTagMask();
+            final boolean[] checked = new boolean[AutoTagPreferences.RULE_FLAGS.length];
+            for (int i = 0; i < checked.length; i++) {
+                checked[i] = (current & AutoTagPreferences.RULE_FLAGS[i]) != 0;
+            }
+            AlertDialog dlg = new AlertDialog.Builder(ui)
+                .setTitle("Auto-tag rules")
+                .setMultiChoiceItems(AutoTagPreferences.RULE_LABELS, checked,
+                    (d, which, isChecked) -> checked[which] = isChecked)
+                .setNeutralButton("Select all", (d, w) -> {
+                    AutomationManager.setAutoTagMask(AutoTagPreferences.RULE_ALL);
+                    if (refreshRef[0] != null) refreshRef[0].run();
+                })
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Save", (d, w) -> {
+                    int next = 0;
+                    for (int i = 0; i < checked.length; i++) {
+                        if (checked[i]) next |= AutoTagPreferences.RULE_FLAGS[i];
+                    }
+                    AutomationManager.setAutoTagMask(next);
+                    if (refreshRef[0] != null) refreshRef[0].run();
+                })
+                .create();
+            DialogLifecycle.bind(activity, dlg, () -> {});
+            dlg.show();
+            Theme.chrome(dlg);
+        });
+
+        final TextView[] gymCpVal = new TextView[1];
+        final LinearLayout gymCpRow = AutomationDesign.subRow(ui, container, "#Gym min CP", gymCpVal, false, true, v ->
+            promptBoostNumber(activity, ui, "#Gym minimum CP",
+                "Tag kept Pokémon at or above this CP with #Gym (" + AutoTagPreferences.MIN_GYM_CP
+                    + "–" + AutoTagPreferences.MAX_GYM_CP + ").",
+                AutomationManager.autoTagGymMinCp(),
+                AutoTagPreferences.MIN_GYM_CP, AutoTagPreferences.MAX_GYM_CP, n -> {
+                    AutomationManager.setAutoTagGymMinCp(n);
+                    if (refreshRef[0] != null) refreshRef[0].run();
+                }));
+
+        final TextView statusTv = new TextView(ui);
+        statusTv.setTextSize(11.5f);
+        statusTv.setPadding(Theme.dp(ui, 2), Theme.dp(ui, 8), Theme.dp(ui, 2), Theme.dp(ui, 2));
+        container.addView(statusTv);
+
+        enableSwitch.setOnCheckedChangeListener((btn, checked) -> {
+            if (syncing[0]) return;
+            AutomationManager.setAutoTagEnabled(checked);
+            if (refreshRef[0] != null) refreshRef[0].run();
+        });
+        locationCheck.setOnCheckedChangeListener((btn, checked) -> {
+            if (syncing[0]) return;
+            AutomationManager.setAutoTagRuleEnabled(AutoTagPreferences.RULE_LOCATION, checked);
+            if (refreshRef[0] != null) refreshRef[0].run();
+        });
+
+        return () -> {
+            syncing[0] = true;
+            boolean on = AutomationManager.autoTagEnabled();
+            create.setChecked(tags.create);
+            scan.setText(tags.scan==0?"Tag existing Pokémon":"Stop storage scan");
+            boolean locOn = AutomationManager.autoTagRuleEnabled(AutoTagPreferences.RULE_LOCATION);
+            if (enableSwitch.isChecked() != on) enableSwitch.setChecked(on);
+            if (locationCheck.isChecked() != locOn) locationCheck.setChecked(locOn);
+            int count = AutomationManager.autoTagRuleCount();
+            rulesVal[0].setText(count + " / " + AutoTagPreferences.RULE_FLAGS.length + " on");
+            rulesVal[0].setTextColor(count > 0 ? AutomationDesign.teal() : AutomationDesign.textMuted());
+            gymCpVal[0].setText("≥ " + AutomationManager.autoTagGymMinCp() + " CP");
+            gymCpVal[0].setTextColor(AutomationManager.autoTagRuleEnabled(AutoTagPreferences.RULE_GYM)
+                ? AutomationDesign.teal() : AutomationDesign.textMuted());
+            rulesRow.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
+                AutomationDesign.tier1Card(), AutomationDesign.tier2Stroke(), 9f)));
+            gymCpRow.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
+                AutomationDesign.tier1Card(), AutomationDesign.tier2Stroke(), 9f)));
+            String loc = Control.autoTagCurrentCountry();
+            String last = AutomationManager.autoTagStatus();
+            StringBuilder note = new StringBuilder();
+            note.append(tags.create?"Adds all matching tags.":"Uses existing tags only.");
+            if (locOn) {
+                note.append(" Location: ").append(loc.isEmpty() ? "resolving…" : loc).append('.');
+            }
+            if (!last.isEmpty()) note.append('\n').append(last);
+            statusTv.setText(note.toString());
+            statusTv.setTextColor(on ? AutomationDesign.teal() : AutomationDesign.textMuted());
+            syncing[0] = false;
+        };
+    }
+
     private interface IntConsumerCompat { void accept(int value); }
 
     private static void promptBoostInterval(Activity activity, Context ui, String title,
@@ -659,7 +823,24 @@ public final class AutomationManagerDialog {
         enabled.setElevation(0);
         enabled.setMinHeight(Theme.dp(ui, 44));
         enabled.setPadding(Theme.dp(ui, 14), Theme.dp(ui, 8), Theme.dp(ui, 14), Theme.dp(ui, 8));
-        topHeader.addView(enabled, new LinearLayout.LayoutParams(-1, -2));
+        final LinearLayout planControls = new LinearLayout(ui);
+        final Button pausePlan = new Button(ui);
+        final Button skipPlan = new Button(ui);
+        skipPlan.setText("Skip");
+        for (Button control : new Button[]{pausePlan, skipPlan}) {
+            control.setAllCaps(false);
+            control.setMinWidth(0);
+            control.setMinimumWidth(0);
+            control.setBackground(SettingsUi.ripple(AutomationDesign.primaryButtonBackground(ui, false)));
+            control.setTextColor(Color.WHITE);
+            LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, -2, 1);
+            cell.rightMargin = Theme.dp(ui, 4);
+            planControls.addView(control, cell);
+        }
+        enabled.setMinimumWidth(0);
+        enabled.setMinWidth(0);
+        planControls.addView(enabled, new LinearLayout.LayoutParams(0, -2, 1.25f));
+        topHeader.addView(planControls, new LinearLayout.LayoutParams(-1, -2));
 
         final View headerRule = AutomationDesign.divider(ui);
         root.addView(headerRule, new LinearLayout.LayoutParams(-1, Math.max(1, Theme.dp(ui, 1))));
@@ -726,9 +907,9 @@ public final class AutomationManagerDialog {
         radiusSlider.setMax(AutomationManagerPreferences.AUTO_AREA_CATCH_MAX_M);
         lanes.addView(radiusSlider);
 
-        // Passive warning only — Shiny Scanner stays a separate standalone feature.
+        // Only the running Scanner step owns the catch lane.
         final LinearLayout shinyConflictBanner = AutomationDesign.amberBanner(ui,
-            "Shiny Scanner is ON externally — Auto Area Catch is suspended. Tap to open Shiny Scanner.");
+            "Shiny Scanner activity is running — Auto Area Catch is suspended. Tap to open Shiny Scanner.");
         shinyConflictBanner.setClickable(true);
         shinyConflictBanner.setFocusable(true);
         shinyConflictBanner.setOnClickListener(v -> ShinyScanner.show(activity));
@@ -828,6 +1009,11 @@ public final class AutomationManagerDialog {
         LinearLayout itemsBox = rules.items.content;
         rules.items.addSearchKeywords("inventory items lucky egg star piece incense daily adventure boost reserve interval condition when");
         final Runnable buildInventoryItems = buildInventoryItemsSection(activity, ui, itemsBox, refreshRef);
+
+        // --- 5. Auto-tag catches (Tier-2 Card) ---
+        LinearLayout autoTagBox = rules.autoTag.content;
+        rules.autoTag.addSearchKeywords("auto tag catches iv 100 90 80 shiny shadow dynamax gigantamax raid research bg background costume xxl xxs evolve gym gl ul ml pvp location country");
+        final Runnable buildAutoTag = buildAutoTagSection(activity, ui, autoTagBox, refreshRef);
 
         // =========================================================================
         // D. STICKY BOTTOM BAR (PREVIEW PLAN ROW + DONE BUTTON)
@@ -964,6 +1150,12 @@ public final class AutomationManagerDialog {
             Decision decision = AutomationEvaluator.getNextAction(readEvaluatorState(), readPresetSnapshot());
 
             String action = AutomationManager.liveAction();
+            boolean paused = AutomationManager.pauseRequested();
+            pausePlan.setVisibility(running ? View.VISIBLE : View.GONE);
+            pausePlan.setText(paused ? "Resume" : "Pause");
+            skipPlan.setVisibility(running ? View.VISIBLE : View.GONE);
+            skipPlan.setEnabled(AutomationManager.canSkip());
+            skipPlan.setAlpha(skipPlan.isEnabled() ? 1f : .45f);
             enabled.setText(running ? "■   Stop plan" : "▶   Start plan");
             enabled.setBackground(SettingsUi.ripple(AutomationDesign.primaryButtonBackground(ui, running)));
             enabled.setTextColor(Color.WHITE);
@@ -999,7 +1191,7 @@ public final class AutomationManagerDialog {
             randomizeSpeed.setChecked(AutomationManager.randomizeWalkSpeed());
             intervals.setVisibility(randomizeSpeed.isChecked() ? View.VISIBLE : View.GONE);
 
-            boolean shinyOn = ShinyScanner.enabled();
+            boolean shinyOn = ShinyScanner.managed();
             int savedCatch = AutomationManager.savedAutoAreaCatchRadiusM();
             if (radiusSlider.getProgress() != savedCatch) radiusSlider.setProgress(savedCatch);
             catchHeader[1].setText(shinyOn && savedCatch > 0
@@ -1032,6 +1224,7 @@ public final class AutomationManagerDialog {
 
             rules.refresh();
             buildInventoryItems.run();
+            buildAutoTag.run();
             editor.refresh(this);
             previewSub.setText(buildPreviewLine(AutomationManager.activities(), decision));
 
@@ -1088,6 +1281,8 @@ public final class AutomationManagerDialog {
         picker.setOnClickListener(v -> presets.open(picker, update));
         saveBtn.setOnClickListener(v -> presets.saveAs(activity, ui, update));
         overflowBtn.setOnClickListener(v -> presets.openOverflow(overflowBtn, activity, ui, update));
+        pausePlan.setOnClickListener(v -> { AutomationManager.togglePause(); update.run(); });
+        skipPlan.setOnClickListener(v -> { AutomationManager.skipActivity(); update.run(); });
         enabled.setOnClickListener(v -> {
             if (refreshing[0]) return;
             boolean checked = !AutomationManager.active();

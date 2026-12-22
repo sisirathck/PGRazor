@@ -184,7 +184,7 @@ final class ProximityPocketMode implements SensorEventListener {
         }
     }
 
-    private static void hideSystemBars(Window window) {
+    static void hideSystemBars(Window window) {
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController controller = window.getDecorView().getWindowInsetsController();
             if (controller != null) {

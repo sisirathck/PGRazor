@@ -1040,6 +1040,17 @@ bool pgr_auto_max_tick(uint64_t tid,const PgrSharedMetadataOutput*){
  try{
   if(!ready){auto api=static_cast<const PgrBootApi*>(pgrazor_runtime_bootstrap_api(1));boot.version=1;boot.size=sizeof(boot);require(api&&api->snapshot(&boot)==0,"Runtime unavailable");ready=true;}
   if(session.stop_requested&&stop_point()){finish("stopped","Stopped after "+battles_text(session.battles));return false;}
+  int paused=0;
+  auto tr=transport();
+  if(!session.stop_requested && (session.stage==Stage::Scan || session.stage==Stage::Travel || session.stage==Stage::Settle)
+     && tr && tr->get_bool && tr->get_bool(41,&paused)==0 && paused){
+    if(session.stage==Stage::Travel){
+      if(session.last_step>0)session.travel_deadline+=now-session.last_step;
+      session.last_step=now;
+    }
+    heartbeat(now);
+    return true;
+  }
   step(p,now);
   heartbeat(now);
  }catch(const Failure &f){

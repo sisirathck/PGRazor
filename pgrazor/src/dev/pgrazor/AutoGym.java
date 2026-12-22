@@ -27,6 +27,7 @@ public final class AutoGym {
     private static long nextGoalCheck;
     private static final DefenderGoal goal = new DefenderGoal();
     private static int initialDefenders;
+    private static String selectedGym="";
     private static boolean maintenanceVisit, maintenanceInterrupted;
     private static volatile long todayLease;
     static void requestToday() { todayLease = SystemClock.elapsedRealtime() + 10_000L; }
@@ -86,6 +87,7 @@ public final class AutoGym {
     }
     public static void read(Properties p){goal.clear();synchronized(LOCK){preferences=new AutoGymPreferences();preferences.read(p);running=stopping=false;session=null;token++;route=travelSerial=0;message="Not running";}}
     public static void write(Properties p){synchronized(LOCK){preferences.write(p);}}
+    static int dashboardCount(){ synchronized(LOCK){return Math.max(defeated,deployed);} }
     public static boolean running(){synchronized(LOCK){return running||stopping;}}
     /** Placing defenders for the session; Gym automation's own switches still apply otherwise. */
     public static boolean deploys(){synchronized(LOCK){return (running||stopping)&&session!=null&&session.deploy;}}
@@ -116,14 +118,27 @@ public final class AutoGym {
     static boolean maintenanceInterrupted() { synchronized (LOCK) { return maintenanceInterrupted; } }
 
     private static void start(AutoGymPreferences value,boolean save,boolean maintenance){
+        start(value,save,maintenance,"");
+    }
+    static void startSelected(String id){
+        if(id==null||id.isEmpty()||id.length()>256||id.contains("|"))throw new IllegalArgumentException("Gym ID unavailable");
+        if(AutomationManager.active())throw new IllegalStateException("Stop Automation Manager first.");
+        AutoGymPreferences settings=preferences();
+        settings.maxGyms=1;
+        start(settings,false,false,id);
+    }
+    private static void start(AutoGymPreferences value,boolean save,boolean maintenance,String id){
         AutoGymPreferences copy=value.copy();validateStart(copy);
         String block = goalBlock(copy);
         if (block != null) throw new IllegalStateException(block);
-        if (!goalReady(copy)) throw new IllegalStateException("Waiting for Today gym data. Try Start again after it refreshes.");
+        if (!goalReady(copy)) {
+            requestToday();
+            throw new IllegalStateException("Waiting for Today gym data. Try Start again after it refreshes.");
+        }
         if (copy.maintainFiveDefenders) copy.deploy = true;
         int count = copy.maintainFiveDefenders ? Math.max(0, defenderDisplay().count) : 0;
         if(save)configure(copy);
-        synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Already running.");session=copy.copy();token++;defeated=deployed=completedRounds=0;nextGoalCheck=0;initialDefenders=count;maintenanceVisit=maintenance;travelSerial=route=0;motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=false;message="Looking for gyms";}
+        synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Already running.");selectedGym=id;session=copy.copy();token++;defeated=deployed=completedRounds=0;nextGoalCheck=0;initialDefenders=count;maintenanceVisit=maintenance;travelSerial=route=0;motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=false;message="Looking for gyms";}
         Control.event("auto-gym-session","Started; within "+AutoGymPreferences.radiusSummary(value.radiusM)+(value.walk?"; walking":"; teleporting")
             +(value.deploy?"; placing defenders":"")+(value.maxGyms>0?"; up to "+value.maxGyms+" gyms":""));
     }
@@ -162,7 +177,7 @@ public final class AutoGym {
         synchronized(LOCK){
             if((!running&&!stopping)||session==null)return null;
             AutoGymPreferences p=session;
-            return "A1|"+token+"|"+(running?1:0)+"|"+(p.walk?1:0)+"|"+p.radiusM+"|"+cooldown+"|"+p.maxGyms+"|"+(p.deploy?1:0);
+            return (selectedGym.isEmpty()?"A1|":"A2|"+selectedGym+"|")+token+"|"+(running?1:0)+"|"+(p.walk?1:0)+"|"+p.radiusM+"|"+cooldown+"|"+p.maxGyms+"|"+(p.deploy?1:0);
         }
     }
     public static void publish(String detail){

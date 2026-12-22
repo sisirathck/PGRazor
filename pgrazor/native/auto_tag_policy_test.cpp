@@ -1,0 +1,151 @@
+#include "auto_tag_policy.h"
+
+#include <cassert>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+namespace {
+
+bool has_tag(const std::vector<pgr_auto_tag::TagSpec> &tags, const std::string &name) {
+  for (const auto &t : tags) {
+    if (t.name == name) return true;
+  }
+  return false;
+}
+
+}  // namespace
+
+int main() {
+  using namespace pgr_auto_tag;
+
+  // 1. Parse config wire format (including country name with spaces).
+  Config cfg;
+  const char *wire = "T1|1|262143|2000|90|35|50|50|0|United States";
+  assert(parse_config(wire, std::strlen(wire), cfg));
+  assert(cfg.enabled);
+  assert(cfg.mask == 262143);
+  assert(cfg.gym_min_cp == 2000);
+  assert(cfg.keep_iv_pct == 90);
+  assert(cfg.keep_level == 35);
+  assert(cfg.pvp_keep_rank[0] == 50);
+  assert(cfg.pvp_keep_rank[1] == 50);
+  assert(cfg.pvp_keep_rank[2] == 0);
+  assert(cfg.country == "United States");
+
+  // Disabled or invalid payloads.
+  assert(!parse_config("T0|1|1|2000|90|0|0|0|0|", 22, cfg));
+  assert(!parse_config("T1|2|1|2000|90|0|0|0|0|", 22, cfg));
+  assert(!parse_config("T1|1|262143|2000|101|0|0|0|0|", 29, cfg));
+
+  // Empty country allowed.
+  const char *no_country = "T1|1|262143|2000|90|0|0|0|0|";
+  assert(parse_config(no_country, std::strlen(no_country), cfg));
+  assert(cfg.country.empty());
+
+  // 2. User example: 93% IV (14/14/14 = 42/45 = 93%), Shiny, XXL, Costume, BG, Evolve, CP 2250, GL #7, Japan.
+  const char *jp = "T1|1|262143|2000|90|35|50|50|10|Japan";
+  assert(parse_config(jp, std::strlen(jp), cfg));
+  Facts f;
+  f.attack = 14;
+  f.defense = 14;
+  f.stamina = 14;
+  f.species = 25;
+  f.cp = 2250;
+  f.level_half = 70; // Lv 35
+  f.flags = PGR_TF_FLAG_SHINY | PGR_TF_FLAG_XXL | PGR_TF_FLAG_COSTUME | PGR_TF_FLAG_BACKGROUND;
+  f.can_evolve = true;
+  f.pvp_rank[0] = 7;  // GL Top 10
+  f.pvp_rank[1] = 22; // UL Top 25
+  auto tags = evaluate_tags(cfg, f);
+  assert(has_tag(tags, "90+ IV"));
+  assert(!has_tag(tags, "80+ IV"));
+  assert(!has_tag(tags, "100 IV"));
+  assert(has_tag(tags, "Lv 35+"));
+  assert(has_tag(tags, "GL Top 10"));
+  assert(has_tag(tags, "UL Top 25"));
+  assert(has_tag(tags, "Shiny"));
+  assert(has_tag(tags, "XXL"));
+  assert(has_tag(tags, "Costume"));
+  assert(has_tag(tags, "BG"));
+  assert(has_tag(tags, "#Evolve"));
+  assert(has_tag(tags, "#Gym"));
+  assert(has_tag(tags, "Japan"));
+
+  // 3. Hundo (100 IV only, not 90+ IV) + Dynamax + Shadow + Raid + Legendary.
+  const char *custom="T2|1|8388607|2000|90|35|50|50|10||0|123|Raid|Raids";
+  Config storage;
+  assert(parse_config(custom,std::strlen(custom),storage));
+  assert(!storage.create && storage.scan==123);
+  Facts kyogre;
+  kyogre.species=382;
+  kyogre.flags=PGR_TF_FLAG_RAID | PGR_TF_FLAG_SHADOW;
+  kyogre.mighty=true;
+  auto matches=evaluate_tags(storage,kyogre);
+  assert(has_tag(matches,"Raids") && has_tag(matches,"Shadow"));
+  assert(has_tag(matches,"Legendary") && has_tag(matches,"Primal-capable"));
+  assert(has_tag(matches,"Mighty") && !has_tag(matches,"Mythical"));
+  Facts hundo;
+  hundo.species=150;
+  hundo.attack = 15; hundo.defense = 15; hundo.stamina = 15;
+  hundo.flags = PGR_TF_FLAG_DYNAMAX | PGR_TF_FLAG_SHADOW | PGR_TF_FLAG_RAID | PGR_TF_FLAG_RARE;
+  auto htags = evaluate_tags(cfg, hundo);
+  assert(has_tag(htags, "100 IV"));
+  assert(!has_tag(htags, "90+ IV"));
+  assert(has_tag(htags, "Dynamax"));
+  assert(has_tag(htags, "Shadow"));
+  assert(has_tag(htags, "Raid"));
+  assert(has_tag(htags, "Legendary"));
+
+  // 4. Multiples of 10 IV tiers: 80+ IV (12/12/12 = 36/45 = 80%), 0% IV nundo.
+  Facts f80;
+  f80.attack = 12; f80.defense = 12; f80.stamina = 12;
+  auto t80 = evaluate_tags(cfg, f80);
+  assert(has_tag(t80, "80+ IV"));
+  assert(!has_tag(t80, "70+ IV"));
+
+  Facts nundo;
+  nundo.attack = 0; nundo.defense = 0; nundo.stamina = 0;
+  auto tn = evaluate_tags(cfg, nundo);
+  assert(has_tag(tn, "0% IV"));
+  assert(!has_tag(tn, "10+ IV"));
+
+  // 5. Location rule unchecked skips country tag.
+  cfg.mask = RULE_ALL & ~RULE_LOCATION;
+  auto no_loc = evaluate_tags(cfg, f);
+  assert(!has_tag(no_loc, "Japan"));
+  assert(has_tag(no_loc, "Shiny"));
+
+  // 6. Master switch off produces no tags.
+  cfg.enabled = false;
+  assert(evaluate_tags(cfg, f).empty());
+
+  // 7. Sanitization strips pipe/control chars and caps UTF-8 length cleanly.
+  assert(sanitize_country("Bad|Name", 8).empty());
+  assert(sanitize_country("  India  ", 9) == "India");
+  assert(sanitize_country("A\nB", 3).empty());
+
+  // 8. PvP tier boundaries + user keep_rank > 100.
+  assert(pvp_tier_tag("GL", 1, 50) == "GL Top 10");
+  assert(pvp_tier_tag("UL", 11, 50) == "UL Top 25");
+  assert(pvp_tier_tag("GL", 50, 50) == "GL Top 50");
+  assert(pvp_tier_tag("UL", 99, 50) == "UL Top 100");
+  assert(pvp_tier_tag("GL", 120, 150) == "GL Top 150");
+  assert(pvp_tier_tag("GL", 120, 50).empty());
+
+  // 9. Eggs are never auto-tagged.
+  cfg.enabled = true;
+  cfg.mask = RULE_ALL;
+  Facts egg = f;
+  egg.is_egg = true;
+  assert(evaluate_tags(cfg, egg).empty());
+
+  // 10. Custom Gym CP threshold.
+  cfg.gym_min_cp = 2500;
+  assert(!has_tag(evaluate_tags(cfg, f), "#Gym"));
+  f.cp = 2500;
+  assert(has_tag(evaluate_tags(cfg, f), "#Gym"));
+
+  std::puts("PASS auto_tag_policy");
+  return 0;
+}

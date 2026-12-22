@@ -188,7 +188,15 @@ public final class Control {
         gameRoutes.start(count); saveState();
     }
     public static void stopGameRoutes() { gameRoutes.stop("Stopped"); saveState(); }
+    static int dashboardRoutes(){return gameRoutes.dashboardCount();}
+    static long dashboardStockAge(){
+        long sample=Math.min(bagAt,catalogAt);
+        return sample>0?(SystemClock.elapsedRealtime()-sample)/1000:-1;
+    }
+    public static boolean managerPaused(){return AutomationManager.pauseRequested();}
+    static void pauseRouteCommands(boolean paused){gameRoutes.pauseCommands(paused);}
     public static void tickGameRoutes() {
+        if(managerPaused())return;
         gameRoutes.tick(hostLive()&&canEnable());
         String status=gameRoutes.status();
         if(!status.equals(gameRoutesLastStatus)){gameRoutesLastStatus=status;event("game-routes",status);}
@@ -975,6 +983,51 @@ public final class Control {
     public static boolean bulkTransferSpecials(){return bulkTransferSpecials;}
     public static void setBulkTransferSpecials(boolean on){bulkTransferSpecials=on;saveSettings();event("bulk-transfer",on?"ON":"OFF");}
     public static String bulkTransferConfig(){return "B1|"+(bulkTransferSpecials?1:0);}
+    // Auto-tag catches (Automation Manager, slot 32): tags kept catches across all matching rules
+    // (IV multiples of 10, 0% IV, Lv N+, GL/UL/ML Top N, Shiny, Shadow, Dynamax, Gigantamax, Raid,
+    // Research, Legendary, BG, Costume, Event, XXL/XXS, #Evolve, #Gym, and country via Geocoder).
+    private static final java.util.concurrent.ConcurrentHashMap<String,String> autoTagCountryCache=new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.Set<String> autoTagGeoPending=java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
+    private static final java.util.concurrent.ExecutorService autoTagGeo=java.util.concurrent.Executors.newSingleThreadExecutor(r->{Thread t=new Thread(r,"auto-tag-geo");t.setDaemon(true);return t;});
+    private static String lookupCountry(double lat,double lon){
+        if(!Double.isFinite(lat)||!Double.isFinite(lon))return "";
+        final String key=String.format(java.util.Locale.US,"%.2f,%.2f",lat,lon);
+        String cached=autoTagCountryCache.get(key);
+        if(cached!=null)return cached;
+        final Application app=hostApplication;
+        if(app!=null&&autoTagGeoPending.add(key)){
+            autoTagGeo.execute(()->{
+                String resolved="";
+                try{
+                    Class<?> geoCls=Class.forName("android.location.Geocoder");
+                    if(Boolean.TRUE.equals(geoCls.getMethod("isPresent").invoke(null))){
+                        Object geo=geoCls.getConstructor(Class.forName("android.content.Context"),java.util.Locale.class).newInstance(app,java.util.Locale.US);
+                        @SuppressWarnings("unchecked")
+                        java.util.List<Object> found=(java.util.List<Object>)geoCls.getMethod("getFromLocation",double.class,double.class,int.class).invoke(geo,lat,lon,1);
+                        if(found!=null&&!found.isEmpty()){
+                            Object name=found.get(0).getClass().getMethod("getCountryName").invoke(found.get(0));
+                            if(name instanceof String)resolved=AutoTagPreferences.sanitizeCountry((String)name);
+                        }
+                    }
+                }catch(Throwable ignored){}
+                if(autoTagCountryCache.size()>128)autoTagCountryCache.clear();
+                autoTagCountryCache.put(key,resolved);
+                autoTagGeoPending.remove(key);
+            });
+        }
+        return "";
+    }
+    static String autoTagCurrentCountry(){return lookupCountry(currentLatitude(),currentLongitude());}
+    public static String autoTagConfig(){
+        String country=AutomationManager.autoTagEnabled()&&AutomationManager.autoTagRuleEnabled(AutoTagPreferences.RULE_LOCATION)
+            ?lookupCountry(currentLatitude(),currentLongitude()):"";
+        return AutomationManager.autoTagConfigString(
+            transferKeepIv,transferKeepLevel,
+            pvpKeep(0)?pvpRanks[0]:0,
+            pvpKeep(1)?pvpRanks[1]:0,
+            pvpKeep(2)?pvpRanks[2]:0,
+            country);
+    }
     public static boolean catchChanceShown(){return catchChanceShown;}
     public static void setCatchChanceShown(boolean shown){catchChanceShown=shown;saveSettings();event("catch-chance-overlay",shown?"ON":"OFF");}
     public static boolean autoBall(){return autoBall;}
@@ -1119,7 +1172,7 @@ public final class Control {
     /** "B3|lowRes|fps20|minimalGraphics|blackScreen|noWorld" for the native graphics module (transport slot 20). */
     public static String batteryConfig(){
         boolean aod = screenBlankActive();
-        StringBuilder s=new StringBuilder("B3|").append(batteryLowRes?1:0).append('|')
+        StringBuilder s=new StringBuilder("B3|").append((batteryLowRes||aod)?1:0).append('|')
             .append((batteryFps20||aod)?1:0).append('|').append((batteryLowQuality||aod)?1:0).append('|')
             .append((ShundoSniper.dark()||pocketBlackout||aod)?1:0);
         s.append('|').append((batteryNoWorld&&!aod)?1:0);
@@ -1689,7 +1742,7 @@ public final class Control {
         engine.setIdleWalkingAllowed(!AutomationManager.breaking()&&!AutomationManager.waitingAfterSniper()&&!managedRouteDiscovery&&hostLive()&&desiredEnabled&&!joystickHeld&&!OneShotAutomation.idleBlocked()&&!MultiAccount.running(MultiAccount.Kind.RAID)&&!AutoRaid.running()&&!AutoRocket.running()&&!AutoMax.running()&&!AutoGym.running()&&!StampRally.running()
             &&!autoWalkPlanning&&!gameRoutesPlanning&&!gameRoutes.running()
             &&!cameraSamplePending()&&!interactionDiagnosticRunning());
-        if(!OneShotAutomation.birdPausesWalk())engine.step(seconds);
+        if(!managerPaused()&&!OneShotAutomation.birdPausesWalk())engine.step(seconds);
     }
     public static boolean joystickVisible(){return joystickVisible;}
     /** Preserve the preference across menus; transient map frames must not reveal the overlay. */
@@ -2098,7 +2151,7 @@ public final class Control {
     /** The current encounter's class (lowercased), for naming a hand-thrown catch's kind on the live map. */
     static String encounterClass(){return cooldownEncounter;}
     public static void event(String kind, String detail) {
-        if("catch-record".equals(kind)){if(screenBlankActive())aodCatches.add(detail,SystemClock.elapsedRealtime());Cooldown.noteCatch(detail);LiveShare.recordCatchJson(detail);return;}  // not logged: one per catch, sent on only when sharing; Cooldown history shows the Pokémon
+        if("catch-record".equals(kind)){if(screenBlankActive() || AutomationManager.active()){aodCatches.add(detail,SystemClock.elapsedRealtime());AutomationManager.lastCatchTime=System.currentTimeMillis();}Cooldown.noteCatch(detail);LiveShare.recordCatchJson(detail);return;}  // not logged: one per catch, sent on only when sharing; Cooldown history shows the Pokémon
         if("encounter-record".equals(kind)){LiveShare.recordEncounterJson(detail);return;}  // not logged: wild/scanned encounters, sent only when sharing
         if("raid-lobby".equals(kind)){LiveShare.recordRaidLobby(detail);return;}  // not logged: Auto-Raid lobby size, sent only when sharing
         if("nearby".equals(kind)){nearby.accept(detail);return;}  // not logged: a snapshot every 1.5 s while Nearby is open
@@ -2191,11 +2244,22 @@ public final class Control {
         }
         if("remote-gym".equals(kind)||"incense-bird".equals(kind)||"incense-session".equals(kind)||"incense-open".equals(kind))OneShotAutomation.publish(kind,detail);
         if("batch-evolution".equals(kind))BatchEvolutionSettings.publish(detail);
+        if("auto-tag".equals(kind)&&detail.startsWith("{")){
+            try{
+                org.json.JSONObject o=new org.json.JSONObject(detail);
+                String msg=o.optString("message","");
+                if(!msg.isEmpty())AutomationManager.setAutoTagStatus(msg);
+            }catch(Exception ignored){}
+        }
         if("gift-batch".equals(kind))GiftBatchSettings.publish(detail);
         if("friends".equals(kind)&&detail.startsWith("{"))Friends.publish(detail);
         if("trade".equals(kind)&&detail.startsWith("{"))Trade.publish(detail);
         if("research".equals(kind))ResearchSettings.publish(detail);
-        if("session-stats".equals(kind))SessionStats.publish(detail);
+        if("session-stats".equals(kind)){
+            SessionStats.publish(detail);
+            AutomationManager.DashboardSession run=AutomationManager.dashboardSession();
+            if(run!=null)run.captureFirstReading();
+        }
         if("shundo-sniper".equals(kind)&&detail.startsWith("{"))ShundoSniper.publish(detail);
         if("shiny-scan".equals(kind)&&detail.startsWith("{"))ShinyScanner.publish(detail);
         if("catch-chance".equals(kind))CatchChance.publish(detail);

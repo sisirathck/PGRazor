@@ -12,6 +12,7 @@
 #include "transfer_execution.h"
 #include "evolve_transfer.h"
 #include "hatch_transfer.h"
+#include "auto_tag.h"
 #include "transfer_facts.h"
 #include "transfer_observers.h"
 #include "pvp_keep.h"
@@ -447,12 +448,21 @@ bool transfer(Record &r,bool direct=false){auto g=gate();if(!(capabilities&PGR_S
  if(!current(r.epoch))return false;
  PgrTransferExecRequest request{1,sizeof(request),r.id,r.epoch,tid(),bag.get(),pokemon.get(),{}};
  request.input={1,sizeof(PgrTransferInput),facts.attack,facts.defense,facts.stamina,facts.species,g.protect,facts.known,facts.flags,uint32_t((g.flags&PGR_SHH_KEEP_ALL)!=0),g.count,g.keep_iv,g.ids.data()};
- const int policy=transfer_policy->decide(&request.input);if(policy){emit(7,r.slot,policy);return false;}
+ auto queue_auto_tag=[&](){
+  if(!pgr_auto_tag_enqueue)return;
+  PgrTransferFactsOut tag_facts=facts;
+  if((g.protect&PGR_TF_PROTECT_SIZE)!=PGR_TF_PROTECT_SIZE){
+   PgrTransferFactsRequest tag_req=req;tag_req.protect=8191u;PgrTransferFactsOut full{};
+   if(tf->inspect(&tag_req,&full)==1&&full.species==species)tag_facts=full;
+  }
+  pgr_auto_tag_enqueue(r.id,pokemon.get(),gm.get(),&tag_facts,tid());
+ };
+ const int policy=transfer_policy->decide(&request.input);if(policy){emit(7,r.slot,policy);queue_auto_tag();return false;}
  // The keep-level, then PvP keep, run only when every other rule would transfer.
  if(pgr_level_keep){char level[48];if(pgr_level_keep(pokemon.get(),g.keep_iv,facts.species,tid(),level,sizeof(level))>0){
-  emit(7,r.slot,24);char message[128];std::snprintf(message,sizeof(message),"Kept: %s",level);publish(56,message);return false;}}
+  emit(7,r.slot,24);char message[128];std::snprintf(message,sizeof(message),"Kept: %s",level);publish(56,message);queue_auto_tag();return false;}}
  if(pgr_pvp_keep){char pvp[96];if(pgr_pvp_keep(pokemon.get(),facts.attack,facts.defense,facts.stamina,facts.species,tid(),pvp,sizeof(pvp))>0){
-  emit(7,r.slot,18);char message[128];std::snprintf(message,sizeof(message),"Kept: %s",pvp);publish(56,message);return false;}}
+  emit(7,r.slot,18);char message[128];std::snprintf(message,sizeof(message),"Kept: %s",pvp);publish(56,message);queue_auto_tag();return false;}}
  const int evolve=pgr_evolve_transfer_offer(&request,true);
  if(evolve!=0){r.evolve_queued=evolve==1;return false;}
  if(r.slot)sh->transfer_bind(r.slot,r.key,tid());

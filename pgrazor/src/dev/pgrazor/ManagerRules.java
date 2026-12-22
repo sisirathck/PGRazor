@@ -30,7 +30,7 @@ final class ManagerRules {
     private final SharedPreferences store;
     private final List<Group> groups = new ArrayList<>();
     private final List<TextView> eyebrows = new ArrayList<>();
-    final Group global, area, speed, controls, items, activities;
+    final Group global, area, speed, controls, items, autoTag, activities;
     final TextView activitiesAddPill;
     final TextView activitiesCyclesPill;
 
@@ -59,6 +59,8 @@ final class ManagerRules {
             AutomationDesign.SectionIcon.KIND_BREAKS, null, null);
         items = new Group(global.content, "inventory-items", "Inventory items", null, false,
             AutomationDesign.SectionIcon.KIND_BAG, null, null);
+        autoTag = new Group(global.content, "auto-tag", "Auto-tag catches", null, false,
+            AutomationDesign.SectionIcon.KIND_LINKS, null, null);
 
         TextView actEyebrow = AutomationDesign.eyebrow(ui, "Activities · Execution order");
         LinearLayout.LayoutParams aep = new LinearLayout.LayoutParams(-1, -2);
@@ -72,7 +74,7 @@ final class ManagerRules {
         activitiesAddPill = activities.headerAction;
         activitiesCyclesPill = activities.headerCycles;
 
-        global.update("4 sections", false);
+        global.update("5 sections", false);
     }
 
     /** Re-applies 3-tier surfaces, borders, icon badges, pills, and eyebrows after Theme.style(). */
@@ -84,7 +86,7 @@ final class ManagerRules {
     /** Expands matching Global Settings cards when filtering via search. */
     void filter(String query) {
         String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
-        Group[] sections = {area, speed, controls, items};
+        Group[] sections = {area, speed, controls, items, autoTag};
         if (q.isEmpty()) {
             global.card.setVisibility(View.VISIBLE);
             for (Group g : sections) {
@@ -334,7 +336,7 @@ final class ManagerRules {
             boolean canAdd = !AutomationManager.active() && count < AutomationManagerPlan.LIMIT;
             activitiesAddPill.setVisibility(canAdd ? View.VISIBLE : View.GONE);
         }
-        boolean shiny = ShinyScanner.enabled();
+        boolean shiny = ShinyScanner.managed();
         int catchM = AutomationManager.savedAutoAreaCatchRadiusM();
         int spinM = AutomationManager.savedAutoAreaSpinRadiusM();
         String catchText = catchM == 0 ? "Off" : catchM + "m";
@@ -358,5 +360,6 @@ final class ManagerRules {
             itemSummary.append(activeItems).append(" on");
         }
         items.update(itemSummary.length() == 0 ? "Bag" : itemSummary.toString(), warn);
+        autoTag.update(AutomationManager.autoTagSummaryText(), false);
     }
 }

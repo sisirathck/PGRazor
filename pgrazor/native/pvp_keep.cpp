@@ -283,3 +283,23 @@ extern "C" bool pgr_pvp_best(void *pokemon, int screen, int attack, int defense,
   }
   return any;
 }
+
+extern "C" bool pgr_pvp_ranks(void *pokemon, int attack, int defense, int stamina, int species, uint64_t owner,
+                              int out_ranks[3], int *out_level_half) {
+  if (out_ranks) out_ranks[0] = out_ranks[1] = out_ranks[2] = 0;
+  if (out_level_half) *out_level_half = 0;
+  if (attack < 0 || attack > 15 || defense < 0 || defense > 15 || stamina < 0 || stamina > 15) return false;
+  std::unique_lock<std::mutex> lock(g_mutex, std::try_to_lock);
+  Facts facts{};
+  if (!lock.owns_lock() || lookup(pokemon, owner, &facts) != LOOKUP_OK || facts.species != species) return false;
+  if (out_level_half) *out_level_half = pgr_pvp::level_half(facts.multiplier);
+  if (!out_ranks) return true;
+  pgr_pvp::Settings config{};
+  const int meta_limit = settings(&config) && config.meta_limit > 0 ? config.meta_limit : 150;
+  pgr_pvp::Keep leagues[pgr_pvp::kLeagues];
+  pgr_pvp::best(facts.entry, facts.shadow, attack, defense, stamina, facts.multiplier, meta_limit, leagues, 3);
+  for (int i = 0; i < 3; ++i) {
+    out_ranks[i] = leagues[i].league >= 0 ? leagues[i].rank : 0;
+  }
+  return true;
+}

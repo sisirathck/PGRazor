@@ -1413,6 +1413,14 @@ bool step_controller(uint64_t tid) {
         }
     }
 
+    int paused=0;
+    auto tr=transport();
+    if(!session.stop_requested && (session.stage==RaidStage::Scan || session.stage==RaidStage::Travel)
+       && tr && tr->get_bool && tr->get_bool(41,&paused)==0 && paused){
+        session.stage_started_ms=now_ms;
+        maybe_emit_heartbeat(now_ms);
+        return true;
+    }
     switch (session.stage) {
         case RaidStage::Scan:
             step_scan(perm, now_ms);

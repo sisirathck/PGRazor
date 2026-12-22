@@ -30,5 +30,14 @@ public final class AodBoostsTest {
         boosts.accept("0|0|3|0|1|0|1|0|0|1", 21000);
         assert !boosts.available(0, 21001);
         assert boosts.available(3, 21001);
+
+        boosts.accept("3|0|4|-2|1|0|1|0|0|1", 36100);
+        assert !boosts.available(0, 36101);
+        boosts.accept("3|86401|4|0|1|0|1|0|0|1", 36102);
+        assert !boosts.available(1, 36103);
+        boosts.accept("3|0|4|0|1|0|1|0|2|1", 36104);
+        assert !boosts.available(0, 36105);
+        boosts.accept(ready, 36106);
+        assert boosts.available(0, 36107);
     }
 }

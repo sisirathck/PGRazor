@@ -22,6 +22,7 @@ def control_shell():
     specs.append(('setShinyTarget', 'boolean,double,double', 'void'))  # native-only action 59
     specs.append(('eventBoxesAllowed', '', 'boolean'))
     specs.append(('gymRepeatEnabled', '', 'boolean'))
+    specs.append(('managerPaused', '', 'boolean'))
     specs.append(('smartCatchConfig', '', 'String'))
     specs.append(('gymAutomationConfig', '', 'String'))
     specs.append(('buddyEmotionConfig', '', 'String'))
@@ -47,6 +48,7 @@ def control_shell():
     specs.append(('pokemonDumpConfig', '', 'String'))
     specs.append(('concealUsernameConfig', '', 'String'))
     specs.append(('bulkTransferConfig', '', 'String'))
+    specs.append(('autoTagConfig', '', 'String'))
     methods = ['static Object autoAreaCatchSession(){return null;}']
     for name, params, expected_result in specs:
         actual = re.search(r'public static\s+(?:synchronized\s+)?([\w\[\]]+)\s+' + name + r'\(([^)]*)\)', source)
@@ -56,6 +58,8 @@ def control_shell():
         signature = ','.join(t + ' a' + str(i) for i, t in enumerate(types))
         if name == 'accountCommandSnapshot':
             body = 'reads++;return snapshot;'
+        elif name == 'managerPaused':
+            body = 'reads++;return paused;'
         elif name == 'gymRepeatEnabled':
             body = 'reads++;return gymRepeat;'
         elif name == 'gymAutomationConfig':
@@ -90,6 +94,8 @@ def control_shell():
             body = 'reads++;return "U2|1|Player42";'
         elif name == 'bulkTransferConfig':
             body = 'reads++;return "B1|1";'
+        elif name == 'autoTagConfig':
+            body = 'reads++;return "T1|1|262143|2000|90|0|0|0|0|Japan";'
         elif name == 'routeGiftConfig':
             body = 'reads++;return "M1|1";'
         elif name == 'evolveTransferConfig':
@@ -122,11 +128,11 @@ public final class Control {
  public static void connect(){connects++;}
  public static void renewLease(){renewals++;}
  public static void disconnect(){disconnects++;}
- public static int reads,mutations,diagnostics; public static boolean pulse,throwMutation,gymRepeat;
+ public static int reads,mutations,diagnostics; public static boolean pulse,throwMutation,gymRepeat,paused;
  public static long timestamp;
  public static String[] snapshot={"command","18446744073709551615"};
  public static Runnable onMutation; public static String lastDiagnostic="",lastDiagnosticDetail=""; public static String badBerry="";
- public static void reset(){reads=mutations=diagnostics=0;pulse=throwMutation=gymRepeat=false;timestamp=0;onMutation=null;lastDiagnostic="";lastDiagnosticDetail="";badBerry="";snapshot=new String[]{"command","18446744073709551615"};}
+ public static void reset(){reads=mutations=diagnostics=0;pulse=throwMutation=gymRepeat=paused=false;timestamp=0;onMutation=null;lastDiagnostic="";lastDiagnosticDetail="";badBerry="";snapshot=new String[]{"command","18446744073709551615"};}
 ''' + '\n'.join(methods) + '\n}\n'
 
 

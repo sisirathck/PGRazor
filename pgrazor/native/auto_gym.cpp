@@ -148,7 +148,7 @@ Root service(const char *ns,const char *name){
 
 // --- Transport ------------------------------------------------------------------------------
 const PgrRuntimeTransportApi *transport(){return static_cast<const PgrRuntimeTransportApi*>(pgrazor_runtime_transport_api(1));}
-struct Permission {bool coherent=false,empty=false,valid=false,foreground=false,map_ready=false,coords=false,today=false;double lat=0,lon=0;Command command;};
+struct Permission {std::string selected;bool coherent=false,empty=false,valid=false,foreground=false,map_ready=false,coords=false,today=false;double lat=0,lon=0;Command command;};
 Permission read_permission(){
  Permission p;auto tr=transport();
  if(!tr||!tr->sample||!tr->get_string||!tr->get_bool||!tr->get_double)return p;
@@ -161,7 +161,13 @@ Permission read_permission(){
  p.coords=hl==1&&ho==1&&valid_coordinates(lat,lon);p.lat=lat;p.lon=lon;
  if(!n){p.empty=true;return p;}
  p.today=n==9&&!std::memcmp(raw,"GYM-TODAY",9);
- p.valid=parse_command(raw,n,p.command);
+ if(n>4&&std::memcmp(raw,"A2|",3)==0){
+  const char *end=std::strchr(raw+3,'|');
+  if(!end||end==raw+3)return p;
+  p.selected.assign(raw+3,size_t(end-raw-3));
+  std::string command="A1|"+std::string(end+1);
+  p.valid=parse_command(command.c_str(),command.size(),p.command);
+ }else p.valid=parse_command(raw,n,p.command);
  return p;
 }
 
@@ -185,6 +191,7 @@ constexpr int64_t kArriveCloseM=10,kArriveMaxWaitMs=12000,kArriveSettleMs=1000,k
 constexpr int kMaxStarts=12;
 
 struct Session {
+ std::string selected;
  bool active=false,stop_requested=false;
  Command command;
  Stage stage=Stage::Idle;
@@ -237,6 +244,7 @@ void finish(const char *phase,const std::string &message){
 }
 void enter(Stage s,int64_t now){session.stage=s;session.stage_ms=now;session.taps=0;session.presses=0;session.last_tap=0;session.gone_ms=0;session.blocked_ms=0;}
 void next(int64_t now,const std::string &why){
+ if(!session.selected.empty()){finish("done",why);return;}
  switch(end_rule(session.command,session.tally)){
   case End::Losses:finish("error","Lost "+std::to_string(kMaxLossesInRow)+" battles in a row");return;
   case End::Done:finish("done","Finished: "+gyms_text(session.tally.defeated)+" defeated");return;
@@ -505,11 +513,18 @@ void step_scan(const Permission &p,int64_t now){
  session.last_scan=now;
  std::vector<Gym> found;int loaded=0;
  scan_gyms(&found,nullptr,nullptr,&loaded);
+ if(!session.selected.empty()){
+  for(auto it=found.begin();it!=found.end();){
+   if(it->fort_id!=session.selected)it=found.erase(it);
+   else ++it;
+  }
+ }
  for(auto it=quarantine.begin();it!=quarantine.end();)if(it->second<=now)it=quarantine.erase(it);else ++it;
  const int64_t wall=wall_ms();
  Kind kind=Kind::Skip;
  const int pick=select_target(found,p.lat,p.lon,session.command,quarantine,now,wall,session.anchor_lat,session.anchor_lon,deploy_possible(),&kind);
  if(pick<0){
+  if(!session.selected.empty()&&!checking){finish("stopped","Selected gym unavailable or ineligible");return;}
   if(!session.returned_to_anchor&&distance_m(p.lat,p.lon,session.anchor_lat,session.anchor_lon)>200){
    session.returned_to_anchor=true;session.target=Gym{};session.target.lat=session.anchor_lat;session.target.lon=session.anchor_lon;
    ++session.travel_seq;status("travel","Going back to the start to look for gyms",travel_extra(session.anchor_lat,session.anchor_lon));
@@ -875,7 +890,7 @@ bool pgr_auto_gym_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata){
  if(!session.active){
   if(!p.valid||!p.command.running||p.command.token<=finished_token)return false;
   if(!p.foreground||!p.coords)return false;
-  session=Session{};session.active=true;session.command=p.command;enter(Stage::Scan,now);
+  session=Session{};session.active=true;session.command=p.command;session.selected=p.selected;enter(Stage::Scan,now);
   session.anchor_lat=p.lat;session.anchor_lon=p.lon;
   pgr_gym_allow_neutral(session.command.deploy);
   status("scanning","Looking for gyms");
@@ -893,6 +908,17 @@ bool pgr_auto_gym_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata){
   require(md!=nullptr,"shared metadata");
   if(session.stop_requested&&stop_point()){finish("stopped","Stopped after "+gyms_text(session.tally.defeated));return false;}
   if(session.stop_requested&&stop_leaves()&&session.stage!=Stage::Leave)begin_leave(now,Why::Stop,"Stopping");
+  int paused=0;
+  auto tr=transport();
+  if(!session.stop_requested && (session.stage==Stage::Scan || session.stage==Stage::Travel || session.stage==Stage::Settle)
+     && tr && tr->get_bool && tr->get_bool(41,&paused)==0 && paused){
+    if(session.stage==Stage::Travel){
+      if(session.last_step>0)session.travel_deadline+=now-session.last_step;
+      session.last_step=now;
+    }
+    heartbeat(now);
+    return true;
+  }
   step(p,now);
   heartbeat(now);
  }catch(const Failure &f){

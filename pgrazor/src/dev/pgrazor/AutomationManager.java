@@ -21,6 +21,7 @@ public final class AutomationManager {
     private AutomationManager() {}
 
     private static final AutomationManagerPreferences prefs = new AutomationManagerPreferences();
+    static final AutoTagPreferences autoTag = new AutoTagPreferences();
     private static final ScheduledExecutorService speedScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "automation-manager-speed");
         t.setDaemon(true);
@@ -55,14 +56,135 @@ public final class AutomationManager {
     private static long walkGeneration;
     private static volatile String lastResult = "";
 
+    private static volatile long pausedAt;
+    private static long cycleStarted,previousCycleMs;
+    private static int completedActivities,skippedActivities;
+    private static String lastSkipped="—";
+    // The preference token also changes when Batch Catch is edited mid-run.
+    static final class DashboardSession {
+        final String account = AccountProfiles.currentId();
+        final long started = System.currentTimeMillis();
+        volatile double[] baseline = SessionStats.snapshotLatest();
+
+        void captureFirstReading() {
+            if (baseline == null && account.equals(AccountProfiles.currentId()))
+                baseline = SessionStats.snapshotLatest();
+        }
+    }
+    private static volatile DashboardSession dashboardSession;
+    static DashboardSession dashboardSession() { return dashboardSession; }
+
+    static volatile long lastCatchTime;
+    private static volatile long lastSpinTime;
+    private static boolean skipping;
+    private static int countedStep=-1;
+    private static final java.util.Map<Integer,Integer> totals=new java.util.HashMap<>();
+
+    private static int dashboardCount(){
+        if(countedStep<0 || countedStep>=plan.size())return 0;
+        switch(plan.get(countedStep).kind){
+            case RAID:return AutoRaid.dashboardCount();
+            case ROCKET:return AutoRocket.dashboardCount();
+            case MAX:return AutoMax.dashboardCount();
+            case GYM:return AutoGym.dashboardCount();
+            case ROUTE:return Control.dashboardRoutes();
+            default:return 0;
+        }
+    }
+    private static String age(long at){
+        if(at==0)return "—";
+        long seconds=Math.max(0,System.currentTimeMillis()-at)/1000;
+        return seconds<60?seconds+"s ago":seconds/60+"m ago";
+    }
+
+    private static AutomationManagerPlan.Kind draining;
+    private static final java.util.Map<Integer,String> outcomes=new java.util.HashMap<>();
+
+    static boolean pauseRequested(){return pausedAt!=0 && active();}
+
+    static synchronized void togglePause(){
+        if(!active())return;
+        long now=android.os.SystemClock.elapsedRealtime();
+        if(pausedAt==0){
+            pausedAt=now;
+            Control.pauseRouteCommands(true);
+            return;
+        }
+        long elapsed=now-pausedAt;
+        if(activityDeadline!=0)activityDeadline+=elapsed;
+        if(gymReadDeadline!=0)gymReadDeadline+=elapsed;
+        if(routeStartDeadline!=0)routeStartDeadline+=elapsed;
+        if(nextMaintenanceCheck!=0)nextMaintenanceCheck+=elapsed;
+        if(nextMaintenanceVisit!=0)nextMaintenanceVisit+=elapsed;
+        Control.pauseRouteCommands(false);
+        cycleStarted+=elapsed;
+        pausedAt=0;
+    }
+
+    static synchronized boolean canSkip(){
+        return active() && cursor>=0 && !pauseRequested() && !waitingAfterSniper && !skipping;
+    }
+
+    static synchronized void skipActivity(){
+        if(!canSkip())return;
+        skipping=true;
+        if(ownedController==AutomationManagerPlan.Kind.SNIPER || maintenanceWalk!=null){
+            activityDeadline=android.os.SystemClock.elapsedRealtime();
+            return;
+        }
+        draining=ownedController;
+        clearRouteDiscovery();
+        stopController();
+        if(dailyOwner!=null)EzDailies.stopManaged(dailyOwner);
+        cancelPendingPresetWalk();
+        if(managerStartedWalk && Control.engine.routeGeneration()==walkGeneration)Control.stopManagedWalk();
+        managerStartedWalk=false;
+        managerWalkRoute=null;
+        activityDeadline=gymReadDeadline=0;
+    }
+
+    private static void recordSkip(String reason){
+        skippedActivities++;
+        lastSkipped=reason;
+        outcomes.put(cursor,"skipped");
+    }
+
+    private static String activitiesLabel(int count) {
+        return count + (count == 1 ? " activity" : " activities");
+    }
+
+    static synchronized String[] dashboardProgress(){
+        String estimate=previousCycleMs>0?"~"+Math.max(1,previousCycleMs/60000)+" min":"—";
+        String nextBreak="—";
+        StringBuilder detail=new StringBuilder();
+        if(active()){
+            for(int i=0;i<plan.size();i++){
+                Step step=plan.get(i);
+                if(i>cursor && step.kind==AutomationManagerPlan.Kind.BREAK && nextBreak.equals("—"))
+                    nextBreak=step.durationMinutes()+" min · activity "+(i+1);
+                if(detail.length()>0)detail.append('\n');
+                detail.append(step.title());
+                int current=i==countedStep?dashboardCount():0;
+                int total=totals.getOrDefault(i,0)+current;
+                if(i==countedStep)detail.append(" ").append(current).append("/").append(step.count);
+                if(total>0)detail.append(" · ").append(total).append(" total");
+                detail.append(" · ").append(i==cursor?"current":outcomes.getOrDefault(i,"pending"));
+            }
+        }
+        return new String[]{estimate,nextBreak,activitiesLabel(completedActivities),activitiesLabel(skippedActivities),lastSkipped,
+            "Last catch "+age(lastCatchTime)+"\nLast spin "+age(lastSpinTime),detail.toString()};
+    }
+
     public static void read(Properties p) {
         lastResult = "";
         prefs.read(p);
+        autoTag.read(p);
         plan = AutomationManagerPlan.read(p);
     }
 
     public static void write(Properties p) {
         prefs.write(p);
+        autoTag.write(p);
         if (p != null) AutomationManagerPlan.write(p, plan);
     }
 
@@ -86,7 +208,10 @@ public final class AutomationManager {
     static String nextActivityTitle() {
         List<Step> steps = plan;
         int next = cursor + 1;
-        return next > 0 && next < steps.size() ? steps.get(next).title() : "";
+        if (next <= 0 || steps.isEmpty()) return "—";
+        if (next < steps.size()) return steps.get(next).title();
+        int limit = prefs.planCycles();
+        return limit <= 0 || planCycle < limit ? steps.get(0).title() + " · next cycle" : "End of plan";
     }
 
     static synchronized String liveAction() {
@@ -100,7 +225,7 @@ public final class AutomationManager {
         if (waitingAfterSniper) return prefix + "Back at starting position · " + Cooldown.label();
         if (sniperFinishing) return prefix + "Finishing encounter · " + ShundoSniper.statusText();
         if (activityDeadline != 0) {
-            long seconds = (Math.max(0L, activityDeadline - android.os.SystemClock.elapsedRealtime()) + 999) / 1000;
+            long seconds = (Math.max(0L, activityDeadline - (pausedAt!=0?pausedAt:android.os.SystemClock.elapsedRealtime())) + 999) / 1000;
             if (breaking()) return prefix + "Break · " + seconds + " s remaining";
             prefix += (seconds / 60) + "m " + (seconds % 60) + "s left · ";
         }
@@ -165,6 +290,7 @@ public final class AutomationManager {
         String block = AutoGym.goalBlock(settings);
         if (block != null) {
             lastResult = "Auto Gym skipped · " + block;
+            recordSkip(lastResult);
             return;
         }
         if (!AutoGym.goalReady(settings)) {
@@ -298,6 +424,10 @@ public final class AutomationManager {
         }
         if (!controllerRunning(step.kind)) throw new IllegalStateException(controllerStatus(step.kind));
         ownedController = step.kind;
+        switch(step.kind){
+            case RAID: case ROCKET: case MAX: case GYM: case ROUTE: countedStep=cursor;break;
+            default: countedStep=-1;
+        }
     }
 
     private static volatile AutomationManagerPlan.Kind ownedController;
@@ -362,6 +492,19 @@ public final class AutomationManager {
     }
 
     private static void nextActivity(double[][] points) {
+        if(countedStep>=0){
+            totals.put(countedStep,totals.getOrDefault(countedStep,0)+dashboardCount());
+            countedStep=-1;
+        }
+        if(cursor>=0 && cursor<plan.size() && !outcomes.containsKey(cursor)){
+            if(skipping)recordSkip(plan.get(cursor).title()+" · manual");
+            else{
+                completedActivities++;
+                outcomes.put(cursor,"completed");
+            }
+        }
+        skipping=false;
+        draining=null;
         activityDeadline = 0;
         gymReadDeadline = 0;
         prefs.dailyRouteActive = false;
@@ -379,6 +522,7 @@ public final class AutomationManager {
                 if (pending == 0) {
                     activityDeadline = 0;
                     lastResult = "EZ Button · already done today";
+                    recordSkip(lastResult);
                     continue;
                 }
                 cycleMadeProgress = true;
@@ -430,6 +574,10 @@ public final class AutomationManager {
             return;
         }
         if (targetCycles <= 0 || planCycle < targetCycles) {
+            long now=android.os.SystemClock.elapsedRealtime();
+            previousCycleMs=now-cycleStarted;
+            cycleStarted=now;
+            outcomes.clear();
             planCycle++;
             cursor = -1;
             cycleMadeProgress = false;
@@ -444,6 +592,12 @@ public final class AutomationManager {
         if (cursor < 0 || !active()) return;
         if (manual) {
             endPlan("Stopped · manual movement");
+        } else if (pauseRequested()) {
+            return;
+        } else if (skipping && maintenanceWalk==null && ownedController==null && !waitingAfterSniper) {
+            if(draining!=null && controllerRunning(draining))return;
+            if(dailyOwner!=null && EzDailies.running())return;
+            nextActivity(null);
         } else if (maintenanceWalk != null) {
             tickDefenderMaintenance(android.os.SystemClock.elapsedRealtime());
         } else if (waitingAfterSniper) {
@@ -471,6 +625,7 @@ public final class AutomationManager {
             String block = AutoGym.goalBlock(settings);
             if (block != null || android.os.SystemClock.elapsedRealtime() >= gymReadDeadline) {
                 lastResult = "Auto Gym skipped · " + (block == null ? "Today data unavailable" : block);
+                recordSkip(lastResult);
                 nextActivity(null);
             } else if (AutoGym.goalReady(settings)) {
                 gymReadDeadline = 0;
@@ -692,6 +847,35 @@ public final class AutomationManager {
             + "|" + (dai ? 1 : 0) + "|" + prefs.boostIntervalMin(AutomationManagerPreferences.BoostItem.DAILY_INCENSE);
     }
 
+    static boolean autoTagEnabled() { return autoTag.enabled(); }
+    static void setAutoTagEnabled(boolean on) {
+        autoTag.setEnabled(on);
+        Control.saveSettings();
+    }
+    static int autoTagMask() { return autoTag.mask(); }
+    static boolean autoTagRuleEnabled(int flag) { return autoTag.ruleEnabled(flag); }
+    static void setAutoTagRuleEnabled(int flag, boolean on) {
+        autoTag.setRuleEnabled(flag, on);
+        Control.saveSettings();
+    }
+    static void setAutoTagMask(int mask) {
+        autoTag.setMask(mask);
+        Control.saveSettings();
+    }
+    static int autoTagGymMinCp() { return autoTag.gymMinCp(); }
+    static void setAutoTagGymMinCp(int cp) {
+        autoTag.setGymMinCp(cp);
+        Control.saveSettings();
+    }
+    static String autoTagStatus() { return autoTag.status(); }
+    static void setAutoTagStatus(String status) { autoTag.setStatus(status);
+        if (status.startsWith("Storage complete") || status.startsWith("Storage stopped")) autoTag.scan=0; }
+    static String autoTagSummaryText() { return autoTag.summaryText(); }
+    static int autoTagRuleCount() { return autoTag.enabledRuleCount(); }
+    static String autoTagConfigString(int keepIvPct, int keepLevel, int glRank, int ulRank, int mlRank, String country) {
+        return autoTag.configString(active(), keepIvPct, keepLevel, glRank, ulRank, mlRank, country);
+    }
+
     static boolean catchAndSpinWhileTraveling() { return prefs.catchAndSpinWhileTraveling(); }
 
     static void setCatchAndSpinWhileTraveling(boolean enabled) {
@@ -707,6 +891,23 @@ public final class AutomationManager {
     private static void setActive(boolean on, boolean actionPreset) {
         if (prefs.active() == on) return;
         if (on) savedStandaloneWalkSpeedKmh = Control.walkSpeedKmh();
+        if(pausedAt!=0)Control.pauseRouteCommands(false);
+        pausedAt=0;
+        skipping=false;
+        draining=null;
+        if(on){
+            Control.aodCatches.reset();
+            lastCatchTime=lastSpinTime=0;
+            dashboardSession=new DashboardSession();
+            cycleStarted=android.os.SystemClock.elapsedRealtime();
+            previousCycleMs=0;
+            completedActivities=skippedActivities=0;
+            countedStep=-1;
+            totals.clear();
+            lastSkipped="—";
+            outcomes.clear();
+        }
+        if (!on) dashboardSession=null;
         prefs.setActive(on, actionPreset);
         if (on) {
             gymMaintenance = planMaintenance();
@@ -803,7 +1004,7 @@ public final class AutomationManager {
     static synchronized boolean awaitingPresetPois() { return awaitingPresetPois; }
 
     static synchronized void onPresetPois(double[][] points) {
-        if (awaitingPresetPois && points != null && points.length > 0) {
+        if (!pauseRequested() && awaitingPresetPois && points != null && points.length > 0) {
             String result = startAutoWalkFromPoints(points);
             if (cursor >= 0 && !managerStartedWalk) endPlan(result);
         }
@@ -1027,6 +1228,7 @@ public final class AutomationManager {
     }
 
     static synchronized void recordSpin() {
+        lastSpinTime=System.currentTimeMillis();
         if (managerStartedWalk && active() && walkGeneration == Control.engine.routeGeneration()
                 && walkSpunCount < spinTarget()) {
             walkSpunCount = Math.max(++spinCallbacks, cooldownTransitions);
@@ -1102,7 +1304,7 @@ public final class AutomationManager {
      */
     public static int effectiveAutoAreaCatchRadiusM() {
         if (cooldownPaused()) return 0;
-        return prefs.resolveAutoAreaCatchRadiusM(ShinyScanner.enabled());
+        return prefs.resolveAutoAreaCatchRadiusM(ShinyScanner.managed());
     }
 
     /** Resolved Auto Area Catch radius in metres (0..50 m); 0 when inactive, Off, or suspended. */
@@ -1143,17 +1345,17 @@ public final class AutomationManager {
     }
 
     public static boolean autoAreaCatchSuspended() {
-        return prefs.isAutoAreaCatchSuspended(ShinyScanner.enabled());
+        return prefs.isAutoAreaCatchSuspended(ShinyScanner.managed());
     }
 
     /** True when the manager owns operation and blocks only the catch lane (radius 0 or suspended). */
     public static boolean catchLaneHeld() {
-        return cooldownPaused() || prefs.isCatchLaneHeld(ShinyScanner.enabled());
+        return pauseRequested() || cooldownPaused() || prefs.isCatchLaneHeld(ShinyScanner.managed());
     }
 
     /** True when the manager owns operation and blocks only the spin lane (radius 0). */
     public static boolean spinLaneHeld() {
-        return cooldownPaused() || prefs.isSpinLaneHeld();
+        return pauseRequested() || cooldownPaused() || prefs.isSpinLaneHeld();
     }
 
     static String catchHeldStatus(int wantedOptions) {

@@ -92,7 +92,7 @@ final class AutomationEvaluator {
     static Decision getNextAction(State state, PresetSnapshot preset) {
         List<String> warnings = new ArrayList<>();
         if (state.shinyScannerOn && preset.catchRadiusM > 0) {
-            warnings.add("Shiny Scanner is on externally — Auto Area Catch is suspended");
+            warnings.add("Shiny Scanner activity is running — Auto Area Catch is suspended");
         }
         if (preset.catchRadiusM > 0 && !state.catchLaneEnabledInAutopilot) {
             warnings.add("Catching is off in Autopilot settings");

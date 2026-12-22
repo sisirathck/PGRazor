@@ -52,6 +52,21 @@ public final class Pad {
     // Shiny Sniper's black screen: above the game, below PGRazor's overlays. Its hint fades after a few s.
     private FrameLayout blackScreen;private TextView blackHint;private boolean blackShown;
     private final ProximityPocketMode proximityPocketMode;
+    private final class MatteBlackButton extends View {
+        private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        MatteBlackButton(Context c){super(c);setContentDescription("Turn screen matte black (AMOLED). Drag to reposition.");setFocusable(true);setClickable(true);}
+        protected void onDraw(Canvas c){super.onDraw(c);float scale=Math.min(getWidth(),getHeight())/48f;c.save();c.scale(scale,scale);
+            paint.setStyle(Paint.Style.FILL);paint.setColor(surface());c.drawCircle(24,24,22.5f,paint);
+            paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(1.3f);paint.setColor(Theme.border());c.drawCircle(24,24,22.1f,paint);
+            // Inner pure-black disc with crisp crescent moon icon so the AMOLED blackout purpose is legible at a glance.
+            paint.setStyle(Paint.Style.FILL);paint.setColor(0xFF0A0A0D);c.drawCircle(24,24,14.5f,paint);
+            paint.setColor(0xFFE6E8EC);c.drawCircle(23.2f,24.4f,7.4f,paint);
+            paint.setColor(0xFF0A0A0D);c.drawCircle(26.8f,21.2f,6.2f,paint);
+            c.restore();}
+    }
+
+    private final MatteBlackButton moon;
+    private final OverlayDrag moonDrag;
     private final ScreenBlankOverlay screenBlank;
     private TextView gymAutomationStatus;
     private TextView automationStatus;
@@ -193,12 +208,12 @@ public final class Pad {
         FrameLayout.LayoutParams amButtonLayout=new FrameLayout.LayoutParams(dp(244),dp(96),Gravity.TOP|Gravity.LEFT);
         amButtonLayout.leftMargin=dp(12);amButtonLayout.topMargin=dp(218);overlays.addView(amToggle,amButtonLayout);
         amToggle.icon.setOnClickListener(v->{
-            double[][] points = null;
-            if (!AutomationManager.active()) {
+            if (AutomationManager.active()) {
+                AutomationManager.togglePause();
+            } else {
                 Control.leaseMapPoi();
-                points = ManagerPois.current().points;
+                AutomationManager.setPresetEnabled(true, ManagerPois.current().points);
             }
-            AutomationManager.togglePreset(points);
             refresh();
         });
         amToggle.setOnClickListener(v->AutomationManagerDialog.show(activity));
@@ -288,7 +303,15 @@ public final class Pad {
         settings.hide();refreshJoystickVisibility();applyTheme();
         unhideWatcher=new ThreeFingerWatcher(host);parent.addView(unhideWatcher,new FrameLayout.LayoutParams(-1,-1));
         proximityPocketMode=new ProximityPocketMode(host,parent);
-        screenBlank=new ScreenBlankOverlay(host,this::openSettings);
+        screenBlank=new ScreenBlankOverlay(host,this::refresh,this::openSettings);
+        moon=new MatteBlackButton(host);
+        moon.setContentDescription("Open Minimal AMOLED. Drag to reposition.");
+        moon.setOnClickListener(v->{Control.setPowerMode(1);refresh();});
+        FrameLayout.LayoutParams moonLayout=new FrameLayout.LayoutParams(dp(48),dp(48),Gravity.TOP|Gravity.RIGHT);
+        moonLayout.rightMargin=dp(12);
+        moonLayout.topMargin=dp(262);
+        overlays.addView(moon,moonLayout);
+        moonDrag=OverlayDrag.attach(overlays,moon,"screen-blank");
         refresh();parent.post(this::applyMapScale); handler.post(tick);
     }
     /** Decode a bundled map-icon once; returns null (never throws, never hits the network) if unavailable. */
@@ -307,7 +330,7 @@ public final class Pad {
         private final TextView title, status, catchStatus;
         private final View icon;
         private final LinearLayout copy;
-        private boolean active;
+        private boolean active, paused;
         private int appearance = -1;
 
         AmAction() {
@@ -329,11 +352,14 @@ public final class Pad {
                 private final Path play = new Path();
                 @Override protected void onDraw(Canvas canvas) {
                     float x = getWidth() / 2f, y = getHeight() / 2f;
-                    paint.setColor(active ? Theme.danger() : Theme.accentFill());
+                    paint.setColor(Theme.accentFill());
                     canvas.drawCircle(x, y, dp(18), paint);
                     paint.setColor(active && Theme.dark() ? 0xff210806 : Color.WHITE);
                     float r = dp(6);
-                    if (active) canvas.drawRoundRect(x-r, y-r, x+r, y+r, dp(2), dp(2), paint);
+                    if (active && !paused) {
+                        canvas.drawRect(x-r, y-r, x-dp(2), y+r, paint);
+                        canvas.drawRect(x+dp(2), y-r, x+r, y+r, paint);
+                    }
                     else {
                         play.reset();
                         play.moveTo(x-r+dp(1), y-r-dp(1));
@@ -376,7 +402,8 @@ public final class Pad {
             setVisibility(shown ? View.VISIBLE : View.GONE);
             if (!shown) return;
             active = AutomationManager.active();
-            int look = (active ? 1 : 0) | (Theme.dark() ? 2 : 0);
+            paused = AutomationManager.pauseRequested();
+            int look = (active ? 1 : 0) | (Theme.dark() ? 2 : 0) | (paused ? 4 : 0);
             if (appearance != look) {
                 appearance = look;
                 GradientDrawable card = rounded(surface(), 16);
@@ -387,14 +414,14 @@ public final class Pad {
                 catchStatus.setTextColor(Theme.muted());
                 icon.invalidate();
             }
-            String action = active ? "Stop AM" : "Start AM";
+            String action = paused ? "Resume AM" : active ? "Pause AM" : "Start AM";
             String detail = AutomationManager.liveAction();
             String catching = active ? catchDetail() : "";
             setTextIfChanged(title, action);
             setTextIfChanged(status, detail.isEmpty() ? (active ? "Starting…" : "Ready to start") : detail);
             setTextIfChanged(catchStatus, catching);
             catchStatus.setVisibility(catching.isEmpty() ? View.GONE : View.VISIBLE);
-            setDescriptionIfChanged(icon, active ? "Stop Automation Manager" : "Start Automation Manager");
+            setDescriptionIfChanged(icon, paused ? "Resume Automation Manager" : active ? "Pause Automation Manager" : "Start Automation Manager");
             setDescriptionIfChanged(copy, "Open Automation Manager. " + status.getText()
                 + (catching.isEmpty() ? "" : ". " + catching));
         }
@@ -407,7 +434,8 @@ public final class Pad {
                 + " · Spin "
                 + (spinM <= 0 ? "off" : AutomationManager.randomizeSpinAttempt() ? "15–80 m" : spinM + " m");
             String reason;
-            if (AutomationManager.cooldownPaused()) reason = "Paused · cooldown";
+            if (paused) reason = "Plan paused";
+            else if (AutomationManager.cooldownPaused()) reason = "Paused · cooldown";
             else if (!Control.vgpEnabled()) reason = "Autopilot off";
             else if (!Control.vgpMapVisible()) reason = "Waiting for map";
             else if (AutomationManager.autoAreaCatchSuspended()) reason = "Catch paused · Shiny Scanner";
@@ -603,7 +631,15 @@ public final class Pad {
             blackShown=black;blackScreen.setVisibility(black?View.VISIBLE:View.GONE);
             if(black){blackHint.setVisibility(View.VISIBLE);handler.postDelayed(()->{if(blackHint!=null)blackHint.setVisibility(View.GONE);},4000);}
         }
-        if(screenBlank!=null)screenBlank.sync();
+        if(screenBlank!=null){
+            screenBlank.sync(Control.screenBlankActive());
+            if(!settings.isVisible())screenBlank.returnFromSettings();
+        }
+        if(moon!=null){
+            boolean visible=!Control.screenBlankActive()&&!settings.isVisible()&&!overlaysHidden
+                &&(quickMenu==null||!quickMenu.isShowing());
+            moon.setVisibility(visible?View.VISIBLE:View.GONE);
+        }
         if(proximityPocketMode!=null)proximityPocketMode.sync(Control.proximityPocketMode()&&!Control.screenBlankActive());
         if(encounterBadge!=null){String count=!Control.encounterOverlay()||settings.isVisible()||(quickMenu!=null&&quickMenu.isShowing())?"":EncounterCounter.label();
             encounterBadge.setVisibility(count.isEmpty()?View.GONE:View.VISIBLE);
@@ -911,6 +947,9 @@ public final class Pad {
         parent.removeView(overlays);if(unhideWatcher!=null)parent.removeView(unhideWatcher);
         if(blackScreen!=null){blackScreen.setOnClickListener(null);parent.removeView(blackScreen);blackScreen=null;blackHint=null;}
         if(screenBlank!=null)screenBlank.close();
+        moonDrag.detach();
+        overlays.removeView(moon);
+        Control.setPowerMode(0);
         if(proximityPocketMode!=null)proximityPocketMode.close();
         ShundoSniper.setDark(false);  // leaving the game ends the black screen; it is not brought back on return
         settings.view().setOnApplyWindowInsetsListener(null);

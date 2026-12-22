@@ -26,6 +26,7 @@ final class PowerMapView extends View {
         return mode.isEmpty()?"":"\n"+mode;
     }
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final java.util.IdentityHashMap<double[],String> gymIds=new java.util.IdentityHashMap<>();
     private final List<double[]> forts=new ArrayList<>();
     private List<NearbyData.NativeRow> wild=new ArrayList<>();
     private final java.util.ArrayDeque<double[]> trail=new java.util.ArrayDeque<>();
@@ -57,7 +58,7 @@ final class PowerMapView extends View {
         wild=Control.nearby.nativeRows();
         String raw=Control.mapPoiSnapshot();
         if(!previous.equals(raw)){
-            previous=raw;forts.clear();
+            previous=raw;forts.clear();gymIds.clear();
             if(!raw.isEmpty())try{
                 JSONArray points=new JSONObject(raw).optJSONArray("points");
                 for(int i=0;points!=null&&i<points.length();i++){
@@ -74,6 +75,7 @@ final class PowerMapView extends View {
                             double[] marker=new double[]{a,b,"gym".equals(kind)?1:0,color,
                                 incident>=1&&incident<=4?point.optLong("incidentEnd"):0};
                             forts.add(marker);
+                            if(marker[2]==1)gymIds.put(marker,point.optString("id",""));
                         }
                 }
             }catch(JSONException ignored){forts.clear();}
@@ -102,10 +104,12 @@ final class PowerMapView extends View {
                 double distance=Math.hypot(x(row.lon)-tapX,y(row.lat)-tapY);
                 if(distance<best){best=distance;selection=name(row.speciesId);selected=row;}
             }
+            double[] chosen=null;
             for(double[] fort:forts){
                 double distance=Math.hypot(x(fort[1])-tapX,y(fort[0])-tapY);
-                if(distance<best){best=distance;selection=fort[2]==1?"Gym":"PokéStop";selected=null;}
+                if(distance<best){chosen=fort;best=distance;selection=fort[2]==1?"Gym":"PokéStop";selected=null;}
             }
+            if(chosen!=null)showFort(chosen);
             if (selected != null && selected.encounterId != null) showPokemon(selected);
             if (selection.isEmpty() && canWalkHere()) {
                 double a=lat-(tapY-cy)/scale/111320;
@@ -120,14 +124,42 @@ final class PowerMapView extends View {
         invalidate();
     }
 
-    private boolean canWalkHere() {
-        return !AutomationManager.active() && !AutoGym.running() && !AutoRaid.running()
+    private void showFort(double[] fort){
+        boolean gym=fort[2]==1;
+        String id=gymIds.get(fort);
+        String team=fort[3]==0xffff505b?"Valor":fort[3]==0xffffd44a?"Instinct":
+            fort[3]==0xff3899ff?"Mystic":"Neutral or unknown";
+        AutoGymPreferences prefs=AutoGym.preferences();
+        AlertDialog.Builder dialog=new AlertDialog.Builder(Theme.wrap(getContext()))
+            .setTitle(gym?"Gym":"PokéStop")
+            .setMessage((gym?team+" · ":"")+distance(fort[0],fort[1])+
+                (gym?"\nAuto Gym · "+(prefs.walk?"Walk":"Teleport"):""))
+            .setNegativeButton("Close",null);
+        if(canWalkHere()){
+            dialog.setPositiveButton("Walk here",(d,i)->walkHere(fort[0],fort[1]));
+            if(gym)dialog.setNeutralButton("Auto Gym",(d,i)->{
+                try{AutoGym.startSelected(id);}
+                catch(IllegalStateException|IllegalArgumentException e){
+                    android.widget.Toast.makeText(getContext(),e.getMessage(),0).show();
+                }
+            });
+        }
+        dialog.show();
+    }
+
+    static boolean canWalkHere() {
+        return !AutomationManager.active() && !Control.gameRoutesRunning() && !ShundoSniper.active()
+            && !StampRally.running() && !EzDailies.running() && !AutoGym.running() && !AutoRaid.running()
             && !AutoRocket.running() && !AutoMax.running() && Control.canEnable();
     }
 
     private void walkHere(double a, double b) {
         if (!canWalkHere()) return;
-        if (NearbyData.validPosition(a,b)) Control.walkTo(a,b);
+        if (!NearbyData.validPosition(a,b)) return;
+        try { MapWalkDetour.walk(a,b); }
+        catch (IllegalArgumentException e) {
+            android.widget.Toast.makeText(getContext(),e.getMessage(),android.widget.Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void showPokemon(NearbyData.NativeRow selected){

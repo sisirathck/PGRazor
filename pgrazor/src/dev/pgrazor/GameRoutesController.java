@@ -117,6 +117,7 @@ final class GameRoutesController {
     void setReady(boolean value) { synchronized(lock) { ready=value; if(!value) { halt("Waiting for Route support."); snapshotReceived=false; } } }
     boolean ready() { return ready; }
     boolean hasFreshSnapshot() { synchronized (lock) { return freshSnapshot(); } }
+    int dashboardCount() { synchronized(lock){return completions;} }
     boolean running() { synchronized (lock) { return running; } }
 
     boolean walkingToStart() {
@@ -238,7 +239,7 @@ final class GameRoutesController {
                 if ("starting".equals(p) || "exchanging".equals(p)) {
                     if (!mateoActive) {
                         mateoActive = true;
-                        mateoDeadline = monotonic.getAsLong() + MATEO_EXCHANGE_LIMIT_MS;
+                        mateoDeadline = commandTime() + MATEO_EXCHANGE_LIMIT_MS;
                     }
                     if (!enc.isEmpty() && mateoEncounterId.isEmpty()) mateoEncounterId = enc;
                     if (phase == Phase.AWAIT_MATEO) status = "Exchanging gifts with Mateo…";
@@ -298,6 +299,25 @@ final class GameRoutesController {
 
     void stop(String reason) { synchronized (lock) { halt(reason == null ? "Automation stopped." : reason); } }
 
+    // Freeze command waits only. Map snapshots still expire in real time.
+    private long pausedAt = -1;
+    private long commandTime() {
+        return pausedAt >= 0 ? pausedAt : monotonic.getAsLong();
+    }
+
+    void pauseCommands(boolean pause) {
+        synchronized (lock) {
+            if (pause && pausedAt < 0) {
+                pausedAt = monotonic.getAsLong();
+            } else if (!pause && pausedAt >= 0) {
+                long elapsed = monotonic.getAsLong() - pausedAt;
+                if (requestDeadline != 0) requestDeadline += elapsed;
+                if (mateoDeadline != 0) mateoDeadline += elapsed;
+                pausedAt = -1;
+            }
+        }
+    }
+
     void tick(boolean hostAllowed) {
         synchronized (lock) {
             if (!running) return;
@@ -354,7 +374,7 @@ final class GameRoutesController {
             case LOST: halt("Stopped before reaching the route start."); return;
             case ARRIVED:
                 queue("start", selectedId, selectedReversed);
-                requestDeadline = monotonic.getAsLong() + REQUEST_TIMEOUT_MS;
+                requestDeadline = commandTime() + REQUEST_TIMEOUT_MS;
                 status = "Requesting the game to start the route…";
                 phase = Phase.AWAIT_START;
         }
@@ -391,16 +411,16 @@ final class GameRoutesController {
                     return;
                 }
                 status = "At the end — waiting for the game to allow completion…";
-                requestDeadline = monotonic.getAsLong() + REQUEST_TIMEOUT_MS;
+                requestDeadline = commandTime() + REQUEST_TIMEOUT_MS;
                 phase = Phase.AWAIT_ELIGIBLE;
         }
     }
 
     private void pumpAwaitEligible() {
         CurrentRoute c = freshCurrent();
-        boolean holdingForMateo = mateoActive && waitForMateo.getAsBoolean() && !mateoDoneForRoute && monotonic.getAsLong() < mateoDeadline;
+        boolean holdingForMateo = mateoActive && waitForMateo.getAsBoolean() && !mateoDoneForRoute && commandTime() < mateoDeadline;
         if (c == null || !selectedId.equals(c.id)) {
-            if (holdingForMateo) { requestDeadline = monotonic.getAsLong() + REQUEST_TIMEOUT_MS; status = "Exchanging gifts with Mateo…"; return; }
+            if (holdingForMateo) { requestDeadline = commandTime() + REQUEST_TIMEOUT_MS; status = "Exchanging gifts with Mateo…"; return; }
             if (timedOut()) halt("Lost the active route before completion.");
             return;
         }
@@ -411,7 +431,7 @@ final class GameRoutesController {
             return;
         }
         if (holdingForMateo) {
-            requestDeadline = monotonic.getAsLong() + REQUEST_TIMEOUT_MS;
+            requestDeadline = commandTime() + REQUEST_TIMEOUT_MS;
             status = "Exchanging gifts with Mateo…";
             return;
         }
@@ -422,10 +442,10 @@ final class GameRoutesController {
         engine.stop(); ownedToken = engine.routeGeneration(); ownedTotal = 0;
         phase = Phase.AWAIT_MATEO;
         if (mateoActive) {
-            if (mateoDeadline == 0) mateoDeadline = monotonic.getAsLong() + MATEO_EXCHANGE_LIMIT_MS;
+            if (mateoDeadline == 0) mateoDeadline = commandTime() + MATEO_EXCHANGE_LIMIT_MS;
             status = "Exchanging gifts with Mateo…";
         } else {
-            mateoDeadline = monotonic.getAsLong() + MATEO_DISCOVER_WAIT_MS;
+            mateoDeadline = commandTime() + MATEO_DISCOVER_WAIT_MS;
             status = "Checking for Mateo before completing route…";
         }
     }
@@ -435,7 +455,7 @@ final class GameRoutesController {
         if (c == null || !selectedId.equals(c.id)) { halt("Lost the active route while waiting for Mateo."); return; }
         if (c.acquiredReward) { completeConfirmedRoute(); return; }
         if (c.paused) { halt("Route paused. Finish or cancel it in game before restarting."); return; }
-        if (waitForMateo.getAsBoolean() && !mateoDoneForRoute && monotonic.getAsLong() < mateoDeadline) return;
+        if (waitForMateo.getAsBoolean() && !mateoDoneForRoute && commandTime() < mateoDeadline) return;
         mateoActive = false; mateoDoneForRoute = true;
         if (c.started && c.completedWalk && c.inRangeOfEnd && !c.isCompleting) {
             requestCompletion();
@@ -443,14 +463,14 @@ final class GameRoutesController {
         }
         if (c.isCompleting) { halt("Route is already completing in game."); return; }
         status = "At the end — waiting for the game to allow completion…";
-        requestDeadline = monotonic.getAsLong() + REQUEST_TIMEOUT_MS;
+        requestDeadline = commandTime() + REQUEST_TIMEOUT_MS;
         phase = Phase.AWAIT_ELIGIBLE;
     }
 
     private void requestCompletion() {
         engine.stop(); ownedToken=engine.routeGeneration(); ownedTotal=0;
         queue("complete",selectedId,null);
-        requestDeadline=monotonic.getAsLong()+REQUEST_TIMEOUT_MS;
+        requestDeadline=commandTime()+REQUEST_TIMEOUT_MS;
         status="Requesting route completion…";phase=Phase.AWAIT_COMPLETE;
     }
 
@@ -501,7 +521,7 @@ final class GameRoutesController {
         return current;
     }
 
-    private boolean timedOut() { return monotonic.getAsLong() >= requestDeadline; }
+    private boolean timedOut() { return commandTime() >= requestDeadline; }
 
     private void finish(String message) { halt(message); }
 

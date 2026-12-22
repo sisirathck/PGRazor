@@ -31,13 +31,17 @@ final class AodBoosts {
         try{
             for(int i=0;i<fields.length;i++)values[i]=Integer.parseInt(fields[i]);
         }catch(NumberFormatException invalid){return;}
+        for(int i=0;i<4;i++){
+            int stock=values[2*i],seconds=values[2*i+1];
+            if(stock< -1||seconds< -1||seconds>86_400)return;
+        }
+        if(values[8]<0||values[8]>1||(fields.length==10&&(values[9]<0||values[9]>1)))return;
         boolean onMap=fields.length==9||values[9]==1;
         this.onMap=onMap;
         for(int i=0;i<4;i++){
             int stock=values[2*i],seconds=values[2*i+1];
             usable[i]=stock>=0&&seconds==0;
             if(stock>=0)count[i]=stock;
-            if(seconds< -1)continue;
             // One empty poll can occur while switching scenes. A different active
             // incense replaces the previous one immediately.
             boolean replaced=i>=2&&values[2*(5-i)+1]!=0;

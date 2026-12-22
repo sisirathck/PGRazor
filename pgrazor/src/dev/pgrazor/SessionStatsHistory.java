@@ -81,6 +81,17 @@ public final class SessionStatsHistory {
         while (!samples.isEmpty() && (samples.firstKey() < oldest || samples.size() > MAX_SAMPLES)) samples.pollFirstEntry();
     }
     /** The change over the {@code windowMs} up to the newest reading, or null with no reading yet. */
+    synchronized double[] snapshot() {
+        return latest == null ? null : latest.clone();
+    }
+
+    synchronized Change since(double[] start) {
+        if (start == null || latest == null) return null;
+        double[] out = new double[BALANCE];
+        for (int i=0; i<out.length; i++) out[i]=Math.max(0,latest[i]-start[i]);
+        return new Change(out,0,latestAt);
+    }
+
     public synchronized Change change(long windowMs) {
         if (latest == null || samples.isEmpty()) return null;
         long start = latestAt - windowMs;

@@ -28,6 +28,7 @@ public final class AutoRaid {
     }
     public static void read(Properties p){synchronized(LOCK){preferences=new AutoRaidPreferences();preferences.read(p);running=stopping=false;session=null;token++;route=travelSerial=0;message="Not running";}}
     public static void write(Properties p){synchronized(LOCK){preferences.write(p);}}
+    static int dashboardCount(){ synchronized(LOCK){return completed;} }
     public static boolean running(){synchronized(LOCK){return running||stopping;}}
     public static String status(){synchronized(LOCK){return message+(session==null?"":" · "+completed+"/"+session.maxRaids+" raids");}}
     public static void start(AutoRaidPreferences value){start(value,true);}
