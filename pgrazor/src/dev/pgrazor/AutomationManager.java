@@ -141,27 +141,32 @@ public final class AutomationManager {
 
     private static void startController(Step step) {
         if (controllerRunning(step.kind)) throw new IllegalStateException(step.title() + " is already running");
+        java.util.Properties options = step.battleOptions();
         switch (step.kind) {
             case ROCKET: {
                 AutoRocketPreferences settings = AutoRocket.preferences();
+                if (!options.isEmpty()) settings.read(options);
                 settings.maxBattles = step.count;
                 AutoRocket.start(settings, false);
                 break;
             }
             case RAID: {
                 AutoRaidPreferences settings = AutoRaid.preferences();
+                if (!options.isEmpty()) settings.read(options);
                 settings.maxRaids = step.count;
                 AutoRaid.start(settings, false);
                 break;
             }
             case MAX: {
                 AutoMaxPreferences settings = AutoMax.preferences();
+                if (!options.isEmpty()) settings.read(options);
                 settings.maxBattles = step.count;
                 AutoMax.start(settings, false);
                 break;
             }
             case GYM: {
                 AutoGymPreferences settings = AutoGym.preferences();
+                if (!options.isEmpty()) settings.read(options);
                 settings.maxGyms = step.count;
                 AutoGym.start(settings, false);
                 break;

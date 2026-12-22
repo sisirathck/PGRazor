@@ -173,12 +173,16 @@ final class ManagerPreview {
                 time.add(step.count * 60L, step.count * 60L);
             } else if (!step.walk()) {
                 entry.lines.add(step.summary());
+                if (step.kind == AutomationManagerPlan.Kind.ROCKET || step.kind == AutomationManagerPlan.Kind.RAID
+                        || step.kind == AutomationManagerPlan.Kind.MAX || step.kind == AutomationManagerPlan.Kind.GYM)
+                    entry.lines.add(planCycles == 0 ? "Limit resets each plan cycle"
+                        : "Up to " + (long) step.count * planCycles + " across the full plan");
                 time.add(0, -1);
             } else {
                 if (!hasWalk) points = ManagerPois.current().points;
                 hasWalk = true;
                 walkStepCount++;
-                totalWalkStops += step.count;
+                totalWalkStops += step.count * step.routeCycles;
                 repeats |= step.routeCycles > 1;
                 if (max == 0) {
                     entry.lines.add("Paused · set a walk speed to continue");
@@ -305,7 +309,7 @@ final class ManagerPreview {
             .append("  ·  Catch ").append(AutomationManagerPreferences.formatAutoAreaCatch(catchM))
             .append("  ·  Spin ").append(AutomationManagerPreferences.formatAutoAreaSpin(spinM));
         if (walkStepCount > 0) {
-            meta.append("\nSummed Auto-walk: ").append(totalWalkStops).append(" stops across ")
+            meta.append("\nAuto-walk per plan cycle · ").append(totalWalkStops).append(" stops across ")
                 .append(walkStepCount).append(walkStepCount == 1 ? " step" : " steps");
         }
         TextView heroMeta = new TextView(ui);

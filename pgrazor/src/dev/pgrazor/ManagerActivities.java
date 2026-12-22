@@ -156,7 +156,7 @@ final class ManagerActivities {
                 } else {
                     AutomationManagerPlan.Kind kind = AutomationManagerPlan.Kind.fromId(adapter.id());
                     edit(-1, kind == AutomationManagerPlan.Kind.WALK
-                        ? new Step(java.util.UUID.randomUUID().toString(), kind, 0, 150, 3, -1, -1, -1, -1, -1, -1, 0) : Step.create(kind));
+                        ? new Step(java.util.UUID.randomUUID().toString(), kind, 0, 150, 1, -1, -1, -1, -1, -1, -1, 0) : Step.create(kind));
                 }
             });
 
@@ -490,7 +490,7 @@ final class ManagerActivities {
                 scoped.setVisibility(checked ? View.VISIBLE : View.GONE));
         } else {
             TextView stopsLabel = new TextView(ui);
-            stopsLabel.setText("Maximum nearby stops (1–" + AutoWalkPlanner.MAX_STOPS + ")");
+            stopsLabel.setText("Stops per pass (1–" + AutoWalkPlanner.MAX_STOPS + ")");
             stopsLabel.setTextSize(12.5f);
             stopsLabel.setTextColor(AutomationDesign.textPrimary());
             box.addView(stopsLabel);
@@ -510,7 +510,7 @@ final class ManagerActivities {
             distance.setContentDescription("Distance limit in meters");
             box.addView(distance);
             TextView cycleLabel = new TextView(ui);
-            cycleLabel.setText("Route cycles (1–999)");
+            cycleLabel.setText("Route passes per plan cycle");
             cycleLabel.setTextSize(12.5f);
             cycleLabel.setTextColor(AutomationDesign.textPrimary());
             box.addView(cycleLabel);
@@ -628,7 +628,8 @@ final class ManagerActivities {
         int pad = Theme.dp(ui, 16);
         box.setPadding(pad, Theme.dp(ui, 10), pad, pad);
         TextView label = new TextView(ui);
-        label.setText(step.kind.quantity);
+        boolean battle = ManagerBattleOptions.supports(step.kind);
+        label.setText(step.kind.quantity + (battle ? " per plan cycle" : ""));
         box.addView(label);
         android.widget.EditText count = new android.widget.EditText(ui);
         count.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
@@ -637,7 +638,16 @@ final class ManagerActivities {
         label.setLabelFor(count.getId());
         count.setContentDescription(step.kind.quantity);
         if (step.kind != AutomationManagerPlan.Kind.GIFTS) box.addView(count);
+        if (battle && AutomationManager.planCycles() != 1) {
+            TextView repeats = new TextView(ui);
+            int cycles = AutomationManager.planCycles();
+            repeats.setText(cycles == 0 ? "The plan repeats until stopped. This limit resets each cycle."
+                : "This limit resets on each of the " + cycles + " plan cycles.");
+            repeats.setTextColor(AutomationDesign.textMuted());
+            box.addView(repeats);
+        }
 
+        ManagerBattleOptions options = battle ? new ManagerBattleOptions(activity, box, step) : null;
         CheckBox catchDuringBreak = new CheckBox(ui);
         CheckBox spinDuringBreak = new CheckBox(ui);
         if (step.kind == AutomationManagerPlan.Kind.BREAK) {
@@ -654,7 +664,7 @@ final class ManagerActivities {
             spinDuringBreak.setChecked(step.spinM != 0);
             box.addView(catchDuringBreak);
             box.addView(spinDuringBreak);
-        } else {
+        } else if (!battle) {
             if (step.kind == AutomationManagerPlan.Kind.ROUTE) {
                 TextView routeNote = new TextView(ui);
                 routeNote.setText("The route count is set above. AM starts eligible in-game Routes automatically.");
@@ -667,10 +677,6 @@ final class ManagerActivities {
                 settings.setText("Open " + step.title() + " settings");
                 settings.setOnClickListener(v -> {
                     switch (step.kind) {
-                        case ROCKET: AutoRocketDialog.show(activity); break;
-                        case RAID: AutoRaidDialog.show(activity); break;
-                        case MAX: AutoMaxDialog.show(activity); break;
-                        case GYM: AutoGymDialog.show(activity); break;
                         case SCANNER: ShinyScanner.show(activity); break;
                         case SNIPER: ShundoSniper.show(activity); break;
                         default: break;
@@ -680,9 +686,11 @@ final class ManagerActivities {
             }
         }
 
+        ScrollView content = new ScrollView(ui);
+        content.addView(box);
         AlertDialog dialog = new AlertDialog.Builder(ui)
             .setTitle(step.title())
-            .setView(box)
+            .setView(content)
             .setNegativeButton("Cancel", null)
             .setNeutralButton(index < 0 ? null : "Remove", (d, which) -> {
                 List<Step> steps = AutomationManager.activities();
@@ -709,6 +717,13 @@ final class ManagerActivities {
             Step changed = new Step(step.id, step.kind, 0, quantity, false,
                 laneChoices && !catchDuringBreak.isChecked() ? 0 : -1,
                 laneChoices && !spinDuringBreak.isChecked() ? 0 : -1, isBreak ? 0 : -1, -1, -1, -1);
+            if (options != null) {
+                try { changed = changed.withOptions(options.save(quantity)); }
+                catch (IllegalArgumentException invalid) {
+                    Toast.makeText(ui, invalid.getMessage(), Toast.LENGTH_LONG).show();
+                    return;
+                }
+            }
             List<Step> steps = AutomationManager.activities();
             if (index >= 0) {
                 if (index >= steps.size() || !steps.get(index).id.equals(step.id)) return;
