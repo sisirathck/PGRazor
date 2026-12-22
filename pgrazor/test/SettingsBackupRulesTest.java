@@ -14,6 +14,15 @@ public class SettingsBackupRulesTest {
     }
     public static void main(String[] args)throws Exception{
         SettingsBackupRules.validate(valid());
+        for(int mask=0;mask<=15;mask++){
+            JSONObject backup=valid();
+            backup.getJSONObject("settings").put("vgpOptions",String.valueOf(mask));
+            if(!SettingsBackupRules.removeInvalid(backup).isEmpty())throw new AssertionError("Lost Autopilot mask "+mask);
+            SettingsBackupRules.validate(backup);
+        }
+        for(String bad:new String[]{"-1","16","255"}){
+            JSONObject backup=valid();backup.getJSONObject("settings").put("vgpOptions",bad);rejects(backup);
+        }
         JSONObject itinerary=valid(),gyms=new JSONObject().put("entries","1.0,2.0,Station\n");
         itinerary.getJSONObject("preferences").put("gym-itinerary-v1",gyms);SettingsBackupRules.validate(itinerary);
         gyms.put("due",1);rejects(itinerary);gyms.remove("due");
@@ -265,6 +274,8 @@ public class SettingsBackupRulesTest {
         v=valid();v.getJSONObject("settings").put("researchClaimSpecial","true").put("researchClaimTimed","false").put("researchTasks","true").put("researchTaskSnapshot","true");
         SettingsBackupRules.validate(v);
         for(String key:new String[]{"researchClaimSpecial","researchClaimTimed","researchClaimOther","researchTasks","researchTaskSnapshot","researchTaskThrow","researchTaskBerry","researchTaskEvolve"}){v=valid();v.getJSONObject("settings").put(key,"yes");rejects(v);}
+        v=valid();v.getJSONObject("settings").put("incenseBirdAuto","true");SettingsBackupRules.validate(v);
+        v=valid();v.getJSONObject("settings").put("incenseBirdAuto","maybe");rejects(v);
         v=valid();v.getJSONObject("settings").put("researchSelected","");SettingsBackupRules.validate(v);
         for(String bad:new String[]{"lower_case","A,A","A,,B","A B","A|B"}){v=valid();v.getJSONObject("settings").put("researchSelected",bad);rejects(v);}
         // The seen-task list travels too, so imported picks still show up (issue #117).
