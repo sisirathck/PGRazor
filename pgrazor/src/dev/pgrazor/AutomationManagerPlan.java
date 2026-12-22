@@ -37,7 +37,7 @@ final class AutomationManagerPlan {
     }
 
     enum Kind {
-        WALK("auto_walk", "Auto-walk", "Maximum nearby stops", 150, 500),
+        WALK("auto_walk", "Auto-walk", "Maximum nearby stops", 150, AutoWalkPlanner.MAX_STOPS),
         DAILIES("ez_dailies", "EZ Button Dailies", "", 150, 500),
         BREAK("break", "Break", "Duration (minutes)", 20, 240),
         ROCKET("auto_rocket", "Auto Rocket", "Number of battles", 3, 999),
@@ -102,7 +102,7 @@ final class AutomationManagerPlan {
              int routeCatchM, int routeSpinM, int routeSpeed, int walkDistanceM) {
             this.kind = kind;
             if (walkDistanceM < 0 || walkDistanceM > 100_000 || (walkDistanceM != 0 && kind != Kind.WALK)
-                    || routeCycles < 1 || routeCycles > 100 || (kind != Kind.WALK && routeCycles != 1))
+                    || routeCycles < 1 || routeCycles > 999 || (kind != Kind.WALK && routeCycles != 1))
                 throw new IllegalArgumentException("Invalid walk distance");
             this.walkDistanceM = walkDistanceM;
             if (!id.matches("[a-zA-Z0-9-]{1,48}")) throw new IllegalArgumentException("Invalid activity id");

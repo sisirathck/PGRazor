@@ -406,22 +406,18 @@ final class ManagerActivities {
         box.setPadding(pad, Theme.dp(ui, 6), pad, pad);
 
         final List<CheckBox> tasks = new ArrayList<>();
-        final SeekBar[] routeCycles = new SeekBar[1];
-        final SeekBar[] stopsHolder = new SeekBar[1];
+        final android.widget.EditText routeCycles = new android.widget.EditText(ui);
+        final android.widget.EditText stops = new android.widget.EditText(ui);
         final android.widget.EditText distance = new android.widget.EditText(ui);
         final int[] routeCatchVal = {step.routeCatchM};
         final int[] routeSpinVal = {step.routeSpinM};
 
-        // Deep link to existing settings screen
-        TextView[] linkVal = new TextView[1];
-        AutomationDesign.subRow(ui, box,
-            step.daily() ? "Choose daily tasks" : "Auto-walk settings",
-            linkVal, false, true,
-            v -> {
-                if (step.daily()) EzDailiesDialog.show(activity);
-                else AutoWalkDialog.show(activity);
-            });
-        linkVal[0].setText(step.daily() ? "EZ Button" : "Open");
+        if (step.daily()) {
+            TextView[] linkVal = new TextView[1];
+            AutomationDesign.subRow(ui, box, "Choose daily tasks", linkVal, false, true,
+                v -> EzDailiesDialog.show(activity));
+            linkVal[0].setText("EZ Button");
+        }
 
         if (step.daily()) {
             sectionLabel(box, "Daily Tasks · Current account");
@@ -493,15 +489,36 @@ final class ManagerActivities {
             routeCheck.setOnCheckedChangeListener((button, checked) ->
                 scoped.setVisibility(checked ? View.VISIBLE : View.GONE));
         } else {
-            stopsHolder[0] = slider(box, "Maximum nearby stops", step.count, 1, 500, "");
+            TextView stopsLabel = new TextView(ui);
+            stopsLabel.setText("Maximum nearby stops (1–" + AutoWalkPlanner.MAX_STOPS + ")");
+            stopsLabel.setTextSize(12.5f);
+            stopsLabel.setTextColor(AutomationDesign.textPrimary());
+            box.addView(stopsLabel);
+            stops.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+            stops.setSingleLine(true);
+            stops.setText(Integer.toString(step.count));
+            stops.setContentDescription("Maximum nearby stops");
+            box.addView(stops);
             TextView distanceLabel = new TextView(ui);
-            distanceLabel.setText("Distance limit (m) · 0 uses the full route");
+            distanceLabel.setText("Walking distance cap in meters (0 = no cap)");
+            distanceLabel.setTextSize(12.5f);
+            distanceLabel.setTextColor(AutomationDesign.textPrimary());
             box.addView(distanceLabel);
             distance.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+            distance.setSingleLine(true);
             distance.setText(Integer.toString(step.walkDistanceM));
             distance.setContentDescription("Distance limit in meters");
             box.addView(distance);
-            routeCycles[0] = slider(box, "Route cycles (1–100)", step.routeCycles, 1, 100, "");
+            TextView cycleLabel = new TextView(ui);
+            cycleLabel.setText("Route cycles (1–999)");
+            cycleLabel.setTextSize(12.5f);
+            cycleLabel.setTextColor(AutomationDesign.textPrimary());
+            box.addView(cycleLabel);
+            routeCycles.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+            routeCycles.setSingleLine(true);
+            routeCycles.setText(Integer.toString(step.routeCycles));
+            routeCycles.setContentDescription("Route cycles");
+            box.addView(routeCycles);
         }
 
         sectionLabel(box, "Activity Overrides · Slide left for global");
@@ -560,7 +577,21 @@ final class ManagerActivities {
             int nextRouteSpin = step.daily() ? routeSpinVal[0] : (spinM.getProgress() - 1);
             int nextRouteSpeed = routeSpeed != null ? (routeSpeed.getProgress() - 1) : (speed.getProgress() - 1);
             int meters = 0;
+            int stopCount = 0;
+            int passCount = 1;
             if (step.walk()) {
+                try { stopCount = Integer.parseInt(stops.getText().toString().trim()); }
+                catch (NumberFormatException invalid) { stopCount = 0; }
+                if (stopCount < 1 || stopCount > AutoWalkPlanner.MAX_STOPS) {
+                    stops.setError("Enter 1–" + AutoWalkPlanner.MAX_STOPS);
+                    return;
+                }
+                try { passCount = Integer.parseInt(routeCycles.getText().toString().trim()); }
+                catch (NumberFormatException invalid) { passCount = 0; }
+                if (passCount < 1 || passCount > 999) {
+                    routeCycles.setError("Enter 1–999");
+                    return;
+                }
                 try { meters = Integer.parseInt(distance.getText().toString().trim()); }
                 catch (NumberFormatException invalid) { meters = -1; }
                 if (meters < 0 || meters > 100_000) {
@@ -571,8 +602,8 @@ final class ManagerActivities {
             Step changed = new Step(
                 step.id, step.kind,
                 mask,
-                stopsHolder[0] == null ? 150 : stopsHolder[0].getProgress() + 1,
-                step.walk() ? (routeCycles[0].getProgress() + 1) : 1,
+                step.walk() ? stopCount : step.count,
+                step.walk() ? passCount : 1,
                 catchM.getProgress() - 1,
                 spinM.getProgress() - 1,
                 speed.getProgress() - 1,
@@ -624,22 +655,29 @@ final class ManagerActivities {
             box.addView(catchDuringBreak);
             box.addView(spinDuringBreak);
         } else {
-            Button settings = new Button(ui);
-            settings.setAllCaps(false);
-            settings.setText("Open " + step.title() + " settings");
-            settings.setOnClickListener(v -> {
-                switch (step.kind) {
-                    case ROCKET: AutoRocketDialog.show(activity); break;
-                    case RAID: AutoRaidDialog.show(activity); break;
-                    case MAX: AutoMaxDialog.show(activity); break;
-                    case GYM: AutoGymDialog.show(activity); break;
-                    case ROUTE: GameRoutesDialog.show(activity); break;
-                    case SCANNER: ShinyScanner.show(activity); break;
-                    case SNIPER: ShundoSniper.show(activity); break;
-                    default: break;
-                }
-            });
-            box.addView(settings);
+            if (step.kind == AutomationManagerPlan.Kind.ROUTE) {
+                TextView routeNote = new TextView(ui);
+                routeNote.setText("The route count is set above. AM starts eligible in-game Routes automatically.");
+                routeNote.setTextSize(12f);
+                routeNote.setTextColor(AutomationDesign.textMuted());
+                box.addView(routeNote);
+            } else {
+                Button settings = new Button(ui);
+                settings.setAllCaps(false);
+                settings.setText("Open " + step.title() + " settings");
+                settings.setOnClickListener(v -> {
+                    switch (step.kind) {
+                        case ROCKET: AutoRocketDialog.show(activity); break;
+                        case RAID: AutoRaidDialog.show(activity); break;
+                        case MAX: AutoMaxDialog.show(activity); break;
+                        case GYM: AutoGymDialog.show(activity); break;
+                        case SCANNER: ShinyScanner.show(activity); break;
+                        case SNIPER: ShundoSniper.show(activity); break;
+                        default: break;
+                    }
+                });
+                box.addView(settings);
+            }
         }
 
         AlertDialog dialog = new AlertDialog.Builder(ui)

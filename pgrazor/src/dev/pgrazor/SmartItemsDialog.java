@@ -10,6 +10,8 @@ import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
@@ -45,7 +47,7 @@ final class SmartItemsDialog {
         int pad = Theme.dp(ui, 16);
         root.setPadding(pad, 0, pad, pad);
         scroll.addView(root);
-        dialog = new AlertDialog.Builder(ui).setTitle("Smart Item Transfer").setView(scroll)
+        dialog = new AlertDialog.Builder(ui).setTitle("Item transfer rules").setView(scroll)
             .setNegativeButton("Cancel", null).setNeutralButton("Reset", null)
             .setPositiveButton("Save & apply", null).create();
         DialogLifecycle.bind(activity, dialog, () -> root.removeCallbacks(poll));
@@ -128,16 +130,28 @@ final class SmartItemsDialog {
         master.setChecked(draft.enabled);
         master.setOnCheckedChangeListener((v, on) -> draft.enabled = on);
         root.addView(master);
-        CheckBox smart = new CheckBox(ui);
+        line(root, "Transfer rules", null);
+        RadioGroup modes = new RadioGroup(ui);
+        modes.setOrientation(LinearLayout.VERTICAL);
+        RadioButton fixed = new RadioButton(ui);
+        fixed.setText("Use saved item transfer rules");
+        fixed.setId(View.generateViewId());
+        RadioButton smart = new RadioButton(ui);
         smart.setText("Smart Item Transfer");
-        smart.setChecked(draft.smart);
-        smart.setOnCheckedChangeListener((v, on) -> {
-            draft.smart = on;
-            build();
+        smart.setId(View.generateViewId());
+        modes.addView(fixed);
+        modes.addView(smart);
+        modes.check(draft.smart ? smart.getId() : fixed.getId());
+        modes.setOnCheckedChangeListener((group, checkedId) -> {
+            boolean nextSmart = checkedId == smart.getId();
+            if (draft.smart != nextSmart) {
+                draft.smart = nextSmart;
+                build();
+            }
         });
-        root.addView(smart);
+        root.addView(modes);
         if (!draft.smart) {
-            line(root, "Use the saved Auto-transfer item limits while AM runs.", null);
+            line(root, "The saved item limits are used while Automation Manager runs.", null);
             paint();
             return;
         }

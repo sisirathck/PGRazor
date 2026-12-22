@@ -184,7 +184,7 @@ public final class AutomationManagerDialog {
         final android.content.SharedPreferences layout = ManagerRules.layout(ui);
 
         TextView[] status = new TextView[1];
-        LinearLayout transfer = AutomationDesign.subRow(ui, container, "Smart Item Transfer", status, false, true,
+        LinearLayout transfer = AutomationDesign.subRow(ui, container, "Item transfer rules", status, false, true,
             v -> SmartItemsDialog.show(activity, ui, refreshRef[0]));
         refreshers.add(() -> {
             if (container.getVisibility() == View.VISIBLE) Control.requestItemCatalog();
@@ -686,40 +686,12 @@ public final class AutomationManagerDialog {
                     android.widget.Toast.makeText(ui, "Stop the active session to change plan cycles.", android.widget.Toast.LENGTH_SHORT).show();
                     return;
                 }
-                final int[] presets = {0, 1, 2, 3, 5, 10};
-                String[] labels = {
-                    "∞   Unlimited (0 — repeat until stopped)",
-                    "1×  Once",
-                    "2×  2 times",
-                    "3×  3 times",
-                    "5×  5 times",
-                    "10× 10 times",
-                    "Custom number (0–999)…"
-                };
-                int cur = AutomationManager.planCycles();
-                int sel = -1;
-                for (int i = 0; i < presets.length; i++) if (presets[i] == cur) sel = i;
-                AlertDialog dlg = new AlertDialog.Builder(ui)
-                    .setTitle("Repeat full plan")
-                    .setSingleChoiceItems(labels, sel, (d, which) -> {
-                        d.dismiss();
-                        if (which < presets.length) {
-                            AutomationManager.setPlanCycles(presets[which]);
-                            if (refreshRef[0] != null) refreshRef[0].run();
-                        } else {
-                            promptBoostNumber(activity, ui, "Repeat full plan (cycles)",
-                                "Run all activities in order this many times. Enter 0 for unlimited (max 999).",
-                                cur, 0, 999, n -> {
-                                    AutomationManager.setPlanCycles(n);
-                                    if (refreshRef[0] != null) refreshRef[0].run();
-                                });
-                        }
-                    })
-                    .setNegativeButton("Cancel", null)
-                    .create();
-                DialogLifecycle.bind(activity, dlg, () -> {});
-                dlg.show();
-                Theme.chrome(dlg);
+                promptBoostNumber(activity, ui, "Repeat full plan",
+                    "Enter how many times to run the full plan. 0 means repeat until stopped.",
+                    AutomationManager.planCycles(), 0, 999, n -> {
+                        AutomationManager.setPlanCycles(n);
+                        if (refreshRef[0] != null) refreshRef[0].run();
+                    });
             });
         final ManagerActivities editor = new ManagerActivities(activity, rules.activities.content);
         editorRef[0] = editor;
