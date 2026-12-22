@@ -24,6 +24,18 @@ int multi_inspect(const PgrVgpCandidateRequest *req,PgrVgpCandidateResult *out){
  int index=-1;for(uint32_t i=0;i<5;i++)if(multi_object(i)==req->target)index=int(i);assert(index>=0);
  out->key[0]='L';out->key[1]=char('0'+index);out->key_len=2;return PGR_VC_ELIGIBLE;
 }
+int spin_inspect(const PgrVgpCandidateRequest *req, PgrVgpCandidateResult *out) {
+ assert(req->action == PGR_VC_ACTION_SPIN);
+ if (req->target == multi_object(3)) return PGR_VC_NOT;  // cooling or otherwise ineligible
+ const int result = multi_inspect(req, out);
+ out->fort_handle = gcNew(fortObj.p(), 0);
+ return result;
+}
+int spin_location(void *target, double *lat, double *lon) {
+ *lat = 10;
+ *lon = target == multi_object(4) ? 20.001 : 20.0001;
+ return 1;
+}
 uint64_t idle_clock=0,idle_deadline=0;
 unsigned idle_enumerations=0;
 uint32_t last_discovery_kind=0;
@@ -66,7 +78,10 @@ void confirm_berry_then_throw(){
 void assert_clean(){PgrVgpControllerSample s{};assert(api->sample(&s)==0);if(s.roots||!roots.empty())std::fprintf(stderr,"roots=%llu handles=%zu phase=%u idle_clock=%llu\n",(unsigned long long)s.roots,roots.size(),s.phase,(unsigned long long)idle_clock);assert(s.roots==0&&roots.empty());}
 }
 extern "C" int pgr_smart_parse_settings(const char *text,size_t len,PgrSmartSettings *out){
- if(!out)return PGR_SMART_ERR_NULL_ARG;*out={};out->enabled=len>3&&text&&text[0]=='1'&&text[2]=='1';if(out->enabled&&std::string(text,len).find('L')!=std::string::npos)out->speed=5;return 0;
+ if(!out)return PGR_SMART_ERR_NULL_ARG;*out={};out->enabled=len>3&&text&&text[0]=='1'&&text[2]=='1';if(out->enabled&&std::string(text,len).find('L')!=std::string::npos)out->speed=5;
+ out->auto_area_catch_m = -1;
+ out->auto_area_spin_m = std::string(text,len) == "managed spin" ? 35 : -1;
+ return 0;
 }
 extern "C" int pgr_smart_ensure_bound(uint64_t owner){assert(owner==tid);return 0;}
 extern "C" int pgr_smart_spawn_fresh(void *target,uint64_t owner){assert((any_target||target==candObj.p())&&owner==tid);return 1;}
@@ -84,6 +99,7 @@ extern "C" int pgr_smart_berry_success(void *response,uint64_t owner){assert(res
 extern "C" const void *pgrazor_runtime_transport_api(uint32_t version){return version==1?&smart_transport:nullptr;}
 extern "C" const void *pgrazor_vgp_actions_api(uint32_t version){return version==2?&selected_api:nullptr;}
 extern "C" void pgr_vgp_smart_escape_status(int32_t);
+extern "C" void pgr_vgp_controller_spin_locator(int (*)(void *, double *, double *));
 int main(){
  api=static_cast<const PgrVgpControllerApi*>(pgrazor_vgp_controller_api(1));assert(api);tid=gettid();
  smart_transport.version=1;smart_transport.size=sizeof(smart_transport);smart_transport.get_string=smart_string;smart_transport.emit=smart_emit;
@@ -183,6 +199,43 @@ int main(){
   assert(api->transfer_feedback(token,PGR_VGC_FB_SUCCESS,tid)==0);
   o=run(t);assert(o.status==PGR_VGC_ST_TRANSFERRED&&o.phase==PGR_VGC_PH_NONE);assert_clean();
   any_target=false;desired_berry=705;smart_text="1;1;3;0;1;1500;30;3;1;";DSC.at=dsc_at;CND.inspect=cnd_inspect;}
+ // Three eligible stops are discovered in one sweep. A cooling stop and a
+ // stop outside the configured radius never enter the queue.
+ {
+  resetScenario();
+  smart_text = "managed spin";
+  DSC.at = multi_at;
+  DSC.enumerate = idle_enumerate;
+  CND.inspect = spin_inspect;
+  pgr_vgp_controller_spin_locator(spin_location);
+  g_count = 5;
+  idle_enumerations = 0;
+  auto spin = makeTick();
+  spin.mask = 2;
+  spin.flags |= PGR_VGC_TF_MAP_VISIBLE;
+  assert(!(run(spin).flags & PGR_VGC_EV_SPIN_ISSUED));
+  g_pollRc = PGR_VR_DONE;
+  for (int i = 0; i < 3; ++i) {
+   const uint64_t deadline = clock_ms() + (i == 0 ? 1000 : 900);
+   auto o = run(spin);
+   while (!(o.flags & PGR_VGC_EV_SPIN_ISSUED) && clock_ms() < deadline) {
+    usleep(20000);
+    o = run(spin);
+   }
+   assert(o.flags & PGR_VGC_EV_SPIN_ISSUED);
+   assert(idle_enumerations == 1 && g_seen.count("L" + std::to_string(i)));
+   o = run(spin);
+   assert((o.flags & PGR_VGC_EV_SPIN_RESULT) && o.success);
+  }
+  assert(g_seen.size() == 3);
+  spin.mask = 0;
+  run(spin);
+  assert_clean();
+  pgr_vgp_controller_spin_locator(nullptr);
+  DSC.at = dsc_at;
+  DSC.enumerate = dsc_enumerate;
+  CND.inspect = cnd_inspect;
+ }
  {const int thrown=selected_calls,berries=berry_calls;
   begin_wait();assert(api->stop(tid)==0);assert_clean();next_poll();step();assert(selected_calls==thrown&&berry_calls==berries);assert_clean();}
  std::puts("smart catch production controller pacing, berry confirmation, retry cap, cancellation and Ludicrous lanes passed");

@@ -425,6 +425,14 @@ struct SpinSweep {
   uint32_t count = 0, lastCount = 0;
   std::vector<double> plat, plon;
   std::vector<uint8_t> known;
+  // Indices into arr, in discovery order. Reinspect each stop and its distance before sending.
+  std::vector<uint32_t> queued;
+  size_t next = 0;
+  int32_t batchBaseRadius = 0, batchRadius = 0;
+  bool batchRoll = false;
+
+  bool pending() const { return next < queued.size(); }
+  void clearBatch() { queued.clear(); next = 0; }
 } spinSweep;
 // Metres between two points; NaN when either is not a finite coordinate (so no comparison passes).
 double metersBetween(double lat1, double lon1, double lat2, double lon2) {
@@ -925,6 +933,7 @@ void tickSpinPending(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uin
   if (rc < 0) { pauseError(o, rc); return; }
   if (rc == PGR_VR_PENDING) {
     if (now > spinPend.deadline) {
+      spinSweepDrop();
       dropSpin(o);
       dropAllCatch(o);
       if (!xfer.handed) clearTransfer(o, false);  // nor is a transfer not yet handed to the host started
@@ -957,7 +966,9 @@ void tickSpinPending(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uin
     spinRetry(owner, spinPend);
   }
   dropSpin(o);
-  spinNextAt = now + (success ? 1000 : 2500);  // the next stop 1 s after a spin; a failed one backs off
+  // A queued AM sweep uses the same short gap as tap-triggered Area Spin.
+  spinNextAt = now + (success ? (spinSweep.pending() ? 300 : 1000) : 2500);
+  if (spinSweep.pending()) spinScanAt = spinNextAt;
   o->flags |= PGR_VGC_EV_ITEM_CLEANUP | PGR_VGC_EV_SPIN_RESULT;
   o->success = success;
   setStatus(o, success ? PGR_VGC_ST_SPUN : PGR_VGC_ST_SPIN_FAIL);
@@ -1070,6 +1081,7 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
                                              : 0;
   const bool canCatch = catchLane && catchBlock == 0;
   const bool canSpin = spinLane && (in->mask & 2) && baseSpinRadiusM != 0 && totalItems < maxItems;
+  if (spinLane && !canSpin) spinSweep.clearBatch();
   if (!canCatch && !canSpin) {
     const uint32_t why = catchBlock ? catchBlock : spinLane && (in->mask & 2) ? PGR_VGC_ST_ITEM_FULL : 0;
     if (why) setStatus(o, why);
@@ -1098,7 +1110,13 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
   const bool rollCatch = canCatch && baseCatchRadiusM > 0 && (in->flags & PGR_VGC_TF_ROLL_CATCH);
   const bool rollSpin = canSpin && baseSpinRadiusM > 0 && (in->flags & PGR_VGC_TF_ROLL_SPIN);
   const int32_t catchRadiusM = rollCatch ? (rolledCatchRadius = rollAttemptRadius(50)) : baseCatchRadiusM;
-  const int32_t spinRadiusM = rollSpin ? (rolledSpinRadius = rollAttemptRadius(80)) : baseSpinRadiusM;
+  if (spinLane && spinForget.exchange(false)) spinSweepDrop();
+  const bool drainingSpin = canSpin && spinSweep.pending() &&
+      spinSweep.batchBaseRadius == baseSpinRadiusM && spinSweep.batchRoll == rollSpin &&
+      usableLocation(in->lat, in->lon) && rootGet(spinSweep.arr);
+  if (spinLane && !drainingSpin) spinSweep.clearBatch();
+  const int32_t spinRadiusM = drainingSpin ? spinSweep.batchRadius
+      : rollSpin ? (rolledSpinRadius = rollAttemptRadius(80)) : baseSpinRadiusM;
 
   for (uint32_t a = 0; a < 2; a++) {
     const bool isCatch = actions[a] == PGR_VGC_PH_CATCH;
@@ -1113,8 +1131,7 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
     const SpinLocator locate = isCatch ? nullptr : spinLocator.load(std::memory_order_acquire);
     if (!isCatch) { spinTraceEvent(now); spinTrace.scans++; }
     bool sweep = false;  // this pass walks the kept stop array
-    if (!isCatch && spinForget.exchange(false)) spinSweepDrop();
-    if (locate && spinSweepFresh(now, in->lat, in->lon)) {
+    if (locate && ((!isCatch && drainingSpin) || spinSweepFresh(now, in->lat, in->lon))) {
       arrHandle = rootNew(rootGet(spinSweep.arr));  // OWNED (a second root on the kept array)
       if (!arrHandle) { cleanup(); pauseError(o, -20); return false; }
       en.count = spinSweep.count;
@@ -1142,6 +1159,7 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
     }
 
     PGR_LAP(scanLap, "vgp_enumerate");
+    const bool drain = !isCatch && drainingSpin;
     std::vector<uint32_t> indices;
     PgrSmartSettings catchList{};
     if(isCatch)pgr_smart_parse_settings(catchCfg.data(),catchCfg.size(),&catchList);
@@ -1178,7 +1196,7 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
       }
       smartArrival.swap(current);std::sort(ordered.begin(),ordered.end());
       for(const auto &entry:ordered)indices.push_back(entry.second);
-    }else{for(uint32_t i=0;i<en.count;++i)indices.push_back(i);}
+    }else if(!drain){for(uint32_t i=0;i<en.count;++i)indices.push_back(i);}
     PGR_LAP(scanLap, "vgp_order");
     struct PassLap{pgr_perf::Lap &lap;bool isCatch;~PassLap(){if(isCatch)PGR_LAP(lap,"vgp_pass_catch");else PGR_LAP(lap,"vgp_pass_spin");}} passLap{scanLap,isCatch};
     // A new stop array: read every stop's position first (one pass, no inspection), then decide whether
@@ -1199,11 +1217,15 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
       }
       spinSweep.located = true;
     }
-    const bool skipFar = sweep && spinSweep.located && indices.size() <= spinSweep.count &&
+    const bool skipFar = !drain && sweep && spinSweep.located && indices.size() <= spinSweep.count &&
                          !spinDistrust && spinSweepPlausible(in->lat, in->lon);
     const uint32_t verifyFrom = skipFar && spinSweep.count ? spinVerifyCursor % spinSweep.count : 0;
     if (skipFar && spinSweep.count) spinVerifyCursor = (verifyFrom + kSweepVerifyPerScan) % spinSweep.count;
-    for (uint32_t i : indices) {
+    const bool collect = !isCatch && baseSpinRadiusM > 0 && sweep && !drain;
+    const auto &candidates = drain ? spinSweep.queued : indices;
+    for (size_t pos = drain ? spinSweep.next : 0; pos < candidates.size(); ++pos) {
+      const uint32_t i = candidates[pos];
+      if (drain) spinSweep.next = pos + 1;
       // A stop already known to be out of reach costs nothing: no element read, no managed call
       // (except for this scan's slice, which is inspected to check the distances against the game).
       const double maxSpinDist = !isCatch && spinRadiusM > 0 ? std::min(kSpinReachM, double(spinRadiusM)) : kSpinReachM;
@@ -1245,6 +1267,7 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
         break;
       }
       if(!isCatch&&(issueSpinRadiusM>=0||spinRadiusM>=0)&&issueConfig!=catchCfg){
+        spinSweep.clearBatch();
         rootFree(cand);
         break;
       }
@@ -1301,6 +1324,12 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
         if(smart)++discoveryTrace.recent;
         if (isCatch) recent++;
         if (fort) rootFree(fort);
+        rootFree(cand);
+        continue;
+      }
+      if (collect) {
+        spinSweep.queued.push_back(i);
+        rootFree(fort);
         rootFree(cand);
         continue;
       }
@@ -1394,6 +1423,12 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
       // Ludicrous: keep filling free catch lanes from this scan's candidates.
       if (isCatch && res == ISSUE_OK && lanes > 1 && freeCatchLane(lanes)) continue;
       break;  // this lane is served: go on to the other one
+    }
+    if (collect && spinSweep.pending()) {
+      spinSweep.batchBaseRadius = baseSpinRadiusM;
+      spinSweep.batchRadius = spinRadiusM;
+      spinSweep.batchRoll = rollSpin;
+      spinScanAt = now;  // the next tick may issue the first queued spin
     }
     rootFree(arrHandle);
   }
