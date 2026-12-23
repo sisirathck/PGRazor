@@ -2307,6 +2307,13 @@ public final class Control {
             if (recordDashboardEvent()) aodCatches.transfer(kind, detail);
             if ("aod-transfer".equals(kind)) return;
         }
+        if ("quick-close".equals(kind) && detail != null && detail.startsWith("{") && recordDashboardEvent()) {
+            try {
+                org.json.JSONObject o = new org.json.JSONObject(detail);
+                String inner = o.optString("kind", "");
+                if (inner.startsWith("transfer-")) aodCatches.transfer(inner, detail);
+            } catch (Exception ignored) {}
+        }
         if (screenBlankActive() && kind != null && detail != null) {
             long now = SystemClock.elapsedRealtime();
             if (kind.startsWith("auto-") || kind.startsWith("battle-") || kind.startsWith("rocket-") || "aod-battle".equals(kind))
