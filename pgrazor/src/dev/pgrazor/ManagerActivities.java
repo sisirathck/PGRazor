@@ -28,10 +28,12 @@ final class ManagerActivities {
     private final LinearLayout cards;
     private final DragReorder reorder;
     private final Button footerAdd;
+    private final boolean phone;
     private String rendered;
     private Runnable update;
 
-    ManagerActivities(Activity activity, LinearLayout body) {
+    ManagerActivities(Activity activity, LinearLayout body, boolean phone) {
+        this.phone = phone;
         this.activity = activity;
         this.ui = body.getContext();
         installUiBridge();
@@ -52,7 +54,8 @@ final class ManagerActivities {
         footerAdd.setStateListAnimator(null);
         footerAdd.setElevation(0);
         footerAdd.setOnClickListener(v -> openAddPicker());
-        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(-1, Theme.dp(ui, 40));
+        if (phone) footerAdd.setMinHeight(Theme.dp(ui, 48));
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(-1, phone ? -2 : Theme.dp(ui, 40));
         alp.topMargin = Theme.dp(ui, 8);
         body.addView(footerAdd, alp);
         styleFooterAdd();
@@ -224,10 +227,19 @@ final class ManagerActivities {
             row.setTag(step);
             cards.addView(row, new LinearLayout.LayoutParams(-1, -2));
 
+            // Keep the outer row as the tagged drag target and click handler.
+            LinearLayout details = row;
+            if (phone && !active) {
+                row.setOrientation(LinearLayout.VERTICAL);
+                details = new LinearLayout(ui);
+                details.setGravity(Gravity.CENTER_VERTICAL);
+                row.addView(details, -1, -2);
+            }
+
             // ⋮⋮ drag grip handle
             AutomationDesign.GripDots grip = new AutomationDesign.GripDots(ui, step.title());
             grip.setVisibility(active ? View.GONE : View.VISIBLE);
-            row.addView(grip, new LinearLayout.LayoutParams(Theme.dp(ui, 22), Theme.dp(ui, 38)));
+            details.addView(grip, new LinearLayout.LayoutParams(Theme.dp(ui, phone ? 48 : 22), Theme.dp(ui, phone ? 48 : 38)));
             if (!active) reorder.grip(row, grip);
 
             // Priority number badge (1, 2, 3...)
@@ -245,7 +257,7 @@ final class ManagerActivities {
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(Theme.dp(ui, 24), Theme.dp(ui, 24));
             blp.leftMargin = active ? Theme.dp(ui, 4) : Theme.dp(ui, 2);
             blp.rightMargin = Theme.dp(ui, 9);
-            row.addView(badge, blp);
+            details.addView(badge, blp);
 
             // Title + crisp 1-line summary (+ inline daily status pill for EZ Button Dailies)
             LinearLayout textCol = column();
@@ -254,7 +266,8 @@ final class ManagerActivities {
             title.setTextSize(13.5f);
             title.setTypeface(Theme.medium());
             title.setTextColor(AutomationDesign.textPrimary());
-            title.setSingleLine(true);
+            title.setSingleLine(!phone);
+            if (phone) title.setMaxLines(2);
             title.setEllipsize(TextUtils.TruncateAt.END);
             textCol.addView(title);
 
@@ -285,18 +298,27 @@ final class ManagerActivities {
                 sub.setText(summary.toString());
                 sub.setTextSize(11.5f);
                 sub.setTextColor(isCurrent ? AutomationDesign.teal() : AutomationDesign.textMuted());
-                sub.setSingleLine(true);
+                sub.setSingleLine(!phone);
+                if (phone) sub.setMaxLines(2);
                 sub.setEllipsize(TextUtils.TruncateAt.END);
                 textCol.addView(sub);
             }
-            row.addView(textCol, new LinearLayout.LayoutParams(0, -2, 1f));
+            details.addView(textCol, new LinearLayout.LayoutParams(0, -2, 1f));
 
             if (!active) {
-                addRowAction(row, "⚙", "Configure " + step.title(), AutomationDesign.teal(),
+                LinearLayout actions = row;
+                if (phone) {
+                    actions = new LinearLayout(ui);
+                    actions.setGravity(Gravity.END);
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+                    lp.topMargin = Theme.dp(ui, 6);
+                    row.addView(actions, lp);
+                }
+                addRowAction(actions, "⚙", "Configure " + step.title(), AutomationDesign.teal(),
                     () -> edit(index, step));
-                addRowAction(row, "⧉", "Duplicate " + step.title(), AutomationDesign.teal(),
+                addRowAction(actions, "⧉", "Duplicate " + step.title(), AutomationDesign.teal(),
                     () -> duplicateAt(index));
-                addRowAction(row, "×", "Delete " + step.title(), AutomationDesign.danger(),
+                addRowAction(actions, "×", "Delete " + step.title(), AutomationDesign.danger(),
                     () -> confirmDelete(step));
             }
 
@@ -321,7 +343,7 @@ final class ManagerActivities {
         button.setContentDescription(label);
         button.setFocusable(true);
         button.setOnClickListener(v -> action.run());
-        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(Theme.dp(ui, 40), Theme.dp(ui, 44));
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(Theme.dp(ui, phone ? 48 : 40), Theme.dp(ui, phone ? 48 : 44));
         size.leftMargin = Theme.dp(ui, 3);
         row.addView(button, size);
     }

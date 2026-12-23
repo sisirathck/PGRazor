@@ -1053,6 +1053,11 @@ public final class AutomationManagerDialog {
         final Context ui = Theme.wrap(activity);
         final AlertDialog[] dialogRef = new AlertDialog[1];
 
+        android.content.res.Configuration config = ui.getResources().getConfiguration();
+        final boolean phone = config.screenWidthDp < 412;
+        final boolean stackControls = phone && (config.screenWidthDp < 360 || config.fontScale > 1.1f);
+        final int target = Theme.dp(ui, phone ? 48 : 40);
+
         // Keep only Done fixed so the controls and plan share the phone's scroll viewport.
         final LinearLayout root = new LinearLayout(ui);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -1083,7 +1088,8 @@ public final class AutomationManagerDialog {
         titleTv.setText("Automation Manager");
         titleTv.setTextSize(18f);
         titleTv.setTypeface(Theme.medium());
-        titleTv.setSingleLine(true);
+        titleTv.setSingleLine(!phone);
+        if (phone) titleTv.setMaxLines(2);
         titleTv.setEllipsize(TextUtils.TruncateAt.END);
         titleRow.addView(titleTv, new LinearLayout.LayoutParams(0, -2, 1f));
 
@@ -1101,6 +1107,13 @@ public final class AutomationManagerDialog {
         LinearLayout.LayoutParams amlp = new LinearLayout.LayoutParams(-2, -2);
         amlp.leftMargin = Theme.dp(ui, 6);
         titleRow.addView(amMapBtn, amlp);
+
+        if (phone) {
+            for (TextView chip : new TextView[]{searchBtn, helpBtn, amMapBtn}) {
+                chip.setMinimumWidth(target);
+                chip.setMinimumHeight(target);
+            }
+        }
 
         final EditText searchInput = new EditText(ui);
         searchInput.setSingleLine(true);
@@ -1130,20 +1143,24 @@ public final class AutomationManagerDialog {
         picker.setPadding(Theme.dp(ui, 12), 0, Theme.dp(ui, 12), 0);
         picker.setStateListAnimator(null);
         picker.setElevation(0);
-        LinearLayout.LayoutParams pickerLp = new LinearLayout.LayoutParams(0, Theme.dp(ui, 40), 1f);
+        LinearLayout.LayoutParams pickerLp = new LinearLayout.LayoutParams(0, target, 1f);
         pickerLp.rightMargin = Theme.dp(ui, 7);
         presetRow.addView(picker, pickerLp);
 
         final Button saveBtn = new Button(ui);
         saveBtn.setAllCaps(false);
         saveBtn.setText("Save");
+        if (phone) {
+            saveBtn.setMinWidth(target);
+            saveBtn.setMinimumWidth(target);
+        }
         saveBtn.setSingleLine(true);
         saveBtn.setTextSize(12.5f);
         saveBtn.setTypeface(Theme.medium());
         saveBtn.setPadding(Theme.dp(ui, 12), 0, Theme.dp(ui, 12), 0);
         saveBtn.setStateListAnimator(null);
         saveBtn.setElevation(0);
-        LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(-2, Theme.dp(ui, 40));
+        LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(-2, target);
         saveLp.rightMargin = Theme.dp(ui, 7);
         presetRow.addView(saveBtn, saveLp);
 
@@ -1156,7 +1173,7 @@ public final class AutomationManagerDialog {
         overflowBtn.setPadding(Theme.dp(ui, 10), 0, Theme.dp(ui, 10), 0);
         overflowBtn.setStateListAnimator(null);
         overflowBtn.setElevation(0);
-        presetRow.addView(overflowBtn, new LinearLayout.LayoutParams(Theme.dp(ui, 40), Theme.dp(ui, 40)));
+        presetRow.addView(overflowBtn, new LinearLayout.LayoutParams(target, target));
 
         // Compact Live Status & Activity Log strip
         final LinearLayout statusCard = new LinearLayout(ui);
@@ -1195,7 +1212,10 @@ public final class AutomationManagerDialog {
         statusLog.setPadding(Theme.dp(ui, 10), Theme.dp(ui, 6), Theme.dp(ui, 10), Theme.dp(ui, 7));
         ScrollView console = new ScrollView(ui);
         console.addView(statusLog);
-        console.setOnTouchListener((v, event) -> {
+        if (phone) {
+            // Let Android pass unconsumed drags at either log boundary to the page.
+            console.setNestedScrollingEnabled(true);
+        } else console.setOnTouchListener((v, event) -> {
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN
                     && (v.canScrollVertically(1) || v.canScrollVertically(-1))) {
                 v.getParent().requestDisallowInterceptTouchEvent(true);
@@ -1218,6 +1238,12 @@ public final class AutomationManagerDialog {
         enabled.setMinHeight(Theme.dp(ui, 44));
         enabled.setPadding(Theme.dp(ui, 14), Theme.dp(ui, 8), Theme.dp(ui, 14), Theme.dp(ui, 8));
         final LinearLayout planControls = new LinearLayout(ui);
+        LinearLayout secondary = planControls;
+        if (stackControls) {
+            planControls.setOrientation(LinearLayout.VERTICAL);
+            secondary = new LinearLayout(ui);
+            planControls.addView(secondary, -1, -2);
+        }
         final Button pausePlan = new Button(ui);
         final Button skipPlan = new Button(ui);
         skipPlan.setText("Skip");
@@ -1229,11 +1255,27 @@ public final class AutomationManagerDialog {
             control.setTextColor(Color.WHITE);
             LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, -2, 1);
             cell.rightMargin = Theme.dp(ui, 4);
-            planControls.addView(control, cell);
+            if (phone) {
+                control.setMinHeight(target);
+                control.setTextSize(14f);
+                control.setTypeface(Theme.medium());
+                control.setPadding(Theme.dp(ui, 4), 0, Theme.dp(ui, 4), 0);
+            }
+            if (stackControls) {
+                cell.bottomMargin = Theme.dp(ui, 6);
+                if (control == skipPlan) cell.rightMargin = 0;
+            }
+            secondary.addView(control, cell);
         }
         enabled.setMinimumWidth(0);
         enabled.setMinWidth(0);
-        planControls.addView(enabled, new LinearLayout.LayoutParams(0, -2, 1.25f));
+        if (phone) {
+            enabled.setMinHeight(target);
+            enabled.setPadding(Theme.dp(ui, 4), 0, Theme.dp(ui, 4), 0);
+        }
+        planControls.addView(enabled, stackControls
+            ? new LinearLayout.LayoutParams(-1, -2)
+            : new LinearLayout.LayoutParams(0, -2, 1.25f));
         topHeader.addView(planControls, new LinearLayout.LayoutParams(-1, -2));
 
         final View headerRule = AutomationDesign.divider(ui);
@@ -1265,7 +1307,7 @@ public final class AutomationManagerDialog {
                         if (refreshRef[0] != null) refreshRef[0].run();
                     });
             });
-        final ManagerActivities editor = new ManagerActivities(activity, rules.activities.content);
+        final ManagerActivities editor = new ManagerActivities(activity, rules.activities.content, phone);
         editorRef[0] = editor;
 
         rules.spinManager.addSearchKeywords("pokestop spin limit cap rolling 24 hours remaining manual usage");
@@ -1434,7 +1476,7 @@ public final class AutomationManagerDialog {
 
         final LinearLayout bottomBar = new LinearLayout(ui);
         bottomBar.setOrientation(LinearLayout.VERTICAL);
-        bottomBar.setPadding(Theme.dp(ui, 14), Theme.dp(ui, 10), Theme.dp(ui, 14), Theme.dp(ui, 12));
+        bottomBar.setPadding(Theme.dp(ui, 14), Theme.dp(ui, phone ? 5 : 10), Theme.dp(ui, 14), Theme.dp(ui, phone ? 5 : 12));
         root.addView(bottomBar, new LinearLayout.LayoutParams(-1, -2));
 
         final LinearLayout previewRow = new LinearLayout(ui);
@@ -1474,11 +1516,11 @@ public final class AutomationManagerDialog {
         doneBtn.setTypeface(Theme.medium());
         doneBtn.setStateListAnimator(null);
         doneBtn.setElevation(0);
-        doneBtn.setMinHeight(Theme.dp(ui, 44));
+        doneBtn.setMinHeight(Theme.dp(ui, phone ? 48 : 44));
         doneBtn.setOnClickListener(v -> {
             if (dialogRef[0] != null) dialogRef[0].dismiss();
         });
-        bottomBar.addView(doneBtn, new LinearLayout.LayoutParams(-1, Theme.dp(ui, 44)));
+        bottomBar.addView(doneBtn, new LinearLayout.LayoutParams(-1, phone ? -2 : Theme.dp(ui, 44)));
 
         // =========================================================================
         // STYLING & LIVE REFRESH
@@ -1797,6 +1839,14 @@ public final class AutomationManagerDialog {
                     AutomationDesign.tier0Canvas(), AutomationDesign.tier1Stroke(), 16f));
                 int maxH = Math.round(ui.getResources().getDisplayMetrics().heightPixels * 0.90f);
                 int maxW = Math.round(ui.getResources().getDisplayMetrics().widthPixels * 0.95f);
+                if (phone) {
+                    android.graphics.Rect visible = new android.graphics.Rect();
+                    activity.getWindow().getDecorView().getWindowVisibleDisplayFrame(visible);
+                    if (!visible.isEmpty()) {
+                        maxW = Math.round(visible.width() * .98f);
+                        maxH = Math.round(visible.height() * .95f);
+                    }
+                }
                 w.setLayout(maxW, maxH);
             }
             handler.post(refresh);
