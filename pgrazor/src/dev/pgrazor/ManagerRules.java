@@ -190,6 +190,14 @@ final class ManagerRules {
             }
             header.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1f));
 
+            LinearLayout actions = header;
+            if (headerAddClick != null && AutomationManagerDialog.phoneLayout(ui)) {
+                actions = new LinearLayout(ui);
+                actions.setGravity(Gravity.CENTER_VERTICAL);
+                actions.setPadding(padH, 0, padH, Theme.dp(ui, 8));
+                card.addView(actions, -1, -2);
+            }
+
             if (headerCyclesClick != null) {
                 headerCycles = AutomationDesign.mutedPill(ui, "∞");
                 headerCycles.setTextSize(11.5f);
@@ -201,7 +209,12 @@ final class ManagerRules {
                 LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, -2);
                 clp.leftMargin = Theme.dp(ui, 4);
                 clp.rightMargin = Theme.dp(ui, 2);
-                header.addView(headerCycles, clp);
+                if (actions != header) {
+                    headerCycles.setMinimumHeight(Theme.dp(ui, 48));
+                    headerCycles.setGravity(Gravity.CENTER);
+                    clp.weight = 1f;
+                }
+                actions.addView(headerCycles, clp);
             } else {
                 headerCycles = null;
             }
@@ -216,7 +229,12 @@ final class ManagerRules {
                 LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(-2, -2);
                 alp.leftMargin = Theme.dp(ui, 4);
                 alp.rightMargin = Theme.dp(ui, 4);
-                header.addView(headerAction, alp);
+                if (actions != header) {
+                    headerAction.setMinimumHeight(Theme.dp(ui, 48));
+                    headerAction.setGravity(Gravity.CENTER);
+                    alp.weight = 1f;
+                }
+                actions.addView(headerAction, alp);
             } else {
                 headerAction = null;
             }

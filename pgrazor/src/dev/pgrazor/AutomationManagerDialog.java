@@ -1048,13 +1048,17 @@ public final class AutomationManagerDialog {
         });
     }
 
+    static boolean phoneLayout(Context ui) {
+        return ui.getResources().getConfiguration().screenWidthDp < 412;
+    }
+
     public static void show(Activity activity) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         final Context ui = Theme.wrap(activity);
         final AlertDialog[] dialogRef = new AlertDialog[1];
 
         android.content.res.Configuration config = ui.getResources().getConfiguration();
-        final boolean phone = config.screenWidthDp < 412;
+        final boolean phone = phoneLayout(ui);
         final boolean stackControls = phone && (config.screenWidthDp < 360 || config.fontScale > 1.1f);
         final int target = Theme.dp(ui, phone ? 48 : 40);
 
@@ -1091,7 +1095,13 @@ public final class AutomationManagerDialog {
         titleTv.setSingleLine(!phone);
         if (phone) titleTv.setMaxLines(2);
         titleTv.setEllipsize(TextUtils.TruncateAt.END);
-        titleRow.addView(titleTv, new LinearLayout.LayoutParams(0, -2, 1f));
+        if (stackControls) {
+            titleTv.setGravity(Gravity.CENTER);
+            titleTv.setPadding(0, 0, 0, Theme.dp(ui, 6));
+            topHeader.addView(titleTv, 0, new LinearLayout.LayoutParams(-1, -2));
+        } else {
+            titleRow.addView(titleTv, new LinearLayout.LayoutParams(0, -2, 1f));
+        }
 
         final TextView searchBtn = headerChip(ui, "⌕", "Search settings");
         LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(-2, -2);
@@ -1110,6 +1120,12 @@ public final class AutomationManagerDialog {
 
         if (phone) {
             for (TextView chip : new TextView[]{searchBtn, helpBtn, amMapBtn}) {
+                if (stackControls) {
+                    LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) chip.getLayoutParams();
+                    lp.width = 0;
+                    lp.weight = 1f;
+                    if (chip == searchBtn) lp.leftMargin = 0;
+                }
                 chip.setMinimumWidth(target);
                 chip.setMinimumHeight(target);
             }
@@ -1215,13 +1231,15 @@ public final class AutomationManagerDialog {
         if (phone) {
             // Let Android pass unconsumed drags at either log boundary to the page.
             console.setNestedScrollingEnabled(true);
-        } else console.setOnTouchListener((v, event) -> {
-            if (event.getActionMasked() == MotionEvent.ACTION_DOWN
-                    && (v.canScrollVertically(1) || v.canScrollVertically(-1))) {
-                v.getParent().requestDisallowInterceptTouchEvent(true);
-            }
-            return false;
-        });
+        } else {
+            console.setOnTouchListener((v, event) -> {
+                if (event.getActionMasked() == MotionEvent.ACTION_DOWN
+                        && (v.canScrollVertically(1) || v.canScrollVertically(-1))) {
+                    v.getParent().requestDisallowInterceptTouchEvent(true);
+                }
+                return false;
+            });
+        }
         statusCard.addView(console, -1, Theme.dp(ui, 54));
 
         // Primary Start / Stop CTA
@@ -1482,7 +1500,7 @@ public final class AutomationManagerDialog {
         final LinearLayout previewRow = new LinearLayout(ui);
         previewRow.setOrientation(LinearLayout.HORIZONTAL);
         previewRow.setGravity(Gravity.CENTER_VERTICAL);
-        previewRow.setMinimumHeight(Theme.dp(ui, 44));
+        previewRow.setMinimumHeight(Theme.dp(ui, phone ? 48 : 44));
         previewRow.setPadding(Theme.dp(ui, 12), Theme.dp(ui, 8), Theme.dp(ui, 12), Theme.dp(ui, 8));
         previewRow.setClickable(true);
         previewRow.setFocusable(true);
