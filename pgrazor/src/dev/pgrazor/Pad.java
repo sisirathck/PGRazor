@@ -774,7 +774,7 @@ public final class Pad {
             if (now-lastPositionCheck >= 5000 && Control.engine.enabled) {
                 lastPositionCheck = now;
                 // Sample movement every five seconds, stationary once a minute; preserve room for failure evidence.
-                String where = String.format(Locale.US, "lat=%.7f lon=%.7f speed=%.3f walking=%s idleWalking=%s", Control.engine.latitude, Control.engine.longitude, Control.engine.metersPerSecond(), Control.engine.walking, Control.engine.idleWalkingActive());
+                String where = String.format(Locale.US, "lat=%.7f lon=%.7f speed=%.3f walking=%s idleWalking=%s paused=%s bird=%s rem=%.1f", Control.engine.latitude, Control.engine.longitude, Control.engine.metersPerSecond(), Control.engine.walking, Control.engine.idleWalkingActive(), Control.managerPaused(), OneShotAutomation.birdPausesWalk(), Control.engine.routeDistanceRemaining());
                 if (!where.equals(lastPosition) || now-lastLog >= 60000) {
                     lastLog = now; lastPosition = where;
                     Control.event("position", where + String.format(Locale.US, " reads=%d/%d", Control.latitudeReads, Control.longitudeReads));

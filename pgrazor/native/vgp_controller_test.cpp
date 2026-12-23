@@ -464,21 +464,35 @@ int main(int argc, char **argv) {
     t.flags |= token << PGR_VGC_SPIN_TOKEN_SHIFT;
     return run(t);
   };
-  auto refuseSpin = [&](uint32_t token) {
+  auto refuseSpin = [&](uint32_t token, int32_t code) {
     g_seen.clear(); g_pollRc = PGR_VR_PENDING;
     assert(managed(token).flags & PGR_VGC_EV_SPIN_ISSUED);
-    g_pollRc = PGR_VR_DONE; g_success = false; g_catchStatus = 2;
+    g_pollRc = PGR_VR_DONE; g_success = false; g_catchStatus = code;
     const auto result = managed(token);
-    assert((result.flags & PGR_VGC_EV_SPIN_RESULT) && result.status_known && result.result_status == 2);
+    assert((result.flags & PGR_VGC_EV_SPIN_RESULT) && result.status_known && result.result_status == code);
     usleep(2600 * 1000);
   };
   assert(!(managed(PGR_VGC_SPIN_TOKEN_HOLD).flags & PGR_VGC_EV_SPIN_ISSUED));
-  refuseSpin(1);
+  // Non-cap errors (2=OUT_OF_RANGE, 3=IN_COOLDOWN_PERIOD, 4=INVENTORY_FULL) must NOT pause spinning.
+  for (int32_t code : {2, 3, 4}) {
+    g_spinKey = "sSTOP";
+    refuseSpin(1, code);
+    g_spinKey = "sOTHER";
+    refuseSpin(2, code);
+    g_spinKey = "sTHIRD";
+    g_seen.clear(); g_pollRc = PGR_VR_PENDING;
+    assert(managed(3).flags & PGR_VGC_EV_SPIN_ISSUED);
+    g_pollRc = PGR_VR_REJECTED; managed(3);
+    usleep(3100 * 1000);
+  }
+  // EXCEEDED_DAILY_LIMIT (5) at the same stop twice cannot confirm; at two distinct stops it pauses spinning.
+  g_spinKey = "sSTOP";
+  refuseSpin(1, 5);
   g_seen.clear(); g_pollRc = PGR_VR_PENDING;
   assert(!(managed(1).flags & PGR_VGC_EV_SPIN_ISSUED));
-  refuseSpin(2);  // the same stop again cannot confirm a wider refusal
+  refuseSpin(2, 5);  // the same stop again cannot confirm a wider refusal
   g_spinKey = "sOTHER";
-  refuseSpin(3);  // same code at another stop
+  refuseSpin(3, 5);  // same cap code at another stop
   g_spinKey = "sTHIRD";
   g_seen.clear(); g_pollRc = PGR_VR_PENDING;
   assert(!(managed(4).flags & PGR_VGC_EV_SPIN_ISSUED));

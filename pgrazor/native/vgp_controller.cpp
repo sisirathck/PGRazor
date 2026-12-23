@@ -240,11 +240,15 @@ void managedSpinEvent(uint32_t token, const PgrVgpResultsResult *result, bool co
 }
 
 bool confirmSpinRefusal(const Pending &spin, const PgrVgpResultsResult &result, uint64_t now) {
+  // FortSearchOutProto.Result: 2=OUT_OF_RANGE, 3=IN_COOLDOWN_PERIOD, 4=INVENTORY_FULL, 5=EXCEEDED_DAILY_LIMIT.
+  // Only EXCEEDED_DAILY_LIMIT repeated at two distinct eligible stops confirms an account spin-cap pause.
+  constexpr int32_t kFortSearchExceededDailyLimit = 5;
   static std::string lastStop;
   static int32_t lastCode = 0;
   static uint64_t lastAt = 0;
   if (result.success) lastStop.clear();
-  if (!spin.spin_token || result.success || !result.status_known || !result.status || !spin.key_len) return false;
+  if (!spin.spin_token || result.success || !result.status_known ||
+      result.status != kFortSearchExceededDailyLimit || !spin.key_len) return false;
   const std::string stop(spin.key, std::min<uint32_t>(spin.key_len, PGR_VC_KEY_CAPACITY));
   const bool recent = !lastStop.empty() && now - lastAt <= 120000 && lastCode == result.status;
   if (recent && stop == lastStop) return false;

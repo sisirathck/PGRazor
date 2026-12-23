@@ -180,16 +180,16 @@ std::string describe_group(void *group){
 
 // --- Transport ------------------------------------------------------------------------------
 const PgrRuntimeTransportApi *transport(){return static_cast<const PgrRuntimeTransportApi*>(pgrazor_runtime_transport_api(1));}
-struct Permission {bool coherent=false,empty=false,valid=false,foreground=false,map_ready=false,coords=false;double lat=0,lon=0;Command command;};
+struct Permission {bool coherent=false,empty=false,valid=false,foreground=false,item_ready=false,map_visible=false,map_ready=false,paused=false,coords=false;double lat=0,lon=0;Command command;};
 Permission read_permission(){
  Permission p;auto tr=transport();
  if(!tr||!tr->sample||!tr->get_string||!tr->get_bool||!tr->get_double)return p;
  PgrRuntimeTransportSample a{},z{};if(tr->sample(&a)||!a.snapshot_fresh||a.fault)return p;
- static char raw[1280];std::memset(raw,0,sizeof(raw));uint32_t n=0;int fg=0,map=0,hl=0,ho=0;double lat=0,lon=0;
+ static char raw[1280];std::memset(raw,0,sizeof(raw));uint32_t n=0;int fg=0,item=0,vis=0,paused=0,hl=0,ho=0;double lat=0,lon=0;
  if(tr->get_string(12,raw,sizeof(raw),&n)||n>=sizeof(raw))return p;
- if(tr->get_bool(3,&fg)||tr->get_bool(16,&map)||tr->get_double(0,&lat,&hl)||tr->get_double(1,&lon,&ho))return p;
+ if(tr->get_bool(3,&fg)||tr->get_bool(16,&item)||tr->get_bool(38,&vis)||tr->get_bool(41,&paused)||tr->get_double(0,&lat,&hl)||tr->get_double(1,&lon,&ho))return p;
  if(tr->sample(&z)||!z.snapshot_fresh||z.fault||a.snapshot_seq!=z.snapshot_seq)return p;
- p.coherent=true;p.foreground=fg==1;p.map_ready=map==1;
+ p.coherent=true;p.foreground=fg==1;p.item_ready=item==1;p.map_visible=vis==1;p.map_ready=p.item_ready&&p.map_visible;p.paused=paused==1;
  p.coords=hl==1&&ho==1&&valid_coordinates(lat,lon);p.lat=lat;p.lon=lon;
  if(!n){p.empty=true;return p;}
  p.valid=parse_command(raw,n,p.command);
@@ -223,7 +223,7 @@ struct Session {
  int64_t stage_ms=0,last_step=0,last_scan=0,last_heartbeat=0,last_tap=0,travel_deadline=0,gone_ms=0,ready_ms=0;
  uint64_t travel_seq=0;
  bool has_anchor=false,returned_to_anchor=false;double anchor_lat=0,anchor_lon=0;
- bool vgp_closed=false;int64_t arrive_ms=0,close_ms=0;
+ bool vgp_closed=false;int64_t arrive_ms=0,close_ms=0,last_wait_diag=0;bool pause_logged=false;
  Candidate target;int taps=0,presses=0;
  bool readied=false,won=false,lost=false,encounter_seen=false,finish_after_leave=false;
  int station_step=0;  // 0 choose, 1 picked, 2 confirmed (watched), 3 done
@@ -271,7 +271,7 @@ void next(int64_t now,const std::string &why){
  if(session.stop_requested){finish("stopped","Stopped after "+battles_text(session.battles));return;}
  session.target=Candidate{};session.readied=session.won=session.lost=session.encounter_seen=session.collecting=false;session.station_step=0;
  session.ready_ms=session.resolve_open_ms=session.summary_ms=session.encounter_closed_ms=session.map_back_ms=0;session.resolve_described=false;session.station_answer_ms=0;session.station_attempts=0;session.station_tried.clear();
- session.vgp_closed=false;session.arrive_ms=session.close_ms=0;
+ session.vgp_closed=false;session.arrive_ms=session.close_ms=session.last_wait_diag=0;
  enter(Stage::Settle,now);if(!why.empty())status("next",why);
 }
 
@@ -485,7 +485,12 @@ void step_travel(const Permission &p,int64_t now){
   if(!session.arrive_ms)session.arrive_ms=now;
   if(!session.close_ms&&(d<=kArriveCloseM||now-session.arrive_ms>=kArriveMaxWaitMs))session.close_ms=now;
   if(!session.close_ms||now-session.close_ms<kArriveSettleMs){
-   if(session.message!="Arriving at the Power Spot")status("arrived","Arriving at the Power Spot");return;
+   if(session.message!="Arriving at the Power Spot")status("arrived","Arriving at the Power Spot");
+   if(now-session.arrive_ms>=5000&&now-session.last_wait_diag>=30000){
+    session.last_wait_diag=now;
+    diag("travel-wait","d="+std::to_string(int(d))+" vgp_closed=0 close_ms="+std::to_string(session.close_ms)+" item="+std::to_string(int(p.item_ready))+" map="+std::to_string(int(p.map_visible))+" paused="+std::to_string(int(p.paused)));
+   }
+   return;
   }
   if(session.command.walk&&vgp_busy()&&now-session.close_ms<kVgpFinishMs){
    if(session.message!="Waiting for Autopilot to finish")status("arrived","Waiting for Autopilot to finish");return;
@@ -493,7 +498,14 @@ void step_travel(const Permission &p,int64_t now){
   session.vgp_closed=true;
  }
  if(session.command.cooldown_ms>0){if(session.message!="Waiting for cooldown")status("cooldown","Waiting for cooldown");return;}
- if(!p.map_ready)return;
+ if(!p.map_ready){
+  if(session.message!="Waiting for the map (close any open screen)")status("waiting","Waiting for the map (close any open screen)");
+  if(now-session.last_wait_diag>=30000){
+   session.last_wait_diag=now;
+   diag("travel-wait","d="+std::to_string(int(d))+" vgp_closed=1 item="+std::to_string(int(p.item_ready))+" map="+std::to_string(int(p.map_visible))+" cooldown="+std::to_string(session.command.cooldown_ms));
+  }
+  return;
+ }
  enter(session.collecting?Stage::Open:Stage::Heal,now);
 }
 void step_heal(int64_t now){
@@ -1040,10 +1052,8 @@ bool pgr_auto_max_tick(uint64_t tid,const PgrSharedMetadataOutput*){
  try{
   if(!ready){auto api=static_cast<const PgrBootApi*>(pgrazor_runtime_bootstrap_api(1));boot.version=1;boot.size=sizeof(boot);require(api&&api->snapshot(&boot)==0,"Runtime unavailable");ready=true;}
   if(session.stop_requested&&stop_point()){finish("stopped","Stopped after "+battles_text(session.battles));return false;}
-  int paused=0;
-  auto tr=transport();
-  if(!session.stop_requested && (session.stage==Stage::Scan || session.stage==Stage::Travel || session.stage==Stage::Settle)
-     && tr && tr->get_bool && tr->get_bool(41,&paused)==0 && paused){
+  if(!session.stop_requested && (session.stage==Stage::Scan || session.stage==Stage::Travel || session.stage==Stage::Settle) && p.paused){
+    if(!session.pause_logged){session.pause_logged=true;diag("paused","managerPaused=1 stage="+std::string(stage_name(session.stage)));}
     if(session.stage==Stage::Travel){
       if(session.last_step>0)session.travel_deadline+=now-session.last_step;
       session.last_step=now;
@@ -1051,6 +1061,7 @@ bool pgr_auto_max_tick(uint64_t tid,const PgrSharedMetadataOutput*){
     heartbeat(now);
     return true;
   }
+  session.pause_logged=false;
   step(p,now);
   heartbeat(now);
  }catch(const Failure &f){
