@@ -672,6 +672,7 @@ export const featureGuides = [
       'Turn on Lower resolution to draw the map and Pokémon at half resolution. Menus and text stay sharp.',
       'Turn on Limit to 20 FPS, or use Minimal graphics to disable shadows, fog, water reflections, encounter grass, HDR and anti-aliasing. Minimal graphics hides buildings, roads, water, sky and most effects while keeping lure effects and normal view distance.',
       'Hide the 3D world stops drawing the map entirely and leaves only menus, for unattended runs.',
+      'Unreleased: During an Automation Manager plan, tap the floating moon to open AMOLED. Expand Activity to see your cycle counts, time and tries per step, and skip reasons.',
       'In Settings > Location & Map > Cooldown & time, turn on Show local time for a draggable clock showing the time at your spoofed location.',
     ],
     notes: [

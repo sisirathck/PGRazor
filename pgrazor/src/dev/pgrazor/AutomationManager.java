@@ -1,8 +1,11 @@
 package dev.pgrazor;
 
-import java.util.Properties;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Properties;
 import dev.pgrazor.AutomationManagerPlan.Step;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -69,8 +72,6 @@ public final class AutomationManager {
     private static long idleTargetSince, raidEmptySince;
     private static boolean allowMissingGymToday;
     private static long cycleStarted,previousCycleMs;
-    private static int completedActivities,skippedActivities;
-    private static String lastSkipped="—";
     // The preference token also changes when Batch Catch is edited mid-run.
     static final class DashboardSession {
         final String account = AccountProfiles.currentId();
@@ -109,10 +110,15 @@ public final class AutomationManager {
     }
 
     private static AutomationManagerPlan.Kind draining;
-    private static final int MAX_SKIP_LOG = 40;
-    private static final java.util.Map<Integer,String> outcomes=new java.util.HashMap<>();
-    private static final java.util.Map<Integer,String> skipReasons=new java.util.HashMap<>();
-    private static final java.util.ArrayList<String> skipLog=new java.util.ArrayList<>();
+    private static final Map<Integer, ActivityState> outcomes = new HashMap<>();
+    private static final Map<Integer, String> skipReasons = new HashMap<>();
+    private static final Map<Integer, Long> activityTimes = new HashMap<>();
+    private static final Map<Integer, Integer> activityAttempts = new HashMap<>();
+    private static int timedActivity = -1;
+    private static long activityStarted;
+    private static volatile ActivityDashboard finishedDashboard;
+
+    enum ActivityState { PENDING, RUNNING, PAUSED, COMPLETED, DEFERRED, SKIPPED, GAVE_UP, STOPPED }
 
     static boolean pauseRequested(){return pausedAt!=0 && active();}
 
@@ -158,6 +164,7 @@ public final class AutomationManager {
         if(nextMaintenanceVisit!=0)nextMaintenanceVisit+=elapsed;
         Control.pauseRouteCommands(false);
         cycleStarted+=elapsed;
+        if(timedActivity>=0)activityStarted+=elapsed;
         pausedAt=0;
         syncManagerVgp();
     }
@@ -189,15 +196,11 @@ public final class AutomationManager {
     }
 
     private static void recordSkip(String reason){
-        skippedActivities++;
         String clean=reason==null||reason.trim().isEmpty()?"unavailable":reason.trim();
-        lastSkipped=clean;
         if(cursor>=0 && cursor<plan.size()){
-            outcomes.put(cursor,"skipped");
+            outcomes.put(cursor, ActivityState.SKIPPED);
             skipReasons.put(cursor,clean);
         }
-        skipLog.add(clean);
-        while(skipLog.size()>MAX_SKIP_LOG)skipLog.remove(0);
         Control.event("automation-manager-skip",clean);
     }
 
@@ -209,37 +212,106 @@ public final class AutomationManager {
         recordSkip(full);
     }
 
-    private static String activitiesLabel(int count) {
-        return count + (count == 1 ? " activity" : " activities");
+    private static long activityClock() {
+        return pausedAt != 0 ? pausedAt : android.os.SystemClock.elapsedRealtime();
     }
 
-    static synchronized String[] dashboardProgress(){
-        String estimate=previousCycleMs>0?"~"+Math.max(1,previousCycleMs/60000)+" min":"—";
-        String nextBreak="—";
-        StringBuilder detail=new StringBuilder();
-        if(active()){
-            for(int i=0;i<plan.size();i++){
-                Step step=plan.get(i);
-                if(i>cursor && step.kind==AutomationManagerPlan.Kind.BREAK && nextBreak.equals("—"))
-                    nextBreak=step.durationMinutes()+" min · activity "+(i+1);
-                if(detail.length()>0)detail.append('\n');
-                detail.append(step.title());
-                int current=i==countedStep?dashboardCount():0;
-                int total=totals.getOrDefault(i,0)+current;
-                if(i==countedStep)detail.append(" ").append(current).append("/").append(step.count);
-                if(total>0)detail.append(" · ").append(total).append(" total");
-                String state=i==cursor?"current":outcomes.getOrDefault(i,"pending");
-                detail.append(" · ").append(state);
-                String reason=skipReasons.get(i);
-                if(("skipped".equals(state)||"deferred".equals(state)||"gave-up".equals(state))&&reason!=null&&!reason.isEmpty())
-                    detail.append(" (").append(reason).append(")");
-            }
+    private static void finishActivityTiming() {
+        if (timedActivity < 0) return;
+        activityTimes.merge(timedActivity, activityClock() - activityStarted, Long::sum);
+        timedActivity = -1;
+    }
+
+    static final class DashboardStep {
+        final String title, reason;
+        final ActivityState state;
+        final int total, current, target, attempts;
+        final long elapsedMs;
+
+        DashboardStep(String title, ActivityState state, String reason, int total, int current,
+                int target, int attempts, long elapsedMs) {
+            this.title = title;
+            this.state = state;
+            this.reason = reason;
+            this.total = total;
+            this.current = current;
+            this.target = target;
+            this.attempts = attempts;
+            this.elapsedMs = elapsedMs;
         }
-        return new String[]{estimate,nextBreak,activitiesLabel(completedActivities),activitiesLabel(skippedActivities),lastSkipped,
-            "Last catch "+age(lastCatchTime)+"\nLast spin "+age(lastSpinTime),detail.toString()};
+    }
+
+    static final class ActivityDashboard {
+        final List<DashboardStep> steps;
+        final int cycle, currentIndex, completed, pending, skipped, retries;
+        final String estimate, nextBreak, result;
+
+        ActivityDashboard(List<DashboardStep> steps, int cycle, int currentIndex, String estimate,
+                String nextBreak, String result) {
+            this.steps = Collections.unmodifiableList(steps);
+            this.cycle = cycle;
+            this.currentIndex = currentIndex;
+            this.estimate = estimate;
+            this.nextBreak = nextBreak;
+            this.result = result;
+            int completed = 0, pending = 0, skipped = 0, retries = 0;
+            for (DashboardStep step : steps) {
+                switch (step.state) {
+                    case COMPLETED: completed++; break;
+                    case PENDING:
+                    case DEFERRED: pending++; break;
+                    case SKIPPED:
+                    case GAVE_UP: skipped++; break;
+                    default: break;
+                }
+                retries += Math.max(0, step.attempts - 1);
+            }
+            this.completed = completed;
+            this.pending = pending;
+            this.skipped = skipped;
+            this.retries = retries;
+        }
+    }
+
+    static synchronized ActivityDashboard activityDashboard() {
+        return prefs.hasPlan ? captureActivityDashboard(null) : finishedDashboard;
+    }
+
+    private static ActivityDashboard captureActivityDashboard(String result) {
+        boolean finished = result != null;
+        List<DashboardStep> rows = new ArrayList<>();
+        long now = activityClock();
+        String nextBreak = "—";
+        int stepCount = dashboardCount();
+        int nextCursor = runningRetry ? resumeAfterRetryCursor : cursor;
+        List<Step> steps = plan;
+        for (int i = 0; i < steps.size(); i++) {
+            Step step = steps.get(i);
+            ActivityState state = outcomes.getOrDefault(i, ActivityState.PENDING);
+            if (i == timedActivity && state == ActivityState.PENDING) {
+                state = finished ? ActivityState.STOPPED : pausedAt != 0 ? ActivityState.PAUSED : ActivityState.RUNNING;
+            }
+            int current = i == countedStep ? stepCount : 0;
+            long elapsed = activityTimes.getOrDefault(i, 0L) + (i == timedActivity ? now - activityStarted : 0);
+            String reason = skipReasons.getOrDefault(i, "");
+            String prefix = step.title() + " · ";
+            if (reason.startsWith(prefix)) reason = reason.substring(prefix.length());
+            rows.add(new DashboardStep(step.title(), state, reason, totals.getOrDefault(i, 0) + current,
+                current, finished || i != countedStep ? 0 : step.count, activityAttempts.getOrDefault(i, 0), elapsed));
+            if (!finished && i > nextCursor && step.kind == AutomationManagerPlan.Kind.BREAK && "—".equals(nextBreak))
+                nextBreak = step.durationMinutes() + " min · activity " + (i + 1);
+        }
+        String estimate = previousCycleMs > 0 ? "~" + Math.max(1, previousCycleMs / 60_000) + " min" : "—";
+        return new ActivityDashboard(rows, planCycle, finished ? -1 : cursor, estimate, nextBreak,
+            finished ? result : "");
+    }
+
+    static String recentActivity() {
+        return "Last catch " + age(lastCatchTime) + "\nLast spin " + age(lastSpinTime);
     }
 
     public static void read(Properties p) {
+        finishedDashboard = null;
         lastResult = "";
         prefs.read(p);
         autoTag.read(p);
@@ -263,15 +335,18 @@ public final class AutomationManager {
         if (active()) return;
         prefs.setAutoWalkEnabled(false);
         plan = new ArrayList<>(steps);
+        finishedDashboard = null;
         lastResult = "";
         Control.saveSettings();
     }
 
     static int currentActivity() { return cursor; }
 
-    static String nextActivityTitle() {
+    static synchronized String nextActivityTitle() {
         List<Step> steps = plan;
-        int next = cursor + 1;
+        if (pendingRetryIndex >= 0 && cursor != deferredFromCursor && pendingRetryIndex < steps.size())
+            return steps.get(pendingRetryIndex).title() + " · retry";
+        int next = (runningRetry ? resumeAfterRetryCursor : cursor) + 1;
         if (next <= 0 || steps.isEmpty()) return "—";
         if (next < steps.size()) return steps.get(next).title();
         int limit = prefs.planCycles();
@@ -284,6 +359,15 @@ public final class AutomationManager {
         int targetCycles = prefs.planCycles();
         String prefix = step == null ? "" : "Cycle " + planCycle + "/" + (targetCycles <= 0 ? "∞" : targetCycles)
             + "  ·  " + (cursor + 1) + "/" + plan.size() + "  ·  ";
+        return liveActivityDetail(prefix);
+    }
+
+    static synchronized String liveActivityDetail() {
+        return liveActivityDetail("");
+    }
+
+    private static String liveActivityDetail(String prefix) {
+        Step step = prefs.activity;
         if (maintenanceWalk != null) return prefix + "Defender maintenance · " + AutoGym.status();
         if (gymReadDeadline != 0) return prefix + "Auto Gym · Waiting for Today data";
         if (waitingAfterSniper) return prefix + "Back at starting position · " + Cooldown.label();
@@ -310,7 +394,7 @@ public final class AutomationManager {
 
     private static void endPlan(String result) {
         lastResult = result;
-        setActive(false);
+        setActive(false, false, result);
     }
 
     private static String controllerStatus(AutomationManagerPlan.Kind kind) {
@@ -375,8 +459,7 @@ public final class AutomationManager {
         AutoGymPreferences settings = gymSettings(step);
         String block = AutoGym.goalBlock(settings);
         if (block != null) {
-            lastResult = "Auto Gym skipped · " + block;
-            recordSkip(lastResult);
+            skipCurrent(block);
             return;
         }
         if (!AutoGym.goalReady(settings)) {
@@ -586,6 +669,7 @@ public final class AutomationManager {
     }
 
     private static void nextActivity(double[][] points) {
+        finishActivityTiming();
         if(countedStep>=0){
             totals.put(countedStep,totals.getOrDefault(countedStep,0)+dashboardCount());
             countedStep=-1;
@@ -593,8 +677,7 @@ public final class AutomationManager {
         if(cursor>=0 && cursor<plan.size() && !outcomes.containsKey(cursor)){
             if(skipping)recordSkip(plan.get(cursor).title()+" · manual");
             else{
-                completedActivities++;
-                outcomes.put(cursor,"completed");
+                outcomes.put(cursor, ActivityState.COMPLETED);
                 skipReasons.remove(cursor);
             }
         }
@@ -616,6 +699,8 @@ public final class AutomationManager {
         managerStartedWalk = false;
         autoWalkNote = "";
         while (true) {
+            // A rejected start can advance again within this same call.
+            finishActivityTiming();
             if (!runningRetry && pendingRetryIndex >= 0 && cursor != deferredFromCursor && pendingRetryIndex < plan.size()) {
                 resumeAfterRetryCursor = cursor;
                 cursor = pendingRetryIndex;
@@ -623,10 +708,15 @@ public final class AutomationManager {
                 deferredFromCursor = -1;
                 retriedSteps.add(cursor);
                 runningRetry = true;
+                outcomes.remove(cursor);
+                skipReasons.remove(cursor);
             } else if (++cursor >= plan.size()) {
                 break;
             }
             Step step = plan.get(cursor);
+            timedActivity=cursor;
+            activityStarted=activityClock();
+            activityAttempts.put(cursor,activityAttempts.getOrDefault(cursor,0)+1);
             prefs.activity = step;
             prefs.dailyRouteActive = false;
             prefs.dailyIncenseActive = false;
@@ -640,8 +730,7 @@ public final class AutomationManager {
                 int pending = EzDailies.pending(step.dailyMask);
                 if (pending == 0) {
                     activityDeadline = 0;
-                    lastResult = "EZ Button · already done today";
-                    recordSkip(lastResult);
+                    skipCurrent("Already done today");
                     continue;
                 }
                 dailyOwner = new Object();
@@ -674,7 +763,7 @@ public final class AutomationManager {
                     startGymWhenReady(step);
                     prefs.waitingForActivity = gymReadDeadline != 0;
                     if (ownedController == null && gymReadDeadline == 0) {
-                        if (runningRetry) { outcomes.put(cursor, "gave-up"); runningRetry = false; cursor = resumeAfterRetryCursor; resumeAfterRetryCursor = -1; }
+                        if (runningRetry) { outcomes.put(cursor, ActivityState.GAVE_UP); runningRetry = false; cursor = resumeAfterRetryCursor; resumeAfterRetryCursor = -1; }
                         continue;
                     }
                 } catch (IllegalStateException | IllegalArgumentException refused) {
@@ -682,7 +771,7 @@ public final class AutomationManager {
                     gymReadDeadline = 0;
                     prefs.waitingForActivity = false;
                     skipCurrent(runningRetry ? "retried, " + refused.getMessage() + " · gave up for this cycle" : refused.getMessage());
-                    if (runningRetry) { outcomes.put(cursor, "gave-up"); runningRetry = false; cursor = resumeAfterRetryCursor; resumeAfterRetryCursor = -1; }
+                    if (runningRetry) { outcomes.put(cursor, ActivityState.GAVE_UP); runningRetry = false; cursor = resumeAfterRetryCursor; resumeAfterRetryCursor = -1; }
                     continue;
                 }
             } else if (!step.walk()) {
@@ -692,7 +781,7 @@ public final class AutomationManager {
                 } catch (IllegalStateException | IllegalArgumentException refused) {
                     activityDeadline = 0;
                     skipCurrent(runningRetry ? "retried, " + refused.getMessage() + " · gave up for this cycle" : refused.getMessage());
-                    if (runningRetry) { outcomes.put(cursor, "gave-up"); runningRetry = false; cursor = resumeAfterRetryCursor; resumeAfterRetryCursor = -1; }
+                    if (runningRetry) { outcomes.put(cursor, ActivityState.GAVE_UP); runningRetry = false; cursor = resumeAfterRetryCursor; resumeAfterRetryCursor = -1; }
                     continue;
                 }
             } else {
@@ -715,6 +804,8 @@ public final class AutomationManager {
             cycleStarted=now;
             outcomes.clear();
             skipReasons.clear();
+            activityTimes.clear();
+            activityAttempts.clear();
             pendingRetryIndex = -1;
             deferredFromCursor = -1;
             resumeAfterRetryCursor = -1;
@@ -778,8 +869,7 @@ public final class AutomationManager {
             String block = AutoGym.goalBlock(settings);
             if (block != null) {
                 gymReadDeadline = 0;
-                lastResult = "Auto Gym skipped · " + block;
-                recordSkip(lastResult);
+                skipCurrent(block);
                 nextActivity(null);
             } else if (AutoGym.goalReady(settings) || android.os.SystemClock.elapsedRealtime() >= gymReadDeadline) {
                 boolean missingToday = !AutoGym.goalReady(settings);
@@ -861,15 +951,15 @@ public final class AutomationManager {
                         stopController();
                         ownedController = null;
                         if (!runningRetry && cursor >= 0 && cursor < plan.size() && !retriedSteps.contains(cursor)) {
-                            String msg = plan.get(cursor).title() + " · deferred (" + label + "; retrying 2.5m after next activity)";
+                            String msg = plan.get(cursor).title() + " · " + label + " · retry after the next activity";
                             lastResult = msg;
                             recordSkip(msg);
-                            outcomes.put(cursor, "deferred");
+                            outcomes.put(cursor, ActivityState.DEFERRED);
                             pendingRetryIndex = cursor;
                             deferredFromCursor = cursor;
                         } else {
                             skipCurrent("retried, " + label + " · gave up for this cycle");
-                            if (cursor >= 0 && cursor < plan.size()) outcomes.put(cursor, "gave-up");
+                            if (cursor >= 0 && cursor < plan.size()) outcomes.put(cursor, ActivityState.GAVE_UP);
                         }
                         nextActivity(null);
                     }
@@ -885,7 +975,7 @@ public final class AutomationManager {
             }
             int state = EzDailies.managedState(dailyOwner);
             if (state < 0) {
-                if (!"skipped".equals(outcomes.get(cursor))) skipCurrent(EzDailies.managedFailureSummary());
+                if (outcomes.get(cursor) != ActivityState.SKIPPED) skipCurrent(EzDailies.managedFailureSummary());
                 nextActivity(null);
             } else if (state > 0) nextActivity(null);
         } else if (managerStartedWalk) {
@@ -1176,12 +1266,13 @@ public final class AutomationManager {
     static Object sessionToken() { return prefs.sessionToken(); }
 
     public static synchronized void setActive(boolean on) {
-        setActive(on, false);
+        setActive(on, false, "Plan stopped");
     }
 
-    private static void setActive(boolean on, boolean actionPreset) {
+    private static void setActive(boolean on, boolean actionPreset, String result) {
         if (prefs.active() == on) return;
         if (on) savedStandaloneWalkSpeedKmh = Control.walkSpeedKmh();
+        if (!on && prefs.hasPlan) finishedDashboard = captureActivityDashboard(result);
         if(pausedAt!=0)Control.pauseRouteCommands(false);
         pausedAt=0;
         skipping=false;
@@ -1194,13 +1285,14 @@ public final class AutomationManager {
             AodArchive.begin(dashboardSession.started,true,dashboardSession.baseline);
             cycleStarted=android.os.SystemClock.elapsedRealtime();
             previousCycleMs=0;
-            completedActivities=skippedActivities=0;
+            finishedDashboard = null;
             countedStep=-1;
+            timedActivity=-1;
+            activityTimes.clear();
+            activityAttempts.clear();
             totals.clear();
-            lastSkipped="—";
             outcomes.clear();
             skipReasons.clear();
-            skipLog.clear();
             pendingRetryIndex = -1;
             deferredFromCursor = -1;
             resumeAfterRetryCursor = -1;
@@ -1210,6 +1302,8 @@ public final class AutomationManager {
             raidEmptySince = 0;
         }
         if (!on) {
+            timedActivity = -1;
+            countedStep = -1;
             AodArchive.finish(true);
             dashboardSession=null;
             pendingRetryIndex = -1;
@@ -1328,7 +1422,7 @@ public final class AutomationManager {
                 return;
             }
         }
-        setActive(true, true);
+        setActive(true, true, null);
         planCycle = 1;
         cycleMadeProgress = false;
         if (!plan.isEmpty()) {

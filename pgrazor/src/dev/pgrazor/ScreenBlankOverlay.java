@@ -42,11 +42,13 @@ final class ScreenBlankOverlay {
     private final TextView[] boostName=new TextView[4],boostState=new TextView[4];
     private final Button[] useBoost=new Button[4];
     private TextView recent;
+    private LinearLayout planActivity, activityRows, currentActivityCard;
+    private TextView pendingMetric, retryMetric, activityCycle, currentActivityTitle, currentActivityMeta;
     private View shinyCard;
     private final TextView[] shinyStats=new TextView[8];
     private TextView defenderCount,defenderCoins;
     private LinearLayout defenderRows;
-    private TextView modeValue,catchValue,spinValue,skippedValue,reasonValue,bagValue;
+    private TextView modeValue,catchValue,spinValue,skippedValue,bagValue;
     private TextView freeSpace,breakValue,estimateValue;
     private final TextView[] ballValues=new TextView[3];
     private LinearLayout actionControls;
@@ -325,11 +327,21 @@ final class ScreenBlankOverlay {
         live=foldable(live,sessionTitle,"Automation",4);
         modeValue=statRow(live,"Mode",WHITE,false,0);
         cycle=statRow(live,"Cycle",WHITE,false,gap);
-        action=statRow(live,"Current",MINT,false,gap);
+        currentActivityCard = new LinearLayout(activity);
+        currentActivityCard.setOrientation(LinearLayout.VERTICAL);
+        currentActivityCard.setPadding(dp(12), dp(9), dp(12), dp(9));
+        currentActivityCard.setBackground(Theme.shape(activity,0xff10241f,0xff29493f,10));
+        LinearLayout.LayoutParams currentParams = new LinearLayout.LayoutParams(-1, -2);
+        currentParams.topMargin = dp(8);
+        live.addView(currentActivityCard, currentParams);
+        currentActivityMeta = line(currentActivityCard, 11, MINT, 0);
+        currentActivityTitle = line(currentActivityCard, 18, WHITE, 4);
+        currentActivityTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        action = line(currentActivityCard, 12, SOFT, 4);
         planned=statRow(live,"Next",WHITE,false,gap);
         travel=statRow(live,"Movement",WHITE,false,gap);
         pilot=statRow(live,"Autopilot",SOFT,false,gap);
-        for(TextView detail:new TextView[]{action,planned,travel}){
+        for(TextView detail:new TextView[]{planned,travel}){
             detail.setSingleLine(false);
             detail.setLines(2);
             detail.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -359,18 +371,23 @@ final class ScreenBlankOverlay {
         catchValue=statRow(collection,"Catching",WHITE,false,gap);
         spinValue=statRow(collection,"Spinning",WHITE,false,gap);
         LinearLayout history=section(center,"Activity",10,16);
-        estimateValue=statRow(history,"Cycle estimate",WHITE,false,gap);
-        breakValue=statRow(history,"Next break",WHITE,false,gap);
-        completed=statRow(history,"Completed",WHITE,false,gap);
-        skippedValue=statRow(history,"Skipped",WHITE,false,gap);
-        reasonValue=statRow(history,"Last skipped",SOFT,false,gap);
-        reasonValue.setSingleLine(false);
-        reasonValue.setLines(2);
-        reasonValue.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        // Reserve one row per timestamp so catches never shift the sections below.
-        recent=line(history,12,SOFT,10);
+        planActivity = new LinearLayout(activity);
+        planActivity.setOrientation(LinearLayout.VERTICAL);
+        history.addView(planActivity, new LinearLayout.LayoutParams(-1, -2));
+        activityCycle = line(planActivity, 12, SOFT, 4);
+        LinearLayout metricRow = activityMetricRow(planActivity);
+        completed = activityMetric(metricRow, "Completed", MINT);
+        pendingMetric = activityMetric(metricRow, "Pending", WHITE);
+        metricRow = activityMetricRow(planActivity);
+        skippedValue = activityMetric(metricRow, "Skipped", 0xffffca81);
+        retryMetric = activityMetric(metricRow, "Retries", WHITE);
+        estimateValue = statRow(planActivity, "Cycle estimate", WHITE, false, gap);
+        breakValue = statRow(planActivity, "Next break", WHITE, false, gap);
+        activityRows = new LinearLayout(activity);
+        activityRows.setOrientation(LinearLayout.VERTICAL);
+        planActivity.addView(activityRows, new LinearLayout.LayoutParams(-1, -2));
+        recent = line(history, 12, SOFT, 10);
         recent.setLines(2);
-        recent.setEllipsize(android.text.TextUtils.TruncateAt.END);
         managerInfo=line(history,13,SOFT,10);
         managerInfo.setVisibility(View.GONE);
         managerInfo.setLineSpacing(dp(3),1);
@@ -895,6 +912,99 @@ final class ScreenBlankOverlay {
         value.setAutoSizeTextTypeUniformWithConfiguration(dp(10),dp(17),1,android.util.TypedValue.COMPLEX_UNIT_PX);
         return value;
     }
+    private LinearLayout activityMetricRow(LinearLayout parent) {
+        LinearLayout row = new LinearLayout(activity);
+        row.setPadding(0, dp(4), 0, dp(2));
+        parent.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        return row;
+    }
+
+    private TextView activityMetric(LinearLayout parent, String label, int color) {
+        LinearLayout cell = new LinearLayout(activity);
+        cell.setOrientation(LinearLayout.VERTICAL);
+        cell.setPadding(dp(10), dp(6), dp(10), dp(6));
+        cell.setBackground(Theme.shape(activity, 0xff101514, 0xff202927, 8));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1f);
+        if (parent.getChildCount() > 0) params.leftMargin = dp(6);
+        parent.addView(cell, params);
+        TextView value = line(cell, 18, color, 0);
+        value.setTypeface(Typeface.DEFAULT_BOLD);
+        line(cell, 11, SOFT, 2).setText(label);
+        return value;
+    }
+
+    private void updateActivityRows(AutomationManager.ActivityDashboard dashboard) {
+        planActivity.setVisibility(dashboard == null ? View.GONE : View.VISIBLE);
+        if (dashboard == null) {
+            activityRows.removeAllViews();
+            return;
+        }
+        String heading = "Cycle " + dashboard.cycle;
+        textIfChanged(activityCycle, dashboard.result.isEmpty() ? heading : heading + " · " + dashboard.result);
+        textIfChanged(completed, String.valueOf(dashboard.completed));
+        textIfChanged(pendingMetric, String.valueOf(dashboard.pending));
+        textIfChanged(skippedValue, String.valueOf(dashboard.skipped));
+        textIfChanged(retryMetric, String.valueOf(dashboard.retries));
+        textIfChanged(estimateValue, dashboard.estimate);
+        textIfChanged(breakValue, dashboard.nextBreak);
+        java.util.List<AutomationManager.DashboardStep> steps = dashboard.steps;
+        if (activityRows.getChildCount() != steps.size()) {
+            activityRows.removeAllViews();
+            for (int i = 0; i < steps.size(); i++) {
+                LinearLayout row = new LinearLayout(activity);
+                row.setOrientation(LinearLayout.VERTICAL);
+                row.setPadding(dp(10), dp(8), dp(10), dp(8));
+                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+                params.topMargin = dp(6);
+                activityRows.addView(row, params);
+                line(row, 14, WHITE, 0).setTypeface(Typeface.DEFAULT_BOLD);
+                line(row, 12, SOFT, 4);
+                line(row, 12, 0xffffca81, 4);
+            }
+        }
+        for (int i = 0; i < steps.size(); i++) {
+            AutomationManager.DashboardStep step = steps.get(i);
+            LinearLayout row = (LinearLayout) activityRows.getChildAt(i);
+            int color;
+            String label;
+            switch (step.state) {
+                case RUNNING: label = "Running"; color = MINT; break;
+                case PAUSED: label = "Paused"; color = 0xffffca81; break;
+                case COMPLETED: label = "Completed"; color = MINT; break;
+                case DEFERRED: label = "Deferred"; color = 0xffffca81; break;
+                case SKIPPED: label = "Skipped"; color = 0xffffca81; break;
+                case GAVE_UP: label = "Gave up"; color = 0xffffca81; break;
+                case STOPPED: label = "Stopped"; color = SOFT; break;
+                default: label = "Pending"; color = SOFT; break;
+            }
+            boolean current = step.state == AutomationManager.ActivityState.RUNNING
+                || step.state == AutomationManager.ActivityState.PAUSED;
+            if (row.getTag() != step.state) {
+                row.setTag(step.state);
+                row.setBackground(Theme.shape(activity, current ? 0xff10241f : 0xff101514,
+                    current ? color : 0xff202927, 10));
+            }
+            textIfChanged((TextView) row.getChildAt(0), step.title);
+            TextView detail = (TextView) row.getChildAt(1);
+            detail.setTextColor(color);
+            String info = step.attempts == 0 ? label : label + " · " + activityTimeAndTries(step);
+            if (step.target > 0) info += " · " + step.current + "/" + step.target;
+            if (step.total > 0) info += " · " + step.total + " total";
+            textIfChanged(detail, info);
+            TextView reason = (TextView) row.getChildAt(2);
+            textIfChanged(reason, step.reason);
+            reason.setVisibility(step.reason.isEmpty() ? View.GONE : View.VISIBLE);
+        }
+    }
+
+    private static String activityTimeAndTries(AutomationManager.DashboardStep step) {
+        long seconds = step.elapsedMs / 1000;
+        String duration = seconds == 0 ? "<1s" :
+            seconds >= 3600 ? String.format(Locale.US, "%dh %02dm", seconds / 3600, (seconds / 60) % 60) :
+            seconds >= 60 ? String.format(Locale.US, "%dm %02ds", seconds / 60, seconds % 60) : seconds + "s";
+        return duration + " · " + step.attempts + (step.attempts == 1 ? " try" : " tries");
+    }
+
     private LinearLayout card(LinearLayout parent, int width, int gap) {
         LinearLayout box = new LinearLayout(activity);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -941,7 +1051,20 @@ final class ScreenBlankOverlay {
         textIfChanged(modeValue,managed?"Automation Manager":auto?"Autopilot":"Manual");
         int cycles=AutomationManager.planCycles();
         textIfChanged(cycle,managed?AutomationManager.currentCycle()+" / "+(cycles<=0?"∞":cycles)+" · "+(AutomationManager.currentCycle()-1)+" finished":"—");
-        textIfChanged(action,managed?AutomationManager.liveAction():auto?Control.vgpStatus():"—");
+        AutomationManager.ActivityDashboard dashboard = AutomationManager.activityDashboard();
+        int currentIndex = dashboard == null ? -1 : dashboard.currentIndex;
+        AutomationManager.DashboardStep current = managed && currentIndex >= 0 && currentIndex < dashboard.steps.size() ? dashboard.steps.get(currentIndex) : null;
+        currentActivityCard.setVisibility(managed || auto ? View.VISIBLE : View.GONE);
+        if (current != null) {
+            textIfChanged(currentActivityMeta, "Activity " + (currentIndex + 1) + " of " + dashboard.steps.size()
+                + " · " + activityTimeAndTries(current));
+            textIfChanged(currentActivityTitle, current.title);
+        } else {
+            textIfChanged(currentActivityMeta, "");
+            textIfChanged(currentActivityTitle, managed ? "Automation Manager" : "Autopilot");
+        }
+        currentActivityMeta.setVisibility(current == null ? View.GONE : View.VISIBLE);
+        textIfChanged(action, managed ? AutomationManager.liveActivityDetail() : Control.vgpStatus());
         textIfChanged(planned,managed?AutomationManager.nextActivityTitle():"—");
         textIfChanged(pilot,auto?"On":"Off");
         MotionEngine.RouteProgress route=Control.engine.routeProgress();
@@ -963,14 +1086,9 @@ final class ScreenBlankOverlay {
         spinValue.setTextColor((lanes&2)!=0?MINT:SOFT);
         updateBoosts();
         updateStock();
-        String[] activity=AutomationManager.dashboardProgress();
-        textIfChanged(estimateValue,managed?activity[0]:"—");
-        textIfChanged(breakValue,activity[1]);
-        textIfChanged(completed,managed?activity[2]:"—");
-        textIfChanged(skippedValue,managed?activity[3]:"—");
-        textIfChanged(reasonValue,managed?activity[4]:"—");
-        textIfChanged(recent,activity[5]);
-        String summary=activity[6];
+        updateActivityRows(dashboard);
+        textIfChanged(recent, AutomationManager.recentActivity());
+        String summary="";
         boolean showScanner=(AutomationManager.active()?ShinyScanner.managed():ShinyScanner.enabled())||ShundoSniper.active();
         shinyCard.setVisibility(showScanner?View.VISIBLE:View.GONE);
         if(showScanner){
@@ -991,7 +1109,7 @@ final class ScreenBlankOverlay {
             summary+="\nArea Catch · "+catching+"    Area Spin · "+spinning;
         }
         managerInfo.setVisibility(summary.isEmpty()?View.GONE:View.VISIBLE);
-        textIfChanged(managerInfo,summary);
+        textIfChanged(managerInfo,summary.trim());
         restart.setVisibility(View.GONE);
     }
 

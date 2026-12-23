@@ -28,6 +28,8 @@ The feature list and how-to guides live on the website, so there is one place to
 
 **Spin Manager** in Automation Manager’s Global Settings shows how many spins the account has used and how many remain under its rolling 2,400-spin limit. Use **Spins already used** to add spins missing from the recorded history. AM continues in adaptive mode when some history is missing.
 
+**Unreleased:** During an Automation Manager plan, tap the floating moon icon to open AMOLED. The Automation card shows the current activity and live status. Expand **Activity** for the cycle’s completed, pending, skipped and retry counts, plus each step’s elapsed time, tries and skip reason. Time freezes while paused. The last cycle stays visible when the plan ends, until you start another run or edit the plan.
+
 Choose a preset while stopped and set **Global Rules**. Use **Add activity** to run selected EZ Button Dailies before nearby walks. Expand a step to edit, reorder or remove it. Completed dailies are skipped for the current account. Use **Save as…** to store a named copy locally. Catch Priority increases catch range to 50 m and Spin Priority increases spin range to 80 m. Both keep the other range at 30 m. The activity log shows the last 30 status changes while open.
 
 ## Install

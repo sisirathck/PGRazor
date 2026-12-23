@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- AMOLED shows the current Automation Manager activity in a dedicated card. The Activity section lists completed, pending and skipped steps, retries, elapsed time per step and skip reasons.
+
 - Added a floating screenshot button under Display & Performance. Native mode saves the game without PGRazor overlays or IV labels. Hold the button to open screenshot settings.
 
 - Automation Manager adds a rolling 2,400-spin budget per account with manual usage, remaining spins, and a pause after the same known refusal at two different PokéStops.

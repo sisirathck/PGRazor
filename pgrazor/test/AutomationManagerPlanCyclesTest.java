@@ -1,5 +1,8 @@
 package dev.pgrazor;
 
+import android.os.SystemClock;
+import dev.pgrazor.AutomationManager.ActivityDashboard;
+import dev.pgrazor.AutomationManager.ActivityState;
 import dev.pgrazor.AutomationManagerPlan.Kind;
 import dev.pgrazor.AutomationManagerPlan.Step;
 import java.util.List;
@@ -139,6 +142,123 @@ public final class AutomationManagerPlanCyclesTest {
         }
         AutomationManager.replaceActivities(java.util.Collections.emptyList());
 
-        System.out.println("PASS: finite and unlimited AM route/plan cycle persistence");
+        dashboardTracksImmediateSkipAndPausedStop();
+        dashboardTracksDeferredRaid(true);
+        dashboardTracksDeferredRaid(false);
+        dashboardResetsOnNextCycle();
+
+        System.out.println("PASS: AM plan cycles and activity dashboard accounting");
+    }
+
+    private static Step activity(Kind kind, int dailyMask) {
+        return new Step("test-" + kind.id.replace('_', '-'), kind, dailyMask, 1, false, -1, -1, -1, -1, -1, -1);
+    }
+
+    private static void dashboardTracksImmediateSkipAndPausedStop() {
+        Step daily = activity(Kind.DAILIES, 1);
+        Step rest = activity(Kind.BREAK, 0);
+        EzDailies.pendingMask = 0;
+        EzDailies.pendingDelayMs = 1200;
+        AutomationManager.replaceActivities(List.of(daily, rest, rest.duplicate(true)));
+        try {
+            AutomationManager.setPresetEnabled(true, null);
+            ActivityDashboard dashboard = AutomationManager.activityDashboard();
+            check(dashboard.skipped == 1 && dashboard.pending == 1 && dashboard.completed == 0,
+                "Skipped startup accounts for exactly one step and leaves later work pending");
+            check(dashboard.steps.get(0).state == ActivityState.SKIPPED
+                && dashboard.steps.get(0).elapsedMs == 1200 && dashboard.steps.get(0).attempts == 1
+                && dashboard.steps.get(0).reason.equals("Already done today"),
+                "Immediate skip retains preflight time, one try and its reason");
+            check(dashboard.steps.get(1).elapsedMs == 0, "Next step starts with its own timer");
+            SystemClock.now += 2300;
+            AutomationManager.togglePause();
+            SystemClock.now += 5000;
+            ActivityDashboard paused = AutomationManager.activityDashboard();
+            check(paused.steps.get(1).elapsedMs == 2300 && paused.steps.get(1).state == ActivityState.PAUSED,
+                "Paused activity clock is frozen");
+            AutomationManager.togglePause();
+            SystemClock.now += 700;
+            AutomationManager.togglePause();
+            SystemClock.now += 5000;
+            AutomationManager.stop();
+            ActivityDashboard stopped = AutomationManager.activityDashboard();
+            check(stopped.steps.get(1).elapsedMs == 3000 && stopped.steps.get(1).state == ActivityState.STOPPED,
+                "Stopped summary excludes both pauses and retains unfinished activity");
+            check(stopped.result.equals("Plan stopped"), "Manual stop uses the plan stop result");
+        } finally {
+            AutomationManager.stop();
+            EzDailies.pendingMask = 511;
+            EzDailies.pendingDelayMs = 0;
+        }
+    }
+
+    private static void dashboardTracksDeferredRaid(boolean retrySucceeds) {
+        AutomationManager.setPlanCycles(1);
+        AutoRaid.allowStart = true;
+        AutoRaid.status = "Scanning: 0 active raids, 0 eggs";
+        AutomationManager.replaceActivities(List.of(activity(Kind.RAID, 0), activity(Kind.BREAK, 0)));
+        try {
+            check(AutomationManager.activityDashboard() == null, "Editing the plan clears previous results");
+            AutomationManager.setPresetEnabled(true, null);
+            AutomationManager.tickPlan(false);
+            SystemClock.now += 60_000;
+            AutomationManager.tickPlan(false);
+            ActivityDashboard deferred = AutomationManager.activityDashboard();
+            check(deferred.pending == 1 && deferred.skipped == 0 && deferred.retries == 0
+                && deferred.steps.get(0).state == ActivityState.DEFERRED
+                && deferred.steps.get(0).elapsedMs == 60_000
+                && deferred.steps.get(0).reason.contains("no active raids"),
+                "An empty raid list defers the first try and preserves the reason");
+
+            AutomationManager.skipActivity();
+            AutomationManager.tickPlan(false);
+            ActivityDashboard retry = AutomationManager.activityDashboard();
+            check(retry.retries == 1 && retry.skipped == 1 && retry.pending == 0
+                && retry.steps.get(0).state == ActivityState.RUNNING && retry.steps.get(0).attempts == 2,
+                "Retry is counted once and manual skip belongs to the intervening step");
+            AutomationManager.tickPlan(false);
+            SystemClock.now += 60_000;
+            if (retrySucceeds) AutoRaid.active = false;
+            AutomationManager.tickPlan(false);
+            ActivityDashboard finished = AutomationManager.activityDashboard();
+            check(!AutomationManager.active() && finished.result.startsWith("Plan complete")
+                && finished.steps.get(0).elapsedMs == 120_000 && finished.retries == 1,
+                "Final dashboard retains time from both tries after the run ends");
+            if (retrySucceeds) {
+                check(finished.completed == 1 && finished.skipped == 1 && finished.steps.get(0).reason.isEmpty(),
+                    "Successful retry completes the step and clears the deferral reason");
+            } else {
+                check(finished.completed == 0 && finished.skipped == 2
+                    && finished.steps.get(0).state == ActivityState.GAVE_UP
+                    && finished.steps.get(0).reason.contains("no active raids"),
+                    "Exhausted retry counts as one skipped activity with a reason");
+            }
+        } finally {
+            AutomationManager.stop();
+            AutoRaid.stop();
+            AutoRaid.allowStart = false;
+            AutoRaid.status = null;
+            AutomationManager.setPlanCycles(0);
+            AutomationManager.replaceActivities(List.of());
+        }
+    }
+
+    private static void dashboardResetsOnNextCycle() {
+        AutomationManager.setPlanCycles(2);
+        AutomationManager.replaceActivities(List.of(activity(Kind.BREAK, 0)));
+        try {
+            AutomationManager.setPresetEnabled(true, null);
+            SystemClock.now += 60_000;
+            AutomationManager.tickPlan(false);
+            ActivityDashboard secondCycle = AutomationManager.activityDashboard();
+            check(secondCycle.cycle == 2 && secondCycle.completed == 0 && secondCycle.retries == 0,
+                "Starting the next cycle resets its summary counts");
+            check(secondCycle.steps.get(0).elapsedMs == 0 && secondCycle.steps.get(0).attempts == 1,
+                "Starting the next cycle resets elapsed time and tries");
+        } finally {
+            AutomationManager.stop();
+            AutomationManager.setPlanCycles(0);
+            AutomationManager.replaceActivities(List.of());
+        }
     }
 }
