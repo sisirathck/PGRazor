@@ -86,6 +86,7 @@ public final class Pad {
     private OverlayDrag transferDrag;
     private GameRoutesOverlay gameRoutesOverlay;
     private OverlayDrag gameRoutesDrag;
+    private OverlayDrag screenshotDrag;
     private TextView stickBanner;
     private final Runnable hideStickBanner = () -> { if (stickBanner != null) stickBanner.setVisibility(View.GONE); };
 
@@ -275,8 +276,6 @@ public final class Pad {
         FrameLayout.LayoutParams routesLayout=new FrameLayout.LayoutParams(dp(48),dp(48),Gravity.TOP|Gravity.RIGHT);
         routesLayout.rightMargin=dp(14);routesLayout.topMargin=dp(100);overlays.addView(gameRoutesOverlay,routesLayout);
         gameRoutesOverlay.setVisibility(View.GONE);gameRoutesDrag=OverlayDrag.attach(overlays,gameRoutesOverlay,"game-routes");
-        handles=new OverlayDrag[]{automationDrag,buddyEmotionDrag,catchChanceDrag,cooldownDrag,encounterDrag,
-            gameRoutesDrag,gymFeedDrag,localTimeDrag,nearbyDrag,shinyDrag,shundoDrag,transferDrag,vgpDrag};
         launcher=new RazorIcon(host);FrameLayout.LayoutParams iconLayout=new FrameLayout.LayoutParams(dp(48),dp(48),Gravity.TOP|Gravity.LEFT);iconLayout.leftMargin=dp(12);iconLayout.topMargin=dp(100);overlays.addView(launcher,iconLayout);
         launcher.setElevation(dp(8));
         launcher.setContentDescription("Open PGRazor quick menu. Drag to reposition.");
@@ -285,7 +284,7 @@ public final class Pad {
         screenshotButton.setImageResource(android.R.drawable.ic_menu_camera);
         screenshotButton.setColorFilter(ink());
         screenshotButton.setBackground(SettingsUi.ripple(rounded(surface(),24)));
-        screenshotButton.setContentDescription("Take screenshot. Hold to open screenshot settings.");
+        screenshotButton.setContentDescription("Take screenshot. Drag to reposition. Hold to open screenshot settings.");
         screenshotButton.setVisibility(View.GONE);
         screenshotButton.setElevation(dp(8));
         FrameLayout.LayoutParams cameraLayout = new FrameLayout.LayoutParams(dp(48),dp(48),Gravity.END|Gravity.BOTTOM);
@@ -297,6 +296,9 @@ public final class Pad {
             openSettings(true);
             return true;
         });
+        screenshotDrag=OverlayDrag.attach(overlays,screenshotButton,"screenshot");
+        handles=new OverlayDrag[]{automationDrag,buddyEmotionDrag,catchChanceDrag,cooldownDrag,encounterDrag,
+            gameRoutesDrag,gymFeedDrag,localTimeDrag,nearbyDrag,screenshotDrag,shinyDrag,shundoDrag,transferDrag,vgpDrag};
         stickBanner=text("",24,Color.WHITE);stickBanner.setTypeface(Typeface.DEFAULT_BOLD);stickBanner.setGravity(Gravity.CENTER);stickBanner.setShadowLayer(dp(6),0,dp(2),0xe6000000);stickBanner.setClickable(false);stickBanner.setFocusable(false);stickBanner.setPadding(dp(12),dp(4),dp(12),dp(4));
         FrameLayout.LayoutParams stickBannerLayout=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL);stickBannerLayout.topMargin=dp(64);overlays.addView(stickBanner,stickBannerLayout);stickBanner.setVisibility(View.GONE);
         // The R launcher now toggles the compact quick menu; Settings there opens this panel full screen.
@@ -990,7 +992,7 @@ public final class Pad {
         closed = true;if(stopRouteDialog!=null)stopRouteDialog.dismiss(); stick.release(false); Control.suspendForBackground();  // leaving the game ends any walk, as before
         handler.removeCallbacks(tick);
         if(quickMenu!=null){quickMenu.destroy();quickMenu=null;}
-        if(cooldownDrag!=null){cooldownDrag.detach();cooldownDrag=null;}if(vgpDrag!=null){vgpDrag.detach();vgpDrag=null;}if(transferDrag!=null){transferDrag.detach();transferDrag=null;}if(gameRoutesDrag!=null){gameRoutesDrag.detach();gameRoutesDrag=null;}
+        if(cooldownDrag!=null){cooldownDrag.detach();cooldownDrag=null;}if(vgpDrag!=null){vgpDrag.detach();vgpDrag=null;}if(transferDrag!=null){transferDrag.detach();transferDrag=null;}if(gameRoutesDrag!=null){gameRoutesDrag.detach();gameRoutesDrag=null;}if(screenshotDrag!=null){screenshotDrag.detach();screenshotDrag=null;}
         if(localTimeDrag!=null){localTimeDrag.detach();localTimeDrag=null;}if(localTime!=null){localTime.close();overlays.removeView(localTime);localTime=null;}
         if(buddyEmotionDrag!=null){buddyEmotionDrag.detach();buddyEmotionDrag=null;}
         if(buddyEmotionStatus!=null)overlays.removeView(buddyEmotionStatus);

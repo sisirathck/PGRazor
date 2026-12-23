@@ -27,6 +27,7 @@ final class OverlayPositions {
             case "gym-feed":return "Gym feeder";
             case "local-time":return "Local time";
             case "nearby":return "Nearby";
+            case "screenshot":return "Screenshot button";
             case "shiny":return "Shiny Scanner";
             case "shundo":return "Shiny Sniper";
             case "transfer":return "Keep All";

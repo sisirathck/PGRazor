@@ -30,9 +30,10 @@ public final class OverlayDrag implements View.OnTouchListener {
     private final SharedPreferences.OnSharedPreferenceChangeListener restored;
     private final View.OnLayoutChangeListener parentLayout, viewLayout, followerLayout;
     private float downX, downY, originX, originY;
-    private boolean moved, dragging, held, detached;
+    private boolean moved, dragging, held, detached, longPressed;
     private float requestedScale=1;
     private int pointer;
+    private final Runnable longPress;
     Runnable placeDefault;
 
     static OverlayDrag attach(ViewGroup parent, View view, String key) { return new OverlayDrag(parent, view, null, key); }
@@ -54,6 +55,12 @@ public final class OverlayDrag implements View.OnTouchListener {
         prefs.registerOnSharedPreferenceChangeListener(restored);
         view.setOnTouchListener(this);
         view.setElevation(8 * density);
+        longPress = () -> {
+            if (detached || held || !dragging || moved) return;
+            longPressed = true;
+            endGesture();
+            view.performLongClick();
+        };
         viewLayout = (v,l,t,r,b,ol,ot,or,ob) -> refreshBounds();
         view.addOnLayoutChangeListener(viewLayout);
         parentLayout = (v,l,t,r,b,ol,ot,or,ob) -> {
@@ -72,10 +79,15 @@ public final class OverlayDrag implements View.OnTouchListener {
         if(action==MotionEvent.ACTION_DOWN){
             downX=e.getRawX();downY=e.getRawY();pointer=e.getPointerId(0);
             originX=view.getX();originY=view.getY();
-            moved=false;dragging=true;view.setPressed(true);
+            moved=false;longPressed=false;dragging=true;view.setPressed(true);
             parent.requestDisallowInterceptTouchEvent(true);
+            if(view.isLongClickable()){
+                view.removeCallbacks(longPress);
+                view.postDelayed(longPress,android.view.ViewConfiguration.getLongPressTimeout());
+            }
             return true;
         }
+        if(longPressed)return true;
         if(!dragging)return true;
         if(action==MotionEvent.ACTION_CANCEL||e.getPointerCount()!=1||e.getPointerId(0)!=pointer){
             endGesture();
@@ -84,7 +96,7 @@ public final class OverlayDrag implements View.OnTouchListener {
         }
         if(action!=MotionEvent.ACTION_MOVE&&action!=MotionEvent.ACTION_UP)return true;
         float dx=e.getRawX()-downX,dy=e.getRawY()-downY;
-        if(!moved&&Math.hypot(dx,dy)>threshold)moved=true;
+        if(!moved&&Math.hypot(dx,dy)>threshold){moved=true;view.removeCallbacks(longPress);}
         if(moved){
             view.setPressed(false);
             Rect safe=UiViewport.bounds(parent);
@@ -99,6 +111,7 @@ public final class OverlayDrag implements View.OnTouchListener {
     }
 
     private void endGesture(){
+        view.removeCallbacks(longPress);
         dragging=false;view.setPressed(false);
         parent.requestDisallowInterceptTouchEvent(false);
     }
