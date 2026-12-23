@@ -56,7 +56,7 @@ public final class AutomationManager {
     private static int spinCallbacks, cooldownTransitions;
     private static ManagerPois lastSpinSnapshot;
     private static volatile Object dailyOwner;
-    private static long walkGeneration;
+    private static volatile long walkGeneration;
     private static volatile String lastResult = "";
 
     private static volatile long pausedAt;
@@ -116,6 +116,27 @@ public final class AutomationManager {
 
     static boolean pauseRequested(){return pausedAt!=0 && active();}
 
+    static synchronized void pauseForBackground() {
+        if (!active()) return;
+        if (!pauseRequested()) togglePause();
+        // The game can close native interactions on backgrounding. Keep their
+        // completed counts before Control resets the controllers.
+        if (countedStep >= 0) {
+            totals.put(countedStep, totals.getOrDefault(countedStep, 0) + dashboardCount());
+            countedStep = -1;
+        }
+        if (!skipping && ((dailyOwner != null && EzDailies.running()) || (ownedController != null
+                && ownedController != AutomationManagerPlan.Kind.SCANNER
+                && ownedController != AutomationManagerPlan.Kind.SNIPER && controllerRunning(ownedController)))) {
+            skipCurrent("Interrupted when the app was minimized");
+        }
+        if (routeStartDeadline != 0) Control.setManagedRouteDiscovery(false);
+    }
+
+    static boolean hasPausedWalk() {
+        return pauseRequested() && managerStartedWalk && walkGeneration == Control.engine.routeGeneration();
+    }
+
     static synchronized void togglePause(){
         if(!active())return;
         long now=android.os.SystemClock.elapsedRealtime();
@@ -125,10 +146,14 @@ public final class AutomationManager {
             syncManagerVgp();
             return;
         }
+        if (hasPausedWalk() && !Control.engine.enabled) return;
         long elapsed=now-pausedAt;
         if(activityDeadline!=0)activityDeadline+=elapsed;
         if(gymReadDeadline!=0)gymReadDeadline+=elapsed;
-        if(routeStartDeadline!=0)routeStartDeadline+=elapsed;
+        if(routeStartDeadline!=0){
+            routeStartDeadline+=elapsed;
+            Control.setManagedRouteDiscovery(true);
+        }
         if(nextMaintenanceCheck!=0)nextMaintenanceCheck+=elapsed;
         if(nextMaintenanceVisit!=0)nextMaintenanceVisit+=elapsed;
         Control.pauseRouteCommands(false);
@@ -274,7 +299,7 @@ public final class AutomationManager {
         if (dailyOwner != null) return prefix + "EZ Button · " + EzDailies.status();
         if (awaitingPresetPois) return prefix + "Looking for nearby stops";
         if (managerStartedWalk) {
-            return prefix + (effectiveWalkSpeedKmh() == 0 ? "Walk paused" : "Walking")
+            return prefix + (pauseRequested() || effectiveWalkSpeedKmh() == 0 ? "Walk paused" : "Walking")
                 + " · " + walkSpunCount + "/" + spinTarget() + " spun"
                 + (step == null ? "" : " · Pass " + walkPasses + "/" + step.routeCycles)
                 + " · " + effectiveWalkSpeedKmh() + " km/h";
@@ -860,7 +885,7 @@ public final class AutomationManager {
             }
             int state = EzDailies.managedState(dailyOwner);
             if (state < 0) {
-                skipCurrent(EzDailies.managedFailureSummary());
+                if (!"skipped".equals(outcomes.get(cursor))) skipCurrent(EzDailies.managedFailureSummary());
                 nextActivity(null);
             } else if (state > 0) nextActivity(null);
         } else if (managerStartedWalk) {
@@ -1567,7 +1592,7 @@ public final class AutomationManager {
 
     // Only prune the current pass. Later passes reuse the complete route.
     public static synchronized int advancePastCoolingStops(double[][] coolingPoints, int maxSkips) {
-        if (!active() || !managerStartedWalk || maxSkips <= 0) return 0;
+        if (!active() || pauseRequested() || !managerStartedWalk || maxSkips <= 0) return 0;
         synchronized (Control.engine) {
             if (walkGeneration != Control.engine.routeGeneration()) return 0;
             return Control.engine.pruneCoolingStops(coolingPoints);

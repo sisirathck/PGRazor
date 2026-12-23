@@ -989,7 +989,8 @@ public final class Pad {
     public void close() {
         if (closed) return;
         screenshot.close();
-        closed = true;if(stopRouteDialog!=null)stopRouteDialog.dismiss(); stick.release(false); Control.suspendForBackground();  // leaving the game ends any walk, as before
+        closed = true;if(stopRouteDialog!=null)stopRouteDialog.dismiss();
+        stick.release(true);
         handler.removeCallbacks(tick);
         if(quickMenu!=null){quickMenu.destroy();quickMenu=null;}
         if(cooldownDrag!=null){cooldownDrag.detach();cooldownDrag=null;}if(vgpDrag!=null){vgpDrag.detach();vgpDrag=null;}if(transferDrag!=null){transferDrag.detach();transferDrag=null;}if(gameRoutesDrag!=null){gameRoutesDrag.detach();gameRoutesDrag=null;}if(screenshotDrag!=null){screenshotDrag.detach();screenshotDrag=null;}

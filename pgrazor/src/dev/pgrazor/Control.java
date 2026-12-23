@@ -1549,7 +1549,7 @@ public final class Control {
     }
     public static boolean canEnable() { return desiredEnabled && connected() && (preview || backendReady); }
     public static void connect() {
-        engine.pause();
+        suspendMotion();
         invalidateCameraHeading("Adapter reconnecting");
         preview = false; backendReady = true;
         instrumented = true;
@@ -1561,11 +1561,14 @@ public final class Control {
         leaseDeadline = android.os.SystemClock.elapsedRealtime() + 8000;
         if(leaseExpired) {
             leaseExpired=false; connection="Java location adapter - game acceptance unverified";
-            main.post(() -> { restoreRuntime("heartbeat-restored"); event("heartbeat-restored","Saved preference restored stationary; desiredEnabled="+desiredEnabled); });
+            main.post(() -> {
+                restoreRuntime("heartbeat-restored");
+                event("heartbeat-restored","Location adapter available; desiredEnabled="+desiredEnabled);
+            });
         }
     }
     public static void checkLease() {
-        if(!connected() && !leaseExpired) { leaseExpired=true; cameraSampleRequest.set(false); invalidateQuickBallOutcome(); invalidateCameraHeading("Connection lost"); engine.pause(); saveState(); connection="Adapter heartbeat late - suspended"; event("heartbeat-expired","Runtime suspended; saved enabled preference unchanged"); }
+        if(!connected() && !leaseExpired) { leaseExpired=true; cameraSampleRequest.set(false); invalidateQuickBallOutcome(); invalidateCameraHeading("Connection lost"); suspendMotion(); saveState(); connection="Adapter heartbeat late - suspended"; event("heartbeat-expired","Runtime suspended; saved enabled preference unchanged"); }
     }
     public static boolean connected() { return !instrumented || android.os.SystemClock.elapsedRealtime() <= leaseDeadline; }
     /** Shared host gate: foreground, with a ready backend whose connection lease is still live. */
@@ -1612,18 +1615,18 @@ public final class Control {
                         Pad.Screen screen=pad.saveScreen();
                         if(screen!=null) screens.put(activity,screen);
                     } catch(RuntimeException e) { event("screen-save-error",e.getClass().getSimpleName()); }
-                    pad.close(); pad = null;
+                    detachPad();
                 }
             }
             public void onActivityDestroyed(Activity activity) {
                 screens.remove(activity);
-                if (pad != null && pad.activity == activity) { pad.close(); pad = null; }
+                if (pad != null && pad.activity == activity) detachPad();
             }
             public void onActivityCreated(Activity a, Bundle b) {}
             public void onActivityStarted(Activity a) {}
             // A closed mini window stops the activity without another pause.
             public void onActivityStopped(Activity activity) {
-                if (pad != null && pad.activity == activity) { pad.close(); pad = null; }
+                if (pad != null && pad.activity == activity) detachPad();
             }
             public void onActivitySaveInstanceState(Activity a, Bundle b) {}
         });
@@ -1634,12 +1637,20 @@ public final class Control {
     static void confirmHideOverlays() { if (pad != null) pad.confirmHideOverlays(); }
     static void refreshOverlays() { if (pad != null) pad.refreshOverlays(); }
     static void applyOverlayTheme() { if (pad != null) pad.applyOverlayTheme(); }
+    private static void detachPad() {
+        try { pad.close(); }
+        finally {
+            pad = null;
+            suspendForBackground();
+        }
+    }
     public static void attach(Activity activity) {
         if (activity instanceof LogActivity || activity instanceof GoogleAuthActivity) return;
         if (activity.isFinishing() || activity.isDestroyed()) return;
         if (pad != null && pad.activity == activity) return;
-        if (pad != null) pad.close();
+        if (pad != null) detachPad();
         foreground = true;
+        if (AutomationManager.hasPausedWalk()) checkLease();
         restoreRuntime("foreground");
         try { pad = new Pad(activity); event("panel-ready", activity.getClass().getName()); }
         catch (RuntimeException error) { suspendForBackground(); event("panel-error", error.toString()); }
@@ -1720,6 +1731,8 @@ public final class Control {
         saveState();
     }
     public static void suspendForBackground() {
+        AutomationManager.pauseForBackground();
+        foreground = false;
         TrainerTeam.reset();
         gameRoutes.stop("App left foreground; check the active in-game Route before restarting");
         gameRoutesPlanning=false;gameRoutes.setPlanning(false);
@@ -1732,18 +1745,30 @@ public final class Control {
         StampRally.reset();
         GiftBatchSettings.reset();Friends.reset();Trade.reset();AccountSwitcher.reset();
         EzDailies.reset();
-        foreground = false; aodCatchCommand = ""; aodCatchStatus = ""; aodDetails = null; autoWalkPlanning=false;mapPoiOpen=false;mapPoiLeaseAt=0;mapPoiSnapshot="";mapPoiAt=0; mapTapEpoch++; invalidateQuickBallOutcome(); cameraSampleRequest.set(false); invalidateCameraHeading("App backgrounded");
+        aodCatchCommand = ""; aodCatchStatus = ""; aodDetails = null;
+        autoWalkPlanning = AutomationManager.awaitingPresetPois();
+        mapPoiOpen=false;mapPoiLeaseAt=0;mapPoiSnapshot="";mapPoiAt=0; mapTapEpoch++;
+        invalidateQuickBallOutcome(); cameraSampleRequest.set(false); invalidateCameraHeading("App backgrounded");
         // Losing the foreground switches VGP off, clears any target, and never auto-resumes.
         vgp.suspend();
-        AutomationManager.resetRuntime();
-        engine.pause(); saveState();
+        suspendMotion(); saveState();
         // Best effort: give any queued settings a bounded window to reach disk before a possible kill.
         // Writes already run off-thread, so this only waits briefly; failures are logged, never thrown.
         try { flushSettings(SETTINGS_BACKGROUND_FLUSH_MS); }
         catch (IOException pending) { event("settings-save-error",pending.toString()); }
     }
+    private static void suspendMotion() {
+        if (AutomationManager.hasPausedWalk()) engine.enabled = false;
+        else engine.pause();
+    }
+
     private static void restoreRuntime(String reason) {
         if (!registered) return;
+        if (AutomationManager.hasPausedWalk()) {
+            engine.enabled = foreground && canEnable();
+            event("state-activation", reason + "; managed walk paused");
+            return;
+        }
         LocationState.capture(engine, desiredEnabled).restoreStationary(engine, canEnable(), foreground);
         event("state-activation", reason + "; desiredEnabled=" + desiredEnabled + "; runtimeEnabled=" + engine.enabled + "; stationary");
     }
