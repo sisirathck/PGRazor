@@ -16,31 +16,35 @@
 namespace pgr_auto_tag {
 
 enum RuleBit : uint32_t {
-  RULE_IV_TIERS   = 1u << 0,   // 100 IV, 90+ IV, 80+ IV, ..., 10+ IV
-  RULE_NUNDO      = 1u << 1,   // 0% IV (0/0/0)
-  RULE_LEVEL      = 1u << 2,   // Lv <keepLevel>+
-  RULE_PVP        = 1u << 3,   // GL/UL/ML Top 10 / 25 / 50 / 100 (or keepRank)
-  RULE_SHINY      = 1u << 4,   // Shiny
-  RULE_SHADOW     = 1u << 5,   // Shadow
-  RULE_DYNAMAX    = 1u << 6,   // Dynamax
-  RULE_GIGANTAMAX = 1u << 7,   // Gigantamax
-  RULE_RAID       = 1u << 8,   // Raid
-  RULE_RESEARCH   = 1u << 9,   // Research
-  RULE_BACKGROUND = 1u << 10,  // BG
-  RULE_COSTUME    = 1u << 11,  // Costume
-  RULE_EVENT      = 1u << 12,  // Event
-  RULE_RARE       = 1u << 13,  // Legendary
-  RULE_SIZE       = 1u << 14,  // XXL / XXS
-  RULE_EVOLVE     = 1u << 15,  // evolve
-  RULE_GYM        = 1u << 16,  // Gym (cp >= gym_min_cp)
-  RULE_LOCATION   = 1u << 17,  // Country name (default ON)
-  RULE_MYTHICAL = 1u << 18,
-  RULE_ULTRA = 1u << 19,
-  RULE_MEGA = 1u << 20,
-  RULE_PRIMAL = 1u << 21,
-  RULE_MIGHTY = 1u << 22,
-  RULE_HATCHED = 1u << 23,
-  RULE_ALL        = (1u << 24) - 1u
+  RULE_IV_TIERS      = 1u << 0,   // 100 IV, 90+ IV, 80+ IV, ..., 10+ IV
+  RULE_NUNDO         = 1u << 1,   // 0% IV (0/0/0)
+  RULE_LEVEL         = 1u << 2,   // Lv <keepLevel>+
+  RULE_PVP           = 1u << 3,   // GL/UL/ML Top 10 / 25 / 50 / 100 (or keepRank)
+  RULE_SHINY         = 1u << 4,   // Shiny
+  RULE_SHADOW        = 1u << 5,   // Shadow
+  RULE_DYNAMAX       = 1u << 6,   // Dynamax
+  RULE_GIGANTAMAX    = 1u << 7,   // Gigantamax
+  RULE_RAID          = 1u << 8,   // Raid
+  RULE_RESEARCH      = 1u << 9,   // Research
+  RULE_BACKGROUND    = 1u << 10,  // BG
+  RULE_COSTUME       = 1u << 11,  // Costume
+  RULE_EVENT         = 1u << 12,  // Event
+  RULE_RARE          = 1u << 13,  // Legendary
+  RULE_SIZE          = 1u << 14,  // XXL / XXS
+  RULE_EVOLVE        = 1u << 15,  // evolve
+  RULE_GYM           = 1u << 16,  // Gym (cp >= gym_min_cp)
+  RULE_LOCATION      = 1u << 17,  // Country name (default ON)
+  RULE_MYTHICAL      = 1u << 18,
+  RULE_ULTRA         = 1u << 19,
+  RULE_MEGA          = 1u << 20,
+  RULE_PRIMAL        = 1u << 21,
+  RULE_MIGHTY        = 1u << 22,
+  RULE_HATCHED       = 1u << 23,
+  RULE_TRADABLE      = 1u << 24,  // Tradable / Untradable (permanent blockers)
+  RULE_SPECIAL_TRADE = 1u << 25,  // Special Trade
+  RULE_CANT_EVOLVE   = 1u << 26,  // Can't evolve (swaps with evolve)
+  RULE_MAXED         = 1u << 27,  // Maxed (no power-up available)
+  RULE_ALL           = (1u << 28) - 1u
 };
 
 constexpr int kDefaultGymMinCp = 2000;
@@ -69,9 +73,21 @@ struct Facts {
   int level_half = 0;          // 2 = level 1 .. 100 = level 50; 0 = unknown
   uint32_t flags = 0;          // PgrTransferFactsFlag
   bool can_evolve = false;
+  bool evolve_known = false;
   bool is_egg = false;
   bool hatched = false;
+  bool hatched_known = false;
   bool mighty = false;
+  bool mighty_known = false;
+  bool already_traded = false;
+  bool is_bad = false;
+  bool is_fused = false;       // isFusion_ or isComponent_
+  bool is_mythical = false;
+  bool mythical_known = false;
+  bool is_purified = false;
+  bool trade_known = false;    // permanent trade blockers read cleanly
+  bool can_power_up = true;
+  bool power_up_known = false;
   int pvp_rank[3] = {0, 0, 0}; // 1..4096 for GL, UL, ML; 0 = unranked / unavailable
 };
 
@@ -79,6 +95,72 @@ struct TagSpec {
   std::string name;
   const char *color;  // Holoholo.Rpc.PokemonTagColor literal name (fallback to Yellow)
 };
+
+inline bool is_legendary_species(int species) {
+  static constexpr int LEGENDARY[] = {
+        144, 145, 146, 150, 243, 244, 245, 249, 250, 377, 378, 379, 380, 381, 382, 383,
+        384, 480, 481, 482, 483, 484, 485, 486, 487, 488, 638, 639, 640, 641, 642, 643,
+        644, 645, 646, 716, 717, 718, 772, 773, 785, 786, 787, 788, 789, 790, 791, 792,
+        800, 888, 889, 890, 891, 892, 894, 895, 896, 897, 898, 905, 1001, 1002, 1003, 1004,
+        1007, 1008, 1009, 1010, 1014, 1015, 1016, 1017, 1020, 1021, 1022, 1023, 1024
+    };
+  return std::binary_search(std::begin(LEGENDARY), std::end(LEGENDARY), species);
+}
+
+inline bool is_mythical_static(int species) {
+  static constexpr int MYTHICAL[] = {
+        151, 251, 385, 386, 489, 490, 491, 492, 493, 494, 647, 648, 649, 719, 720, 721,
+        801, 802, 807, 808, 809, 893, 1025
+    };
+  return std::binary_search(std::begin(MYTHICAL), std::end(MYTHICAL), species);
+}
+
+inline bool is_ultra_beast_species(int species) {
+  static constexpr int ULTRA_BEAST[] = {
+        793, 794, 795, 796, 797, 798, 799, 803, 804, 805, 806
+    };
+  return std::binary_search(std::begin(ULTRA_BEAST), std::end(ULTRA_BEAST), species);
+}
+
+inline bool is_mega_capable_species(int species) {
+  static constexpr int MEGA[] = {
+        3, 6, 9, 15, 18, 26, 65, 71, 80, 94, 115, 121, 127, 130, 142, 149,
+        150, 181, 208, 212, 214, 227, 229, 248, 254, 257, 260, 282, 302, 303, 306, 308,
+        310, 319, 323, 334, 354, 359, 362, 373, 376, 380, 381, 384, 428, 445, 448, 460,
+        475, 531, 652, 655, 658, 687, 719, 870
+    };
+  return std::binary_search(std::begin(MEGA), std::end(MEGA), species);
+}
+
+inline bool is_primal_capable_species(int species) {
+  static constexpr int PRIMAL[] = {382, 383};
+  return std::binary_search(std::begin(PRIMAL), std::end(PRIMAL), species);
+}
+
+// Permanent / long-lived trade blockers only (no favorite, buddy, gym, HP, mega, training, escrow).
+inline bool is_untradable_permanent(const Facts &f) {
+  const bool mythical = f.mythical_known ? f.is_mythical : is_mythical_static(f.species);
+  const bool meltan_family = (f.species == 808 || f.species == 809);
+  const bool blocked_legendary = (f.species == 718 || f.species == 890); // Zygarde, Eternatus
+  return f.already_traded
+      || f.is_bad
+      || f.is_fused
+      || (f.flags & PGR_TF_FLAG_SHADOW) != 0
+      || blocked_legendary
+      || (mythical && !meltan_family);
+}
+
+inline bool is_special_trade(const Facts &f) {
+  if (is_untradable_permanent(f)) return false;
+  return (f.flags & PGR_TF_FLAG_SHINY) != 0
+      || (f.flags & PGR_TF_FLAG_GIGANTAMAX) != 0
+      || (f.flags & PGR_TF_FLAG_BACKGROUND) != 0
+      || f.is_purified
+      || f.species == 808
+      || f.species == 809
+      || is_legendary_species(f.species)
+      || is_ultra_beast_species(f.species);
+}
 
 inline std::string sanitize_country(const char *data, size_t len) {
   if (!data || len == 0) return {};
@@ -95,9 +177,7 @@ inline std::string sanitize_country(const char *data, size_t len) {
     out.push_back(static_cast<char>(c));
   }
   while (!out.empty() && out.back() == ' ') out.pop_back();
-  // Trim trailing incomplete UTF-8 continuation bytes if truncated.
   while (!out.empty() && (static_cast<unsigned char>(out.back()) & 0xC0) == 0x80) {
-    // Only drop if sequence is actually incomplete.
     size_t seq_start = out.size() - 1;
     while (seq_start > 0 && (static_cast<unsigned char>(out[seq_start]) & 0xC0) == 0x80) --seq_start;
     unsigned char lead = static_cast<unsigned char>(out[seq_start]);
@@ -132,6 +212,7 @@ inline bool expect_bar(const char *&cur, const char *end) {
 
 // Wire format (slot 32):
 // T1|enabled|mask|gymMinCp|keepIvPct|keepLevel|glRank|ulRank|mlRank|country
+// T2|...|country|create|scan[|key|alias]...
 inline bool parse_config(const char *data, size_t len, Config &out) {
   out = Config{};
   if (!data || len < 18 || data[0] != 'T' || (data[1] != '1' && data[1] != '2') || data[2] != '|') return false;
@@ -187,6 +268,16 @@ inline std::string normalize(const std::string &name) {
   return pgr_evolution::normalize_tag(name);
 }
 
+inline std::string apply_alias(const Config &cfg, const std::string &name) {
+  auto it = cfg.names.find(name);
+  if (it != cfg.names.end()) return it->second;
+  if (name.size() > 3 && name[2] == ' ') {
+    auto prefix = cfg.names.find(name.substr(0, 2));
+    if (prefix != cfg.names.end()) return prefix->second + name.substr(2);
+  }
+  return name;
+}
+
 inline void add_unique(std::vector<TagSpec> &out, std::vector<std::string> &seen,
                        const std::string &name, const char *color) {
   if (name.empty() || !pgr_evolution::valid_tag(name.data(), name.size())) return;
@@ -197,6 +288,15 @@ inline void add_unique(std::vector<TagSpec> &out, std::vector<std::string> &seen
   }
   seen.push_back(std::move(key));
   out.push_back(TagSpec{name, color});
+}
+
+inline void add_unique_key(std::vector<std::string> &out, const Config &cfg, const std::string &default_name) {
+  std::string key = normalize(apply_alias(cfg, default_name));
+  if (key.empty()) return;
+  for (const auto &k : out) {
+    if (k == key) return;
+  }
+  out.push_back(std::move(key));
 }
 
 inline std::string pvp_tier_tag(const char *league, int rank, int keep_rank) {
@@ -225,7 +325,7 @@ inline std::string pvp_tier_tag(const char *league, int rank, int keep_rank) {
   return {};
 }
 
-// Compute every applicable tag for a kept Pokemon. Does not affect transfer decisions.
+// Compute every applicable tag for a Pokemon. Does not affect transfer decisions.
 inline std::vector<TagSpec> evaluate_tags(const Config &cfg, const Facts &f) {
   std::vector<TagSpec> out;
   if (!cfg.enabled || f.is_egg) return out;
@@ -273,39 +373,15 @@ inline std::vector<TagSpec> evaluate_tags(const Config &cfg, const Facts &f) {
   if ((cfg.mask & RULE_RAID) && (f.flags & PGR_TF_FLAG_RAID)) add_unique(out, seen, "Raid", "Purple");
   if ((cfg.mask & RULE_RESEARCH) && (f.flags & PGR_TF_FLAG_RESEARCH)) add_unique(out, seen, "Research", "Purple");
   if ((cfg.mask & RULE_HATCHED) && f.hatched) add_unique(out, seen, "Hatched", "Yellow");
-  // Species lists mirror PokemonCategories, including overlapping categories.
-  static constexpr int LEGENDARY[] = {
-        144, 145, 146, 150, 243, 244, 245, 249, 250, 377, 378, 379, 380, 381, 382, 383,
-        384, 480, 481, 482, 483, 484, 485, 486, 487, 488, 638, 639, 640, 641, 642, 643,
-        644, 645, 646, 716, 717, 718, 772, 773, 785, 786, 787, 788, 789, 790, 791, 792,
-        800, 888, 889, 890, 891, 892, 894, 895, 896, 897, 898, 905, 1001, 1002, 1003, 1004,
-        1007, 1008, 1009, 1010, 1014, 1015, 1016, 1017, 1020, 1021, 1022, 1023, 1024
-    };
-  if ((cfg.mask & RULE_RARE) && std::binary_search(std::begin(LEGENDARY),std::end(LEGENDARY),f.species))
+  if ((cfg.mask & RULE_RARE) && is_legendary_species(f.species))
     add_unique(out, seen, "Legendary", "Purple");
-  static constexpr int MYTHICAL[] = {
-        151, 251, 385, 386, 489, 490, 491, 492, 493, 494, 647, 648, 649, 719, 720, 721,
-        801, 802, 807, 808, 809, 893, 1025
-    };
-  if ((cfg.mask & RULE_MYTHICAL) && std::binary_search(std::begin(MYTHICAL),std::end(MYTHICAL),f.species))
+  if ((cfg.mask & RULE_MYTHICAL) && (f.mythical_known ? f.is_mythical : is_mythical_static(f.species)))
     add_unique(out, seen, "Mythical", "Purple");
-  static constexpr int ULTRA_BEAST[] = {
-        793, 794, 795, 796, 797, 798, 799, 803, 804, 805, 806
-    };
-  if ((cfg.mask & RULE_ULTRA) && std::binary_search(std::begin(ULTRA_BEAST),std::end(ULTRA_BEAST),f.species))
+  if ((cfg.mask & RULE_ULTRA) && is_ultra_beast_species(f.species))
     add_unique(out, seen, "Ultra Beasts", "Purple");
-  static constexpr int MEGA[] = {
-        3, 6, 9, 15, 18, 26, 65, 71, 80, 94, 115, 121, 127, 130, 142, 149,
-        150, 181, 208, 212, 214, 227, 229, 248, 254, 257, 260, 282, 302, 303, 306, 308,
-        310, 319, 323, 334, 354, 359, 362, 373, 376, 380, 381, 384, 428, 445, 448, 460,
-        475, 531, 652, 655, 658, 687, 719, 870
-    };
-  if ((cfg.mask & RULE_MEGA) && std::binary_search(std::begin(MEGA),std::end(MEGA),f.species))
+  if ((cfg.mask & RULE_MEGA) && is_mega_capable_species(f.species))
     add_unique(out, seen, "Mega-capable", "Purple");
-  static constexpr int PRIMAL[] = {
-        382, 383
-    };
-  if ((cfg.mask & RULE_PRIMAL) && std::binary_search(std::begin(PRIMAL),std::end(PRIMAL),f.species))
+  if ((cfg.mask & RULE_PRIMAL) && is_primal_capable_species(f.species))
     add_unique(out, seen, "Primal-capable", "Purple");
   if ((cfg.mask & RULE_MIGHTY) && f.mighty) add_unique(out, seen, "Mighty", "Red");
   if ((cfg.mask & RULE_BACKGROUND) && (f.flags & PGR_TF_FLAG_BACKGROUND)) add_unique(out, seen, "BG", "Yellow");
@@ -316,17 +392,95 @@ inline std::vector<TagSpec> evaluate_tags(const Config &cfg, const Facts &f) {
     if (f.flags & PGR_TF_FLAG_XXS) add_unique(out, seen, "XXS", "Green");
   }
   if ((cfg.mask & RULE_EVOLVE) && f.can_evolve) add_unique(out, seen, "evolve", "Green");
+  if ((cfg.mask & RULE_CANT_EVOLVE) && f.evolve_known && !f.can_evolve) add_unique(out, seen, "Can't evolve", "Gray");
+  if ((cfg.mask & RULE_MAXED) && f.power_up_known && !f.can_power_up) add_unique(out, seen, "Maxed", "Red");
   if ((cfg.mask & RULE_GYM) && cfg.gym_min_cp > 0 && f.cp >= cfg.gym_min_cp) add_unique(out, seen, "Gym", "Green");
+  if ((cfg.mask & RULE_TRADABLE) && f.trade_known) {
+    if (is_untradable_permanent(f)) add_unique(out, seen, "Untradable", "Red");
+    else add_unique(out, seen, "Tradable", "Green");
+  }
+  if ((cfg.mask & RULE_SPECIAL_TRADE) && f.trade_known && is_special_trade(f)) {
+    add_unique(out, seen, "Special Trade", "Orange");
+  }
   if ((cfg.mask & RULE_LOCATION) && !cfg.country.empty()) add_unique(out, seen, cfg.country, "Gray");
 
-  for(auto &tag:out){
-    auto name=cfg.names.find(tag.name);
-    if(name!=cfg.names.end())tag.name=name->second;
-    else if(tag.name.size()>3 && tag.name[2]==' '){
-      auto prefix=cfg.names.find(tag.name.substr(0,2));
-      if(prefix!=cfg.names.end())tag.name=prefix->second+tag.name.substr(2);
+  for (auto &tag : out) {
+    tag.name = apply_alias(cfg, tag.name);
+  }
+  return out;
+}
+
+// Normalized keys of auto-managed tags eligible for removal when a Pokemon no longer matches.
+// Only includes rules that are currently ON and whose backing fact was read reliably.
+// Never includes location/country tags or custom user tags.
+inline std::vector<std::string> managed_tag_keys(const Config &cfg, const Facts &f, bool pvp_known) {
+  std::vector<std::string> out;
+  if (!cfg.enabled || f.is_egg) return out;
+
+  const bool valid_iv = f.attack >= 0 && f.attack <= 15 &&
+                        f.defense >= 0 && f.defense <= 15 &&
+                        f.stamina >= 0 && f.stamina <= 15;
+  if (valid_iv) {
+    if (cfg.mask & RULE_NUNDO) add_unique_key(out, cfg, "0% IV");
+    if (cfg.mask & RULE_IV_TIERS) {
+      add_unique_key(out, cfg, "100 IV");
+      for (int bucket = 10; bucket <= 90; bucket += 10) {
+        char buf[16];
+        std::snprintf(buf, sizeof(buf), "%d+ IV", bucket);
+        add_unique_key(out, cfg, buf);
+      }
     }
   }
+  if ((cfg.mask & RULE_LEVEL) && cfg.keep_level > 0 && f.level_half > 0) {
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "Lv %d+", cfg.keep_level);
+    add_unique_key(out, cfg, buf);
+  }
+  if ((cfg.mask & RULE_PVP) && pvp_known) {
+    static const char *const kLeagues[3] = {"GL", "UL", "ML"};
+    static const int kTiers[4] = {10, 25, 50, 100};
+    for (int i = 0; i < 3; ++i) {
+      for (int tier : kTiers) {
+        char buf[24];
+        std::snprintf(buf, sizeof(buf), "%s Top %d", kLeagues[i], tier);
+        add_unique_key(out, cfg, buf);
+      }
+      if (cfg.pvp_keep_rank[i] > 100) {
+        char buf[24];
+        std::snprintf(buf, sizeof(buf), "%s Top %d", kLeagues[i], cfg.pvp_keep_rank[i]);
+        add_unique_key(out, cfg, buf);
+      }
+    }
+  }
+  if (cfg.mask & RULE_SHINY) add_unique_key(out, cfg, "Shiny");
+  if ((cfg.mask & RULE_SHADOW) && (f.flags & PGR_TF_FLAG_SHADOW_KNOWN)) add_unique_key(out, cfg, "Shadow");
+  if ((cfg.mask & RULE_DYNAMAX) && (f.flags & PGR_TF_FLAG_MAX_KNOWN)) add_unique_key(out, cfg, "Dynamax");
+  if ((cfg.mask & RULE_GIGANTAMAX) && (f.flags & PGR_TF_FLAG_MAX_KNOWN)) add_unique_key(out, cfg, "Gigantamax");
+  if ((cfg.mask & RULE_RAID) && (f.flags & PGR_TF_FLAG_RAID_KNOWN)) add_unique_key(out, cfg, "Raid");
+  if ((cfg.mask & RULE_RESEARCH) && (f.flags & PGR_TF_FLAG_RESEARCH_KNOWN)) add_unique_key(out, cfg, "Research");
+  if ((cfg.mask & RULE_HATCHED) && f.hatched_known) add_unique_key(out, cfg, "Hatched");
+  if (cfg.mask & RULE_RARE) add_unique_key(out, cfg, "Legendary");
+  if (cfg.mask & RULE_MYTHICAL) add_unique_key(out, cfg, "Mythical");
+  if (cfg.mask & RULE_ULTRA) add_unique_key(out, cfg, "Ultra Beasts");
+  if (cfg.mask & RULE_MEGA) add_unique_key(out, cfg, "Mega-capable");
+  if (cfg.mask & RULE_PRIMAL) add_unique_key(out, cfg, "Primal-capable");
+  if ((cfg.mask & RULE_MIGHTY) && f.mighty_known) add_unique_key(out, cfg, "Mighty");
+  if (cfg.mask & RULE_BACKGROUND) add_unique_key(out, cfg, "BG");
+  if ((cfg.mask & RULE_COSTUME) && !(f.flags & PGR_TF_FLAG_FORM_UNKNOWN)) add_unique_key(out, cfg, "Costume");
+  if (cfg.mask & RULE_EVENT) add_unique_key(out, cfg, "Event");
+  if (cfg.mask & RULE_SIZE) {
+    add_unique_key(out, cfg, "XXL");
+    add_unique_key(out, cfg, "XXS");
+  }
+  if ((cfg.mask & RULE_EVOLVE) && f.evolve_known) add_unique_key(out, cfg, "evolve");
+  if ((cfg.mask & RULE_CANT_EVOLVE) && f.evolve_known) add_unique_key(out, cfg, "Can't evolve");
+  if ((cfg.mask & RULE_MAXED) && f.power_up_known) add_unique_key(out, cfg, "Maxed");
+  if (cfg.mask & RULE_GYM) add_unique_key(out, cfg, "Gym");
+  if ((cfg.mask & RULE_TRADABLE) && f.trade_known) {
+    add_unique_key(out, cfg, "Tradable");
+    add_unique_key(out, cfg, "Untradable");
+  }
+  if ((cfg.mask & RULE_SPECIAL_TRADE) && f.trade_known) add_unique_key(out, cfg, "Special Trade");
   return out;
 }
 

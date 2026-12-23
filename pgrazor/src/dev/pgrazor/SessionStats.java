@@ -79,9 +79,12 @@ public final class SessionStats {
         synchronized (LOCK) { follow(System.currentTimeMillis()); return history.change(windowMs); }
     }
     static SessionStatsHistory.Change spinUsage() {
+        return spinUsage(SessionStatsHistory.DAY_MS);
+    }
+    static SessionStatsHistory.Change spinUsage(long windowMs) {
         synchronized (LOCK) {
             follow(System.currentTimeMillis());
-            return history.upperBound(SessionStatsHistory.DAY_MS);
+            return history.upperBound(windowMs);
         }
     }
     static TrainerXpProgress trainerProgress() {

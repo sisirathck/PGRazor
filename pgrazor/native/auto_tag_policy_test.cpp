@@ -152,6 +152,91 @@ int main() {
   f.cp = 2500;
   assert(has_tag(evaluate_tags(cfg, f), "Gym"));
 
+  // 11. Trade eligibility (permanent blockers only) + Special Trade + Meltan/Melmetal + Zygarde/Eternatus.
+  cfg.mask = RULE_TRADABLE | RULE_SPECIAL_TRADE | RULE_EVOLVE | RULE_CANT_EVOLVE | RULE_MAXED;
+  Facts normal;
+  normal.species = 25;
+  normal.trade_known = true;
+  normal.evolve_known = true;
+  normal.can_evolve = true;
+  normal.power_up_known = true;
+  normal.can_power_up = true;
+  auto nt = evaluate_tags(cfg, normal);
+  assert(has_tag(nt, "Tradable") && !has_tag(nt, "Untradable") && !has_tag(nt, "Special Trade"));
+  assert(has_tag(nt, "evolve") && !has_tag(nt, "Can't evolve") && !has_tag(nt, "Maxed"));
+
+  // Evolving swaps evolve -> Can't evolve, and maxing adds Maxed.
+  normal.can_evolve = false;
+  normal.can_power_up = false;
+  auto evolved = evaluate_tags(cfg, normal);
+  assert(!has_tag(evolved, "evolve") && has_tag(evolved, "Can't evolve") && has_tag(evolved, "Maxed"));
+
+  // Permanent blockers mark Untradable and suppress Special Trade.
+  Facts traded = normal;
+  traded.already_traded = true;
+  traded.flags = PGR_TF_FLAG_SHINY;
+  auto tt = evaluate_tags(cfg, traded);
+  assert(has_tag(tt, "Untradable") && !has_tag(tt, "Tradable") && !has_tag(tt, "Special Trade"));
+
+  Facts shadow = normal;
+  shadow.flags = PGR_TF_FLAG_SHADOW | PGR_TF_FLAG_BACKGROUND;
+  assert(has_tag(evaluate_tags(cfg, shadow), "Untradable"));
+  assert(!has_tag(evaluate_tags(cfg, shadow), "Special Trade"));
+
+  Facts purified = normal;
+  purified.is_purified = true;
+  auto pt = evaluate_tags(cfg, purified);
+  assert(has_tag(pt, "Tradable") && has_tag(pt, "Special Trade"));
+
+  Facts meltan = normal;
+  meltan.species = 808;
+  meltan.is_mythical = true;
+  meltan.mythical_known = true;
+  auto mt = evaluate_tags(cfg, meltan);
+  assert(has_tag(mt, "Tradable") && has_tag(mt, "Special Trade"));
+
+  Facts mew = meltan;
+  mew.species = 151;
+  auto mewt = evaluate_tags(cfg, mew);
+  assert(has_tag(mewt, "Untradable") && !has_tag(mewt, "Special Trade"));
+
+  Facts zygarde = normal;
+  zygarde.species = 718;
+  assert(has_tag(evaluate_tags(cfg, zygarde), "Untradable"));
+  assert(!has_tag(evaluate_tags(cfg, zygarde), "Special Trade"));
+
+  Facts eternatus = normal;
+  eternatus.species = 890;
+  assert(has_tag(evaluate_tags(cfg, eternatus), "Untradable"));
+
+  Facts fused = normal;
+  fused.is_fused = true;
+  assert(has_tag(evaluate_tags(cfg, fused), "Untradable"));
+
+  Facts bad = normal;
+  bad.is_bad = true;
+  assert(has_tag(evaluate_tags(cfg, bad), "Untradable"));
+
+  // Unknown trade/evolve/power-up facts do not emit tags or removable keys.
+  Facts unknown;
+  unknown.species = 25;
+  auto unk_tags = evaluate_tags(cfg, unknown);
+  assert(!has_tag(unk_tags, "Tradable") && !has_tag(unk_tags, "Untradable"));
+  assert(!has_tag(unk_tags, "Can't evolve") && !has_tag(unk_tags, "Maxed"));
+  auto unk_keys = managed_tag_keys(cfg, unknown, false);
+  assert(unk_keys.empty());
+
+  // Known facts produce normalized removable keys respecting aliases and enabled rules only.
+  cfg.names["Tradable"] = "TradeOK";
+  cfg.names["Can't evolve"] = "FinalStage";
+  auto keys = managed_tag_keys(cfg, normal, false);
+  auto has_key = [&](const std::string &k) {
+    return std::find(keys.begin(), keys.end(), normalize(k)) != keys.end();
+  };
+  assert(has_key("TradeOK") && has_key("Untradable") && has_key("Special Trade"));
+  assert(has_key("evolve") && has_key("FinalStage") && has_key("Maxed"));
+  assert(!has_key("Shiny") && !has_key("Japan"));
+
   std::puts("PASS auto_tag_policy");
   return 0;
 }

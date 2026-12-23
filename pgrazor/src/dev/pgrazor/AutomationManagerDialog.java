@@ -848,7 +848,7 @@ public final class AutomationManagerDialog {
                 return;
             }
             new android.app.AlertDialog.Builder(ui).setTitle("Tag existing Pokémon?")
-                .setMessage("Apply the selected rules to storage once. Existing tags are kept. Eggs and country rules are skipped.")
+                .setMessage("Apply selected rules to storage once, adding missing tags and removing stale tags for enabled rules. Custom tags and country rules are kept.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Start",(dialog,which)->{
                     tags.scan=android.os.SystemClock.elapsedRealtime();
                     tags.setStatus("Starting storage scan…");
@@ -939,7 +939,7 @@ public final class AutomationManagerDialog {
             String loc = Control.autoTagCurrentCountry();
             String last = AutomationManager.autoTagStatus();
             StringBuilder note = new StringBuilder();
-            note.append(tags.create?"Adds all matching tags.":"Uses existing tags only.");
+            note.append(tags.create?"Dynamically adds/removes managed tags every minute while AM runs.":"Dynamically updates existing managed tags every minute while AM runs.");
             if (locOn) {
                 note.append(" Location: ").append(loc.isEmpty() ? "resolving…" : loc).append('.');
             }
@@ -1316,18 +1316,49 @@ public final class AutomationManagerDialog {
         final ManagerActivities editor = new ManagerActivities(activity, rules.activities.content, phone);
         editorRef[0] = editor;
 
-        rules.spinManager.addSearchKeywords("pokestop spin limit cap rolling 24 hours remaining manual usage enable disable toggle pause");
+        rules.spinManager.addSearchKeywords("pokestop spin limit cap rolling 24 hours 7 days weekly remaining manual usage enable disable toggle pause");
         final TextView[] spinCap = {null};
-        AutomationDesign.subRow(ui, rules.spinManager.content, "Rolling 24-hour limit", spinCap, false, false, null);
-        spinCap[0].setText("2,400");
-        final TextView[] manualSpins = {null};
-        AutomationDesign.subRow(ui, rules.spinManager.content, "Spins already used", manualSpins, true, false,
-            v -> promptBoostNumber(activity, ui, "Spins already used",
-                "Enter your actual rolling 24-hour total (0–2,400). This replaces the current count instead of adding to it. Future spins count on top, and this entry expires 24 hours after you save it.",
-                SpinManager.manualCount(), 0, SpinManager.CAP, count -> {
-                    if (SpinManager.setManual(count)) refreshRef[0].run();
-                    else android.widget.Toast.makeText(ui, "Could not save spin usage", android.widget.Toast.LENGTH_SHORT).show();
+        AutomationDesign.subRow(ui, rules.spinManager.content, "Rolling 24-hour limit", spinCap, true, false,
+            v -> promptBoostNumber(activity, ui, "Rolling 24-hour limit",
+                "Set the per-account rolling 24-hour PokéStop spin cap (" + SpinManager.MIN_LIMIT
+                    + "–" + String.format(java.util.Locale.US, "%,d", SpinManager.MAX_DAILY_LIMIT) + "). Default is 1,200.",
+                SpinManager.dailyLimit(), SpinManager.MIN_LIMIT, SpinManager.MAX_DAILY_LIMIT, limit -> {
+                    if (SpinManager.setDailyLimit(limit)) refreshRef[0].run();
+                    else android.widget.Toast.makeText(ui, "Could not save 24-hour limit", android.widget.Toast.LENGTH_SHORT).show();
                 }));
+        final TextView[] manualSpins = {null};
+        AutomationDesign.subRow(ui, rules.spinManager.content, "Spins already used (24h)", manualSpins, true, false,
+            v -> {
+                int cap = SpinManager.dailyLimit();
+                promptBoostNumber(activity, ui, "Spins already used (24h)",
+                    "Enter your actual rolling 24-hour total (0–" + String.format(java.util.Locale.US, "%,d", cap)
+                        + "). This replaces the current count instead of adding to it. Future spins count on top, and this entry expires 24 hours after you save it.",
+                    Math.min(SpinManager.manualCount(), cap), 0, cap, count -> {
+                        if (SpinManager.setManual(count)) refreshRef[0].run();
+                        else android.widget.Toast.makeText(ui, "Could not save 24h spin usage", android.widget.Toast.LENGTH_SHORT).show();
+                    });
+            });
+        final TextView[] spinWeeklyCap = {null};
+        AutomationDesign.subRow(ui, rules.spinManager.content, "Rolling 7-day limit", spinWeeklyCap, true, false,
+            v -> promptBoostNumber(activity, ui, "Rolling 7-day limit",
+                "Set the per-account rolling 7-day (168h) PokéStop spin cap (" + SpinManager.MIN_LIMIT
+                    + "–" + String.format(java.util.Locale.US, "%,d", SpinManager.MAX_WEEKLY_LIMIT) + "). Default is 7,000.",
+                SpinManager.weeklyLimit(), SpinManager.MIN_LIMIT, SpinManager.MAX_WEEKLY_LIMIT, limit -> {
+                    if (SpinManager.setWeeklyLimit(limit)) refreshRef[0].run();
+                    else android.widget.Toast.makeText(ui, "Could not save 7-day limit", android.widget.Toast.LENGTH_SHORT).show();
+                }));
+        final TextView[] manualWeeklySpins = {null};
+        AutomationDesign.subRow(ui, rules.spinManager.content, "Spins already used (7d)", manualWeeklySpins, true, false,
+            v -> {
+                int cap = SpinManager.weeklyLimit();
+                promptBoostNumber(activity, ui, "Spins already used (7d)",
+                    "Enter your actual rolling 7-day total (0–" + String.format(java.util.Locale.US, "%,d", cap)
+                        + "). This replaces the current 7-day count instead of adding to it. Future spins count on top, and this entry expires 7 days after you save it.",
+                    Math.min(SpinManager.weeklyManualCount(), cap), 0, cap, count -> {
+                        if (SpinManager.setWeeklyManual(count)) refreshRef[0].run();
+                        else android.widget.Toast.makeText(ui, "Could not save 7d spin usage", android.widget.Toast.LENGTH_SHORT).show();
+                    });
+            });
         final TextView spinUsage = SettingsUi.text(ui, "", 12, AutomationDesign.textMuted());
         spinUsage.setPadding(Theme.dp(ui, 2), Theme.dp(ui, 4), Theme.dp(ui, 2), 0);
         rules.spinManager.content.addView(spinUsage);
@@ -1467,7 +1498,7 @@ public final class AutomationManagerDialog {
 
         // --- 5. Auto-tag catches (Tier-2 Card) ---
         LinearLayout autoTagBox = rules.autoTag.content;
-        rules.autoTag.addSearchKeywords("auto tag catches iv 100 90 80 shiny shadow dynamax gigantamax raid research bg background costume xxl xxs evolve gym gl ul ml pvp location country");
+        rules.autoTag.addSearchKeywords("auto tag catches iv 100 90 80 shiny shadow dynamax gigantamax raid research bg background costume xxl xxs evolve cant max maxed tradable untradable special trade gym gl ul ml pvp location country");
         final Runnable buildAutoTag = buildAutoTagSection(activity, ui, autoTagBox, refreshRef);
 
         // --- 6. Screen overlays (Tier-2 Card: unified control center for all visual overlays) ---
@@ -1612,17 +1643,22 @@ public final class AutomationManagerDialog {
             if (rules.spinManager.headerToggle != null && rules.spinManager.headerToggle.isChecked() != spins.enabled) {
                 rules.spinManager.headerToggle.setChecked(spins.enabled);
             }
-            manualSpins[0].setText(String.valueOf(SpinManager.manualCount()));
-            String spinCounts = String.format(java.util.Locale.US, "%,d used · %,d remaining", spins.used, spins.remaining);
+            spinCap[0].setText(String.format(java.util.Locale.US, "%,d", spins.dailyLimit));
+            manualSpins[0].setText(String.format(java.util.Locale.US, "%,d", SpinManager.manualCount()));
+            spinWeeklyCap[0].setText(String.format(java.util.Locale.US, "%,d", spins.weeklyLimit));
+            manualWeeklySpins[0].setText(String.format(java.util.Locale.US, "%,d", SpinManager.weeklyManualCount()));
+            String spinCounts = String.format(java.util.Locale.US,
+                "24h: %,d used · %,d remaining\n7d: %,d used · %,d remaining",
+                spins.used, spins.remaining, spins.weeklyUsed, spins.weeklyRemaining);
             spinUsage.setTextColor(AutomationDesign.textMuted());
             StringBuilder spinNote = new StringBuilder(spinCounts);
             if (!spins.enabled) spinNote.append("\nDisabled · Bypassing cap and pauses; tracking spins in background");
-            if (spins.adaptive) spinNote.append("\nAdaptive · History is incomplete");
+            if (spins.adaptive || spins.weeklyAdaptive) spinNote.append("\nAdaptive · History is incomplete");
             if (spins.enabled && !spins.pause.isEmpty()) spinNote.append("\n").append(spins.pause);
             spinUsage.setText(spinNote.toString());
             rules.spinManager.update(
                 !spins.enabled ? "Disabled"
-                    : spins.pause.isEmpty() ? String.format(java.util.Locale.US, "%,d left", spins.remaining)
+                    : spins.pause.isEmpty() ? String.format(java.util.Locale.US, "%,d left", Math.min(spins.remaining, spins.weeklyRemaining))
                     : "Paused",
                 spins.enabled && !spins.pause.isEmpty(),
                 !spins.enabled);

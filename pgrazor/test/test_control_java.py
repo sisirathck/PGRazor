@@ -235,8 +235,9 @@ public final class CatchChance {
 }''',
     'dev/pgrazor/SessionStats.java': '''package dev.pgrazor;
 public final class SessionStats {
- static SessionStatsHistory.Change spinChange;
+ static SessionStatsHistory.Change spinChange, weeklySpinChange;
  static SessionStatsHistory.Change spinUsage(){return spinChange;}
+ static SessionStatsHistory.Change spinUsage(long windowMs){return windowMs>SessionStatsHistory.DAY_MS?weeklySpinChange:spinChange;}
  static void flush(){}
  static double[] snapshotLatest(){return null;}
  static SessionStatsHistory.Change since(double[] start){return null;}

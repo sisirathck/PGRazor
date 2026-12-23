@@ -29,8 +29,12 @@ public final class AutoTagPreferences {
     public static final int RULE_EVOLVE     = 1 << 15; // evolve
     public static final int RULE_GYM        = 1 << 16; // Gym
     public static final int RULE_LOCATION   = 1 << 17; // Country tag (default ON)
-    public static final int RULE_HATCHED    = 1 << 23; // Hatched
-    public static final int RULE_ALL        = (1 << 24) - 1;
+    public static final int RULE_HATCHED       = 1 << 23; // Hatched
+    public static final int RULE_TRADABLE      = 1 << 24; // Tradable / Untradable (permanent blockers)
+    public static final int RULE_SPECIAL_TRADE = 1 << 25; // Special Trade
+    public static final int RULE_CANT_EVOLVE   = 1 << 26; // Can't evolve (swaps with evolve)
+    public static final int RULE_MAXED         = 1 << 27; // Maxed out (no power-up available)
+    public static final int RULE_ALL           = (1 << 28) - 1;
 
     public static final int DEFAULT_GYM_MIN_CP = 2000;
     public static final int MIN_GYM_CP = 100;
@@ -46,7 +50,8 @@ public final class AutoTagPreferences {
         RULE_SHINY, RULE_SHADOW, RULE_DYNAMAX, RULE_GIGANTAMAX,
         RULE_RAID, RULE_RESEARCH, RULE_RARE,
         RULE_BACKGROUND, RULE_COSTUME, RULE_EVENT, RULE_SIZE,
-        RULE_EVOLVE, RULE_GYM, RULE_LOCATION, 1<<18, 1<<19, 1<<20, 1<<21, 1<<22, RULE_HATCHED
+        RULE_EVOLVE, RULE_GYM, RULE_LOCATION, 1<<18, 1<<19, 1<<20, 1<<21, 1<<22, RULE_HATCHED,
+        RULE_TRADABLE, RULE_SPECIAL_TRADE, RULE_CANT_EVOLVE, RULE_MAXED
     };
 
     static final String[] RULE_LABELS = {
@@ -67,12 +72,14 @@ public final class AutoTagPreferences {
         "Size (XXL / XXS)",
         "Can evolve (evolve)",
         "Gym CP threshold (Gym)",
-        "Location (country)", "Mythical", "Ultra Beasts", "Mega-capable", "Primal-capable", "Mighty", "Hatched"
+        "Location (country)", "Mythical", "Ultra Beasts", "Mega-capable", "Primal-capable", "Mighty", "Hatched",
+        "Tradable / Untradable (permanent)", "Special Trade", "Can't evolve", "Maxed out (Maxed)"
     };
 
     static final String[] TAGS = {"Shiny","Shadow","Raid","Legendary","Mythical","Ultra Beasts",
         "Mega-capable","Primal-capable","Mighty","Research","Hatched","Dynamax","Gigantamax","BG","Costume",
-        "Event","XXL","XXS","evolve","Gym","0% IV","100 IV","90+ IV","80+ IV","70+ IV",
+        "Event","XXL","XXS","evolve","Can't evolve","Maxed","Gym","Tradable","Untradable","Special Trade",
+        "0% IV","100 IV","90+ IV","80+ IV","70+ IV",
         "60+ IV","50+ IV","40+ IV","30+ IV","20+ IV","10+ IV","Lv","GL","UL","ML"};
     volatile boolean create = true;
     volatile long scan;
@@ -114,6 +121,7 @@ public final class AutoTagPreferences {
                 if (parsed >= 0 && parsed <= RULE_ALL) {
                     if (parsed == 262143 && !p.containsKey("automationManagerAutoTagCreate")) mask = RULE_ALL;
                     else if (parsed == 8388607 && !p.containsKey("automationManagerAutoTagName.Hatched")) mask = RULE_ALL;
+                    else if (parsed == 16777215 && !p.containsKey("automationManagerAutoTagName.Tradable")) mask = RULE_ALL;
                     else mask = parsed;
                 }
             } catch (NumberFormatException ignored) {}
