@@ -37,6 +37,17 @@ final class ScreenBlankOverlay {
     private PowerMapView map;
     private BattlePanel battlePanel;
     private TextView catchNotice,clocks,secondClock,managerInfo;
+    private View pureBlackOverlay, pureBlackControls;
+    private TextView pureBlackDate, pureBlackTime;
+    private boolean pureBlack;
+    private final Runnable hidePureBlackControls = () -> {
+        if (pureBlackControls != null) {
+            pureBlackControls.animate().alpha(0f).setDuration(220L)
+                .withEndAction(() -> {
+                    if (pureBlackControls != null) pureBlackControls.setVisibility(View.GONE);
+                }).start();
+        }
+    };
     private LinearLayout activeBoosts;
     private final TextView[] boostTimer=new TextView[4];
     private final TextView[] boostName=new TextView[4],boostState=new TextView[4];
@@ -228,7 +239,7 @@ final class ScreenBlankOverlay {
         LinearLayout clockRow=new LinearLayout(activity);
         clockRow.setGravity(Gravity.CENTER_VERTICAL);
         FrameLayout.LayoutParams clockParams=new FrameLayout.LayoutParams(-1,dp(60),Gravity.TOP|Gravity.START);
-        clockParams.setMarginStart(dp(16));clockParams.setMarginEnd(dp(156));
+        clockParams.setMarginStart(dp(16));clockParams.setMarginEnd(dp(188));
         root.addView(clockRow,clockParams);
         clocks=clockCell(clockRow,0xffd4d8dc);
         clocks.setTypeface(Typeface.create("sans-serif-light",0));
@@ -247,11 +258,14 @@ final class ScreenBlankOverlay {
         View switchView=new AodIcon(activity,split?AodIcon.Symbol.DASHBOARD:AodIcon.Symbol.MAP,
                 split?"Show matte black dashboard":"Show detailed map");
         switchView.setOnClickListener(v->switchMode(host,split?1:2));
+        View batteryIcon=new AodIcon(activity,AodIcon.Symbol.BATTERY,"Pure black clock screen");
+        batteryIcon.setOnClickListener(v->showPureBlack(root));
         View historyIcon=new AodIcon(activity,AodIcon.Symbol.HISTORY,"Saved session history");
         historyIcon.setOnClickListener(v->openArchive(root));
-        tools.addView(historyIcon,new LinearLayout.LayoutParams(dp(48),dp(48)));
-        tools.addView(switchView,new LinearLayout.LayoutParams(dp(48),dp(48)));
-        tools.addView(gear,new LinearLayout.LayoutParams(dp(48),dp(48)));
+        tools.addView(batteryIcon,new LinearLayout.LayoutParams(dp(44),dp(48)));
+        tools.addView(historyIcon,new LinearLayout.LayoutParams(dp(44),dp(48)));
+        tools.addView(switchView,new LinearLayout.LayoutParams(dp(44),dp(48)));
+        tools.addView(gear,new LinearLayout.LayoutParams(dp(44),dp(48)));
         activeBoosts=new LinearLayout(activity);
         activeBoosts.setGravity(Gravity.CENTER);
         activeBoosts.setPadding(dp(8),0,dp(8),0);
@@ -266,8 +280,7 @@ final class ScreenBlankOverlay {
             timer.setSingleLine(true);
             timer.setAutoSizeTextTypeUniformWithConfiguration(dp(9),dp(13),1,android.util.TypedValue.COMPLEX_UNIT_PX);
         }
-        catchNotice.setPadding(dp(16),0,dp(16),dp(6));
-        stack.addView(catchNotice,new LinearLayout.LayoutParams(-1,Math.max(dp(25),catchNotice.getLineHeight()+dp(6))));
+        activeBoosts.setVisibility(View.INVISIBLE);
         if(split){
             map=new PowerMapView(activity);
             FrameLayout stage=new FrameLayout(activity);
@@ -300,9 +313,12 @@ final class ScreenBlankOverlay {
         size(levelTitle,14);
         levelTitle.setIncludeFontPadding(false);
         levelTitle.setFontFeatureSettings("tnum");
-        levelRow.addView(levelTitle,new LinearLayout.LayoutParams(0,-2,1));
         levelTitle.setSingleLine(true);
         levelTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        levelRow.addView(levelTitle,new LinearLayout.LayoutParams(-2,-2));
+        catchNotice.setPadding(dp(10),0,dp(8),0);
+        catchNotice.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        levelRow.addView(catchNotice,new LinearLayout.LayoutParams(0,-2,1f));
         xpGain=new TextView(activity);
         xpGain.setSingleLine(true);
         xpGain.setIncludeFontPadding(false);
@@ -1230,6 +1246,7 @@ final class ScreenBlankOverlay {
         String game=pair.substring(0,splitAt).trim(),device=pair.substring(splitAt+1).trim();
         textIfChanged(clocks,clockText(deviceFirst?device:game));
         textIfChanged(secondClock,clockText(deviceFirst?game:device));
+        updatePureBlackClock(nowMs);
         BattleFeed.Frame frame=Control.aodBattles.frame(android.os.SystemClock.elapsedRealtime());
         if(map!=null){
             if(frame==null){
@@ -1360,8 +1377,124 @@ final class ScreenBlankOverlay {
             game.setAttributes(attrs);
         }
     }
+    private void showPureBlack(FrameLayout root) {
+        if (pureBlackOverlay != null) {
+            pureBlack = true;
+            pureBlackOverlay.setVisibility(View.VISIBLE);
+            updatePureBlackClock(System.currentTimeMillis());
+            return;
+        }
+        FrameLayout overlay = new FrameLayout(activity);
+        overlay.setBackgroundColor(Color.BLACK);
+        overlay.setClickable(true);
+        overlay.setFocusable(true);
+        overlay.setContentDescription("Pure black clock screen. Tap anywhere to show controls.");
+        overlay.setOnClickListener(v -> revealPureBlackControls());
+
+        LinearLayout centerClock = new LinearLayout(activity);
+        centerClock.setOrientation(LinearLayout.VERTICAL);
+        centerClock.setGravity(Gravity.CENTER);
+        pureBlackTime = new TextView(activity);
+        pureBlackTime.setTextColor(0xFFD4D8DC);
+        pureBlackTime.setTypeface(Typeface.create("sans-serif-light", 0));
+        pureBlackTime.setFontFeatureSettings("tnum");
+        size(pureBlackTime, 56);
+        pureBlackTime.setGravity(Gravity.CENTER);
+        centerClock.addView(pureBlackTime, new LinearLayout.LayoutParams(-2, -2));
+
+        pureBlackDate = new TextView(activity);
+        pureBlackDate.setTextColor(SOFT);
+        pureBlackDate.setTypeface(Theme.medium());
+        size(pureBlackDate, 16);
+        pureBlackDate.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams dateLp = new LinearLayout.LayoutParams(-2, -2);
+        dateLp.topMargin = dp(6);
+        centerClock.addView(pureBlackDate, dateLp);
+
+        overlay.addView(centerClock, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+
+        LinearLayout bar = new LinearLayout(activity);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(8), dp(6), dp(8), dp(6));
+        bar.setBackground(Theme.shape(activity, 0xFF101514, 0xFF202927, 28));
+        bar.setVisibility(View.GONE);
+        bar.setAlpha(0f);
+
+        Button backBtn = new Button(activity);
+        backBtn.setAllCaps(false);
+        backBtn.setText("Back to AMOLED");
+        size(backBtn, 13);
+        backBtn.setTextColor(MINT);
+        backBtn.setBackground(Theme.shape(activity, 0xFF10241F, 0xFF29493F, 20));
+        backBtn.setPadding(dp(16), 0, dp(16), 0);
+        backBtn.setOnClickListener(v -> hidePureBlack());
+        bar.addView(backBtn, new LinearLayout.LayoutParams(-2, dp(42)));
+
+        View spacer = new View(activity);
+        bar.addView(spacer, new LinearLayout.LayoutParams(dp(8), 1));
+
+        Button returnBtn = new Button(activity);
+        returnBtn.setAllCaps(false);
+        returnBtn.setText("Return to game");
+        size(returnBtn, 13);
+        returnBtn.setTextColor(WHITE);
+        returnBtn.setBackground(Theme.shape(activity, 0xFF1A1D20, 0xFF2D3338, 20));
+        returnBtn.setPadding(dp(16), 0, dp(16), 0);
+        returnBtn.setOnClickListener(v -> {
+            hidePureBlack();
+            if (onReturn != null) onReturn.run();
+        });
+        bar.addView(returnBtn, new LinearLayout.LayoutParams(-2, dp(42)));
+
+        FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        barLp.bottomMargin = dp(40);
+        overlay.addView(bar, barLp);
+
+        pureBlackControls = bar;
+        pureBlackOverlay = overlay;
+        pureBlack = true;
+        root.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
+        updatePureBlackClock(System.currentTimeMillis());
+    }
+
+    private void hidePureBlack() {
+        pureBlack = false;
+        handler.removeCallbacks(hidePureBlackControls);
+        if (pureBlackControls != null) {
+            pureBlackControls.animate().cancel();
+            pureBlackControls.setAlpha(0f);
+            pureBlackControls.setVisibility(View.GONE);
+        }
+        if (pureBlackOverlay != null) {
+            pureBlackOverlay.setVisibility(View.GONE);
+        }
+    }
+
+    private void revealPureBlackControls() {
+        if (pureBlackControls == null) return;
+        handler.removeCallbacks(hidePureBlackControls);
+        pureBlackControls.animate().cancel();
+        pureBlackControls.setVisibility(View.VISIBLE);
+        pureBlackControls.animate().alpha(1f).setDuration(180L).start();
+        handler.postDelayed(hidePureBlackControls, 4_000L);
+    }
+
+    private void updatePureBlackClock(long nowMs) {
+        if (!pureBlack || pureBlackTime == null || pureBlackDate == null) return;
+        Date now = new Date(nowMs);
+        String timePattern = DateFormat.is24HourFormat(activity) ? "HH:mm" : "h:mm a";
+        textIfChanged(pureBlackTime, new SimpleDateFormat(timePattern, Locale.getDefault()).format(now));
+        textIfChanged(pureBlackDate, new SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(now));
+    }
+
     private void dismiss() {
         closeHistoryPages();
+        hidePureBlack();
+        pureBlackOverlay = null;
+        pureBlackControls = null;
+        pureBlackDate = null;
+        pureBlackTime = null;
         if(gameBrightness>=0){
             Window game=activity.getWindow();
             if(game!=null&&game.getAttributes().screenBrightness<0){

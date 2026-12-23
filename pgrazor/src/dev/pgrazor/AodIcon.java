@@ -9,7 +9,7 @@ import android.widget.Button;
 
 /** Matched outline icons on 48 dp touch targets. */
 final class AodIcon extends View {
-    enum Symbol { SETTINGS, MAP, DASHBOARD, HISTORY }
+    enum Symbol { SETTINGS, MAP, DASHBOARD, HISTORY, BATTERY }
     private final Symbol symbol;
     private final Paint ink=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path=new Path();
@@ -42,6 +42,10 @@ final class AodIcon extends View {
             }
             path.close();
             path.addCircle(12,12,3.3f,Path.Direction.CW);
+        }else if(symbol==Symbol.BATTERY){
+            path.addRoundRect(2,7,19,17,2,2,Path.Direction.CW);
+            path.addRoundRect(19,10,22,14,1,1,Path.Direction.CW);
+            path.moveTo(6,12);path.lineTo(13,12);
         }else{
             path.addRoundRect(2,3,22,10,2,2,Path.Direction.CW);
             path.addRoundRect(2,14,10,21,2,2,Path.Direction.CW);
