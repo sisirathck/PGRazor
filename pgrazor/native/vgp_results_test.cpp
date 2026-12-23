@@ -190,6 +190,11 @@ int main(int argc, char **argv) {
     p.setBool(fComplete, true);
     p.setPtr(fValue, nullptr);  // completed but null value -> error
     assert(api->poll(p.ptr(), PGR_VR_PHASE_CATCH, tid, &out) == PGR_VR_REJECTED && out.value_handle == 0);
+    assert(api->poll(p.ptr(), PGR_VR_PHASE_REFRESH, tid, &out) == PGR_VR_DONE &&
+           out.state == 1 && out.value_handle == 0);
+    p.setBool(fError, true);
+    assert(api->poll(p.ptr(), PGR_VR_PHASE_REFRESH, tid, &out) == PGR_VR_REJECTED &&
+           out.state == 2 && out.value_handle == 0);
     reset();
   }
 

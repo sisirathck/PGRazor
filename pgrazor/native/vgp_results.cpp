@@ -121,7 +121,8 @@ int poll(void *promise, uint32_t phase, uint64_t owner, PgrVgpResultsResult *out
   if (!out) return PGR_VR_ERR_NULL_ARG;
   *out = {PGR_VR_RESULT_VERSION, sizeof(*out), 0, 0, 0, 0, 0};
   if (!installed.load(std::memory_order_acquire)) return PGR_VR_ERR_NOT_INSTALLED;
-  if (phase != PGR_VR_PHASE_ENCOUNTER && phase != PGR_VR_PHASE_CATCH && phase != PGR_VR_PHASE_SPIN)
+  if (phase != PGR_VR_PHASE_ENCOUNTER && phase != PGR_VR_PHASE_CATCH &&
+      phase != PGR_VR_PHASE_SPIN && phase != PGR_VR_PHASE_REFRESH)
     return PGR_VR_ERR_BAD_PHASE;
   // Owner gate: must be the proven Unity thread. A missing target or a foreign thread is PENDING, not an
   // error -- the host simply keeps waiting. VGP mask/lease is deliberately NOT consulted here.
@@ -177,8 +178,13 @@ int poll(void *promise, uint32_t phase, uint64_t owner, PgrVgpResultsResult *out
   if (!readBool(p.get(), fComplete)) return PGR_VR_PENDING;
 
   void *value = readPointer(p.get(), fValue);
-  // A null resolved value is treated as an error (host: "Request rejected"), matching value.isNull().
+  // Refresh services can publish the response on the service object itself.
   if (!value) {
+    if (phase == PGR_VR_PHASE_REFRESH) {
+      out->state = 1;
+      completedSerial.fetch_add(1);
+      return PGR_VR_DONE;
+    }
     out->state = 2;
     rejectedSerial.fetch_add(1);
     return PGR_VR_REJECTED;

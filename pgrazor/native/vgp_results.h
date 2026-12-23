@@ -53,12 +53,13 @@ enum PgrVgpResultsInfo {
 enum PgrVgpResultsPhase {
   PGR_VR_PHASE_ENCOUNTER = 1,  // any non-null resolved value is valid (old semantics); no status/success
   PGR_VR_PHASE_CATCH     = 2,  // exact RESP -> status + success; else status unknown, success false
-  PGR_VR_PHASE_SPIN      = 3   // exact SPINRESULT -> status + success; else status unknown, success false
+  PGR_VR_PHASE_SPIN      = 3,  // exact SPINRESULT -> status + success; else status unknown, success false
+  PGR_VR_PHASE_REFRESH   = 4   // completion is valid even when the service publishes data separately
 };
 
 // poll() return codes.
 enum PgrVgpResultsStatus {
-  PGR_VR_DONE              = 2,   // completed: *out populated, out->value_handle set (adopt exactly once)
+  PGR_VR_DONE              = 2,   // completed: adopt out->value_handle if nonzero
   PGR_VR_REJECTED         = 1,   // promise error OR null resolved value (host: "Request rejected")
   PGR_VR_PENDING          = 0,   // not resolved yet / not the owner thread (host keeps waiting)
   PGR_VR_ERR_NULL_ARG     = -1,  // null out / promise null-but-owner-ok is PENDING, not this

@@ -112,11 +112,17 @@ bool refresh_today(int64_t now,TodayData &data){
  }
  auto api=static_cast<const PgrVgpResultsApi*>(pgrazor_vgp_results_api(1));
  require(api&&api->poll,"Today result observer");
- PgrVgpResultsResult out{};int rc=api->poll(today.request.get(),1,owner,&out);
+ PgrVgpResultsResult out{};
+ const int rc=api->poll(today.request.get(),PGR_VR_PHASE_REFRESH,owner,&out);
  Root result;result.h=out.value_handle;
  if(!rc&&now-today.started<20000)return false;
  today.request=Root();
- require(rc==PGR_VR_DONE&&today_player()==today.player,"Today refresh");
+ if(rc!=PGR_VR_DONE){
+  if(rc==PGR_VR_PENDING)throw Failure{"Today refresh timed out"};
+  if(rc==PGR_VR_REJECTED)throw Failure{"Today request rejected"};
+  throw Failure{"Today result observer error "+std::to_string(rc)};
+ }
+ require(today_player()==today.player,"Today account changed");
  auto inner=[&](void *tab){
   if(!tab||today_class(tab)!="CustomizeQuestTabProto")return;
   today_each(tab,"Sections",200,[&](void *s){
