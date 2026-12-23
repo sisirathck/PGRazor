@@ -1316,19 +1316,20 @@ public final class AutomationManagerDialog {
         final ManagerActivities editor = new ManagerActivities(activity, rules.activities.content, phone);
         editorRef[0] = editor;
 
-        rules.spinManager.addSearchKeywords("pokestop spin limit cap rolling 24 hours remaining manual usage");
+        rules.spinManager.addSearchKeywords("pokestop spin limit cap rolling 24 hours remaining manual usage enable disable toggle pause");
         final TextView[] spinCap = {null};
         AutomationDesign.subRow(ui, rules.spinManager.content, "Rolling 24-hour limit", spinCap, false, false, null);
         spinCap[0].setText("2,400");
         final TextView[] manualSpins = {null};
         AutomationDesign.subRow(ui, rules.spinManager.content, "Spins already used", manualSpins, true, false,
             v -> promptBoostNumber(activity, ui, "Spins already used",
-                "Enter spins missing from PGRazor’s history. This count expires 24 hours after you save it.",
+                "Enter your actual rolling 24-hour total (0–2,400). This replaces the current count instead of adding to it. Future spins count on top, and this entry expires 24 hours after you save it.",
                 SpinManager.manualCount(), 0, SpinManager.CAP, count -> {
                     if (SpinManager.setManual(count)) refreshRef[0].run();
                     else android.widget.Toast.makeText(ui, "Could not save spin usage", android.widget.Toast.LENGTH_SHORT).show();
                 }));
         final TextView spinUsage = SettingsUi.text(ui, "", 12, AutomationDesign.textMuted());
+        spinUsage.setPadding(Theme.dp(ui, 2), Theme.dp(ui, 4), Theme.dp(ui, 2), 0);
         rules.spinManager.content.addView(spinUsage);
 
         // --- 1. Catch & spin (Tier-2 Card) ---
@@ -1608,13 +1609,23 @@ public final class AutomationManagerDialog {
         final Runnable update = new Runnable() { public void run() {
             refreshing[0] = true;
             SpinManager.Usage spins = SpinManager.usage();
+            if (rules.spinManager.headerToggle != null && rules.spinManager.headerToggle.isChecked() != spins.enabled) {
+                rules.spinManager.headerToggle.setChecked(spins.enabled);
+            }
             manualSpins[0].setText(String.valueOf(SpinManager.manualCount()));
             String spinCounts = String.format(java.util.Locale.US, "%,d used · %,d remaining", spins.used, spins.remaining);
             spinUsage.setTextColor(AutomationDesign.textMuted());
-            spinUsage.setText(spinCounts + (spins.adaptive ? "\nAdaptive · History is incomplete" : "")
-                + (spins.pause.isEmpty() ? "" : "\n" + spins.pause));
-            rules.spinManager.update(spins.pause.isEmpty()
-                ? String.format(java.util.Locale.US, "%,d left", spins.remaining) : "Paused", !spins.pause.isEmpty());
+            StringBuilder spinNote = new StringBuilder(spinCounts);
+            if (!spins.enabled) spinNote.append("\nDisabled · Bypassing cap and pauses; tracking spins in background");
+            if (spins.adaptive) spinNote.append("\nAdaptive · History is incomplete");
+            if (spins.enabled && !spins.pause.isEmpty()) spinNote.append("\n").append(spins.pause);
+            spinUsage.setText(spinNote.toString());
+            rules.spinManager.update(
+                !spins.enabled ? "Disabled"
+                    : spins.pause.isEmpty() ? String.format(java.util.Locale.US, "%,d left", spins.remaining)
+                    : "Paused",
+                spins.enabled && !spins.pause.isEmpty(),
+                !spins.enabled);
             boolean running = AutomationManager.active();
             Decision decision = AutomationEvaluator.getNextAction(readEvaluatorState(), readPresetSnapshot());
 
@@ -1759,6 +1770,15 @@ public final class AutomationManagerDialog {
             AutomationManager.setPresetEnabled(checked, checked ? ManagerPois.current().points : null);
             update.run();
         });
+        if (rules.spinManager.headerToggle != null) {
+            rules.spinManager.headerToggle.setOnCheckedChangeListener((v, checked) -> {
+                if (refreshing[0]) return;
+                if (!SpinManager.setEnabled(checked)) {
+                    android.widget.Toast.makeText(ui, "Could not update Spin Manager", android.widget.Toast.LENGTH_SHORT).show();
+                }
+                update.run();
+            });
+        }
         showActionBtn.setOnCheckedChangeListener((v, checked) -> {
             if (refreshing[0]) return;
             AutomationManager.setShowActionButton(checked);

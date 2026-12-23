@@ -7,6 +7,7 @@ import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
+import android.widget.Switch;
 import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.List;
@@ -55,6 +56,7 @@ final class ManagerRules {
             AutomationDesign.SectionIcon.KIND_CATCH, null, null);
         spinManager = new Group(global.content, "spin-manager", "Spin Manager", null, false,
             AutomationDesign.SectionIcon.KIND_BREAKS, null, null);
+        spinManager.addHeaderToggle("Enable Spin Manager");
         speed = new Group(global.content, "walk-speed", "Walk speed", null, false,
             AutomationDesign.SectionIcon.KIND_WALK, null, null);
         controls = new Group(global.content, "controls", "Controls & cooldown", null, false,
@@ -122,6 +124,7 @@ final class ManagerRules {
         final LinearLayout card;
         final TextView headerAction;
         final TextView headerCycles;
+        Switch headerToggle;
         private final String key;
         private final String titleText;
         private final boolean outer;
@@ -132,6 +135,7 @@ final class ManagerRules {
         private final TextView summary;
         private final SettingsUi.Chevron chevron;
         private boolean summaryWarning;
+        private boolean summaryMuted;
         private Boolean tempExpanded;
         private final StringBuilder searchKeywords = new StringBuilder();
 
@@ -251,6 +255,41 @@ final class ManagerRules {
             draw();
         }
 
+        Switch addHeaderToggle(String description) {
+            Context ui = header.getContext();
+            boolean phone = AutomationManagerDialog.phoneLayout(ui);
+            if (phone) {
+                int padH = Theme.dp(ui, 9);
+                header.setPadding(padH, header.getPaddingTop(), padH, header.getPaddingBottom());
+                if (icon != null) {
+                    LinearLayout.LayoutParams ilp = (LinearLayout.LayoutParams) icon.getLayoutParams();
+                    ilp.width = Theme.dp(ui, 26);
+                    ilp.height = Theme.dp(ui, 26);
+                    ilp.rightMargin = Theme.dp(ui, 6);
+                }
+                summary.setPadding(Theme.dp(ui, 5), summary.getPaddingTop(),
+                    Theme.dp(ui, 5), summary.getPaddingBottom());
+                LinearLayout.LayoutParams slp = (LinearLayout.LayoutParams) summary.getLayoutParams();
+                slp.leftMargin = Theme.dp(ui, 3);
+                slp.rightMargin = Theme.dp(ui, 3);
+            }
+            Switch toggle = new Switch(ui);
+            toggle.setContentDescription(description);
+            toggle.setShowText(false);
+            toggle.setText("");
+            toggle.setPadding(0, 0, 0, 0);
+            toggle.setMinimumWidth(0);
+            toggle.setMinimumHeight(Theme.dp(ui, 32));
+            toggle.setSwitchMinWidth(Theme.dp(ui, phone ? 32 : 40));
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, -2);
+            tlp.leftMargin = 0;
+            tlp.rightMargin = Theme.dp(ui, phone ? 3 : 6);
+            header.addView(toggle, header.indexOfChild(chevron), tlp);
+            headerToggle = toggle;
+            draw();
+            return toggle;
+        }
+
         void addSearchKeywords(String keywords) {
             if (keywords != null) searchKeywords.append(' ').append(keywords.toLowerCase(Locale.ROOT));
         }
@@ -279,6 +318,7 @@ final class ManagerRules {
             chevron.open = open;
             chevron.invalidate();
             if (icon != null) icon.applyTheme();
+            if (headerToggle != null) Theme.styleSwitch(headerToggle);
             if (outer) {
                 card.setBackground(AutomationDesign.tier1Background(ui));
                 name.setTextColor(AutomationDesign.textPrimary());
@@ -299,6 +339,9 @@ final class ManagerRules {
                 if (summaryWarning) {
                     AutomationDesign.stylePill(ui, summary,
                         AutomationDesign.amber(), AutomationDesign.amberSoft(), AutomationDesign.amberStroke());
+                } else if (summaryMuted) {
+                    AutomationDesign.stylePill(ui, summary,
+                        AutomationDesign.textMuted(), AutomationDesign.tier1Card(), AutomationDesign.tier2Stroke());
                 } else {
                     AutomationDesign.stylePill(ui, summary,
                         AutomationDesign.teal(), AutomationDesign.tealSoft(), AutomationDesign.tealSoftStroke());
@@ -308,8 +351,14 @@ final class ManagerRules {
         }
 
         void update(String text, boolean warning) {
-            boolean changed = !text.contentEquals(summary.getText()) || summaryWarning != warning;
+            update(text, warning, false);
+        }
+
+        void update(String text, boolean warning, boolean muted) {
+            boolean changed = !text.contentEquals(summary.getText())
+                || summaryWarning != warning || summaryMuted != muted;
             summaryWarning = warning;
+            summaryMuted = muted;
             if (!text.contentEquals(summary.getText())) summary.setText(text);
             summary.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
             if (changed) draw();

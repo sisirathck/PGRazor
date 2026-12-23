@@ -47,12 +47,14 @@ public class SharedPreferences {
  private final java.util.Map<String,Object> values=new java.util.HashMap<>();
  public int getInt(String key,int fallback){return (Integer) values.getOrDefault(key,fallback);}
  public long getLong(String key,long fallback){return (Long) values.getOrDefault(key,fallback);}
+ public boolean getBoolean(String key,boolean fallback){return (Boolean) values.getOrDefault(key,fallback);}
  public String getString(String key,String fallback){return (String) values.getOrDefault(key,fallback);}
  public Editor edit(){return new Editor();}
  public class Editor {
   private final java.util.Map<String,Object> writes=new java.util.HashMap<>();
   public Editor putInt(String k,int v){writes.put(k,v);return this;}
   public Editor putLong(String k,long v){writes.put(k,v);return this;}
+  public Editor putBoolean(String k,boolean v){writes.put(k,v);return this;}
   public Editor putString(String k,String v){writes.put(k,v);return this;}
   public void apply(){values.putAll(writes);}
   public boolean commit(){apply();return true;}
