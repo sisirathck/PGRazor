@@ -1321,15 +1321,16 @@ static void tick_vgp_controller(uint64_t tid, uint64_t now_ms, uint64_t lease_ms
     bool ok = out.success != 0;
     emit_eventf("vgp-result",
                 "{\"action\":\"catch\",\"success\":%s,\"status\":%d,\"retryMs\":%llu}",
-                ok ? "true" : "false", out.catch_status,
+                ok ? "true" : "false", out.result_status,
                 static_cast<unsigned long long>(out.retry_ms));
     notify_vgp_result(ok ? 1 : 0, "catch");
   }
   if (out.flags & PGR_VGC_EV_SPIN_RESULT) {
     bool ok = out.success != 0;
+    const std::string status = out.status_known ? std::to_string(out.result_status) : "null";
     emit_eventf("vgp-result",
-                "{\"action\":\"spin\",\"success\":%s,\"status\":%d,\"retryMs\":%llu}",
-                ok ? "true" : "false", out.catch_status,
+                "{\"action\":\"spin\",\"success\":%s,\"status\":%s,\"retryMs\":%llu}",
+                ok ? "true" : "false", status.c_str(),
                 static_cast<unsigned long long>(out.retry_ms));
     notify_vgp_result(ok ? 1 : 0, "spin");
 

@@ -265,6 +265,7 @@ export const featureGuides = [
     where: 'Settings > Automation > Automation Manager.',
     steps: [
       'Open Settings > Automation and tap Automation Manager.',
+      'Scroll through the presets, settings, activities and plan preview. Done stays visible.',
       'Choose Balanced, Catch Priority (50 m catch) or Spin Priority (80 m spin). Open Background & Area to set shared ranges and walking speed.',
       'Set Auto Area Catch from 0 to 50 m. At 0 m, the preset pauses catching.',
       'Set Auto Area Spin from 0 to 80 m. At 0 m, the preset pauses spinning.',

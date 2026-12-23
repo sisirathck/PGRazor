@@ -99,7 +99,7 @@ enum PgrVgpControllerStatusCode {
 enum PgrVgpControllerEvent {
   PGR_VGC_EV_CATCH_ISSUED   = 1,    // a capture request was issued this tick (not encounter)
   PGR_VGC_EV_SPIN_ISSUED    = 2,    // a spin request was issued this tick
-  PGR_VGC_EV_CATCH_RESULT   = 4,    // a catch result resolved (success/catch_status/retry_ms set)
+  PGR_VGC_EV_CATCH_RESULT   = 4,    // a catch result resolved (success/result_status/retry_ms set)
   PGR_VGC_EV_SPIN_RESULT    = 8,    // a spin result resolved (success set)
   PGR_VGC_EV_ITEM_CLEANUP   = 16,   // a final catch/spin outcome: reset item poll + arm cleanup window
   PGR_VGC_EV_TRANSFER_READY = 32,   // 4 OWNED handles + caught_id + token handed off (adopt or free ALL)
@@ -209,8 +209,8 @@ struct PgrVgpControllerOut {
   uint32_t status;          // @8   PgrVgpControllerStatusCode
   uint32_t phase;           // @12  PgrVgpControllerPhase
   uint32_t flags;           // @16  PgrVgpControllerEvent (OR of this tick's edges)
-  uint32_t status_known;    // @20  1 iff catch_status was read from an exact RESP
-  int32_t  catch_status;    // @24  catch Status enum when status_known; else 0
+  uint32_t status_known;    // @20  1 iff a status was read from an exact catch or spin response
+  int32_t  result_status;   // @24  catch Status or spin Result enum when status_known; else 0
   uint32_t success;         // @28  1 iff the resolved catch/spin succeeded
   uint64_t event_serial;    // @32  monotonic; bumps whenever flags != 0
   uint64_t retry_ms;        // @40  catch-result retry suppression (CATCH_RESULT only; else 0)

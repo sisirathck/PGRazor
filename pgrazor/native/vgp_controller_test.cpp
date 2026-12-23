@@ -291,7 +291,7 @@ int main(int argc, char **argv) {
   g_pollRc = PGR_VR_DONE; g_success = true; g_statusKnown = true; g_catchStatus = 100;  // catch succeeds
   auto o3 = run(catchOnly);
   assert(o3.status == PGR_VGC_ST_CHECK_TRANSFER && (o3.flags & PGR_VGC_EV_CATCH_RESULT) &&
-         (o3.flags & PGR_VGC_EV_ITEM_CLEANUP) && o3.success == 1 && o3.catch_status == 100);
+         (o3.flags & PGR_VGC_EV_ITEM_CLEANUP) && o3.success == 1 && o3.result_status == 100);
   assert(o3.phase == PGR_VGC_PH_INVENTORY_WAIT);
 
   auto o4 = run(catchOnly);  // inventory ready -> handoff
@@ -308,10 +308,12 @@ int main(int argc, char **argv) {
   assert(o5.status == PGR_VGC_ST_TRANSFERRING && (o5.flags & PGR_VGC_EV_SPIN_ISSUED) &&
          o5.phase == PGR_VGC_PH_HANDED_OFF);
   assert(api->transfer_feedback(token, PGR_VGC_FB_SUCCESS, tid) == PGR_VGC_OK);
+  g_catchStatus = 7;  // the spin response carries its own Result enum value
   auto o6 = run(makeTick());
   assert(o6.status == PGR_VGC_ST_TRANSFERRED && (o6.flags & PGR_VGC_EV_TRANSFER_CANCEL) &&
          o6.transfer_token == token && o6.phase == PGR_VGC_PH_NONE);
   assert((o6.flags & PGR_VGC_EV_SPIN_RESULT) && o6.success == 1);  // the spin resolved beside it
+  assert(o6.status_known == 1 && o6.result_status == 7);
   assert(roots.empty());  // no leak across the whole catch+transfer cycle
 
   // --- spin success flow (spin lane only) ---------------------------------------------------------

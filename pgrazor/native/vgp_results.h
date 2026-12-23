@@ -53,7 +53,7 @@ enum PgrVgpResultsInfo {
 enum PgrVgpResultsPhase {
   PGR_VR_PHASE_ENCOUNTER = 1,  // any non-null resolved value is valid (old semantics); no status/success
   PGR_VR_PHASE_CATCH     = 2,  // exact RESP -> status + success; else status unknown, success false
-  PGR_VR_PHASE_SPIN      = 3   // exact SPINRESULT + Result==spin_success -> success; else success false
+  PGR_VR_PHASE_SPIN      = 3   // exact SPINRESULT -> status + success; else status unknown, success false
 };
 
 // poll() return codes.
@@ -117,8 +117,8 @@ struct PgrVgpResultsResult {
   uint32_t version;       // == PGR_VR_RESULT_VERSION
   uint32_t size;          // == sizeof(PgrVgpResultsResult)
   uint32_t state;         // 0 pending, 1 completed (DONE), 2 rejected (REJECTED)
-  uint32_t status_known;  // 1 iff the catch status was read from an exact RESP; else 0
-  int32_t  status;        // catch Status enum value when status_known; else 0 (spin never sets this)
+  uint32_t status_known;  // 1 iff a status was read from an exact catch or spin response; else 0
+  int32_t  status;        // catch Status or spin Result enum value when status_known; else 0
   uint32_t success;       // 1 iff catch status == catch_success / spin result == spin_success
   uint64_t value_handle;  // DONE only: GC handle of the rooted completed value; 0 otherwise
 };

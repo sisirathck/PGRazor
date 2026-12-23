@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Automation Manager scrolls its controls, settings, activities and plan preview together on smaller screens. Done stays visible.
+
+- PokéStop spin diagnostics record the game's returned result code when available.
+
 - Automation Manager requests both scans immediately, starts with configured ranges for one minute and displays live ranges and waiting reasons on the map.
 
 - The floating AM control shows Start or Stop, the current plan activity, and live catch status.

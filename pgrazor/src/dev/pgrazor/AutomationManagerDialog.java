@@ -666,17 +666,24 @@ public final class AutomationManagerDialog {
         final Context ui = Theme.wrap(activity);
         final AlertDialog[] dialogRef = new AlertDialog[1];
 
-        // Tier-0 root shell: Sticky Top Header + Scrollable Middle + Sticky Bottom Bar
+        // Keep only Done fixed so the controls and plan share the phone's scroll viewport.
         final LinearLayout root = new LinearLayout(ui);
         root.setOrientation(LinearLayout.VERTICAL);
 
+        final ScrollView scroll = new ScrollView(ui);
+        scroll.setFillViewport(true);
+        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        final LinearLayout page = new LinearLayout(ui);
+        page.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(page);
+
         // =========================================================================
-        // A. STICKY TOP HEADER
+        // A. HEADER
         // =========================================================================
         final LinearLayout topHeader = new LinearLayout(ui);
         topHeader.setOrientation(LinearLayout.VERTICAL);
         topHeader.setPadding(Theme.dp(ui, 14), Theme.dp(ui, 12), Theme.dp(ui, 14), Theme.dp(ui, 10));
-        root.addView(topHeader, new LinearLayout.LayoutParams(-1, -2));
+        page.addView(topHeader, new LinearLayout.LayoutParams(-1, -2));
 
         LinearLayout titleRow = new LinearLayout(ui);
         titleRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -843,18 +850,15 @@ public final class AutomationManagerDialog {
         topHeader.addView(planControls, new LinearLayout.LayoutParams(-1, -2));
 
         final View headerRule = AutomationDesign.divider(ui);
-        root.addView(headerRule, new LinearLayout.LayoutParams(-1, Math.max(1, Theme.dp(ui, 1))));
+        page.addView(headerRule, new LinearLayout.LayoutParams(-1, Math.max(1, Theme.dp(ui, 1))));
 
         // =========================================================================
-        // B & C. SCROLLABLE MIDDLE BODY (GLOBAL SETTINGS + ACTIVITIES)
+        // B & C. GLOBAL SETTINGS + ACTIVITIES
         // =========================================================================
-        final ScrollView scroll = new ScrollView(ui);
-        scroll.setVerticalScrollBarEnabled(false);
         final LinearLayout body = new LinearLayout(ui);
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(Theme.dp(ui, 12), Theme.dp(ui, 12), Theme.dp(ui, 12), Theme.dp(ui, 12));
-        scroll.addView(body);
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        page.addView(body, new LinearLayout.LayoutParams(-1, -2));
 
         final ManagerActivities[] editorRef = new ManagerActivities[1];
         final Runnable[] refreshRef = new Runnable[1];
@@ -1016,7 +1020,7 @@ public final class AutomationManagerDialog {
         final Runnable buildAutoTag = buildAutoTagSection(activity, ui, autoTagBox, refreshRef);
 
         // =========================================================================
-        // D. STICKY BOTTOM BAR (PREVIEW PLAN ROW + DONE BUTTON)
+        // D. PLAN PREVIEW AND FIXED DONE BUTTON
         // =========================================================================
         final View bottomRule = AutomationDesign.divider(ui);
         root.addView(bottomRule, new LinearLayout.LayoutParams(-1, Math.max(1, Theme.dp(ui, 1))));
@@ -1036,7 +1040,9 @@ public final class AutomationManagerDialog {
         previewRow.setOnClickListener(v -> ManagerPreview.show(activity));
         LinearLayout.LayoutParams prevLp = new LinearLayout.LayoutParams(-1, -2);
         prevLp.bottomMargin = Theme.dp(ui, 9);
-        bottomBar.addView(previewRow, prevLp);
+        prevLp.leftMargin = Theme.dp(ui, 14);
+        prevLp.rightMargin = Theme.dp(ui, 14);
+        page.addView(previewRow, prevLp);
 
         LinearLayout previewTexts = new LinearLayout(ui);
         previewTexts.setOrientation(LinearLayout.VERTICAL);

@@ -913,7 +913,7 @@ void tickPending(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_
   if (isCatch) {
     o->flags |= PGR_VGC_EV_CATCH_RESULT;
     o->status_known = pr.status_known;
-    o->catch_status = catchStatus;
+    o->result_status = catchStatus;
     o->success = success;
     if (!success) { uint64_t d = 30000; POL->catch_delay(pr.status_known ? pr.status : 0, &d); o->retry_ms = d; }
     setStatus(o, success ? (queued ? PGR_VGC_ST_CHECK_TRANSFER : PGR_VGC_ST_CAUGHT) : PGR_VGC_ST_NOT_CAUGHT);
@@ -974,6 +974,8 @@ void tickSpinPending(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uin
   spinNextAt = now + (success ? (spinSweep.pending() ? 300 : 1000) : 2500);
   if (spinSweep.pending()) spinScanAt = spinNextAt;
   o->flags |= PGR_VGC_EV_ITEM_CLEANUP | PGR_VGC_EV_SPIN_RESULT;
+  o->status_known = pr.status_known;
+  o->result_status = pr.status;
   o->success = success;
   setStatus(o, success ? PGR_VGC_ST_SPUN : PGR_VGC_ST_SPIN_FAIL);
   rootFree(value);

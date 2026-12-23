@@ -204,9 +204,11 @@ int poll(void *promise, uint32_t phase, uint64_t owner, PgrVgpResultsResult *out
       out->success = (st == cfg.catch_success) ? 1 : 0;
     }
   } else if (phase == PGR_VR_PHASE_SPIN) {
-    // Exact SPINRESULT only -> success iff Result == spin_success; status is not reported for spins.
-    if (vk == cfg.class_spinresult)
-      out->success = (readInt32(v.get(), cfg.f_spin_result) == cfg.spin_success) ? 1 : 0;
+    if (vk == cfg.class_spinresult) {
+      out->status = readInt32(v.get(), cfg.f_spin_result);
+      out->status_known = 1;
+      out->success = (out->status == cfg.spin_success) ? 1 : 0;
+    }
   }
   // Encounter: any non-null resolved value is valid; no status/success is computed.
 

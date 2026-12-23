@@ -255,7 +255,7 @@ int main(int argc, char **argv) {
       const uint32_t phase=spinPhase?PGR_VR_PHASE_SPIN:PGR_VR_PHASE_CATCH;
       assert(api->poll(p.ptr(),phase,tid,&out)==PGR_VR_DONE&&moved);
       assert(out.success==1&&out.value_handle!=0&&gcGet(out.value_handle)==movedValue.ptr());
-      if(!spinPhase)assert(out.status_known==1&&out.status==100);
+      assert(out.status_known == 1 && out.status == (spinPhase ? 7 : 100));
       assert(roots.size()==1);gcFree(out.value_handle);reset();
     }
   }
@@ -269,7 +269,7 @@ int main(int argc, char **argv) {
     p.setBool(fComplete, true);
     p.setPtr(fValue, spin.ptr());
     assert(api->poll(p.ptr(), PGR_VR_PHASE_SPIN, tid, &out) == PGR_VR_DONE);
-    assert(out.success == 1 && out.status_known == 0);  // spin never reports a status
+    assert(out.success == 1 && out.status_known == 1 && out.status == 7);
     gcFree(out.value_handle);
     reset();
   }
@@ -281,6 +281,7 @@ int main(int argc, char **argv) {
     p.setBool(fComplete, true);
     p.setPtr(fValue, spin.ptr());
     assert(api->poll(p.ptr(), PGR_VR_PHASE_SPIN, tid, &out) == PGR_VR_DONE && out.success == 0);
+    assert(out.status_known == 1 && out.status == 3);
     gcFree(out.value_handle);
     reset();
   }
@@ -291,6 +292,7 @@ int main(int argc, char **argv) {
     p.setBool(fComplete, true);
     p.setPtr(fValue, other.ptr());
     assert(api->poll(p.ptr(), PGR_VR_PHASE_SPIN, tid, &out) == PGR_VR_DONE && out.success == 0);
+    assert(out.status_known == 0);
     gcFree(out.value_handle);
     reset();
   }
