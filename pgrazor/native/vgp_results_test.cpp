@@ -198,6 +198,40 @@ int main(int argc, char **argv) {
     reset();
   }
 
+  // Today refresh can publish its result on the service and return a completion or Boolean promise.
+  for (bool hasAck : {false, true}) {
+    int refreshClass;
+    Field ack{32, 1, &boolClass};
+    declared[&refreshClass] = {{"completeCalled", &fComplete}, {"errorCalled", &fError}};
+    if (hasAck) declared[&refreshClass]["completedValue"] = &ack;
+    Obj p(&refreshClass);
+    assert(api->poll(p.ptr(), PGR_VR_PHASE_REFRESH, tid, &out) == PGR_VR_PENDING);
+    p.setBool(fComplete, true);
+    if (hasAck) {
+      assert(api->poll(p.ptr(), PGR_VR_PHASE_REFRESH, tid, &out) == PGR_VR_REJECTED &&
+             out.value_handle == 0);
+      p.setBool(ack, true);
+    }
+    assert(api->poll(p.ptr(), PGR_VR_PHASE_REFRESH, tid, &out) == PGR_VR_DONE &&
+           out.state == 1 && out.value_handle == 0);
+    p.setBool(fError, true);
+    assert(api->poll(p.ptr(), PGR_VR_PHASE_REFRESH, tid, &out) == PGR_VR_REJECTED &&
+           out.state == 2 && out.value_handle == 0);
+    assert(api->poll(p.ptr(), PGR_VR_PHASE_CATCH, tid, &out) == PGR_VR_ERR_SHAPE);
+    declared.erase(&refreshClass);
+    reset();
+  }
+  {
+    Obj model(&unknownClass);
+    Obj p(&promiseDerived);
+    p.setBool(fComplete, true);
+    p.setPtr(fValue, model.ptr());
+    assert(api->poll(p.ptr(), PGR_VR_PHASE_REFRESH, tid, &out) == PGR_VR_DONE);
+    assert(out.value_handle != 0 && gcGet(out.value_handle) == model.ptr());
+    gcFree(out.value_handle);
+    reset();
+  }
+
   // --- catch success / escape / unknown class ----------------------------------------------------
   {
     reset();
@@ -344,6 +378,7 @@ int main(int argc, char **argv) {
                                  {"completedValue", &valueAsValueType}};
     Obj p(&wrongTypeClass);
     assert(api->poll(p.ptr(), PGR_VR_PHASE_CATCH, tid, &out) == PGR_VR_ERR_SHAPE);
+    assert(api->poll(p.ptr(), PGR_VR_PHASE_REFRESH, tid, &out) == PGR_VR_ERR_SHAPE);
     declared.erase(&wrongTypeClass);
     reset();
   }

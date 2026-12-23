@@ -19,7 +19,7 @@
 // host keeps q.promise alive), the phase, and the proven Unity owner tid. poll() roots the promise,
 // resolves completeCalled/errorCalled/completedValue(+optional statusErrorCalled) by NAME walking the
 // class hierarchy (max 16 parents, existing 16..512 offset guard), validates the two required bool
-// fields + optional status bool + the reference-typed completedValue via the il2cpp field metadata API
+// fields + optional status bool + the completedValue type via the il2cpp field metadata API
 // (field_get_type/class_from_type/class_is_valuetype) so a wrong shape can never over-read, then returns:
 //   negative  -> native/shape error (host throws, no silent fallback)
 //   PENDING 0 -> not resolved yet (or not the owner thread) : host keeps waiting
@@ -27,6 +27,8 @@
 //   DONE 2    -> completeCalled set with a non-null value : *out carries success/status + a GC root
 //                adopted by the host EXACTLY ONCE (freed at the end of the host tick). Root count is
 //                zero on every path except the single returned owned root.
+// REFRESH also accepts a missing/null completedValue or Boolean true as DONE with no root, so the
+// caller can read the refreshed service model. Boolean false is REJECTED.
 //
 // Gate: the owner tid must equal the current OS tid. VGP mask/lease is deliberately NOT required -- an
 // in-flight result MUST still resolve after the user toggles VGP off, exactly as the existing JS host.
@@ -98,7 +100,7 @@ struct PgrVgpResultsConfig {
   // UTF-8 field-name buffers (looked up with class_get_field_from_name, walking parents).
   void *name_complete;      // "completeCalled"      (required bool)
   void *name_error;         // "errorCalled"         (required bool)
-  void *name_value;         // "completedValue"      (required reference)
+  void *name_value;         // "completedValue"      (reference, or optional/Boolean for refresh)
   void *name_status;        // "statusErrorCalled"   (optional bool; absence accepted)
 
   // FieldInfo* for the classified responses (read via field_get_value as Int32).

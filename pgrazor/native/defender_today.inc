@@ -116,10 +116,12 @@ bool refresh_today(int64_t now,TodayData &data){
  const int rc=api->poll(today.request.get(),PGR_VR_PHASE_REFRESH,owner,&out);
  Root result;result.h=out.value_handle;
  if(!rc&&now-today.started<20000)return false;
+ const std::string unexpectedPromise=rc==PGR_VR_ERR_SHAPE?today_class(today.request.get()):std::string();
  today.request=Root();
  if(rc!=PGR_VR_DONE){
   if(rc==PGR_VR_PENDING)throw Failure{"Today refresh timed out"};
   if(rc==PGR_VR_REJECTED)throw Failure{"Today request rejected"};
+  if(rc==PGR_VR_ERR_SHAPE)throw Failure{"Unsupported Today refresh promise: "+unexpectedPromise};
   throw Failure{"Today result observer error "+std::to_string(rc)};
  }
  require(today_player()==today.player,"Today account changed");

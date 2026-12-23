@@ -108,6 +108,15 @@ public class DefenderGoalTest {
         live=d.display("scroll",2060000);
         assert live.count==2&&live.earned==21&&live.total==24;
         assert live.durations[0].equals("00:21:00")&&live.durations[1].equals("00:10:00");
+        d.observe("empty gym","",-1,"",2100000);
+        live=d.display("empty gym",2100000);
+        assert live.count==0&&live.earned==-1;
+        d.observeCoins("empty gym",0);
+        live=d.display("empty gym",2100001);
+        assert live.count==0&&live.earned==0;
+        d.observe("empty gym","",-1,"",2130000);
+        live=d.display("empty gym",2130000);
+        assert live.count==0&&live.earned==0;
         System.out.println("Defender goals passed");
     }
 }

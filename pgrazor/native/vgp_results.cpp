@@ -156,13 +156,13 @@ int poll(void *promise, uint32_t phase, uint64_t owner, PgrVgpResultsResult *out
   void *fError = bad ? nullptr : resolveField(klass, cfg.name_error, &bad);
   void *fValue = bad ? nullptr : resolveField(klass, cfg.name_value, &bad);
   void *fStatus = bad ? nullptr : resolveField(klass, cfg.name_status, &bad);  // optional (absence OK)
-  if (bad || !fComplete || !fError || !fValue) {
-    fault.store(true);
-    errorSerial.fetch_add(1);
-    return PGR_VR_ERR_SHAPE;
-  }
-  // Type-validate via metadata so a wrong shape can never over-read a field's bytes.
-  if (!isBool(fComplete) || !isBool(fError) || (fStatus && !isBool(fStatus)) || !isReference(fValue)) {
+  const bool refresh = phase == PGR_VR_PHASE_REFRESH;
+  const bool refreshAck = refresh && fValue && isBool(fValue);
+  // A refresh can signal completion without a payload or acknowledge it with a Boolean.
+  // Other phases still require an object reference. Keep the byte width validated in every phase.
+  const bool validValue = fValue ? (refreshAck || isReference(fValue)) : refresh;
+  if (bad || !fComplete || !fError || !validValue ||
+      !isBool(fComplete) || !isBool(fError) || (fStatus && !isBool(fStatus))) {
     fault.store(true);
     errorSerial.fetch_add(1);
     return PGR_VR_ERR_SHAPE;
@@ -177,10 +177,15 @@ int poll(void *promise, uint32_t phase, uint64_t owner, PgrVgpResultsResult *out
   }
   if (!readBool(p.get(), fComplete)) return PGR_VR_PENDING;
 
-  void *value = readPointer(p.get(), fValue);
+  if (refreshAck && !readBool(p.get(), fValue)) {
+    out->state = 2;
+    rejectedSerial.fetch_add(1);
+    return PGR_VR_REJECTED;
+  }
+  void *value = fValue && !refreshAck ? readPointer(p.get(), fValue) : nullptr;
   // Refresh services can publish the response on the service object itself.
   if (!value) {
-    if (phase == PGR_VR_PHASE_REFRESH) {
+    if (refresh) {
       out->state = 1;
       completedSerial.fetch_add(1);
       return PGR_VR_DONE;
