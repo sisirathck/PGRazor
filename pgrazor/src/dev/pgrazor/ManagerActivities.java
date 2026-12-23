@@ -377,7 +377,7 @@ final class ManagerActivities {
         }
         Step source = steps.get(index);
         Step copy = source.duplicate(true);
-        steps.add(index + 1, copy);
+        steps.add(copy);
         save(steps);
         Toast.makeText(ui, "Duplicated " + source.title(), Toast.LENGTH_SHORT).show();
     }

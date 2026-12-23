@@ -117,7 +117,7 @@ public final class AutomationManagerDialog {
     private static void showHelpDialog(Activity activity, Context ui) {
         String text = "How Automation Manager works\n\n"
             + "• Drag the ⋮⋮ handle on any activity to reorder it.\n"
-            + "• Tap ⧉ to duplicate a step right below it.\n"
+            + "• Tap ⧉ to duplicate a step at the end of the list.\n"
             + "• Preset switching locks while a session is running.\n"
             + "• Global Settings apply to all activities unless a step overrides them.\n"
             + "• Tap the gear to configure a step. Each Shiny Scanner step pauses catch and spin while it runs.";
