@@ -30,6 +30,7 @@ import java.util.Locale;
  */
 final class ScreenBlankOverlay {
     private static final long REFRESH_MS = 1_000L;
+    private static final long STOCK_STALE_SECONDS = 12;
 
     private final Activity activity;
     private final Runnable onReturn;
@@ -125,7 +126,6 @@ final class ScreenBlankOverlay {
         dismiss();
     }
 
-    private long nextInventory;
     private String sessionAccount;
     private AutomationManager.DashboardSession run, returnedFromRun;
     private boolean freshSession, detachedBaseline;
@@ -149,7 +149,6 @@ final class ScreenBlankOverlay {
             AodArchive.begin(nowMs,sameAccount,baselineValues);
         }
         Control.aodBoosts.reset();
-        nextInventory=0;
     }
 
     private void show() {
@@ -158,7 +157,6 @@ final class ScreenBlankOverlay {
 
         if(run==null || run!=AutomationManager.dashboardSession() || !AccountProfiles.currentId().equals(sessionAccount))
             captureBaseline(System.currentTimeMillis());
-        nextInventory=0;
 
         Dialog d = new Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -1257,13 +1255,16 @@ final class ScreenBlankOverlay {
         return text;
     }
     private void updateStock(){
-        int total=Control.itemBagTotal(),capacity=Control.itemBagMax();
+        Control.BagStock bag=Control.bagStock();
+        int total=bag.total,capacity=bag.capacity;
         boolean known=total>=0&&capacity>0;
         textIfChanged(freeSpace,known?String.valueOf(Math.max(0,capacity-total)):"—");
-        long age=Control.dashboardStockAge();
-        String stale=age<0?" · Last known":age<12?"":" · "+age+"s ago";
+        long age=bag.ageSeconds();
+        String stale=age<0?" · Last known":age<STOCK_STALE_SECONDS?"":" · "+age+"s ago";
         textIfChanged(bagValue,known?total+" / "+capacity+stale:"Refreshing…");
-        for(int i=0;i<3;i++)textIfChanged(ballValues[i],known&&age>=0?String.valueOf(Control.berryCount(i+1)):"—");
+        long catalogAge=Control.dashboardCatalogAge();
+        boolean catalogFresh=catalogAge>=0&&catalogAge<STOCK_STALE_SECONDS;
+        for(int i=0;i<3;i++)textIfChanged(ballValues[i],catalogFresh?String.valueOf(Control.berryCount(i+1)):"—");
     }
 
     private TextView statRow(LinearLayout parent, String label, int valueColor, boolean boldLabel, int topMarginDp) {
@@ -1319,10 +1320,7 @@ final class ScreenBlankOverlay {
             captureBaseline(System.currentTimeMillis());
         }
         AutoGym.requestToday();
-        if(android.os.SystemClock.elapsedRealtime()>=nextInventory){
-            Control.requestItemCatalog();
-            nextInventory=android.os.SystemClock.elapsedRealtime()+5000;
-        }
+        Control.requestItemCatalog();
         long nowMs = System.currentTimeMillis();
         String pair=LocalTimeClock.pair(Control.locationKnown(),Control.engine.latitude,
             Control.engine.longitude,nowMs,DateFormat.is24HourFormat(activity),Locale.getDefault());

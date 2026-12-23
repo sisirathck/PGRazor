@@ -1,4 +1,5 @@
 #include "session_stats.h"
+#include "items.h"
 #include "scene_cache.h"
 #include "shared_metadata.h"
 #include "runtime_bootstrap.h"
@@ -64,11 +65,51 @@ Root resolve(const char *ns,const char *name){
  Root container(invoke(h(H_IL_CONTAINER_M),map.get()));if(!container)return {};
  Root target=type_object(cls(ns,name));void *resolve_args[]={target.get()};return Root(invoke(h(H_IL_RESOLVE_M),container.get(),resolve_args));
 }
-void event(const std::string &json){
+void event(const char *kind, const std::string &json){
  auto tr=static_cast<const PgrRuntimeTransportApi*>(pgrazor_runtime_transport_api(1));if(!tr)return;
- PgrRuntimeTransportString strings[]={{"session-stats",13},{json.c_str(),uint32_t(json.size())}};tr->emit(19,nullptr,0,strings,2);
+ PgrRuntimeTransportString strings[]={{kind,uint32_t(std::strlen(kind))},{json.c_str(),uint32_t(json.size())}};tr->emit(19,nullptr,0,strings,2);
 }
 Root player,iap;  // cached game services
+int32_t item_count(void *getter, void *self) {
+ void *box = invoke(getter, self);
+ require(box && klass(box) == md->opt_classes[OC_INT], "Item bag count type");
+ void *value = fn<void*(*)(void*)>(boot.runtime.object_unbox)(box);
+ require(value, "Item bag count value");
+ int32_t count;
+ std::memcpy(&count, value, sizeof(count));
+ return count;
+}
+void sample_item_bag() {
+ constexpr uint64_t kRetryMs = 1000, kRefreshMs = 5000;
+ static uint64_t next = 0;
+ const uint64_t now = clock_ms();
+ if (now < next) return;
+ next = now + kRetryMs;
+ const auto *transport = static_cast<const PgrRuntimeTransportApi*>(pgrazor_runtime_transport_api(1));
+ int32_t catalog_mode = 0;
+ if (!player || !transport || transport->get_int(3, &catalog_mode) || catalog_mode != 2) return;
+ if (!h(H_IT_BAG) || !h(H_VGP_M_TOTAL_ITEMS) || !h(H_VGP_M_MAX_ITEMS)) return;
+ if (klass(player.get()) != md->opt_classes[OC_VGP_PLAYER]) return;
+
+ // Reuse the live inventory service and exact game getters used by VGP discovery.
+ // The dashboard requests a catalog even when both catch and spin are idle.
+ const auto *items = static_cast<const pgrazor_items_api_v1*>(pgrazor_items_api(PGRAZOR_ITEMS_API_VERSION));
+ if (!items) return;
+ Root service;
+ service.h = reinterpret_cast<uintptr_t>(items->service_acquire());
+ if (!service || klass(service.get()) != md->opt_classes[OC_ISERVICE]) return;
+ void *bag_ptr = nullptr;
+ fn<void(*)(void*,void*,void*)>(boot.runtime.field_get_value)(service.get(), h(H_IT_BAG), &bag_ptr);
+ Root bag(bag_ptr);
+ if (!bag || klass(bag.get()) != md->opt_classes[OC_IBAG]) return;
+ const int32_t total = item_count(h(H_VGP_M_TOTAL_ITEMS), bag.get());
+ const int32_t max = item_count(h(H_VGP_M_MAX_ITEMS), player.get());
+ if (total < 0 || max <= 0) return;
+ char json[64];
+ std::snprintf(json, sizeof(json), "{\"total\":%d,\"max\":%d}", total, max);
+ event("item-bag", json);
+ next = now + kRefreshMs;
+}
 void step(){
  if(!ready){auto api=static_cast<const PgrBootApi*>(pgrazor_runtime_bootstrap_api(1));boot.version=1;boot.size=sizeof(boot);require(md&&api&&api->snapshot(&boot)==0,"Runtime unavailable");ready=true;}
  const uint64_t now=clock_ms();if(now<next_sample)return;next_sample=now+kRetryMs;
@@ -100,7 +141,7 @@ void step(){
  catch(const Failure&){}
  char json[256];
  std::snprintf(json,sizeof(json),"{\"xp\":%lld,\"level\":%d,\"caught\":%d,\"seen\":%d,\"stops\":%d,\"km\":%.3f,\"hatched\":%d,\"dust\":%lld}",xp,level,caught,seen,stops,double(km),hatched,dust);
- if(sent!=json||now-sent_at>=kResendMs){event(json);sent=json;sent_at=now;}
+ if(sent!=json||now-sent_at>=kResendMs){event("session-stats",json);sent=json;sent_at=now;}
  next_sample=now+kSampleMs;
 }
 }  // namespace
@@ -110,6 +151,7 @@ void pgr_session_stats_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata
  struct Guard{Guard(){busy=true;}~Guard(){busy=false;}}guard;
  owner=tid;md=metadata;
  try{step();}
- catch(const Failure &f){next_sample=clock_ms()+kServicesMs;player.reset();iap.reset();event(std::string("{\"error\":\"")+f.where+"\"}");}
+ catch(const Failure &f){next_sample=clock_ms()+kServicesMs;player.reset();iap.reset();event("session-stats",std::string("{\"error\":\"")+f.where+"\"}");}
  catch(...){next_sample=clock_ms()+kServicesMs;player.reset();iap.reset();}
+ try{sample_item_bag();}catch(...){}
 }

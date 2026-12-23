@@ -60,6 +60,18 @@ public final class ControlItemCatalogTest {
         Control.setRaidPremiumCatch(false);Control.setEncounterBerry(true,false);
         check(Control.itemCatalogMode()==1,"Visible catch overlay requests only berry quantities");
         Control.setEncounterBerry(false,false);check(Control.itemCatalogMode()==0,"Leaving encounter stops berry sampling");
+        Control.event("item-bag","{\"total\":327,\"max\":625}");
+        Control.BagStock bag=Control.bagStock();
+        check(bag.total==327&&bag.capacity==625&&bag.ageSeconds()==0&&Control.dashboardCatalogAge()==-1,
+                "An exact bag reading is fresh before any catalog arrives");
+        android.os.SystemClock.now+=13000;Control.renewLease();
+        Control.setItemCatalog("1|Poké Ball|30");
+        check(bag.ageSeconds()==13&&Control.dashboardCatalogAge()==0,
+                "A fresh catalog does not make old bag totals fresh");
+        Control.event("item-bag","{\"total\":0,\"max\":625}");
+        check(Control.bagStock().total==0&&Control.bagStock().ageSeconds()==0,"An empty bag is a valid fresh sample");
+        Control.event("item-bag","{\"total\":42}");
+        check(Control.bagStock().total==0&&Control.bagStock().capacity==625,"Partial readings preserve the last complete bag");
         Control.requestItemCatalog();flag("foreground",false);check(Control.itemCatalogMode()==0,"Background cannot request a catalog");
         flag("foreground",true);check(Control.itemAccessAllowed(),"Shared availability was not tied to auto-discard");
         System.out.println("PASS: Control demand-driven inventory and berry sampling");

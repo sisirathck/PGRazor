@@ -196,10 +196,6 @@ public final class Control {
     }
     public static void stopGameRoutes() { gameRoutes.stop("Stopped"); saveState(); }
     static int dashboardRoutes(){return gameRoutes.dashboardCount();}
-    static long dashboardStockAge(){
-        long sample=Math.min(bagAt,catalogAt);
-        return sample>0?(SystemClock.elapsedRealtime()-sample)/1000:-1;
-    }
     public static boolean managerPaused(){return AutomationManager.pauseRequested();}
     static void pauseRouteCommands(boolean paused){gameRoutes.pauseCommands(paused);}
     public static void tickGameRoutes() {
@@ -602,9 +598,20 @@ public final class Control {
     public static boolean rocketAllowed(){return rocketReady&&quickSummaryReady()&&hostLive();}
     private static volatile boolean itemTransferEnabled,itemTransferReady;
     private static volatile String itemRules="",itemLimits="",itemCatalog="",itemStatus="Waiting for item bag";
-    private static volatile int itemBagTotal=-1,itemBagMax=-1;
+    static final class BagStock {
+        final int total, capacity;
+        final long sampledAt;
+        BagStock(int total,int capacity,long sampledAt){
+            this.total=total;
+            this.capacity=capacity;
+            this.sampledAt=sampledAt;
+        }
+        long ageSeconds(){return inventorySampleAge(sampledAt);}
+    }
+    private static final BagStock UNKNOWN_BAG=new BagStock(-1,-1,0);
+    private static volatile BagStock bagStock=UNKNOWN_BAG;
     static volatile SmartItems inventory = new SmartItems();
-    private static volatile long bagAt, catalogAt;
+    private static volatile long catalogAt;
 
     static boolean savedItemTransferEnabled(){return itemTransferEnabled;}
     static String savedItemRules(){return itemRules;}
@@ -612,12 +619,13 @@ public final class Control {
 
     static SmartItems.Plan inventoryPlan(SmartItems data) {
         long now = SystemClock.elapsedRealtime();
-        if (bagAt == 0 || catalogAt == 0 || now - bagAt > 15000 || now - catalogAt > 15000) return null;
+        BagStock bag=bagStock;
+        if (bag.sampledAt == 0 || catalogAt == 0 || now - bag.sampledAt > 15000 || now - catalogAt > 15000) return null;
         int[] counts = new int[SmartItems.IDS.length];
         for (int i = 0; i < counts.length; i++) counts[i] = berryCount(SmartItems.IDS[i]);
         java.util.Map<Integer, Integer> extraCounts = new java.util.HashMap<>();
         for (Integer id : data.extra.keySet()) extraCounts.put(id, berryCount(id));
-        return data.plan(itemBagMax, itemBagTotal, counts, extraCounts);
+        return data.plan(bag.capacity, bag.total, counts, extraCounts);
     }
 
     public static boolean itemTransferEnabled(){
@@ -633,11 +641,17 @@ public final class Control {
     public static String itemLimits(){return itemLimits;}
     public static String itemCatalog(){return itemCatalog;}
     public static String itemStatus(){return itemStatus;}
-    public static int itemBagTotal(){return itemBagTotal;}
-    public static int itemBagMax(){return itemBagMax;}
+    static BagStock bagStock(){return bagStock;}
+    public static int itemBagTotal(){return bagStock.total;}
+    public static int itemBagMax(){return bagStock.capacity;}
+    static long dashboardCatalogAge(){return inventorySampleAge(catalogAt);}
+    private static long inventorySampleAge(long sample){
+        return sample>0?(SystemClock.elapsedRealtime()-sample)/1000:-1;
+    }
     /** Total items currently in the bag: exact native count when available, else sum of item catalog counts. */
     public static int itemBagOccupiedCount(){
-        if(itemBagTotal>=0)return itemBagTotal;
+        int total=itemBagTotal();
+        if(total>=0)return total;
         int sum=0;boolean any=false;
         for(String row:itemCatalog.split("\n")){
             String[] bits=row.split("\\|",-1);
@@ -1656,7 +1670,9 @@ public final class Control {
         catch (RuntimeException error) { suspendForBackground(); event("panel-error", error.toString()); }
     }
     public static void disconnect() {
-        bagAt=catalogAt=0;
+        BagStock lastBag=bagStock;
+        bagStock=new BagStock(lastBag.total,lastBag.capacity,0);
+        catalogAt=0;
         engine.pause(); backendReady = false;
         AutomationManager.resetRuntime();
         setQuickSummaryReady(false,"Catch summary support disconnected");
@@ -2017,8 +2033,8 @@ public final class Control {
                 try{rocketOptions=Integer.parseInt(p.getProperty("rocketOptions","0"));}catch(NumberFormatException ignored){rocketOptions=0;}
                 if(rocketOptions<0||rocketOptions>7)rocketOptions=0;
                 inventory=SmartItems.read(p);
-                bagAt=catalogAt=0;
-                itemBagMax=itemBagTotal=-1;
+                bagStock=UNKNOWN_BAG;
+                catalogAt=0;
                 itemTransferEnabled=Boolean.parseBoolean(p.getProperty("itemTransfer","false"));
                 itemRules=p.getProperty("itemRules","");itemLimits=p.getProperty("itemLimits","");itemCatalog=p.getProperty("itemCatalog","");
                 if(!validItemRules(itemRules)||!validItemRules(itemLimits)){itemTransferEnabled=false;itemRules="";itemLimits="";}
@@ -2420,13 +2436,12 @@ public final class Control {
             try{String message=new org.json.JSONObject(detail).optString("message","");if(!message.isEmpty())setVgpStatus(message);}catch(Exception ignored){}
         }
         if("buddy-emotion".equals(kind))BuddyEmotionSettings.publish(detail);
-        if("item-bag".equals(kind)&&detail.startsWith("{")){
+        if("item-bag".equals(kind)){
+            if(!hostLive()||detail==null)return;
             try{
                 org.json.JSONObject o=new org.json.JSONObject(detail);
                 int t=o.optInt("total",-1),m=o.optInt("max",-1);
-                itemBagTotal=t;
-                itemBagMax=m;
-                bagAt=SystemClock.elapsedRealtime();
+                if(t>=0&&m>0)bagStock=new BagStock(t,m,SystemClock.elapsedRealtime());
             }catch(Exception ignored){}
         }
         if("auto-boost".equals(kind)&&detail.startsWith("{")){
