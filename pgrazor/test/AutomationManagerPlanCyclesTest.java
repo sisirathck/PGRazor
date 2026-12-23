@@ -146,6 +146,9 @@ public final class AutomationManagerPlanCyclesTest {
         dashboardTracksDeferredRaid(true);
         dashboardTracksDeferredRaid(false);
         dashboardDrainsAsyncStopBeforeNextActivityAndRetry();
+        dashboardHandlesGymHandoff(false, false);
+        dashboardHandlesGymHandoff(true, false);
+        dashboardHandlesGymHandoff(true, true);
         dashboardMarksSniperInterruptedByUser();
         dashboardResetsOnNextCycle();
 
@@ -294,6 +297,50 @@ public final class AutomationManagerPlanCyclesTest {
             AutoMax.allowStart = false;
             AutoMax.stop();
             AutomationManager.stop();
+            AutomationManager.setPlanCycles(0);
+            AutomationManager.replaceActivities(List.of());
+        }
+    }
+
+    private static void dashboardHandlesGymHandoff(boolean cleanupFailed, boolean timeLimit) {
+        Step gym = activity(Kind.GYM, 0);
+        AutomationManager.setPlanCycles(1);
+        AutoRocket.allowStart = true;
+        AutomationManager.replaceActivities(List.of(timeLimit ? gym.withTimeLimit(1) : gym,
+            activity(Kind.ROCKET, 0)));
+        String failure = "Could not leave the gym; check the game";
+        try {
+            AutomationManager.setPresetEnabled(true, null);
+            check(AutoGym.running(), "Auto Gym starts in the plan");
+            if (timeLimit) {
+                SystemClock.now += 60_000;
+                AutomationManager.tickPlan(false);
+                check(AutomationManager.activityDashboard().steps.get(1).attempts == 0,
+                    "Rocket waits while the timed Gym step is stopping");
+            }
+            AutoGym.finish(cleanupFailed ? failure : "Finished: 1 gym defeated", cleanupFailed);
+            AutomationManager.tickPlan(false);
+            ActivityDashboard dashboard = AutomationManager.activityDashboard();
+            check(dashboard.steps.get(0).attempts == 1 && dashboard.retries == 0,
+                "Gym handoff does not count as a retry");
+            if (cleanupFailed) {
+                check(!AutomationManager.active()
+                    && dashboard.steps.get(0).state == ActivityState.SKIPPED
+                    && dashboard.steps.get(0).reason.equals(failure),
+                    "Failed Gym cleanup stops the plan and explains the incomplete step");
+                check(dashboard.steps.get(1).state == ActivityState.PENDING
+                    && dashboard.steps.get(1).attempts == 0,
+                    "Rocket cannot start after failed Gym cleanup");
+            } else {
+                check(dashboard.steps.get(0).state == ActivityState.COMPLETED
+                    && dashboard.steps.get(1).state == ActivityState.RUNNING
+                    && dashboard.steps.get(1).attempts == 1,
+                    "Clean Gym completion starts Rocket on its first try");
+            }
+        } finally {
+            AutoGym.reset();
+            AutomationManager.stop();
+            AutoRocket.allowStart = false;
             AutomationManager.setPlanCycles(0);
             AutomationManager.replaceActivities(List.of());
         }

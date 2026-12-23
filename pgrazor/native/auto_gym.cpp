@@ -238,8 +238,11 @@ void heartbeat(int64_t now){
  status(session.phase=="travel"||session.phase.empty()?"waiting":session.phase.c_str(),session.message.empty()?"Auto Gym active":session.message);
 }
 std::string gyms_text(int n){return std::to_string(n)+(n==1?" gym":" gyms");}
-void finish(const char *phase,const std::string &message){
- if(session.command.token){finished_token=std::max(finished_token,session.command.token);status(phase,message);}
+void finish(const char *phase,const std::string &message,bool cleanup_failed=false){
+ if(session.command.token){
+  finished_token=std::max(finished_token,session.command.token);
+  status(phase,message,cleanup_failed?",\"cleanupFailed\":true":"");
+ }
  pgr_gym_allow_neutral(false);
  defenders=Defenders{};  // checked again next session (the account may change)
  session=Session{};
@@ -779,7 +782,7 @@ void step_leave(const Permission &p,int64_t now){
  Root pop=modal?Root():popup();
  const GymScreen r=gym_screen();
  if(!modal&&!pop&&!r.active&&p.map_ready){left(now);return;}
- if(now-session.stage_ms>kLeaveTimeoutMs){finish("error","Could not leave the gym; check the game");return;}
+ if(now-session.stage_ms>kLeaveTimeoutMs){finish("error","Could not leave the gym; check the game",true);return;}
  if(now-session.last_tap<kActionMs||session.presses>=12)return;
  auto pressed=[&](const std::string &what){++session.presses;session.last_tap=now;diag("leave",what);};
  // A confirmation the game asks (for example to quit the battle) is answered with its OK.
