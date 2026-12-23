@@ -811,6 +811,25 @@ static void handle_vgp_transfer_ready(const PgrVgpControllerOut &out, uint64_t t
 
   if (!(g_active_caps & PGR_EH_CAP_TRANSFER) || !g_tf || !g_tp || !g_broker ||
       !g_opts.auto_transfer_allowed) {
+    if (pgr_auto_tag_enqueue && g_tf) {
+      void *pk_obj = g_exp.gchandle_get_target ? g_exp.gchandle_get_target(g_vgp_transfer.pokemon_handle) : nullptr;
+      void *gm_obj = g_exp.gchandle_get_target ? g_exp.gchandle_get_target(g_vgp_transfer.gm_handle) : nullptr;
+      if (pk_obj && gm_obj) {
+        PgrTransferFactsRequest tag_req = {};
+        tag_req.version = PGR_TF_REQUEST_VERSION;
+        tag_req.size = sizeof(tag_req);
+        tag_req.owner_tid = tid;
+        tag_req.lease_ms = lease_ms > 0 ? lease_ms : 2500;
+        tag_req.caught_id = out.caught_id;
+        tag_req.pokemon = pk_obj;
+        tag_req.gm = gm_obj;
+        tag_req.protect = 8191u;
+        PgrTransferFactsOut full_out = {};
+        if (g_tf->inspect(&tag_req, &full_out) == PGR_TF_VALID) {
+          pgr_auto_tag_enqueue(out.caught_id, pk_obj, gm_obj, &full_out, tid);
+        }
+      }
+    }
     set_vgp_kept("auto-transfer is off");
     if (g_vgc && out.transfer_token != 0) {
       g_vgc->transfer_feedback(out.transfer_token, PGR_VGC_FB_KEPT, tid);

@@ -35,6 +35,9 @@ constexpr uint64_t kRpcTimeoutMs = 15000;
 constexpr uint64_t kFailCooldownMs = 60000;
 constexpr uint64_t kMinRetryGapMs = 1000;
 constexpr uint64_t kAutoScanIntervalMs = 60000;
+constexpr uint64_t kNewWatchIntervalMs = 5000;
+constexpr uint64_t kNewCatchGraceMs = 5000;
+constexpr int kNewWatchBatchLimit = 5;
 constexpr int kScanBatchSize = 20;
 
 struct Failure {
@@ -401,6 +404,10 @@ struct State {
   }
   std::map<std::string, CachedTag> cache;
   std::map<std::string, uint64_t> failed_until;
+  std::unordered_set<uint64_t> known_bag_ids;
+  std::map<uint64_t, uint64_t> pending_new;
+  bool bag_baseline_ready = false;
+  uint64_t next_new_watch_ms = 0;
   bool cache_loaded = false;
   Phase phase = Phase::IDLE;
   uint64_t started_ms = 0;
@@ -430,6 +437,10 @@ void reset_state(bool clear_queue) {
     g_state.queue.clear();
     g_state.queued.clear();
     g_state.failed_until.clear();
+    g_state.known_bag_ids.clear();
+    g_state.pending_new.clear();
+    g_state.bag_baseline_ready = false;
+    g_state.next_new_watch_ms = 0;
     g_state.account.clear();
     g_state.next_auto_scan_ms = 0;
   }
@@ -782,8 +793,114 @@ void queue_matches(const Config &cfg, uint64_t caught_id, void *pokemon, void *g
     job.species = f.species;
     job.tags = std::move(desired);
     job.remove_keys = std::move(remove_keys);
-    g_state.queue.push_back(std::move(job));
+    if (!stored) {
+      auto pos = g_state.queue.begin();
+      if (g_state.phase != Phase::IDLE && !g_state.queue.empty()) ++pos;
+      g_state.queue.insert(pos, std::move(job));
+    } else {
+      g_state.queue.push_back(std::move(job));
+    }
     g_state.queued.insert(caught_id);
+}
+
+void watch_new_pokemon(Config cfg, uint64_t tid, uint64_t now) {
+  if (!cfg.enabled || !g_state.cache_loaded || now < g_state.next_new_watch_ms) return;
+  g_state.next_new_watch_ms = now + kNewWatchIntervalMs;
+  Root bag = resolve_service("Niantic.Holoholo", "IPokemonBag");
+  if (!bag) return;
+  Root all(call(bag.get(), "get_AllPokemon"));
+  if (!all) return;
+  int n = boxed<int>(call(all.get(), "get_Count"), "System.Int32");
+  if (n < 0 || n > 30000) return;
+  std::unordered_set<uint64_t> current_ids;
+  if (n > 0) {
+    Root rows(fn<void *(*)(void *, uintptr_t)>(dl_exp("array_new"))(cls("Holoholo.Rpc", "PokemonProto"), n));
+    if (!rows) return;
+    int zero = 0;
+    void *args[] = {rows.get(), &zero};
+    call(all.get(), "CopyTo", 2, args);
+    auto *array = static_cast<char *>(rows.get());
+    current_ids.reserve(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) {
+      Root pk(*reinterpret_cast<void **>(array + 0x20 + sizeof(void *) * i));
+      if (!pk || field<bool>(pk.get(), "isEgg_", "System.Boolean")) continue;
+      uint64_t id = field<uint64_t>(pk.get(), "id_", "System.UInt64");
+      if (id) current_ids.insert(id);
+    }
+  }
+  if (!g_state.bag_baseline_ready) {
+    g_state.known_bag_ids = std::move(current_ids);
+    g_state.pending_new.clear();
+    g_state.bag_baseline_ready = true;
+    return;
+  }
+
+  for (auto it = g_state.pending_new.begin(); it != g_state.pending_new.end();) {
+    if (!current_ids.count(it->first)) it = g_state.pending_new.erase(it);
+    else ++it;
+  }
+  for (uint64_t id : current_ids) {
+    if (g_state.known_bag_ids.count(id)) continue;
+    if (g_state.queued.count(id)) {
+      g_state.known_bag_ids.insert(id);
+      g_state.pending_new.erase(id);
+      continue;
+    }
+    g_state.pending_new.emplace(id, now);
+  }
+  // Drop transferred IDs so known_bag_ids stays bounded by current bag size.
+  for (auto it = g_state.known_bag_ids.begin(); it != g_state.known_bag_ids.end();) {
+    if (!current_ids.count(*it)) it = g_state.known_bag_ids.erase(it);
+    else ++it;
+  }
+
+  const auto *api = static_cast<const PgrTransferFactsApi *>(pgrazor_transfer_facts_api(PGR_TF_API_VERSION));
+  if (!api || !api->inspect) return;
+  Root gm;
+  int trainer_level = 0;
+  cfg.country.clear();
+  int queued_now = 0;
+  for (auto it = g_state.pending_new.begin();
+       it != g_state.pending_new.end() && queued_now < kNewWatchBatchLimit;) {
+    const uint64_t id = it->first;
+    if (now < it->second || now - it->second < kNewCatchGraceMs) { ++it; continue; }
+    if (!gm) {
+      gm = resolve_service("", "IGameMasterData");
+      if (!gm) break;
+      trainer_level = read_trainer_level();
+    }
+    uint64_t lookup = id;
+    void *id_args[] = {&lookup};
+    Root pk(call(bag.get(), "GetPokemon", 1, id_args));
+    if (!pk || field<bool>(pk.get(), "isEgg_", "System.Boolean")) {
+      it = g_state.pending_new.erase(it);
+      continue;
+    }
+    PgrTransferFactsRequest req{};
+    req.version = PGR_TF_REQUEST_VERSION;
+    req.size = sizeof(req);
+    req.owner_tid = tid;
+    req.lease_ms = 2500;
+    req.caught_id = id;
+    req.pokemon = pk.get();
+    req.gm = gm.get();
+    req.protect = 8191;
+    PgrTransferFactsOut facts{};
+    if (api->inspect(&req, &facts) == PGR_TF_VALID) {
+      const size_t before = g_state.queue.size();
+      queue_matches(cfg, id, pk.get(), gm.get(), &facts, tid, false, false, trainer_level);
+      if (g_state.queue.size() > before) {
+        __android_log_print(ANDROID_LOG_INFO, "PGRazorAutoTag",
+                            "bag-watch queued #%d (%llu)", facts.species,
+                            static_cast<unsigned long long>(id));
+      }
+      g_state.known_bag_ids.insert(id);
+      it = g_state.pending_new.erase(it);
+      ++queued_now;
+    } else {
+      ++it;
+    }
+  }
 }
 
 void finish_scan(const char *message) {
@@ -960,7 +1077,8 @@ extern "C" void pgr_auto_tag_tick(uint64_t tid, const PgrSharedMetadataOutput *m
     }
     const bool scanning = (manual_scanning || (scan.auto_mode && !scan.finished));
 
-    if (!scanning && g_state.queue.empty() && g_state.phase == Phase::IDLE) return;
+    const bool watch_due = cfg.enabled && now >= g_state.next_new_watch_ms;
+    if (!scanning && !watch_due && g_state.queue.empty() && g_state.phase == Phase::IDLE) return;
     g_state.next_ms = now + 100;
     // Verify account consistency before touching tags.
     Root player = resolve_service("Niantic.Holoholo", "IPlayerService");
@@ -1011,6 +1129,10 @@ extern "C" void pgr_auto_tag_tick(uint64_t tid, const PgrSharedMetadataOutput *m
       load_tag_cache(g_state.tag_service.get());
     }
 
+    try {
+      watch_new_pokemon(cfg, tid, now);
+    } catch (...) {}
+
     if (g_state.queue.empty() && scanning) {
       Config scan_cfg = cfg;
       if (manual_scanning) scan_cfg.enabled = true;
@@ -1029,7 +1151,10 @@ extern "C" void pgr_auto_tag_tick(uint64_t tid, const PgrSharedMetadataOutput *m
     uint64_t id = job.pokemon_id;
     void *id_args[] = {&id};
     Root pokemon(call(bag.get(), "GetPokemon", 1, id_args));
-    require(bool(pokemon), "Pokémon missing from storage");
+    if (!pokemon) {
+      g_state.complete_front();
+      return;
+    }
 
     auto existing = read_pokemon_tag_ids(pokemon.get());
 

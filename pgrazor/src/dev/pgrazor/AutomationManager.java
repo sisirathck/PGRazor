@@ -122,6 +122,7 @@ public final class AutomationManager {
         if(pausedAt==0){
             pausedAt=now;
             Control.pauseRouteCommands(true);
+            syncManagerVgp();
             return;
         }
         long elapsed=now-pausedAt;
@@ -133,6 +134,7 @@ public final class AutomationManager {
         Control.pauseRouteCommands(false);
         cycleStarted+=elapsed;
         pausedAt=0;
+        syncManagerVgp();
     }
 
     static synchronized boolean canSkip(){
@@ -142,6 +144,8 @@ public final class AutomationManager {
     static synchronized void skipActivity(){
         if(!canSkip())return;
         skipping=true;
+        prefs.waitingForActivity=true;
+        syncManagerVgp();
         if(ownedController==AutomationManagerPlan.Kind.SNIPER || maintenanceWalk!=null){
             activityDeadline=android.os.SystemClock.elapsedRealtime();
             return;
@@ -388,6 +392,8 @@ public final class AutomationManager {
         maintenanceWalk = route;
         maintenanceDistance = distance;
         managerStartedWalk = false;
+        prefs.maintenanceActive = true;
+        syncManagerVgp();
         // Leave time for the deployed roster to refresh before starting another visit.
         nextMaintenanceVisit = now + 60_000L;
         try {
@@ -401,6 +407,7 @@ public final class AutomationManager {
         MotionEngine.RouteSnapshot route = maintenanceWalk;
         maintenanceWalk = null;
         maintenanceStopping = false;
+        prefs.maintenanceActive = false;
         if (Control.engine.walking || AutoGym.maintenanceInterrupted()) {
             endPlan("Walk interrupted during defender maintenance");
             return;
@@ -411,6 +418,7 @@ public final class AutomationManager {
             if (Double.isFinite(maintenanceDistance)) Control.engine.limitRouteDistance(walkGeneration, maintenanceDistance);
             lastSpinSnapshot = null;
             managerStartedWalk = true;
+            syncManagerVgp();
         } catch (IllegalArgumentException unavailable) {
             endPlan(unavailable.getMessage());
         }
@@ -577,6 +585,8 @@ public final class AutomationManager {
         activityDeadline = 0;
         gymReadDeadline = 0;
         prefs.dailyRouteActive = false;
+        prefs.dailyIncenseActive = false;
+        prefs.waitingForActivity = true;
         dailyOwner = null;
         managerStartedWalk = false;
         autoWalkNote = "";
@@ -593,6 +603,11 @@ public final class AutomationManager {
             }
             Step step = plan.get(cursor);
             prefs.activity = step;
+            prefs.dailyRouteActive = false;
+            prefs.dailyIncenseActive = false;
+            prefs.waitingForActivity = step.kind == AutomationManagerPlan.Kind.ROUTE
+                || step.kind == AutomationManagerPlan.Kind.GYM;
+            syncManagerVgp();
             applyCurrentWalkSpeed();
             int minutes = step.durationMinutes();
             if (minutes > 0) activityDeadline = android.os.SystemClock.elapsedRealtime() + minutes * 60_000L;
@@ -632,6 +647,7 @@ public final class AutomationManager {
             } else if (step.kind == AutomationManagerPlan.Kind.GYM) {
                 try {
                     startGymWhenReady(step);
+                    prefs.waitingForActivity = gymReadDeadline != 0;
                     if (ownedController == null && gymReadDeadline == 0) {
                         if (runningRetry) { outcomes.put(cursor, "gave-up"); runningRetry = false; cursor = resumeAfterRetryCursor; resumeAfterRetryCursor = -1; }
                         continue;
@@ -639,6 +655,7 @@ public final class AutomationManager {
                 } catch (IllegalStateException | IllegalArgumentException refused) {
                     activityDeadline = 0;
                     gymReadDeadline = 0;
+                    prefs.waitingForActivity = false;
                     skipCurrent(runningRetry ? "retried, " + refused.getMessage() + " · gave up for this cycle" : refused.getMessage());
                     if (runningRetry) { outcomes.put(cursor, "gave-up"); runningRetry = false; cursor = resumeAfterRetryCursor; resumeAfterRetryCursor = -1; }
                     continue;
@@ -659,6 +676,7 @@ public final class AutomationManager {
                 autoWalkNote = "Waiting for nearby POIs…";
                 onPresetPois(points);
             }
+            syncManagerVgp();
             return;
         }
         int targetCycles = prefs.planCycles();
@@ -693,9 +711,15 @@ public final class AutomationManager {
         if (cursor < 0 || !active()) return;
         if (manual) {
             endPlan("Stopped · manual movement");
-        } else if (pauseRequested()) {
+            return;
+        }
+        prefs.maintenanceActive = maintenanceWalk != null;
+        prefs.waitingForActivity = waitingAfterSniper || gymReadDeadline != 0 || routeStartDeadline != 0 || skipping;
+        if (pauseRequested()) {
+            syncManagerVgp();
             return;
         } else if (incenseBirdPending()) {
+            syncManagerVgp();
             return;
         } else if (skipping && maintenanceWalk==null && ownedController==null && !waitingAfterSniper) {
             if(draining!=null && controllerRunning(draining))return;
@@ -828,8 +852,10 @@ public final class AutomationManager {
             }
         } else if (dailyOwner != null) {
             boolean route = EzDailies.routeRunning();
-            if (prefs.dailyRouteActive != route) {
+            boolean incense = OneShotAutomation.incenseRunning();
+            if (prefs.dailyRouteActive != route || prefs.dailyIncenseActive != incense) {
                 prefs.dailyRouteActive = route;
+                prefs.dailyIncenseActive = incense;
                 applyCurrentWalkSpeed();
             }
             int state = EzDailies.managedState(dailyOwner);
@@ -847,6 +873,9 @@ public final class AutomationManager {
                 finishWalkPass();
             } else checkDefenderMaintenance(android.os.SystemClock.elapsedRealtime());
         }
+        prefs.maintenanceActive = maintenanceWalk != null;
+        prefs.waitingForActivity = waitingAfterSniper || gymReadDeadline != 0 || routeStartDeadline != 0 || skipping;
+        syncManagerVgp();
     }
 
     private static void finishWalkPass() {
@@ -1166,6 +1195,13 @@ public final class AutomationManager {
             idleTargetSince = 0;
             raidEmptySince = 0;
         }
+        if (on) {
+            prefs.hasPlan = actionPreset && !plan.isEmpty();
+            prefs.waitingForActivity = prefs.hasPlan;
+            prefs.maintenanceActive = false;
+            prefs.dailyRouteActive = false;
+            prefs.dailyIncenseActive = false;
+        }
         prefs.setActive(on, actionPreset);
         if (on) {
             gymMaintenance = planMaintenance();
@@ -1192,6 +1228,10 @@ public final class AutomationManager {
             planCycle = 1;
             cycleMadeProgress = false;
             prefs.dailyRouteActive = false;
+            prefs.dailyIncenseActive = false;
+            prefs.waitingForActivity = false;
+            prefs.maintenanceActive = false;
+            prefs.hasPlan = false;
             prefs.activity = null;
             cancelPendingPresetWalk();
             cancelWalkSpeedTimer();
@@ -1222,6 +1262,26 @@ public final class AutomationManager {
         setPresetEnabled(!prefs.active(), poiPoints);
     }
 
+    private static boolean managerWantsVgp() {
+        return prefs.active()
+            && !pauseRequested()
+            && !cooldownPaused()
+            && !(traveling() && !catchAndSpinWhileTraveling())
+            && (!prefs.isCatchLaneHeld(ShinyScanner.managed()) || !prefs.isSpinLaneHeld());
+    }
+
+    private static void syncManagerVgp() {
+        if (managerWantsVgp()) {
+            if (!Control.vgpEnabled()) {
+                Control.setVgpEnabled(true);
+                managerStartedVgp = Control.vgpEnabled();
+            }
+        } else if (managerStartedVgp) {
+            Control.setVgpEnabled(false);
+            managerStartedVgp = false;
+        }
+    }
+
     static synchronized void setPresetEnabled(boolean enabled, double[][] poiPoints) {
         if (enabled == prefs.active()) return;
         if (!enabled) {
@@ -1246,10 +1306,6 @@ public final class AutomationManager {
         setActive(true, true);
         planCycle = 1;
         cycleMadeProgress = false;
-        if (!Control.vgpEnabled()) {
-            Control.setVgpEnabled(true);
-            managerStartedVgp = Control.vgpEnabled();
-        }
         if (!plan.isEmpty()) {
             nextActivity(poiPoints);
         } else if (prefs.autoWalkEnabled()) {
@@ -1257,6 +1313,7 @@ public final class AutomationManager {
             autoWalkNote = "Waiting for nearby POIs…";
             onPresetPois(poiPoints);
         }
+        syncManagerVgp();
     }
 
     static synchronized boolean awaitingPresetPois() { return awaitingPresetPois; }
@@ -1620,6 +1677,12 @@ public final class AutomationManager {
         if (!catchLaneHeld()) return "";
         if (cooldownPaused()) {
             return "Paused: Catch & Spin paused during cooldown";
+        }
+        if (prefs.activityBlocksCatchSpin()) {
+            Step step = prefs.activity;
+            return step == null || prefs.waitingForActivity
+                ? "Paused until activity allows Catch & Spin"
+                : "Paused during " + step.title();
         }
         String reason = autoAreaCatchSuspended()
             ? "Auto Area Catch suspended while Shiny Scanner is on"

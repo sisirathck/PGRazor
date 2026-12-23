@@ -198,8 +198,17 @@ void process(uint64_t id){
  void *lookup[]={&id};Root p(call(st.bag.get(),"GetPokemon",1,lookup));
  if(!p||klass(p.get())!=st.pokemon_class||at<uint64_t>(p.get(),st.f.id)!=id)return;  // already gone
  const int species=at<int32_t>(p.get(),st.f.species);
- if(const char *why=held(p.get(),id)){note("kept",std::string("Kept hatch: ")+why,species);return;}
- if(s.keep_all){note("kept","Kept hatch: Keep all",species);return;}
+ auto queue_unfiltered_tag=[&](){
+  if(!pgr_auto_tag_enqueue)return;
+  auto facts_api=static_cast<const PgrTransferFactsApi*>(pgrazor_transfer_facts_api(1));
+  if(!facts_api||!facts_api->inspect)return;
+  PgrTransferFactsRequest tag_req{1,sizeof(tag_req),owner,2500,id,p.get(),st.gm.get(),8191u,0};
+  PgrTransferFactsOut full{};
+  if(facts_api->inspect(&tag_req,&full)==1&&full.species==species)
+   pgr_auto_tag_enqueue(id,p.get(),st.gm.get(),&full,owner);
+ };
+ if(const char *why=held(p.get(),id)){note("kept",std::string("Kept hatch: ")+why,species);queue_unfiltered_tag();return;}
+ if(s.keep_all){note("kept","Kept hatch: Keep all",species);queue_unfiltered_tag();return;}
  auto facts=static_cast<const PgrTransferFactsApi*>(pgrazor_transfer_facts_api(1));
  auto policy=static_cast<const PgrTransferApi*>(pgrazor_transfer_policy_api(1));
  auto broker=static_cast<const PgrSharedHostTransferApi*>(pgrazor_shared_host_api(2));

@@ -48,7 +48,11 @@ public final class AutomationManagerPreferences {
     static final String KEY_PAUSE_DURING_COOLDOWN = "automationManagerPauseDuringCooldown";
 
     volatile AutomationManagerPlan.Step activity;
+    volatile boolean hasPlan;
     volatile boolean dailyRouteActive;
+    volatile boolean dailyIncenseActive;
+    volatile boolean waitingForActivity;
+    volatile boolean maintenanceActive;
     private int savedAutoAreaCatchRadiusM = AUTO_AREA_CATCH_DEFAULT_M;
     private int savedAutoAreaSpinRadiusM = AUTO_AREA_SPIN_DEFAULT_M;
     private boolean randomizeRadii = false;
@@ -559,7 +563,7 @@ public final class AutomationManagerPreferences {
     }
 
     synchronized boolean randomizeAttempt(boolean catchLane) {
-        if (!active || !randomizeRadii) return false;
+        if (!active || !randomizeRadii || activityBlocksCatchSpin()) return false;
         AutomationManagerPlan.Step step = activity;
         if (catchLane) {
             int override = step == null ? -1 : dailyRouteActive ? step.routeCatchM : step.catchM;
@@ -585,6 +589,12 @@ public final class AutomationManagerPreferences {
         active = on;
         actionPreset = on && preset;
         if (!on) {
+            activity = null;
+            hasPlan = false;
+            dailyRouteActive = false;
+            dailyIncenseActive = false;
+            waitingForActivity = false;
+            maintenanceActive = false;
             runtimeAutoAreaCatchOverrideM = null;
             runtimeAutoAreaSpinOverrideM = null;
             runtimeWalkSpeedOverrideKmh = null;
@@ -627,19 +637,37 @@ public final class AutomationManagerPreferences {
         setActive(false);
     }
 
+    synchronized boolean activityBlocksCatchSpin() {
+        if (!active || !hasPlan) return false;
+        if (waitingForActivity || maintenanceActive) return true;
+        AutomationManagerPlan.Step step = activity;
+        if (step == null) return true;
+        switch (step.kind) {
+            case WALK:
+            case ROUTE:
+            case BREAK:
+                return false;
+            case DAILIES:
+                return !dailyRouteActive && !dailyIncenseActive;
+            default:
+                return true;
+        }
+    }
+
     /**
      * Resolves the effective manager Auto Area Catch radius:
      * <ul>
      *   <li>{@link #UNMANAGED_RADIUS_M} (-1) when the manager is inactive</li>
      *   <li>0 when Shiny Scanner temporarily suspends Auto Area Catch (saved value preserved)</li>
+     *   <li>0 when the active plan step does not allow Catch &amp; Spin</li>
      *   <li>the temporary runtime override when present, otherwise the saved manager default (0..50)</li>
      * </ul>
      */
     public synchronized int resolveAutoAreaCatchRadiusM(boolean shinyScannerActive) {
         if (!active) return UNMANAGED_RADIUS_M;
         if (shinyScannerActive) return 0;
+        if (activityBlocksCatchSpin()) return 0;
         AutomationManagerPlan.Step step = activity;
-        if (step != null && step.kind == AutomationManagerPlan.Kind.GIFTS) return 0;
         int override = step == null ? -1 : dailyRouteActive ? step.routeCatchM : step.catchM;
         if (override >= 0) return override;
         if (runtimeAutoAreaCatchOverrideM != null) return runtimeAutoAreaCatchOverrideM;
@@ -650,14 +678,14 @@ public final class AutomationManagerPreferences {
      * Resolves the effective manager Auto Area Spin radius:
      * <ul>
      *   <li>{@link #UNMANAGED_RADIUS_M} (-1) when the manager is inactive</li>
+     *   <li>0 when the active plan step does not allow Catch &amp; Spin</li>
      *   <li>the temporary runtime override when present, otherwise the saved manager default (0..80)</li>
      * </ul>
      */
     public synchronized int resolveAutoAreaSpinRadiusM() {
         if (!active) return UNMANAGED_RADIUS_M;
+        if (activityBlocksCatchSpin()) return 0;
         AutomationManagerPlan.Step step = activity;
-        if (step != null && (step.kind == AutomationManagerPlan.Kind.GIFTS
-                || step.kind == AutomationManagerPlan.Kind.SCANNER)) return 0;
         int override = step == null ? -1 : dailyRouteActive ? step.routeSpinM : step.spinM;
         if (override >= 0) return override;
         if (runtimeAutoAreaSpinOverrideM != null) return runtimeAutoAreaSpinOverrideM;
