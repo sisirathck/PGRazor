@@ -147,8 +147,28 @@ public final class ShundoSniper {
     static final long TRIED_GRACE_MS = 5 * 60_000, TRIED_UNKNOWN_MS = 60 * 60_000;
     static final String TRIED_FILE = "shundo-tried.txt";
     private static boolean triedLoaded;
-    private static final ArrayDeque<String> recent = new ArrayDeque<>();
-    private static int checked, shinies, caught, visits, missed;
+    private static final SniperActivityStats activityStats = new SniperActivityStats(RECENT);
+    private static SniperActivityStore activityStore;
+
+    // AccountProfiles uses an immutable account namespace for this process.
+    private static SniperActivityStore activityStoreLocked() {
+        if (!AccountProfiles.allowed() || Control.application() == null) return null;
+        if (activityStore == null) activityStore = new SniperActivityStore(Control.application());
+        return activityStore;
+    }
+
+    private static void recordActivity(int index) {
+        switch (index) {
+            case 0: activityStats.visits++; break;
+            case 1: activityStats.checked++; break;
+            case 2: activityStats.shinies++; break;
+            case 3: activityStats.caught++; break;
+            case 4: activityStats.missed++; break;
+            default: throw new IllegalArgumentException("Unknown Sniper activity");
+        }
+        SniperActivityStore store = activityStoreLocked();
+        if (store != null) store.record(index);
+    }
     private static double targetKm;
     // The on-map card (ShundoOverlay): shown once the sniper is started; its close button stops the
     // sniper and hides it.
@@ -437,7 +457,20 @@ public final class ShundoSniper {
         Control.event("shundo-sniper", status);
     }
 
+    /** Start a new dashboard session when AM starts. Activity cycles keep its totals. */
+    static void beginActivitySession() {
+        synchronized (LOCK) { activityStats.reset(); }
+    }
+
     static void setEnabled(Context context, boolean on) {
+        setEnabled(context, on, true);
+    }
+
+    static void startManaged(Context context) {
+        setEnabled(context, true, false);
+    }
+
+    private static void setEnabled(Context context, boolean on, boolean newSession) {
         if(on&&!Control.desiredEnabled()){Toast.makeText(context,Control.NEEDS_SPOOFING,Toast.LENGTH_SHORT).show();return;}
         if(on&&!SniperAccess.signedIn(context)){Toast.makeText(context,SniperAccess.NEEDS_SIGN_IN,Toast.LENGTH_LONG).show();return;}
         if(on&&AutoRaid.running()){Toast.makeText(context,"Stop Auto-Raid first.",Toast.LENGTH_SHORT).show();return;}
@@ -449,7 +482,7 @@ public final class ShundoSniper {
             synchronized (LOCK) { stopLocked(LiveShare.unavailable()); }
             if (context instanceof Activity && !LiveShare.serverPaused()) {
                 Activity activity = (Activity) context;
-                LiveShare.offerSharing(activity, () -> setEnabled(activity, true));
+                LiveShare.offerSharing(activity, () -> setEnabled(activity, true, newSession));
             } else Toast.makeText(context, LiveShare.unavailable(), Toast.LENGTH_LONG).show();
             return;
         }
@@ -457,7 +490,10 @@ public final class ShundoSniper {
             resumeAt = 0;  // pressing Start or closing the card replaces a pending automatic start
             if (on == enabled) return;
             if (on && !LiveShare.ready()) { stopLocked(LiveShare.unavailable()); return; }
-            if (on) { app = context.getApplicationContext(); startLocked(); }
+            if (on) {
+                if (newSession) activityStats.reset();
+                app = context.getApplicationContext(); startLocked();
+            }
             else { enabled = false; resetRunLocked(); status = ""; stopWorker(); }
         }
         Control.event("shundo-sniper", on ? "ON" : "OFF");
@@ -523,7 +559,7 @@ public final class ShundoSniper {
             }
             if (context == null) return;
             Control.event("shundo-sniper", "RESUME after stuck map");
-            setEnabled(context, true);
+            setEnabled(context, true, false);
         }, delay);
     }
 
@@ -553,16 +589,16 @@ public final class ShundoSniper {
                         if (id != null) { attempted.put(id, target.expiresAt > 0 ? target.expiresAt : System.currentTimeMillis() + TRIED_UNKNOWN_MS); candidates.remove(id); saveTried(); }
                         return;
                     }
-                    case "not-hundo": missed++; done(name + " " + ivs(o) + " · not the 100% IV one"); return;
+                    case "not-hundo": recordActivity(4); done(name + " " + ivs(o) + " · not the 100% IV one"); return;
                     case "looking": targetSince = System.currentTimeMillis(); status = "Checking " + name + " (" + target.source + ")"; return;
-                    case "shiny": shinies++; mapWorks(); heldShiny = holding = true; heldBackground = o.optBoolean("background"); go = false; targetSince = System.currentTimeMillis(); status = held() + " Waiting for cooldown"; return;
+                    case "shiny": recordActivity(2); mapWorks(); heldShiny = holding = true; heldBackground = o.optBoolean("background"); go = false; targetSince = System.currentTimeMillis(); status = held() + " Waiting for cooldown"; return;
                     case "keep":
-                        checked++; mapWorks();
+                        recordActivity(1); mapWorks();
                         // The box was just unticked, or a Zorua turned up where another species was listed.
                         if (!catchAll || (o.optBoolean("zorua") && !wanted(ZORUA))) { pass(); done(name + " " + ivs(o) + " · not shiny"); return; }
                         heldShiny = false; holding = true; heldBackground = o.optBoolean("background"); go = false; targetSince = System.currentTimeMillis(); status = held() + " Waiting for cooldown"; return;
-                    case "checked": checked++; mapWorks(); pass(); done(name + " " + ivs(o) + " · " + checkedNote(message)); return;
-                    case "caught": caught++; done(name + (heldShiny ? " · shiny, caught (" : " · caught (") + message + ")"); return;
+                    case "checked": recordActivity(1); mapWorks(); pass(); done(name + " " + ivs(o) + " · " + checkedNote(message)); return;
+                    case "caught": recordActivity(3); done(name + (heldShiny ? " · shiny, caught (" : " · caught (") + message + ")"); return;
                     case "fled": done(name + (heldShiny ? " · shiny, " : " · ") + message.toLowerCase(Locale.US)); return;
                     case "missing": {
                         Set<String> seen = new HashSet<>();
@@ -574,7 +610,7 @@ public final class ShundoSniper {
                         // An empty map has no ids to compare, so the check above cannot see it: count those stops.
                         boolean empty = emptyStops.missed(o.optInt("seen", seen.size()), o.optInt("scans"));
                         lastMissingSeen = seen; lastMissingLat = target.lat; lastMissingLon = target.lon;
-                        missed++;
+                        recordActivity(4);
                         done(name + " · not found here");
                         if ((stuck || empty) && app != null) {
                             enabled = false; resetRunLocked(); stopWorker();
@@ -626,7 +662,7 @@ public final class ShundoSniper {
     }
     // Under LOCK: the check is over; the next target waits a moment for the game to settle.
     private static void done(String line) {
-        recent.addFirst(line); while (recent.size() > RECENT) recent.removeLast();
+        activityStats.add(line);
         target = null; holding = go = heldShiny = heldBackground = false; status = looking(); nextPick = System.currentTimeMillis() + SETTLE_MS;
     }
 
@@ -1185,7 +1221,7 @@ public final class ShundoSniper {
     // Only an arrival consumes a sighting and starts the native encounter timeout.
     private static void beginCheck(long now) {
         target = destination; destination = null; walk = null;
-        request++; targetSince = now; visits++;
+        request++; targetSince = now; recordActivity(0);
         candidates.remove(target.encounter);
         long expiry = target.expiresAt > 0 ? target.expiresAt : now + TRIED_UNKNOWN_MS;
         attempted.put(target.encounter, expiry);
@@ -1272,13 +1308,20 @@ public final class ShundoSniper {
     }
     /** The card's counts: visits, checked, shiny, caught, missed. */
     static int[] overlayCounts() {
-        synchronized (LOCK) { return new int[]{visits, checked, shinies, caught, missed}; }
+        synchronized (LOCK) { return activityStats.counts(); }
+    }
+
+    static int[] overlayCumulativeCounts() {
+        synchronized (LOCK) {
+            SniperActivityStore store = activityStoreLocked();
+            return store == null ? new int[5] : store.counts();
+        }
     }
 
     static String overlayStats() {
         synchronized (LOCK) {
-            return visits + " visits · " + checked + " checked · " + shinies + " shiny · " + caught + " caught"
-                + (missed > 0 ? " · " + missed + " missed" : "");
+            return activityStats.visits + " visits · " + activityStats.checked + " checked · " + activityStats.shinies + " shiny · " + activityStats.caught + " caught"
+                + (activityStats.missed > 0 ? " · " + activityStats.missed + " missed" : "");
         }
     }
 
@@ -1289,8 +1332,8 @@ public final class ShundoSniper {
             if (enabled && useLive && !liveNote.isEmpty()) b.append('\n').append(liveNote);
             if (enabled && useFeed && !feedNote.isEmpty()) b.append('\n').append(feedNote);
             if (enabled && usePogo && !pogoNote.isEmpty()) b.append('\n').append(pogoNote);
-            b.append(b.length() > 0 ? "\n" : "").append("This session: checked ").append(checked).append(" · shiny ").append(shinies).append(" · caught ").append(caught);
-            for (String line : recent) b.append("\n• ").append(line);
+            b.append(b.length() > 0 ? "\n" : "").append("This session: checked ").append(activityStats.checked).append(" · shiny ").append(activityStats.shinies).append(" · caught ").append(activityStats.caught);
+            activityStats.appendRecent(b);
             return b.toString();
         }
     }

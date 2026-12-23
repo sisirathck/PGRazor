@@ -321,6 +321,8 @@ public final class AreaRing {
 public final class ShundoSniper {
  static String statusText(){return "";}
  static boolean finishManagedEncounter(){return false;}
+ static void beginActivitySession(){}
+ static void startManaged(android.content.Context context){setEnabled(context,true);}
  static boolean activeFlag;
  static void setEnabled(android.content.Context context,boolean on){activeFlag=on;}
  public static boolean active(){return activeFlag;}

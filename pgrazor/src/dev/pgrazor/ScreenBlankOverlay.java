@@ -57,7 +57,8 @@ final class ScreenBlankOverlay {
     private LinearLayout planActivity, activityRows, currentActivityCard;
     private TextView pendingMetric, retryMetric, activityCycle, currentActivityTitle, currentActivityMeta;
     private View shinyCard, sniperBox, sniperDot, sniperDivider;
-    private TextView sniperStep, sniperToggle, shinyNote;
+    private TextView sniperStep, sniperToggle, sniperScope, shinyNote;
+    private boolean sniperCumulative;
     private final TextView[] sniperNumbers=new TextView[5];
     private final TextView[] shinyStats=new TextView[8];
     private TextView defenderCount,defenderCoins;
@@ -454,6 +455,17 @@ final class ScreenBlankOverlay {
         sniperToggle.setPadding(dp(12),0,dp(12),0);
         sniperToggle.setOnClickListener(v->{ShundoSniper.toggle(activity);updateDisplayAndSchedule();});
         sniperTop.addView(sniperToggle,new LinearLayout.LayoutParams(-2,dp(26)));
+        sniperScope=new TextView(activity);
+        size(sniperScope,16);
+        sniperScope.setGravity(Gravity.CENTER);
+        sniperScope.setTypeface(Typeface.DEFAULT_BOLD);
+        sniperScope.setOnClickListener(v->{
+            sniperCumulative=!sniperCumulative;
+            updateDisplayAndSchedule();
+        });
+        LinearLayout.LayoutParams scopeLp=new LinearLayout.LayoutParams(dp(32),dp(30));
+        scopeLp.leftMargin=dp(6);
+        sniperTop.addView(sniperScope,scopeLp);
         ((LinearLayout)sniperBox).addView(sniperTop,new LinearLayout.LayoutParams(-1,-2));
         sniperStep=line((LinearLayout)sniperBox,compact?11:12,SOFT,4);
         sniperStep.setLines(2);
@@ -1181,7 +1193,13 @@ final class ScreenBlankOverlay {
                 sniperToggle.setBackground(SettingsUi.rounded(activity,sniperOn?0x22808080:MINT,13));
             }
             textIfChanged(sniperStep,ShundoSniper.overlayStep());
-            int[] sc=ShundoSniper.overlayCounts();
+            textIfChanged(sniperScope,sniperCumulative?"Σ":"◷");
+            sniperScope.setTextColor(sniperCumulative?MINT:SOFT);
+            sniperScope.setBackground(SettingsUi.rounded(activity,0x22808080,15));
+            sniperScope.setContentDescription(sniperCumulative
+                ?"Cumulative Sniper activity. Switch to this session"
+                :"This session's Sniper activity. Switch to cumulative");
+            int[] sc=sniperCumulative?ShundoSniper.overlayCumulativeCounts():ShundoSniper.overlayCounts();
             for(int i=0;i<sniperNumbers.length&&i<sc.length;i++){
                 textIfChanged(sniperNumbers[i],ShundoOverlay.compact(sc[i]));
                 boolean hit=(i==2||i==3)&&sc[i]>0;

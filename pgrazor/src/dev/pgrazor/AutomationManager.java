@@ -596,7 +596,7 @@ public final class AutomationManager {
                         throw new IllegalStateException("Shiny Sniper needs a starting location");
                     sniperOrigin = new double[]{lat, lon};
                 }
-                ShundoSniper.setEnabled(Control.accountActivity(), true);
+                ShundoSniper.startManaged(Control.accountActivity());
                 break;
             default: throw new IllegalArgumentException("Unsupported activity");
         }
@@ -1312,6 +1312,7 @@ public final class AutomationManager {
         draining=null;
         if(on){
             AodArchive.finish(false);
+            ShundoSniper.beginActivitySession();
             Control.aodCatches.reset();
             lastCatchTime=lastSpinTime=0;
             dashboardSession=new DashboardSession();
