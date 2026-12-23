@@ -918,10 +918,27 @@ public final class Control {
     // "Hide overlay" (Pad) makes the game look stock: the in-game IV text is off while it is set. These
     // getters feed the native transport; the saved preferences are unchanged.
     private static volatile boolean overlaysHidden;
+    private static volatile boolean screenshotButton, screenshotNative = true;
+    private static volatile long screenshotRequest, screenshotReady;
+    private static long screenshotSerial;
     public static boolean overlaysHidden(){return overlaysHidden;}
     public static void setOverlaysHidden(boolean hidden){overlaysHidden=hidden;}
-    public static boolean ivCatchEnabled(){return ivCatchEnabled&&!overlaysHidden;}
-    public static boolean ivOwnedEnabled(){return ivOwnedEnabled&&!overlaysHidden;}
+    static boolean screenshotButton(){return screenshotButton;}
+    static boolean screenshotNative(){return screenshotNative;}
+    static void setScreenshotButton(boolean enabled){screenshotButton=enabled;saveSettings();}
+    static void setScreenshotNative(boolean enabled){screenshotNative=enabled;saveSettings();}
+    static synchronized long beginNativeScreenshot(){
+        screenshotReady=0;
+        screenshotSerial=Math.max(SystemClock.elapsedRealtime(),screenshotSerial+1);
+        return screenshotRequest=screenshotSerial;
+    }
+    static synchronized void endNativeScreenshot(long request){
+        if(request!=0&&request==screenshotRequest){screenshotRequest=0;screenshotReady=0;}
+    }
+    static boolean nativeScreenshotReady(long request){return request!=0&&request==screenshotReady;}
+    private static boolean gameOverlaysShown(){return !overlaysHidden&&screenshotRequest==0;}
+    public static boolean ivCatchEnabled(){return ivCatchEnabled&&gameOverlaysShown();}
+    public static boolean ivOwnedEnabled(){return ivOwnedEnabled&&gameOverlaysShown();}
     public static boolean ivOwnedReady(){return ivOwnedReady;}
     public static boolean ivDisplayAllowed(){return quickBallReady&&hostLive();}
     public static void setIvCatchEnabled(boolean enabled){ivCatchEnabled=enabled;saveSettings();event("iv-catch-overlay",enabled?"ON":"OFF");}
@@ -947,7 +964,10 @@ public final class Control {
     public static int nextIvMode(int mode){return (mode+4)%5;}
     // "S2|<storage mode>|<encounter format>|<details format>"; whether the encounter and details
     // panels show at all travels separately as ivCatchEnabled/ivOwnedEnabled.
-    public static String storageIvConfig(){return "S2|"+(overlaysHidden?0:storageIvMode)+"|"+ivCatchFormat+"|"+ivOwnedFormat;}
+    public static String storageIvConfig(){
+        long capture=screenshotRequest;
+        return capture!=0?"SC|"+capture:"S2|"+(overlaysHidden?0:storageIvMode)+"|"+ivCatchFormat+"|"+ivOwnedFormat;
+    }
     public static String storageIvStatus(){return storageIvMode==0?"":storageIvStatus;}
     // Egg Preview (off by default): native labels each egg in the egg list with the species, and from
     // trainer level 30 the IVs, it will hatch into, worked out from the egg's own data. Hidden with the
@@ -956,7 +976,7 @@ public final class Control {
     private static volatile String eggPreviewStatus="";
     public static boolean eggPreview(){return eggPreview;}
     public static void setEggPreview(boolean on){eggPreview=on;saveSettings();event("egg-preview-setting",on?"ON":"OFF");}
-    public static String eggPreviewConfig(){return "E1|"+(eggPreview&&!overlaysHidden?1:0);}
+    public static String eggPreviewConfig(){return "E1|"+(eggPreview&&gameOverlaysShown()?1:0);}
     public static String eggPreviewStatus(){return eggPreview?eggPreviewStatus:"";}
     // Catch chance overlay (on by default) and auto ball (off by default) for manual encounters.
     // autoBallTarget is the chance the cheapest ball must reach, in percent.
@@ -1924,6 +1944,8 @@ public final class Control {
                 ShinyScanner.read(p);
                 desiredEnabled=Boolean.parseBoolean(p.getProperty("locationSpoofing","true"));
                 darkTheme=Boolean.parseBoolean(p.getProperty("darkTheme","true"));
+                screenshotButton=Boolean.parseBoolean(p.getProperty("screenshotButton","false"));
+                screenshotNative=Boolean.parseBoolean(p.getProperty("screenshotNative","true"));
                 quickMenuHidden=boundedSetting(p,"quickMenuHidden",524287);
                 quickMenuOrder=parseQuickMenuOrder(p.getProperty("quickMenuOrder",""));
                 try{uiScalePercent=Integer.parseInt(p.getProperty("uiScalePercent","100"));}catch(NumberFormatException invalid){uiScalePercent=100;}
@@ -2124,6 +2146,8 @@ public final class Control {
         ShinyScanner.write(p);
         p.setProperty("locationSpoofing",String.valueOf(desiredEnabled));
         p.setProperty("darkTheme",String.valueOf(darkTheme));p.setProperty("uiScalePercent",String.valueOf(uiScalePercent));
+        p.setProperty("screenshotButton",String.valueOf(screenshotButton));
+        p.setProperty("screenshotNative",String.valueOf(screenshotNative));
         p.setProperty("joystickRadius",String.valueOf(joystickRadius));
         p.setProperty("joystickVisible",String.valueOf(joystickVisible));
         p.setProperty("quickMenuHidden",String.valueOf(quickMenuHidden));
@@ -2263,6 +2287,13 @@ public final class Control {
         return (screenBlankActive()||AutomationManager.active()||(!amoledResetOnReturn&&AodArchive.hasLiveStandalone())) && AccountProfiles.allowed();
     }
     public static void event(String kind, String detail) {
+        if("screenshot-ready".equals(kind)){
+            try{
+                long request=Long.parseLong(detail);
+                if(request==screenshotRequest)screenshotReady=request;
+            }catch(NumberFormatException ignored){}
+            return;
+        }
         if("catch-record".equals(kind)){if(recordDashboardEvent()){aodCatches.add(detail,SystemClock.elapsedRealtime());AutomationManager.lastCatchTime=System.currentTimeMillis();}Cooldown.noteCatch(detail);LiveShare.recordCatchJson(detail);return;}  // not logged: one per catch, sent on only when sharing; Cooldown history shows the Pokémon
         if("caught-encounter".equals(kind)){
             if(recordDashboardEvent())aodCatches.caughtEncounter(detail);

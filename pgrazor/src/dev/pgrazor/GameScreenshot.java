@@ -11,7 +11,6 @@ import android.os.Build;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.view.PixelCopy;
 import android.view.SurfaceView;
@@ -38,7 +37,7 @@ final class GameScreenshot {
     private final Runnable refresh;
     private final Handler main = new Handler(Looper.getMainLooper());
     private long serial, request, nativeRequest;
-    private boolean previewClean, closed;
+    private boolean previewClean, saving, closed;
 
     GameScreenshot(Activity activity, View overlays, Runnable refresh) {
         this.activity = activity;
@@ -46,7 +45,7 @@ final class GameScreenshot {
         this.refresh = refresh;
     }
 
-    boolean busy() { return request != 0; }
+    boolean busy() { return request != 0 || saving; }
     boolean hidesPreviewOverlays() { return previewClean; }
 
     void take(boolean clean) {
@@ -124,8 +123,15 @@ final class GameScreenshot {
                 overlays.getLocationInWindow(layer);
                 Canvas canvas = new Canvas(bitmap);
                 canvas.translate(layer[0] - origin[0], layer[1] - origin[1]);
-                overlays.draw(canvas);
+                try {
+                    overlays.draw(canvas);
+                } catch (RuntimeException drawFailed) {
+                    bitmap.recycle();
+                    fail("Couldn’t capture the overlay layer.");
+                    return;
+                }
             }
+            saving = true;
             finish();
             save(bitmap);
         };
@@ -166,8 +172,12 @@ final class GameScreenshot {
             } finally {
                 bitmap.recycle();
             }
-            String message = status;
-            main.post(() -> message(message));
+            String result = status;
+            main.post(() -> {
+                saving = false;
+                if (!closed) refresh.run();
+                message(result);
+            });
         });
     }
 

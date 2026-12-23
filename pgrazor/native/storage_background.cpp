@@ -30,6 +30,7 @@ void require(bool ok,const char *where){if(!ok)throw Failure{where};}
 template<class F>F fn(void *p){require(p,"missing runtime export");return reinterpret_cast<F>(p);}
 PgrBootBinding boot{};const PgrSharedMetadataOutput *md=nullptr;
 uint64_t owner=0;bool ready=false,busy=false,given_up=false;
+bool screenshot_hidden=false,screenshot_clean=true;
 
 void *exp(const char *name){std::string n="il2cpp_";n+=name;void *p=dlsym(boot.handle,n.c_str());require(p,name);return p;}
 void *klass(void *o){require(o,"null object");return fn<void*(*)(void*)>(boot.runtime.object_get_class)(o);}
@@ -241,7 +242,8 @@ float picture_bottom(void *root,const Rect &cell){
  }catch(const Failure&){return kBottomDefault;}
 }
 // Builds or refreshes the cell's backdrop with the picture (aspect = width / height).
-void show(void *cell,void *texture,float aspect){
+const char *const kStockBadges[]={"ModifiersAbove/LocationBackground","ModifiersAbove/SpecialBackground"};
+uint8_t show(void *cell,void *texture,float aspect){
  void *root=call(cell,"get_transform");
  void *bg=find_in(root,kName);
  if(!bg){
@@ -270,14 +272,19 @@ void show(void *cell,void *texture,float aspect){
  call(bg,"SetAsFirstSibling");
  // The picture says it already, so the game's small background badge goes; the game sets it again for the
  // cell's next Pokemon.
- for(const char *badge:{"ModifiersAbove/LocationBackground","ModifiersAbove/SpecialBackground"})if(void *stock=find_in(root,badge))set_active(stock,false);
+ uint8_t badges=0;
+ for(unsigned i=0;i<2;i++)if(void *stock=find_in(root,kStockBadges[i])){
+  if(unbox<bool>(call(call(stock,"get_gameObject"),"get_activeSelf")))badges|=1u<<i;
+  set_active(stock,false);
+ }
+ return badges;
 }
 
 // ---- Cards and cells ------------------------------------------------------------------------------
 struct Card {int card=0;uintptr_t request=0,texture=0;int state=0;uint64_t used=0,retry=0,since=0;float aspect=1;bool logged=false;};
 enum {WANTED=0,LOADING=1,LOADED=2,FAILED=-1};
 std::vector<Card> cards;
-struct Cell {uintptr_t view=0;int wanted=0;bool shown=false;};
+struct Cell {uintptr_t view=0;int wanted=0;bool shown=false;uint8_t badges=0;};
 std::deque<Cell> cells;
 constexpr size_t kCells=160,kCards=40;
 Card *find_card(int card){for(Card &c:cards)if(c.card==card)return &c;return nullptr;}
@@ -317,10 +324,10 @@ void cell(void *view,void *pokemon){
  Card *k=find_card(card);
  if(!k){cards.push_back(Card{});k=&cards.back();k->card=card;}
  k->used=now;
- if(!player_enabled){hide(view);return;}
+ if(!player_enabled||screenshot_hidden){hide(view);return;}
  if(k->state==LOADED){
   void *t=target(k->texture);
-  if(alive(t,"get_width")){show(view,t,k->aspect);c->shown=true;return;}
+  if(alive(t,"get_width")){c->badges=show(view,t,k->aspect);c->shown=true;return;}
   unshow(card);drop_card(*k);k->state=WANTED;  // unloaded meanwhile: asked for again
  }
  hide(view);
@@ -336,7 +343,7 @@ void show_waiting(){
    k->used=clock_ms();
    if(k->state==LOADED){
     void *t=target(k->texture);
-    try{if(alive(t,"get_width")){show(v,t,k->aspect);it->shown=true;}}
+    try{if(alive(t,"get_width")){it->badges=show(v,t,k->aspect);it->shown=true;}}
     catch(const Failure&){free_handle(it->view);it=cells.erase(it);continue;}
    }
   }
@@ -373,7 +380,7 @@ void pass(){
    for(auto it=cells.begin();it!=cells.end();){
     void *v=target(it->view);
     if(!v){free_handle(it->view);it=cells.erase(it);continue;}
-    if(player_enabled&&it->wanted==k.card&&!it->shown){try{show(v,t,k.aspect);it->shown=true;}catch(const Failure&){free_handle(it->view);it=cells.erase(it);continue;}}
+    if(player_enabled&&it->wanted==k.card&&!it->shown){try{it->badges=show(v,t,k.aspect);it->shown=true;}catch(const Failure&){free_handle(it->view);it=cells.erase(it);continue;}}
     ++it;
    }
   }
@@ -437,12 +444,27 @@ void pgr_storage_background_cell(void *view,void *pokemon){
  }
  catch(...){try{hide(view);}catch(...){}given_up=true;shutdown();status("error","Location backgrounds stopped: native failure");}
 }
-void pgr_storage_background_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata){
- if(busy||given_up||!tid||tid!=uint64_t(gettid())||(owner&&owner!=tid))return;
+bool pgr_storage_background_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata,bool screenshot){
+ if(given_up)return true;
+ if(busy||!tid||tid!=uint64_t(gettid())||(owner&&owner!=tid))return false;
  struct Guard{Guard(){busy=true;}~Guard(){busy=false;}}guard;owner=tid;md=metadata;
  try{
   if(!ready){setup();ready=true;status("ready","Location backgrounds ready");}
+  if(screenshot!=screenshot_hidden){
+   screenshot_hidden=screenshot;
+   screenshot_clean=true;
+   if(screenshot){
+    for(Cell &c:cells)if(c.shown)if(void *v=target(c.view))try{
+     hide(v);c.shown=false;
+     void *root=call(v,"get_transform");
+     for(unsigned i=0;i<2;i++)if(c.badges&(1u<<i))
+      if(void *badge=find_in(root,kStockBadges[i]))set_active(badge,true);
+    }catch(...){screenshot_clean=false;}
+   }else if(player_enabled)show_waiting();
+  }
+  if(screenshot)return screenshot_clean;
   pass();
  }catch(const Failure &f){given_up=true;if(ready)shutdown();status("error",std::string("Location backgrounds unavailable: ")+f.where);}
  catch(...){given_up=true;if(ready)shutdown();status("error","Location backgrounds unavailable: native failure");}
+ return true;
 }

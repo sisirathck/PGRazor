@@ -27,6 +27,8 @@ public final class Pad {
     private final SettingsPanel settings;
     private final WorldMapDialog.Session worldMap=new WorldMapDialog.Session();
     private View launcher;
+    private ImageButton screenshotButton;
+    private GameScreenshot screenshot;
     private boolean launcherMoved;
     private VgpToggle vgpToggle;
     private AmAction amToggle;
@@ -110,6 +112,7 @@ public final class Pad {
     private void applyTheme(){
         settings.applyTheme();
         if(launcher!=null)launcher.invalidate();
+        if(screenshotButton!=null)screenshotButton.setColorFilter(ink());
         if(joystickOverlay!=null){joystickOverlay.setBackground(null);stick.setAlpha(0.78f);styleTree(joystickOverlay);stick.invalidate();}
         if(encounterBerry!=null)encounterBerry.invalidate();
         if(cooldownTimer!=null)cooldownTimer.setBackground(SettingsUi.pillBackground(activity));
@@ -277,6 +280,23 @@ public final class Pad {
         launcher=new RazorIcon(host);FrameLayout.LayoutParams iconLayout=new FrameLayout.LayoutParams(dp(48),dp(48),Gravity.TOP|Gravity.LEFT);iconLayout.leftMargin=dp(12);iconLayout.topMargin=dp(100);overlays.addView(launcher,iconLayout);
         launcher.setElevation(dp(8));
         launcher.setContentDescription("Open PGRazor quick menu. Drag to reposition.");
+        screenshot = new GameScreenshot(host, overlays, () -> { applyLayerVisibility(); refresh(); });
+        screenshotButton = new ImageButton(host);
+        screenshotButton.setImageResource(android.R.drawable.ic_menu_camera);
+        screenshotButton.setColorFilter(ink());
+        screenshotButton.setBackground(SettingsUi.ripple(rounded(surface(),24)));
+        screenshotButton.setContentDescription("Take screenshot. Hold to open screenshot settings.");
+        screenshotButton.setVisibility(View.GONE);
+        screenshotButton.setElevation(dp(8));
+        FrameLayout.LayoutParams cameraLayout = new FrameLayout.LayoutParams(dp(48),dp(48),Gravity.END|Gravity.BOTTOM);
+        cameraLayout.setMarginEnd(dp(12));
+        cameraLayout.bottomMargin = dp(148);
+        overlays.addView(screenshotButton,cameraLayout);
+        screenshotButton.setOnClickListener(v -> screenshot.take(Control.screenshotNative()));
+        screenshotButton.setOnLongClickListener(v -> {
+            openSettings(true);
+            return true;
+        });
         stickBanner=text("",24,Color.WHITE);stickBanner.setTypeface(Typeface.DEFAULT_BOLD);stickBanner.setGravity(Gravity.CENTER);stickBanner.setShadowLayer(dp(6),0,dp(2),0xe6000000);stickBanner.setClickable(false);stickBanner.setFocusable(false);stickBanner.setPadding(dp(12),dp(4),dp(12),dp(4));
         FrameLayout.LayoutParams stickBannerLayout=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL);stickBannerLayout.topMargin=dp(64);overlays.addView(stickBanner,stickBannerLayout);stickBanner.setVisibility(View.GONE);
         // The R launcher now toggles the compact quick menu; Settings there opens this panel full screen.
@@ -623,6 +643,11 @@ public final class Pad {
     }
     private void refresh() {
         if(!closed)GymItineraryDialog.checkReminder(activity);
+        if(screenshotButton!=null){
+            boolean visible=Control.screenshotButton()&&!settings.isVisible()&&!Control.screenBlankActive()
+                &&(quickMenu==null||!quickMenu.isShowing())&&!ShundoSniper.dark();
+            screenshotButton.setVisibility(visible?(screenshot.busy()?View.INVISIBLE:View.VISIBLE):View.GONE);
+        }
         refreshJoystickVisibility();
         applyMapScale();
         if(gymFeedOverlay!=null)gymFeedOverlay.refresh(!settings.isVisible()&&!(quickMenu!=null&&quickMenu.isShowing()));
@@ -797,7 +822,9 @@ public final class Pad {
         dialog.setOnShowListener(d->Theme.chrome(dialog));
         dialog.show();
     }
-    private void applyLayerVisibility(){overlays.setVisibility(layer.shown()?View.VISIBLE:View.GONE);}
+    private void applyLayerVisibility(){
+        overlays.setVisibility(layer.shown()&&(screenshot==null||!screenshot.hidesPreviewOverlays())?View.VISIBLE:View.GONE);
+    }
     private void setOverlaysHidden(boolean hidden){
         if(closed||layer.hidden()==hidden)return;
         Control.setOverlaysHidden(hidden);
@@ -919,10 +946,12 @@ public final class Pad {
         });
     }
     /** Opens the existing settings panel full screen; the game runtime is left untouched. */
-    void openSettings() {
+    void openSettings() { openSettings(false); }
+    private void openSettings(boolean screenshots) {
         if(quickMenu!=null)quickMenu.hide();
         stick.release(true);
-        settings.show(); settings.applyInsets(parent.getRootWindowInsets());
+        if(screenshots)settings.showScreenshotSettings();else settings.show();
+        settings.applyInsets(parent.getRootWindowInsets());
         Control.event("settings-open", "Full-screen panel; runtime unaffected");
         refresh();
     }
@@ -954,6 +983,7 @@ public final class Pad {
     }
     public void close() {
         if (closed) return;
+        screenshot.close();
         closed = true;if(stopRouteDialog!=null)stopRouteDialog.dismiss(); stick.release(false); Control.suspendForBackground();  // leaving the game ends any walk, as before
         handler.removeCallbacks(tick);
         if(quickMenu!=null){quickMenu.destroy();quickMenu=null;}

@@ -31,6 +31,7 @@ static std::unordered_map<int, int> g_grunt_types;
 #include "runtime_bootstrap.h"
 #include "runtime_metadata.h"
 #include "runtime_transport.h"
+#include "screenshot_config.h"
 #include "shared_host.h"
 #include "shared_metadata.h"
 #include "throws.h"
@@ -2891,6 +2892,7 @@ static int api_tick(uint64_t proven_tid) {
 
   if (g_ticking || g_hook_frames) return PGR_EH_RETRY;
   struct TickFrame {TickFrame(){g_ticking=true;} ~TickFrame(){g_ticking=false;}} tickframe;
+  const uint64_t screenshot = pgr_screenshot_request();
   // Sync settings from Feature 52 transport if active.
   pgr_scene_pulse();  // a new frame: one heavy scene search may run in it
   pgr_perf::Lap lap;
@@ -2982,7 +2984,7 @@ static int api_tick(uint64_t proven_tid) {
   }
   pgr_session_stats_tick(os_tid, &g_md);
   PGR_LAP(lap,"session_stats");
-  pgr_storage_iv_tick(os_tid, &g_md);
+  const bool storage_clean = pgr_storage_iv_tick(os_tid, &g_md, screenshot != 0);
   PGR_LAP(lap,"storage_iv");
   pgr_trainer_level_tick(os_tid, &g_md);
   PGR_LAP(lap,"trainer_level");
@@ -3048,6 +3050,18 @@ static int api_tick(uint64_t proven_tid) {
   if(!raid_block)pgr_buddy_emotion_tick(os_tid, &g_md);
   PGR_LAP(lap,"buddy_emotion");
 
+  // Quick Ball runs before this host. Require the same request on consecutive pulses so
+  // the IV and egg policy readers have both seen it before allowing a surface copy.
+  static uint64_t prior_screenshot = 0, acknowledged_screenshot = 0;
+  const bool screenshot_stable = screenshot && screenshot == pgr_screenshot_request() && storage_clean;
+  if (screenshot_stable && screenshot == prior_screenshot && screenshot != acknowledged_screenshot) {
+    char token[24];
+    snprintf(token, sizeof(token), "%llu", static_cast<unsigned long long>(screenshot));
+    const char *strings[] = {"screenshot-ready", token};
+    transport_emit_op(19, nullptr, 0, strings, 2);
+    acknowledged_screenshot = screenshot;
+  }
+  prior_screenshot = screenshot_stable ? screenshot : 0;
 
   return PGR_EH_OK;
 }

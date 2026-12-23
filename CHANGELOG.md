@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added a floating screenshot button under Display & Performance. Native mode saves the game without PGRazor overlays or IV labels. Hold the button to open screenshot settings.
+
 - Automation Manager adds a rolling 2,400-spin budget per account with manual usage, remaining spins, and a pause after the same known refusal at two different PokéStops.
 
 - Automation Manager scrolls its controls, settings, activities and plan preview together on smaller screens. Done stays visible.

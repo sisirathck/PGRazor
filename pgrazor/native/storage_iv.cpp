@@ -29,7 +29,7 @@
 // it also drives storage_background.cpp (location backgrounds behind the Pokemon), which has no setting
 // of its own. Its entry points are weak so fixtures that do not link it still build.
 void pgr_storage_background_cell(void *cell,void *pokemon) __attribute__((weak));
-void pgr_storage_background_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata) __attribute__((weak));
+bool pgr_storage_background_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata,bool screenshot) __attribute__((weak));
 namespace {
 struct Failure {const char *where;};
 void require(bool ok,const char *where){if(!ok)throw Failure{where};}
@@ -39,6 +39,7 @@ std::atomic<int> mode{0};
 std::atomic<bool> installed{false},faulted{false};  // faulted: the IV label stopped
 bool install_failed=false;
 bool pokemon_arg=false;  // Initialize(Initializer) confirmed; the Pokemon is Initializer.PokemonProto
+bool screenshot_hidden=false, screenshot_clean=true;
 using Init=void(*)(void*,void*,const void*);
 std::atomic<Init> original{nullptr};
 void *instantiate=nullptr,*get_component=nullptr,*find_child=nullptr,*new_game_object=nullptr,*set_parent=nullptr;  // exact non-generic overloads
@@ -333,7 +334,7 @@ void size_label(void *cell,void *cp_text,const Label &l,int m,const bool shown[3
 // image and the badges drawn over it (ModifiersAbove), so they cover the IV line. (The shiny
 // sparkles are in ModifiersBelow, already under the header.) The cell root has no layout group, so moving the header after them changes only what is
 // drawn on top. The header stays before the cell's tap target, which is drawn last.
-void draw_over_icon(void *cell,void *cp_text){
+void draw_over_icon(void *cell,void *cp_text,int *stock_index){
  void *root=call(cell,"get_transform");void *header=call(call(cp_text,"get_transform"),"get_parent");
  if(!header||call(header,"get_parent")!=root)return;
  int to=-1;
@@ -341,9 +342,13 @@ void draw_over_icon(void *cell,void *cp_text){
   void *find_args[]={managed_string(name)};
   if(void *child=invoke(find_child,root,find_args)){const int i=unbox<int>(call(child,"GetSiblingIndex"));if(i>to)to=i;}
  }
- if(to>=0&&unbox<int>(call(header,"GetSiblingIndex"))<to){void *a[]={&to};call(header,"SetSiblingIndex",1,a);}
+ const int index=unbox<int>(call(header,"GetSiblingIndex"));
+ if(to>=0&&index<to){
+  if(stock_index&&*stock_index<0)*stock_index=index;
+  void *a[]={&to};call(header,"SetSiblingIndex",1,a);
+ }
 }
-void render(void *cell,void *pokemon){
+void render(void *cell,void *pokemon,int *stock_index=nullptr){
  const int m=mode.load(std::memory_order_acquire);
  void *cp_text=reference_field(cell,"cpText");require(cp_text,"CP label");
  Label l=iv_label(cp_text,m!=0&&pokemon);
@@ -370,7 +375,7 @@ void render(void *cell,void *pokemon){
   set_active(l.rank[i],shown[i]);set_active(l.icon[i],shown[i]);
  }
  size_label(cell,cp_text,l,m,shown);
- draw_over_icon(cell,cp_text);
+ draw_over_icon(cell,cp_text,stock_index);
 }
 // Shiny sparkles behind the Pokemon: a generated sparkle sprite drawn over the Pokemon image's rect and just
 // before it, so the cell draws background -> sparkles -> Pokemon. Only while the IV label is on. A failure
@@ -458,7 +463,21 @@ void sparkles(void *cell,void *pokemon,bool on){
   void *display=field<void*>(pokemon,"pokemonDisplay_","Holoholo.Rpc.PokemonDisplayProto");
   shiny=display&&field<uint8_t>(display,"Shiny","System.Boolean")!=0;
  }
- if(!shiny){if(mine){bool off=false;void *a[]={&off};call(call(mine,"get_gameObject"),"SetActive",1,a);}return;}
+ if(!shiny){
+  if(mine){
+   void *object=call(mine,"get_gameObject");
+   const bool shown=screenshot_hidden&&unbox<bool>(call(object,"get_activeSelf"));
+   bool off=false;void *a[]={&off};call(object,"SetActive",1,a);
+   if(shown&&screenshot_hidden&&pokemon){
+    void *display=field<void*>(pokemon,"pokemonDisplay_","Holoholo.Rpc.PokemonDisplayProto");
+    if(display&&field<uint8_t>(display,"Shiny","System.Boolean")){
+     void *stock_name[]={managed_string("ModifiersBelow/SpecialIcons/ShinyIcon")};
+     if(void *stock=invoke(find_child,root,stock_name))set_active(stock,true);
+    }
+   }
+  }
+  return;
+ }
  void *find_icon[]={managed_string("PokemonIcon")};void *icon=invoke(find_child,root,find_icon);
  if(!icon)return;
  void *image_type[]={class_type("UnityEngine.UI","Image")};
@@ -494,20 +513,70 @@ void sparkles(void *cell,void *pokemon,bool on){
  int to=now<at?at-1:at;
  if(now!=to){void *a[]={&to};call(mine,"SetSiblingIndex",1,a);}
 }
+// A weak pair per recycled storage cell lets a capture hide the existing labels and
+// restore the same Pokémon's display without forcing a storage reload.
+struct CaptureCell {uintptr_t view=0,pokemon=0;int header_index=-1;};
+std::vector<CaptureCell> capture_cells;
+void *capture_target(uintptr_t handle){
+ return handle?fn<void*(*)(uintptr_t)>(boot.runtime.gchandle_get_target)(handle):nullptr;
+}
+void capture_free(uintptr_t handle){
+ if(handle)fn<void(*)(uintptr_t)>(boot.runtime.gchandle_free)(handle);
+}
+CaptureCell *remember_cell(void *view,void *pokemon){
+ if(!boot.runtime.gchandle_new_weakref)return nullptr;
+ auto weak=fn<uintptr_t(*)(void*,int)>(boot.runtime.gchandle_new_weakref);
+ for(auto it=capture_cells.begin();it!=capture_cells.end();){
+  void *existing=capture_target(it->view);
+  if(existing==view){capture_free(it->pokemon);it->pokemon=pokemon?weak(pokemon,0):0;return &*it;}
+  if(!existing){capture_free(it->view);capture_free(it->pokemon);it=capture_cells.erase(it);}
+  else ++it;
+ }
+ if(capture_cells.size()>=256){
+  capture_free(capture_cells.front().view);capture_free(capture_cells.front().pokemon);
+  capture_cells.erase(capture_cells.begin());
+ }
+ capture_cells.push_back({weak(view,0),pokemon?weak(pokemon,0):0});
+ return &capture_cells.back();
+}
+void refresh_capture_cells(bool hidden){
+ screenshot_clean=true;
+ for(const CaptureCell &entry:capture_cells){
+  if(void *view=capture_target(entry.view)){
+   try{if(!call(view,"get_gameObject"))continue;}
+   catch(...){continue;} // Unity destroyed the cell but its managed object still exists.
+   try{
+    Root cell(view),pokemon(capture_target(entry.pokemon));
+    if(hidden||!faulted.load())render(cell.get(),pokemon.get());
+    if(!sparkle_failed||hidden)sparkles(cell.get(),pokemon.get(),!hidden&&mode.load()!=0);
+    if(hidden&&entry.header_index>=0){
+     void *cp_text=reference_field(cell.get(),"cpText");
+     void *header=call(call(cp_text,"get_transform"),"get_parent");
+     int index=entry.header_index;
+     void *args[]={&index};call(header,"SetSiblingIndex",1,args);
+    }
+   }catch(...){if(hidden)screenshot_clean=false;}
+  }
+ }
+}
 void hook_initialize(void *self,void *initializer,const void *info){
  original.load(std::memory_order_acquire)(self,initializer,info);
  if(!self||!pokemon_arg)return;
+ static thread_local bool decorating=false;
+ if(decorating)return;
+ struct Decorate{Decorate(){decorating=true;}~Decorate(){decorating=false;}} guard;
  void *pokemon=nullptr;
  try{pokemon=initializer?field<void*>(initializer,"PokemonProto","Holoholo.Rpc.PokemonProto"):nullptr;}
  catch(...){if(!faulted.exchange(true))status("error","Storage IVs stopped: PokemonProto");return;}
  if(pgr_storage_background_cell)pgr_storage_background_cell(self,pokemon);  // never throws
+ CaptureCell *capture=owner==uint64_t(gettid())&&!busy?remember_cell(self,pokemon):nullptr;
  if(faulted.load(std::memory_order_acquire))return;
  if(!sparkle_failed){
   try{sparkles(self,pokemon,mode.load(std::memory_order_acquire)!=0);}
   catch(const Failure &f){sparkle_failed=true;status("warning",std::string("Shiny sparkles stopped: ")+f.where);}
   catch(...){sparkle_failed=true;status("warning","Shiny sparkles stopped: native failure");}
  }
- try{render(self,pokemon);}
+ try{render(self,pokemon,capture?&capture->header_index:nullptr);}
  catch(const Failure &f){faulted.store(true,std::memory_order_release);status("error",std::string("Storage IVs stopped: ")+f.where);}
  catch(...){faulted.store(true,std::memory_order_release);status("error","Storage IVs stopped: native failure");}
 }
@@ -545,20 +614,25 @@ void install(){
 }
 }  // namespace
 
-void pgr_storage_iv_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata){
- if(busy||!tid||tid!=uint64_t(gettid())||(owner&&owner!=tid))return;
+bool pgr_storage_iv_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata,bool screenshot){
+ if(busy||!tid||tid!=uint64_t(gettid())||(owner&&owner!=tid))return false;
  struct Guard{Guard(){busy=true;}~Guard(){busy=false;}}guard;owner=tid;md=metadata;
- const int m=configured_mode();mode.store(m,std::memory_order_release);
+ const int m=screenshot?0:configured_mode();mode.store(m,std::memory_order_release);
  if(installed.load(std::memory_order_acquire)){
+  if(screenshot!=screenshot_hidden){
+   screenshot_hidden=screenshot;
+   refresh_capture_cells(screenshot);
+  }
   if(m&&!faulted.load(std::memory_order_acquire))tick_levels();
-  if(pgr_storage_background_tick)pgr_storage_background_tick(tid,metadata);
-  return;
+  const bool backgrounds_clean=!pgr_storage_background_tick||pgr_storage_background_tick(tid,metadata,screenshot);
+  return screenshot_clean&&backgrounds_clean;
  }
- if(install_failed)return;
+ if(install_failed)return true;
  try{
   if(!ready){auto api=static_cast<const PgrBootApi*>(pgrazor_runtime_bootstrap_api(1));boot.version=1;boot.size=sizeof(boot);require(api&&api->snapshot(&boot)==0,"Runtime unavailable");ready=true;}
   install();
  }catch(const Failure &f){install_failed=true;faulted.store(true,std::memory_order_release);status("error",std::string("Storage IVs unavailable: ")+f.where);}
  catch(...){install_failed=true;faulted.store(true,std::memory_order_release);status("error","Storage IVs unavailable: native failure");}
+ return true;
 }
 void pgr_storage_iv_stop(){mode.store(0,std::memory_order_release);}

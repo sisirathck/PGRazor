@@ -7,4 +7,4 @@ struct PgrSharedMetadataOutput;
 // only. No setting of its own; the game's own "location backgrounds" preference turns it off. Every
 // failure leaves the cell without a backdrop.
 void pgr_storage_background_cell(void *cell,void *pokemon);
-void pgr_storage_background_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata);
+bool pgr_storage_background_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata,bool screenshot);

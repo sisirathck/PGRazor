@@ -30,6 +30,27 @@ public final class ControlHiddenOverlayTest {
         check(last.shown()&&Control.storageIvConfig().startsWith("S2|3|"),"Showing brings back overlays and storage IVs");
         last.setPip(true);check(!last.shown(),"The mini window hides the layer");
         last.setPip(false);check(last.shown(),"Full screen shows it again");
+        check(!Control.screenshotButton()&&Control.screenshotNative(),"Screenshot settings defaults");
+        Control.setIvCatchEnabled(true);
+        Control.setIvOwnedEnabled(true);
+        Control.setEggPreview(true);
+        long request=Control.beginNativeScreenshot();
+        check(Control.storageIvConfig().equals("SC|"+request),"Capture request owns the storage configuration");
+        check(!Control.ivCatchEnabled()&&!Control.ivOwnedEnabled()&&Control.eggPreviewConfig().equals("E1|0"),
+            "Game-rendered labels are suspended during capture");
+        check(last.shown(),"Capture suppression does not change the layer's saved state");
+        Control.event("screenshot-ready",Long.toString(request+1));
+        check(!Control.nativeScreenshotReady(request),"Ignore a different capture acknowledgement");
+        Control.event("screenshot-ready",Long.toString(request));
+        check(Control.nativeScreenshotReady(request),"Accept the matching acknowledgement");
+        Control.endNativeScreenshot(request);
+        check(!Control.nativeScreenshotReady(request)&&Control.ivCatchEnabled()&&Control.ivOwnedEnabled()
+            &&Control.eggPreviewConfig().equals("E1|1")&&Control.storageIvConfig().startsWith("S2|3|"),
+            "Capture completion restores enabled overlays");
+        request=Control.beginNativeScreenshot();
+        Control.setOverlaysHidden(true);
+        Control.endNativeScreenshot(request);
+        check(!Control.ivCatchEnabled()&&!last.shown(),"Capture completion preserves a user's Hide overlay choice");
         System.out.println("PASS hidden overlay: background, mini window, storage IVs");
     }
 }

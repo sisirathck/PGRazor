@@ -49,6 +49,8 @@ final class SettingsPanel {
     private LinearLayout updateRow;
     private TextView updateTitle, updateDetail;
     private Switch darkSwitch;
+    private Switch screenshotButtonSwitch, screenshotNativeSwitch;
+    private int displayPageIndex;
     // Settings search: the index is built once on first use, after every page has painted its labels.
     private SettingsSearch searchIndex;
     private final java.util.List<View> searchTargets=new java.util.ArrayList<>();
@@ -1041,7 +1043,18 @@ final class SettingsPanel {
     }
 
     private void buildDisplayPage() {
+        displayPageIndex = pages.size();
         LinearLayout page = page(MenuIcon.SETTINGS, "Display & Performance");
+        LinearLayout screenshots = group(page, "Screenshots");
+        screenshotButtonSwitch = switchRow(screenshots, "Floating screenshot button");
+        screenshotButtonSwitch.setOnCheckedChangeListener((v,checked) -> {
+            if (checked != Control.screenshotButton()) { Control.setScreenshotButton(checked); host.refresh(); }
+        });
+        screenshotNativeSwitch = switchRow(screenshots, "Native mode");
+        screenshotNativeSwitch.setOnCheckedChangeListener((v,checked) -> {
+            if (checked != Control.screenshotNative()) Control.setScreenshotNative(checked);
+        });
+        caption(screenshots, "Native mode saves the game without PGRazor overlays or IV labels. Hold the camera button to open these settings.");
         LinearLayout look = group(page, "Interface");
         darkSwitch = switchRow(look, "Dark theme"); darkSwitch.setChecked(Control.darkTheme());
         darkSwitch.setOnCheckedChangeListener((v,checked) -> { if(checked==Control.darkTheme())return; Control.setDarkTheme(checked); host.applyTheme(); });
@@ -1203,6 +1216,7 @@ final class SettingsPanel {
     View view(){return panel;}
     boolean isVisible(){return panel.getVisibility()==View.VISIBLE;}
     void show(){show(null);}
+    void showScreenshotSettings(){show();open(displayPageIndex);}
     /** The page and the home list have independent scroll positions. */
     static final class Page {
         final int index,homeY,y;
@@ -1476,6 +1490,8 @@ final class SettingsPanel {
         Updater.check(activity);
         refreshHome();
         darkSwitch.setChecked(Control.darkTheme());
+        screenshotButtonSwitch.setChecked(Control.screenshotButton());
+        screenshotNativeSwitch.setChecked(Control.screenshotNative());
         refreshLocationStatus();
         refreshDiagnostics();
         refreshSummaryVisibility();
