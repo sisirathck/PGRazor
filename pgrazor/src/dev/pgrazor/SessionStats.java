@@ -72,10 +72,17 @@ public final class SessionStats {
             dirty = true;
             if (store != null && now - savedAt >= SAVE_MS) { store.edit().putString(account, history.save()).apply(); savedAt = now; dirty = false; }
         }
+        SpinManager.observeCounter((long) values[SessionStatsHistory.STOPS]);
     }
     /** The change over the last {@code windowMs} for the signed-in account, or null before the first reading. */
     static SessionStatsHistory.Change change(long windowMs) {
         synchronized (LOCK) { follow(System.currentTimeMillis()); return history.change(windowMs); }
+    }
+    static SessionStatsHistory.Change spinUsage() {
+        synchronized (LOCK) {
+            follow(System.currentTimeMillis());
+            return history.upperBound(SessionStatsHistory.DAY_MS);
+        }
     }
     static TrainerXpProgress trainerProgress() {
         synchronized (LOCK) { follow(System.currentTimeMillis()); return trainer; }

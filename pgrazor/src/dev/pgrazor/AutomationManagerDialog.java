@@ -881,6 +881,21 @@ public final class AutomationManagerDialog {
         final ManagerActivities editor = new ManagerActivities(activity, rules.activities.content);
         editorRef[0] = editor;
 
+        rules.spinManager.addSearchKeywords("pokestop spin limit cap rolling 24 hours remaining manual usage");
+        final TextView[] spinCap = {null};
+        AutomationDesign.subRow(ui, rules.spinManager.content, "Rolling 24-hour limit", spinCap, false, false, null);
+        spinCap[0].setText("2,400");
+        final TextView[] manualSpins = {null};
+        AutomationDesign.subRow(ui, rules.spinManager.content, "Spins already used", manualSpins, true, false,
+            v -> promptBoostNumber(activity, ui, "Spins already used",
+                "Enter spins missing from PGRazor’s history. This count expires 24 hours after you save it.",
+                SpinManager.manualCount(), 0, SpinManager.CAP, count -> {
+                    if (SpinManager.setManual(count)) refreshRef[0].run();
+                    else android.widget.Toast.makeText(ui, "Could not save spin usage", android.widget.Toast.LENGTH_SHORT).show();
+                }));
+        final TextView spinUsage = SettingsUi.text(ui, "", 12, AutomationDesign.textMuted());
+        rules.spinManager.content.addView(spinUsage);
+
         // --- 1. Catch & spin (Tier-2 Card) ---
         LinearLayout lanes = rules.area.content;
         rules.area.addSearchKeywords("catch spin batch smart autopilot area radius speed randomize");
@@ -1152,6 +1167,14 @@ public final class AutomationManagerDialog {
         final boolean[] refreshing = {false};
         final Runnable update = new Runnable() { public void run() {
             refreshing[0] = true;
+            SpinManager.Usage spins = SpinManager.usage();
+            manualSpins[0].setText(String.valueOf(SpinManager.manualCount()));
+            String spinCounts = String.format(java.util.Locale.US, "%,d used · %,d remaining", spins.used, spins.remaining);
+            spinUsage.setTextColor(AutomationDesign.textMuted());
+            spinUsage.setText(spinCounts + (spins.adaptive ? "\nAdaptive · History is incomplete" : "")
+                + (spins.pause.isEmpty() ? "" : "\n" + spins.pause));
+            rules.spinManager.update(spins.pause.isEmpty()
+                ? String.format(java.util.Locale.US, "%,d left", spins.remaining) : "Paused", !spins.pause.isEmpty());
             boolean running = AutomationManager.active();
             Decision decision = AutomationEvaluator.getNextAction(readEvaluatorState(), readPresetSnapshot());
 

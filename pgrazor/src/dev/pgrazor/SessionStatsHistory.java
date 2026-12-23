@@ -93,6 +93,15 @@ public final class SessionStatsHistory {
     }
 
     public synchronized Change change(long windowMs) {
+        return change(windowMs, false);
+    }
+
+    /** For caps, include every action in the sample interval straddling the cutoff. */
+    synchronized Change upperBound(long windowMs) {
+        return change(windowMs, true);
+    }
+
+    private Change change(long windowMs, boolean conservative) {
         if (latest == null || samples.isEmpty()) return null;
         long start = latestAt - windowMs;
         double[] before = null, after = null;
@@ -106,7 +115,7 @@ public final class SessionStatsHistory {
             double[] first = samples.firstEntry().getValue();
             System.arraycopy(first, 1, base, 0, COUNT);
             covered = latestAt - (long) first[0];
-        } else if (after == null) {
+        } else if (after == null || conservative) {
             System.arraycopy(before, 1, base, 0, COUNT);
             covered = windowMs;
         } else {

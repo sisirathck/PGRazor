@@ -365,7 +365,7 @@ public final class Control {
         // Bits 14 and 15 request independent radius draws when the corresponding lane scans.
         if ((options & 1) != 0 && AutomationManager.randomizeCatchAttempt()) options |= 1 << 14;
         if ((options & 2) != 0 && AutomationManager.randomizeSpinAttempt()) options |= 1 << 15;
-        return options;
+        return SpinManager.apply(options);
     }
     /** VGP+ option bit 8: collect Max Particles at Power Spots in reach. An auto off trigger never holds it. */
     public static final int VGP_POWER_SPOTS=8;
@@ -1563,6 +1563,7 @@ public final class Control {
         new Thread(() -> recoverRunLogs(app),"pgrazor-log-recovery").start();
         event("session-start", connection);
         AccountProfiles.init(app);
+        SpinManager.prepare(app);
         AodArchive.loadSwitch();
         loadState(app);
         loadSettings(app);
@@ -2380,6 +2381,7 @@ public final class Control {
         if("friends".equals(kind)&&detail.startsWith("{"))Friends.publish(detail);
         if("trade".equals(kind)&&detail.startsWith("{"))Trade.publish(detail);
         if("research".equals(kind))ResearchSettings.publish(detail);
+        if("spin-manager".equals(kind))SpinManager.publish(detail);
         if("session-stats".equals(kind)){
             if(!AccountProfiles.allowed())return;
             SessionStats.publish(detail);

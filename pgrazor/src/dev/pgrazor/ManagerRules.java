@@ -30,7 +30,7 @@ final class ManagerRules {
     private final SharedPreferences store;
     private final List<Group> groups = new ArrayList<>();
     private final List<TextView> eyebrows = new ArrayList<>();
-    final Group global, area, speed, controls, items, autoTag, activities;
+    final Group global, area, spinManager, speed, controls, items, autoTag, activities;
     final TextView activitiesAddPill;
     final TextView activitiesCyclesPill;
 
@@ -53,6 +53,8 @@ final class ManagerRules {
         // Real Global Settings sections — all default to collapsed!
         area = new Group(global.content, "catch-spin", "Catch & spin", null, false,
             AutomationDesign.SectionIcon.KIND_CATCH, null, null);
+        spinManager = new Group(global.content, "spin-manager", "Spin Manager", null, false,
+            AutomationDesign.SectionIcon.KIND_BREAKS, null, null);
         speed = new Group(global.content, "walk-speed", "Walk speed", null, false,
             AutomationDesign.SectionIcon.KIND_WALK, null, null);
         controls = new Group(global.content, "controls", "Controls & cooldown", null, false,
@@ -74,7 +76,7 @@ final class ManagerRules {
         activitiesAddPill = activities.headerAction;
         activitiesCyclesPill = activities.headerCycles;
 
-        global.update("5 sections", false);
+        global.update("6 sections", false);
     }
 
     /** Re-applies 3-tier surfaces, borders, icon badges, pills, and eyebrows after Theme.style(). */
@@ -86,7 +88,7 @@ final class ManagerRules {
     /** Expands matching Global Settings cards when filtering via search. */
     void filter(String query) {
         String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
-        Group[] sections = {area, speed, controls, items, autoTag};
+        Group[] sections = {area, spinManager, speed, controls, items, autoTag};
         if (q.isEmpty()) {
             global.card.setVisibility(View.VISIBLE);
             for (Group g : sections) {

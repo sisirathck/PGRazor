@@ -120,6 +120,11 @@ enum PgrVgpControllerTickFlag {
   PGR_VGC_TF_ROLL_SPIN       = 32
 };
 
+// Managed spin permission in bits 16–30 of tick.flags and the host's VGP options.
+constexpr uint32_t PGR_VGC_SPIN_TOKEN_SHIFT = 16;
+constexpr uint32_t PGR_VGC_SPIN_TOKEN_HOLD = 0x7fff;
+constexpr uint32_t PGR_VGC_SPIN_TOKEN_MASK = PGR_VGC_SPIN_TOKEN_HOLD << PGR_VGC_SPIN_TOKEN_SHIFT;
+
 // out.phase / sample.phase: the controller's current lifecycle phase.
 enum PgrVgpControllerPhase {
   PGR_VGC_PH_NONE          = 0,

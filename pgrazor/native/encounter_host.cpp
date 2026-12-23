@@ -1763,7 +1763,8 @@ static void sync_from_transport(uint64_t tid) {
     g_am_radius_flags = 0;
     g_lease_deadline_ms = 0ULL;
   } else {
-    g_am_radius_flags = (vgp_mask & (1 << 14) ? PGR_VGC_TF_ROLL_CATCH : 0u)
+    g_am_radius_flags = (static_cast<uint32_t>(vgp_mask) & PGR_VGC_SPIN_TOKEN_MASK)
+                      | (vgp_mask & (1 << 14) ? PGR_VGC_TF_ROLL_CATCH : 0u)
                       | (vgp_mask & (1 << 15) ? PGR_VGC_TF_ROLL_SPIN : 0u);
     g_vgp_max_particles = pending_max_particles && next_opts.vgp_enabled;
     g_am_batch_radius = (vgp_mask & 1) && batch_code > 1 && batch_code <= 51 ? batch_code - 1 : 0;

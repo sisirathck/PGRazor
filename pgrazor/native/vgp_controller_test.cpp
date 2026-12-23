@@ -70,6 +70,7 @@ bool g_eligible, g_statusKnown, g_success;
 int32_t g_reason;
 uint64_t g_caughtId;
 std::set<std::string> g_seen;
+const char *g_spinKey;
 std::map<std::string, uint64_t> g_touchMs;  // the last quarantine each key was given
 int g_actStopped;
 
@@ -82,6 +83,7 @@ void resetScenario() {
   g_auxSpinRc = 1; g_auxTransferRc = 1;
   g_eligible = true; g_statusKnown = true; g_success = true; g_reason = 0; g_caughtId = 0x1122334455667788ull;
   g_seen.clear();
+  g_spinKey = "sSTOP";
 }
 
 // ---- fake sibling tables ---------------------------------------------------------------------------
@@ -113,7 +115,7 @@ int cnd_inspect(const PgrVgpCandidateRequest *req, PgrVgpCandidateResult *out) {
   memset(out, 0, sizeof(*out)); out->version = PGR_VC_RESULT_VERSION; out->size = sizeof(*out);
   if (!g_eligible) { out->eligible = 0; out->reason = g_reason; return PGR_VC_NOT; }
   out->eligible = 1; out->reason = 0;
-  const char *k = req->action == PGR_VC_ACTION_CATCH ? "pCAT" : "sSTOP";
+  const char *k = req->action == PGR_VC_ACTION_CATCH ? "pCAT" : g_spinKey;
   out->key_len = (uint32_t)strlen(k); memcpy(out->key, k, out->key_len);
   if (req->action == PGR_VC_ACTION_SPIN) out->fort_handle = gcNew(fortObj.p(), 0);
   return PGR_VC_ELIGIBLE;
@@ -451,6 +453,37 @@ int main(int argc, char **argv) {
     t.flags = 0; auto o = run(t);  // encounter branch requires mask bit1 -> retry + drop
     assert(o.phase == PGR_VGC_PH_NONE); }
   // drain any quarantine and roots
+  assert(roots.empty());
+
+  // --- managed spin grants and matching refusals at distinct eligible stops ----------------------
+  usleep(3100 * 1000);
+  resetScenario(); g_order = 1;
+  auto managed = [&](uint32_t token, uint32_t mask = 2) {
+    auto t = makeTick();
+    t.mask = mask;
+    t.flags |= token << PGR_VGC_SPIN_TOKEN_SHIFT;
+    return run(t);
+  };
+  auto refuseSpin = [&](uint32_t token) {
+    g_seen.clear(); g_pollRc = PGR_VR_PENDING;
+    assert(managed(token).flags & PGR_VGC_EV_SPIN_ISSUED);
+    g_pollRc = PGR_VR_DONE; g_success = false; g_catchStatus = 2;
+    const auto result = managed(token);
+    assert((result.flags & PGR_VGC_EV_SPIN_RESULT) && result.status_known && result.result_status == 2);
+    usleep(2600 * 1000);
+  };
+  assert(!(managed(PGR_VGC_SPIN_TOKEN_HOLD).flags & PGR_VGC_EV_SPIN_ISSUED));
+  refuseSpin(1);
+  g_seen.clear(); g_pollRc = PGR_VR_PENDING;
+  assert(!(managed(1).flags & PGR_VGC_EV_SPIN_ISSUED));
+  refuseSpin(2);  // the same stop again cannot confirm a wider refusal
+  g_spinKey = "sOTHER";
+  refuseSpin(3);  // same code at another stop
+  g_spinKey = "sTHIRD";
+  g_seen.clear(); g_pollRc = PGR_VR_PENDING;
+  assert(!(managed(4).flags & PGR_VGC_EV_SPIN_ISSUED));
+  assert(managed(4, 3).phase == PGR_VGC_PH_ENCOUNTER);  // catching continues during the spin pause
+  g_pollRc = PGR_VR_REJECTED; managed(4, 3);
   assert(roots.empty());
 
   // --- foreign-thread stop: cleanup deferred to the owner tick -------------------------------------

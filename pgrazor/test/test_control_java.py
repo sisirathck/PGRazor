@@ -42,13 +42,29 @@ public final class ControlMateoConfigTest {
 }""",
     'dev/pgrazor/events/EventSettings.java': 'package dev.pgrazor.events; public final class EventSettings {public static boolean vgpSafari, autoSafari; public static boolean wildVgpSafari(android.app.Application app){return vgpSafari;} public static boolean wildAutoBallSafari(android.app.Application app){return autoSafari;} public static boolean boxCollectorEnabled(android.app.Application app){return false;} public static void publishBoxCollectorCapability(boolean value){}}',
     'android/content/Context.java': 'package android.content; public class Context {public static final String NOTIFICATION_SERVICE="notification";}',
+    'android/content/SharedPreferences.java': '''package android.content;
+public class SharedPreferences {
+ private final java.util.Map<String,Object> values=new java.util.HashMap<>();
+ public int getInt(String key,int fallback){return (Integer) values.getOrDefault(key,fallback);}
+ public long getLong(String key,long fallback){return (Long) values.getOrDefault(key,fallback);}
+ public String getString(String key,String fallback){return (String) values.getOrDefault(key,fallback);}
+ public Editor edit(){return new Editor();}
+ public class Editor {
+  private final java.util.Map<String,Object> writes=new java.util.HashMap<>();
+  public Editor putInt(String k,int v){writes.put(k,v);return this;}
+  public Editor putLong(String k,long v){writes.put(k,v);return this;}
+  public Editor putString(String k,String v){writes.put(k,v);return this;}
+  public void apply(){values.putAll(writes);}
+  public boolean commit(){apply();return true;}
+ }
+}''',
     'android/app/Activity.java': '''package android.app;
 public class Activity extends android.content.Context {
  public boolean finishing, destroyed;
  public boolean isFinishing(){return finishing;} public boolean isDestroyed(){return destroyed;}
 }''',
     'android/app/Application.java': '''package android.app;
-public class Application {
+public class Application extends android.content.Context {
  public java.io.File getFilesDir(){throw new UnsupportedOperationException("Files not exercised");}
  public java.io.File getExternalFilesDir(String type){return null;}
  public int checkSelfPermission(String permission){return 0;}
@@ -150,6 +166,10 @@ public class AccountProfiles {
  static boolean confirmed=true;
  static boolean verified(){return confirmed;}
  static String currentId(){return profile;}
+ private static final java.util.Map<String,android.content.SharedPreferences> stores=new java.util.HashMap<>();
+ static android.content.SharedPreferences preferences(android.content.Context app,String scope){
+  return stores.computeIfAbsent(profile+"/"+scope,k->new android.content.SharedPreferences());
+ }
  public static final String LOCATION_FILE="pgrazor-location-state-v1.txt";
  public static void init(android.app.Application app){}
  public static boolean allowed(){return true;}
@@ -213,6 +233,8 @@ public final class CatchChance {
 }''',
     'dev/pgrazor/SessionStats.java': '''package dev.pgrazor;
 public final class SessionStats {
+ static SessionStatsHistory.Change spinChange;
+ static SessionStatsHistory.Change spinUsage(){return spinChange;}
  static void flush(){}
  static double[] snapshotLatest(){return null;}
  static SessionStatsHistory.Change since(double[] start){return null;}
@@ -337,7 +359,7 @@ class ControlJavaTests(unittest.TestCase):
                 source.write_text(text, encoding='utf-8')
                 sources.append(source)
             sources.extend(ROOT / 'src/dev/pgrazor' / name for name in (
-                'Control.java', 'MapCatchStatus.java', 'MotionEngine.java', 'LocationState.java', 'GameRoutesController.java', 'ManagerPois.java',
+                'Control.java', 'SpinManager.java', 'MapCatchStatus.java', 'MotionEngine.java', 'LocationState.java', 'GameRoutesController.java', 'ManagerPois.java',
                 'CameraHeadingState.java', 'CameraSteering.java', 'JoystickVisibilityState.java',
                 'BerryPriority.java', 'MapTapSequence.java', 'CooldownState.java',
                 'VgpController.java', 'CatchOutcomeController.java', 'OverlayLayerState.java', 'SettingsWriter.java', 'SmartCatchPreferences.java', 'AutoWalkPlanner.java', 'AutomationManagerPlan.java', 'AutomationManagerPreferences.java', 'AutoTagPreferences.java', 'AutomationManager.java', 'SmartItems.java', 'VgpTriggerPreferences.java', 'SessionStatsHistory.java', 'GymAutomationPreferences.java', 'BuddyEmotionPreferences.java', 'ResearchPreferences.java',
@@ -349,6 +371,7 @@ class ControlJavaTests(unittest.TestCase):
                             ROOT / 'test/ControlSettingsReloadTest.java',ROOT / 'test/ControlItemCatalogTest.java',ROOT / 'test/AutomationManagerPlanCyclesTest.java',ROOT / 'test/DefenderGoalTest.java',ROOT / 'test/AodBoostsTest.java',ROOT / 'test/AodCatchesTest.java',ROOT / 'test/ControlIdleWalkingTest.java',ROOT / 'test/ControlJoystickVisibilityTest.java',ROOT / 'test/ControlHiddenOverlayTest.java'])
             sources.append(ROOT / 'test/ControlMapTapTest.java')
             sources.append(ROOT / 'test/ControlScreenResumeTest.java')
+            sources.append(ROOT / 'test/SpinManagerTest.java')
             classes = work / 'classes'
             sdk = Path(os.environ.get('ANDROID_HOME', str(Path(os.environ['LOCALAPPDATA']) / 'Android/Sdk')))
             json_sources = sorted((sdk / 'sources').glob('android-*/org/json'), reverse=True)
@@ -364,6 +387,8 @@ class ControlJavaTests(unittest.TestCase):
             compiled = subprocess.run([str(compiler), '-encoding', 'UTF-8', '-d', str(classes),
                                        *map(str, sources)], capture_output=True, text=True, timeout=30)
             self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
+            spins = subprocess.run([str(runtime), '-cp', str(classes), 'dev.pgrazor.SpinManagerTest'], capture_output=True, text=True, timeout=15)
+            self.assertEqual(spins.returncode, 0, spins.stdout + spins.stderr)
             taps = subprocess.run([str(runtime), '-cp', str(classes), 'dev.pgrazor.ControlMapTapTest'], capture_output=True, text=True, timeout=15)
             self.assertEqual(taps.returncode, 0, taps.stdout + taps.stderr)
             wild = subprocess.run([str(runtime), '-cp', str(classes), 'dev.pgrazor.ControlWildEventTest'], capture_output=True, text=True, timeout=15)

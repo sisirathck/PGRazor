@@ -111,6 +111,7 @@ struct Pending {
   uint64_t target = 0, bag = 0, promise = 0, reflection = 0;
   uint64_t deadline = 0;
   uint32_t key_len = 0;
+  uint32_t spin_token = 0;
   char key[PGR_VC_KEY_CAPACITY]{};
   bool smart=false,berry_done=false;
   uint32_t attempts=0;
@@ -132,6 +133,8 @@ bool anyCatchActive() { for (const Pending &l : catchLanes) if (l.active) return
 // retry and refusal delays, exactly as before); the spin lane has its own timer, so a spin never moves the
 // catch timer and a catch delay never holds back spinning.
 Pending spinPend;
+uint32_t usedManagedSpinToken = 0;
+uint64_t managedSpinPausedUntil = 0;
 uint64_t spinNextAt = 0;   // the spin lane's delay after its last result/refusal (CLOCK_BOOTTIME ms)
 uint64_t spinScanAt = 0;   // pacing of the extra spin-only scans between policy-timed scans
 bool managedScanStarted = false;
@@ -223,6 +226,32 @@ void traceEmit(const char *name, uint32_t nameLen, const char *detail, int n) {
   if (!t || n <= 0) return;
   PgrRuntimeTransportString text[]={{name,nameLen},{detail,uint32_t(n)}};
   t->emit(19,nullptr,0,text,2);
+}
+void managedSpinEvent(uint32_t token, const PgrVgpResultsResult *result, bool confirmed = false) {
+  if (!token) return;
+  char detail[160];
+  const int n = result
+      ? snprintf(detail, sizeof(detail), "{\"phase\":\"result\",\"token\":%u,\"success\":%s,\"status\":%s,\"confirmed\":%s}",
+                 token, result->success ? "true" : "false",
+                 result->status_known ? std::to_string(result->status).c_str() : "null",
+                 confirmed ? "true" : "false")
+      : snprintf(detail, sizeof(detail), "{\"phase\":\"issued\",\"token\":%u}", token);
+  traceEmit("spin-manager", sizeof("spin-manager") - 1, detail, n);
+}
+
+bool confirmSpinRefusal(const Pending &spin, const PgrVgpResultsResult &result, uint64_t now) {
+  static std::string lastStop;
+  static int32_t lastCode = 0;
+  static uint64_t lastAt = 0;
+  if (result.success) lastStop.clear();
+  if (!spin.spin_token || result.success || !result.status_known || !result.status || !spin.key_len) return false;
+  const std::string stop(spin.key, std::min<uint32_t>(spin.key_len, PGR_VC_KEY_CAPACITY));
+  const bool recent = !lastStop.empty() && now - lastAt <= 120000 && lastCode == result.status;
+  if (recent && stop == lastStop) return false;
+  lastStop = recent ? "" : stop;
+  lastCode = result.status;
+  lastAt = now;
+  return recent;
 }
 void spinTraceEvent(uint64_t now) {
   auto &d = spinTrace;
@@ -958,6 +987,9 @@ void tickSpinPending(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uin
   uint64_t value = pr.value_handle;
   if (value) rootCount.fetch_add(1);
   const bool success = pr.success != 0;
+  const bool confirmed = confirmSpinRefusal(spinPend, pr, now);
+  if (confirmed) managedSpinPausedUntil = now + 15 * 60 * 1000;
+  managedSpinEvent(spinPend.spin_token, &pr, confirmed);
   if (success) {
     int cr = MNT->cooldown(rootGet(spinPend.target), rootGet(value), owner, PGR_VGC_MAX_LEASE_MS);
     if (cr < 0) { rootFree(value); pauseError(o, cr); return; }
@@ -1021,7 +1053,10 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
   // With catching switched off the catch lane only reports that, and not over a spin in flight.
   const bool catchLane = full && catchFree && ((in->mask & 1) || spinFree);
   // A due policy timer belongs to the catch lane: while that lane is busy the spin lane keeps its own pacing.
-  const bool spinDue = spinFree && now >= spinNextAt && (in->mask & 2) &&
+  const uint32_t spinToken = (in->flags & PGR_VGC_SPIN_TOKEN_MASK) >> PGR_VGC_SPIN_TOKEN_SHIFT;
+  const bool spinAdmitted = !spinToken || (spinToken != PGR_VGC_SPIN_TOKEN_HOLD &&
+      spinToken != usedManagedSpinToken && now >= managedSpinPausedUntil);
+  const bool spinDue = spinFree && spinAdmitted && now >= spinNextAt && (in->mask & 2) &&
                        (catchLane || (!policyBlocked && now >= spinScanAt));
   // The item cleanup after a spin holds the spin lane only: catching does not wait for it.
   const bool cleaning = (in->flags & PGR_VGC_TF_ITEM_ENABLED) && in->cleanup_ms > 0;
@@ -1392,6 +1427,7 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
         PgrVgpActionsTarget req{PGR_VA_TARGET_VERSION, sizeof(req), in->epoch, owner, rootGet(lane.target)};
         issue = armActions(in, in->lease_ms) ? ACT->encounter(&req, &handle) : PGR_VA_OK;
       } else {
+        lane.spin_token = spinToken;
         AuxSpinOut sp{};
         int spr = AUX->spin(rootGet(itemBag), owner, remaining(in->lease_ms), &sp);
         if (spr < 0) { if (fort) rootFree(fort); dropLane(lane, o); cleanup(); pauseError(o, spr); return false; }
@@ -1423,6 +1459,10 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
       if (fort) rootFree(fort);
 
       IssueResult res = classifyIssue(issue);
+      if (!isCatch && lane.spin_token && res != ISSUE_REFUSED) {
+        usedManagedSpinToken = lane.spin_token;
+        managedSpinEvent(lane.spin_token, nullptr);
+      }
       if (res == ISSUE_OK) {
         lane.promise = handle;
         rootCount.fetch_add(1);

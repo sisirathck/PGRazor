@@ -36,6 +36,14 @@ public final class SessionStatsHistoryTest {
         SessionStatsHistory.Change day = h.change(SessionStatsHistory.DAY_MS);
         near(18000, day.get(SessionStatsHistory.XP), "day XP since first reading");
         check(day.coveredMs == 180 * MIN, "day covers 3 h");
+        SessionStatsHistory spins = new SessionStatsHistory();
+        spins.record(T0, v(1000, 0, 0, 1000, 0, 0));
+        spins.record(T0 + 10 * MIN, v(1000, 0, 0, 1020, 0, 0));
+        spins.record(T0 + SessionStatsHistory.DAY_MS + 5 * MIN, v(1000, 0, 0, 1100, 0, 0));
+        near(100, spins.upperBound(SessionStatsHistory.DAY_MS).get(SessionStatsHistory.STOPS),
+            "spin cap includes the whole interval that crosses the cutoff");
+        near(90, spins.change(SessionStatsHistory.DAY_MS).get(SessionStatsHistory.STOPS),
+            "display statistic still interpolates across the cutoff");
 
         // Spending 10,000 stardust on a power-up counts as spent, not as negative earnings; earning resumes.
         check(h.record(T0 + 181 * MIN, v(1_018_100, 5181, 8362, 3018, 1236.31, 700, 68_100 - 10_000)), "power-up");

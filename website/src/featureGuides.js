@@ -269,6 +269,7 @@ export const featureGuides = [
       'Choose Balanced, Catch Priority (50 m catch) or Spin Priority (80 m spin). Open Background & Area to set shared ranges and walking speed.',
       'Set Auto Area Catch from 0 to 50 m. At 0 m, the preset pauses catching.',
       'Set Auto Area Spin from 0 to 80 m. At 0 m, the preset pauses spinning.',
+      'Open Spin Manager in Global Settings to view the account’s rolling 2,400-spin budget. Enter spins missing from PGRazor’s history under Spins already used.',
       'Select Batch Catch to start with one Smart Catch, then catch Pokémon within the AM radius of that first catch. Auto Throw, Catch on Map and manual Area Catch can all stay off.',
       'Turn on Show action button on screen (AM) to start or stop the preset from the map. Use the play or stop icon to control the preset, or tap the live status to open Automation Manager. Drag either side to move the control.',
       'Select Smart Catch to use Autopilot’s catch rules and show Smart Catch speed. In Autopilot settings, turn on Catch only shinies to check encounters and throw only at shinies.',
@@ -282,6 +283,7 @@ export const featureGuides = [
     ],
     notes: [
       'Each account remembers expanded sections. Shiny Scanner, automatic boosts and settings opened through shortcuts are shared with the rest of the app.',
+      'Spin Manager continues with the usage it knows when history is incomplete. AM pauses PokéStop spins at the cap or for 15 minutes after the same known refusal at two different stops within two minutes.',
       'The manager has its own saved radius; it does not change manual Area Catch (Off/15/30/50 m) or standalone Autopilot preferences.',
       'Distances are measured from your current player position and follow it while you move. The game still decides whether an encounter is eligible or a catch is allowed.',
       'The running state is temporary and clears on settings reload, backgrounding, disconnect or a manager stop; the saved radius stays.',

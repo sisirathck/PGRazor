@@ -24,6 +24,8 @@ The feature list and how-to guides live on the website, so there is one place to
 
 **Unreleased:** **Automation Manager** — Open **Settings → Automation → Automation Manager** to set **Auto Area Catch** (0–50 m). Swipe to reach the presets, settings, activities and plan preview. **Done** stays visible. **Batch Catch** starts with one Smart Catch, then catches nearby Pokémon around that first catch even with Auto Throw, Catch on Map and manual Area Catch off. **Smart Catch** catches one at a time at the manager’s selected speed. At 0 m or while Shiny Scanner is on, the manager pauses catching. Inside EZ Button Dailies, **Daily Route** can inherit or override the global walking speed and catch and spin radii. **Traveling** can catch and spin on the walk to a Daily Route. The **Daily Adventure Incense** walk uses the time left on the current account’s active incense.
 
+**Spin Manager** in Automation Manager’s Global Settings shows how many spins the account has used and how many remain under its rolling 2,400-spin limit. Use **Spins already used** to add spins missing from the recorded history. AM continues in adaptive mode when some history is missing.
+
 Choose a preset while stopped and set **Global Rules**. Use **Add activity** to run selected EZ Button Dailies before nearby walks. Expand a step to edit, reorder or remove it. Completed dailies are skipped for the current account. Use **Save as…** to store a named copy locally. Catch Priority increases catch range to 50 m and Spin Priority increases spin range to 80 m. Both keep the other range at 30 m. The activity log shows the last 30 status changes while open.
 
 ## Install
