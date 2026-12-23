@@ -611,6 +611,10 @@ void queue_matches(const Config &cfg,uint64_t caught_id,void *pokemon,void *gm,
     f.flags = facts->flags;
     f.is_egg = field<bool>(pokemon, "isEgg_", "System.Boolean");
     if (f.is_egg) return;
+    if (cfg.mask & RULE_HATCHED) {
+      try { f.hatched = field<bool>(pokemon, "hatchedFromEgg_", "System.Boolean"); }
+      catch (const Failure&) {}
+    }
     f.cp = field<int>(pokemon, "cp_", "System.Int32");
     if (cfg.mask & RULE_EVOLVE) {
       f.can_evolve = check_can_evolve(pokemon, gm);

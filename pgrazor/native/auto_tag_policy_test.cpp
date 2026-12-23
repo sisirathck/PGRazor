@@ -110,11 +110,17 @@ int main() {
   assert(has_tag(tn, "0% IV"));
   assert(!has_tag(tn, "10+ IV"));
 
-  // 5. Location rule unchecked skips country tag.
+  // 5. Location rule unchecked skips country tag; Hatched multi-tags cleanly.
   cfg.mask = RULE_ALL & ~RULE_LOCATION;
+  f.hatched = true;
   auto no_loc = evaluate_tags(cfg, f);
   assert(!has_tag(no_loc, "Japan"));
   assert(has_tag(no_loc, "Shiny"));
+  assert(has_tag(no_loc, "Hatched"));
+  cfg.mask = RULE_ALL & ~RULE_HATCHED;
+  auto no_hatch = evaluate_tags(cfg, f);
+  assert(!has_tag(no_hatch, "Hatched"));
+  assert(has_tag(no_hatch, "Shiny"));
 
   // 6. Master switch off produces no tags.
   cfg.enabled = false;

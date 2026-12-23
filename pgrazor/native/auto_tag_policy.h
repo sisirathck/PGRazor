@@ -39,7 +39,8 @@ enum RuleBit : uint32_t {
   RULE_MEGA = 1u << 20,
   RULE_PRIMAL = 1u << 21,
   RULE_MIGHTY = 1u << 22,
-  RULE_ALL        = (1u << 23) - 1u
+  RULE_HATCHED = 1u << 23,
+  RULE_ALL        = (1u << 24) - 1u
 };
 
 constexpr int kDefaultGymMinCp = 2000;
@@ -69,6 +70,7 @@ struct Facts {
   uint32_t flags = 0;          // PgrTransferFactsFlag
   bool can_evolve = false;
   bool is_egg = false;
+  bool hatched = false;
   bool mighty = false;
   int pvp_rank[3] = {0, 0, 0}; // 1..4096 for GL, UL, ML; 0 = unranked / unavailable
 };
@@ -270,6 +272,7 @@ inline std::vector<TagSpec> evaluate_tags(const Config &cfg, const Facts &f) {
   if ((cfg.mask & RULE_GIGANTAMAX) && (f.flags & PGR_TF_FLAG_GIGANTAMAX)) add_unique(out, seen, "Gigantamax", "Purple");
   if ((cfg.mask & RULE_RAID) && (f.flags & PGR_TF_FLAG_RAID)) add_unique(out, seen, "Raid", "Purple");
   if ((cfg.mask & RULE_RESEARCH) && (f.flags & PGR_TF_FLAG_RESEARCH)) add_unique(out, seen, "Research", "Purple");
+  if ((cfg.mask & RULE_HATCHED) && f.hatched) add_unique(out, seen, "Hatched", "Yellow");
   // Species lists mirror PokemonCategories, including overlapping categories.
   static constexpr int LEGENDARY[] = {
         144, 145, 146, 150, 243, 244, 245, 249, 250, 377, 378, 379, 380, 381, 382, 383,

@@ -1,4 +1,5 @@
 #include "hatch_transfer.h"
+#include "auto_tag.h"
 #include "evolve_transfer.h"
 #include "evolve_transfer_policy.h"
 #include "game_bindings.h"
@@ -205,17 +206,26 @@ void process(uint64_t id){
  require(facts&&policy&&broker&&broker->ready,"Transfer service unavailable");
  PgrTransferFactsRequest req{1,sizeof(req),owner,2500,id,p.get(),st.gm.get(),uint32_t(s.protect),0};PgrTransferFactsOut out{};
  if(facts->inspect(&req,&out)!=1||out.species!=species){note("kept","Kept hatch: facts unavailable",species);return;}
+ auto queue_tag=[&](){
+  if(!pgr_auto_tag_enqueue)return;
+  PgrTransferFactsOut tag_facts=out;
+  if((s.protect&PGR_TF_PROTECT_SIZE)!=PGR_TF_PROTECT_SIZE){
+   PgrTransferFactsRequest tag_req=req;tag_req.protect=8191u;PgrTransferFactsOut full{};
+   if(facts->inspect(&tag_req,&full)==1&&full.species==species)tag_facts=full;
+  }
+  pgr_auto_tag_enqueue(id,p.get(),st.gm.get(),&tag_facts,owner);
+ };
  PgrTransferInput input{1,sizeof(input),out.attack,out.defense,out.stamina,out.species,uint32_t(s.protect),out.known,out.flags,0,uint32_t(s.keep.size()),s.keep_iv,s.keep.data()};
- if(const int reason=policy->decide(&input)){note("kept","Kept hatch: "+kept_label(reason,s.keep_iv),species);return;}
+ if(const int reason=policy->decide(&input)){note("kept","Kept hatch: "+kept_label(reason,s.keep_iv),species);queue_tag();return;}
  char why[128]{};
- if(pgr_level_keep&&pgr_level_keep(p.get(),s.keep_iv,out.species,owner,why,sizeof(why))>0){note("kept",std::string("Kept hatch: ")+why,species);return;}
- if(!pgr_pvp_keep){note("kept","Kept hatch: PvP keep unavailable",species);return;}
- if(pgr_pvp_keep(p.get(),out.attack,out.defense,out.stamina,out.species,owner,why,sizeof(why))>0){note("kept",std::string("Kept hatch: ")+why,species);return;}
+ if(pgr_level_keep&&pgr_level_keep(p.get(),s.keep_iv,out.species,owner,why,sizeof(why))>0){note("kept",std::string("Kept hatch: ")+why,species);queue_tag();return;}
+ if(!pgr_pvp_keep){note("kept","Kept hatch: PvP keep unavailable",species);queue_tag();return;}
+ if(pgr_pvp_keep(p.get(),out.attack,out.defense,out.stamina,out.species,owner,why,sizeof(why))>0){note("kept",std::string("Kept hatch: ")+why,species);queue_tag();return;}
  if(!broker->ready()){st.queue.push_front({id,0});st.next_action=clock_ms()+kBusyRetryMs;return;}
  PgrTransferExecRequest request{1,sizeof(request),id,0,owner,st.bag.get(),p.get(),input};
  const int evolve=pgr_evolve_transfer_offer(&request,true);
  if(evolve==1){note("queued","Hatch queued to evolve before transfer",species);return;}
- if(evolve==2){note("kept","Kept hatch: evolve/transfer",species);return;}
+ if(evolve==2){note("kept","Kept hatch: evolve/transfer",species);queue_tag();return;}
  // The token slot is passed directly: a synchronous release observer may complete inside submit().
  st.token_id=id;st.token_species=species;st.done=false;st.ok=false;st.since=clock_ms();
  const int rc=broker->submit(&request,&st.token);
