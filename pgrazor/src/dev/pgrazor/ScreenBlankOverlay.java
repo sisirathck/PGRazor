@@ -55,7 +55,9 @@ final class ScreenBlankOverlay {
     private TextView recent;
     private LinearLayout planActivity, activityRows, currentActivityCard;
     private TextView pendingMetric, retryMetric, activityCycle, currentActivityTitle, currentActivityMeta;
-    private View shinyCard;
+    private View shinyCard, sniperBox, sniperDot, sniperDivider;
+    private TextView sniperStep, sniperToggle, shinyNote;
+    private final TextView[] sniperNumbers=new TextView[5];
     private final TextView[] shinyStats=new TextView[8];
     private TextView defenderCount,defenderCoins;
     private LinearLayout defenderRows;
@@ -90,7 +92,7 @@ final class ScreenBlankOverlay {
     private XpBar levelBar;
     private long previousXp=-1, gain, gainUntil;
     private String xpAccount="";
-    private static final int MINT = 0xFF4FAE94, SOFT = 0xFF81878C, WHITE = 0xFFB4B9BE;
+    private static final int MINT = 0xFF4FAE94, SOFT = 0xFF81878C, WHITE = 0xFFB4B9BE, GOLD = 0xFFF0BE3C;
     private boolean closed;
     private boolean showing;
 
@@ -431,6 +433,67 @@ final class ScreenBlankOverlay {
         LinearLayout.LayoutParams btnLp=new LinearLayout.LayoutParams(-2,dp(28));
         btnLp.rightMargin=dp(10);
         shinyHeader.addView(shinyCatchesBtn,shinyHeader.getChildCount()-1,btnLp);
+        sniperBox=new LinearLayout(activity);
+        ((LinearLayout)sniperBox).setOrientation(LinearLayout.VERTICAL);
+        LinearLayout sniperTop=new LinearLayout(activity);
+        sniperTop.setOrientation(LinearLayout.HORIZONTAL);
+        sniperTop.setGravity(Gravity.CENTER_VERTICAL);
+        sniperDot=new View(activity);
+        LinearLayout.LayoutParams sDotLp=new LinearLayout.LayoutParams(dp(8),dp(8));
+        sDotLp.rightMargin=dp(7);
+        sniperTop.addView(sniperDot,sDotLp);
+        TextView sniperTitle=new TextView(activity);
+        sniperTitle.setText("Shiny Sniper");
+        size(sniperTitle,compact?12:13);
+        sniperTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        sniperTitle.setTextColor(WHITE);
+        sniperTitle.setSingleLine(true);
+        sniperTop.addView(sniperTitle,new LinearLayout.LayoutParams(0,-2,1f));
+        sniperToggle=new TextView(activity);
+        size(sniperToggle,11);
+        sniperToggle.setTypeface(Typeface.DEFAULT_BOLD);
+        sniperToggle.setGravity(Gravity.CENTER);
+        sniperToggle.setPadding(dp(12),0,dp(12),0);
+        sniperToggle.setOnClickListener(v->{ShundoSniper.toggle(activity);updateDisplayAndSchedule();});
+        sniperTop.addView(sniperToggle,new LinearLayout.LayoutParams(-2,dp(26)));
+        ((LinearLayout)sniperBox).addView(sniperTop,new LinearLayout.LayoutParams(-1,-2));
+        sniperStep=line((LinearLayout)sniperBox,compact?11:12,SOFT,4);
+        sniperStep.setLines(2);
+        sniperStep.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout sniperCounts=new LinearLayout(activity);
+        sniperCounts.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams scLp=new LinearLayout.LayoutParams(-1,-2);
+        scLp.topMargin=dp(6);
+        String[] sLabels={"Visits","Checked","Shiny","Caught","Missed"};
+        for(int i=0;i<5;i++){
+            LinearLayout cell=new LinearLayout(activity);
+            cell.setOrientation(LinearLayout.VERTICAL);
+            cell.setGravity(Gravity.CENTER_HORIZONTAL);
+            sniperNumbers[i]=new TextView(activity);
+            size(sniperNumbers[i],compact?14:15);
+            sniperNumbers[i].setTypeface(Typeface.DEFAULT_BOLD);
+            sniperNumbers[i].setFontFeatureSettings("tnum");
+            sniperNumbers[i].setSingleLine(true);
+            sniperNumbers[i].setTextColor(WHITE);
+            cell.addView(sniperNumbers[i]);
+            TextView lbl=new TextView(activity);
+            lbl.setText(sLabels[i]);
+            size(lbl,10);
+            lbl.setTextColor(SOFT);
+            lbl.setSingleLine(true);
+            cell.addView(lbl);
+            sniperCounts.addView(cell,new LinearLayout.LayoutParams(0,-2,1f));
+        }
+        ((LinearLayout)sniperBox).addView(sniperCounts,scLp);
+        sniperBox.setVisibility(View.GONE);
+        shiny.addView(sniperBox,new LinearLayout.LayoutParams(-1,-2));
+        sniperDivider=new View(activity);
+        sniperDivider.setBackgroundColor(0xFF1F2826);
+        LinearLayout.LayoutParams sdLp=new LinearLayout.LayoutParams(-1,1);
+        sdLp.topMargin=dp(8);
+        sdLp.bottomMargin=dp(8);
+        sniperDivider.setVisibility(View.GONE);
+        shiny.addView(sniperDivider,sdLp);
         String[] stats={"Scanner","Pokémon checked","Shinies found","Shinies caught","Shinies fled",
                         "Encounters · 24h","Last shiny","Last shiny IV"};
         for(int i=0;i<stats.length;i++)shinyStats[i]=statRow(shiny,stats[i],i==0||i==2?MINT:WHITE,false,i==0?0:gap);
@@ -438,7 +501,7 @@ final class ScreenBlankOverlay {
         shinyStats[0].setEllipsize(android.text.TextUtils.TruncateAt.END);
         ((View)shinyStats[3].getParent()).setOnClickListener(v->showCatchHistory(root,true));
         ((View)shinyStats[4].getParent()).setOnClickListener(v->showCatchHistory(root,true,true));
-        TextView shinyNote=line(shiny,11,SOFT,6);
+        shinyNote=line(shiny,11,SOFT,6);
         shinyNote.setText("Area Catch is disabled while Shiny Scanner is on.");
         LinearLayout gyms=section(center,"Gym defence",10,64);
         defenderCount=statRow(gyms,"Defending",MINT,false,gap);
@@ -1105,11 +1168,32 @@ final class ScreenBlankOverlay {
         updateActivityRows(dashboard);
         textIfChanged(recent, AutomationManager.recentActivity());
         String summary="";
-        boolean showScanner=(AutomationManager.active()?ShinyScanner.managed():ShinyScanner.enabled())||ShundoSniper.active();
-        shinyCard.setVisibility(showScanner?View.VISIBLE:View.GONE);
-        if(showScanner){
+        boolean showScanner=AutomationManager.active()?ShinyScanner.managed():ShinyScanner.enabled();
+        boolean showSniper=ShundoSniper.active()||ShundoSniper.overlayShown();
+        shinyCard.setVisibility(showScanner||showSniper?View.VISIBLE:View.GONE);
+        sniperBox.setVisibility(showSniper?View.VISIBLE:View.GONE);
+        sniperDivider.setVisibility(showSniper?View.VISIBLE:View.GONE);
+        if(showSniper){
+            boolean sniperOn=ShundoSniper.active();
+            sniperDot.setBackground(SettingsUi.rounded(activity,sniperOn?MINT:0xFF8A8F98,4));
+            sniperToggle.setVisibility(managed?View.GONE:View.VISIBLE);
+            if(!managed){
+                textIfChanged(sniperToggle,sniperOn?"Stop":"Start");
+                sniperToggle.setTextColor(sniperOn?WHITE:Color.WHITE);
+                sniperToggle.setBackground(SettingsUi.rounded(activity,sniperOn?0x22808080:MINT,13));
+            }
+            textIfChanged(sniperStep,ShundoSniper.overlayStep());
+            int[] sc=ShundoSniper.overlayCounts();
+            for(int i=0;i<sniperNumbers.length&&i<sc.length;i++){
+                textIfChanged(sniperNumbers[i],ShundoOverlay.compact(sc[i]));
+                boolean hit=(i==2||i==3)&&sc[i]>0;
+                sniperNumbers[i].setTextColor(hit?GOLD:WHITE);
+            }
+        }
+        if(showScanner||showSniper){
             String[] scan=ShinyScanner.dashboard();
             for(int i=0;i<scan.length;i++)textIfChanged(shinyStats[i],scan[i]);
+            shinyNote.setVisibility(showScanner?View.VISIBLE:View.GONE);
         }
         updateDefenders(AutoGym.preferences().maintainFiveDefenders?5:0);
         if(resumeWalk!=null)resumeWalk.setVisibility(map!=null && map.getVisibility()==View.VISIBLE

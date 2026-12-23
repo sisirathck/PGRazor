@@ -170,7 +170,7 @@ public final class AutomationManager {
     }
 
     static synchronized boolean canSkip(){
-        return active() && cursor>=0 && !pauseRequested() && !waitingAfterSniper && !skipping;
+        return active() && cursor>=0 && !pauseRequested() && !waitingAfterSniper && !skipping && draining==null;
     }
 
     static synchronized void skipActivity(){
@@ -179,6 +179,7 @@ public final class AutomationManager {
         prefs.waitingForActivity=true;
         syncManagerVgp();
         if(ownedController==AutomationManagerPlan.Kind.SNIPER || maintenanceWalk!=null){
+            if(ownedController==AutomationManagerPlan.Kind.SNIPER)skipCurrent("interrupted by the user");
             activityDeadline=android.os.SystemClock.elapsedRealtime();
             return;
         }
@@ -641,8 +642,15 @@ public final class AutomationManager {
 
     static boolean waitingAfterSniper() { return waitingAfterSniper; }
 
+    static synchronized void onSniperStoppedByUser() {
+        if (active() && ownedController == AutomationManagerPlan.Kind.SNIPER) {
+            skipping = true;
+            skipCurrent("interrupted by the user");
+        }
+    }
+
     private static void finishSniperActivity() {
-        lastResult = ShundoSniper.statusText();
+        if (!skipping) lastResult = ShundoSniper.statusText();
         activityDeadline = 0;
         sniperFinishing = false;
         waitingAfterSniper = sniperOrigin != null;
@@ -830,16 +838,17 @@ public final class AutomationManager {
             return;
         }
         prefs.maintenanceActive = maintenanceWalk != null;
-        prefs.waitingForActivity = waitingAfterSniper || gymReadDeadline != 0 || routeStartDeadline != 0 || skipping;
+        prefs.waitingForActivity = waitingAfterSniper || gymReadDeadline != 0 || routeStartDeadline != 0 || skipping || draining != null;
         if (pauseRequested()) {
             syncManagerVgp();
             return;
         } else if (incenseBirdPending()) {
             syncManagerVgp();
             return;
-        } else if (skipping && maintenanceWalk==null && ownedController==null && !waitingAfterSniper) {
+        } else if ((skipping || draining != null) && maintenanceWalk==null && ownedController==null && !waitingAfterSniper) {
             if(draining!=null && controllerRunning(draining))return;
             if(dailyOwner!=null && EzDailies.running())return;
+            draining=null;
             nextActivity(null);
         } else if (maintenanceWalk != null) {
             tickDefenderMaintenance(android.os.SystemClock.elapsedRealtime());
@@ -856,13 +865,22 @@ public final class AutomationManager {
                 return;
             }
             clearRouteDiscovery();
+            draining = ownedController;
             stopController();
             if (dailyOwner != null) EzDailies.stopManaged(dailyOwner);
             cancelPendingPresetWalk();
             if (managerStartedWalk && walkGeneration == Control.engine.routeGeneration()) Control.stopManagedWalk();
+            managerStartedWalk = false;
             managerWalkRoute = null;
             walkSpunCount = 0;
             walkPasses = 0;
+            activityDeadline = 0;
+            if ((draining != null && controllerRunning(draining)) || (dailyOwner != null && EzDailies.running())) {
+                prefs.waitingForActivity = true;
+                syncManagerVgp();
+                return;
+            }
+            draining = null;
             nextActivity(null);
         } else if (gymReadDeadline != 0) {
             AutoGymPreferences settings = gymSettings(prefs.activity);
@@ -948,8 +966,10 @@ public final class AutomationManager {
                         idleTargetSince = 0;
                         raidEmptySince = 0;
                         String label = emptyRaid ? "no active raids or eggs nearby" : "no targets found";
+                        draining = ownedController;
                         stopController();
                         ownedController = null;
+                        finishActivityTiming();
                         if (!runningRetry && cursor >= 0 && cursor < plan.size() && !retriedSteps.contains(cursor)) {
                             String msg = plan.get(cursor).title() + " · " + label + " · retry after the next activity";
                             lastResult = msg;
@@ -961,6 +981,12 @@ public final class AutomationManager {
                             skipCurrent("retried, " + label + " · gave up for this cycle");
                             if (cursor >= 0 && cursor < plan.size()) outcomes.put(cursor, ActivityState.GAVE_UP);
                         }
+                        if (draining != null && controllerRunning(draining)) {
+                            prefs.waitingForActivity = true;
+                            syncManagerVgp();
+                            return;
+                        }
+                        draining = null;
                         nextActivity(null);
                     }
                 }
@@ -989,7 +1015,7 @@ public final class AutomationManager {
             } else checkDefenderMaintenance(android.os.SystemClock.elapsedRealtime());
         }
         prefs.maintenanceActive = maintenanceWalk != null;
-        prefs.waitingForActivity = waitingAfterSniper || gymReadDeadline != 0 || routeStartDeadline != 0 || skipping;
+        prefs.waitingForActivity = waitingAfterSniper || gymReadDeadline != 0 || routeStartDeadline != 0 || skipping || draining != null;
         syncManagerVgp();
     }
 

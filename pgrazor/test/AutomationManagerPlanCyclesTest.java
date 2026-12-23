@@ -145,6 +145,8 @@ public final class AutomationManagerPlanCyclesTest {
         dashboardTracksImmediateSkipAndPausedStop();
         dashboardTracksDeferredRaid(true);
         dashboardTracksDeferredRaid(false);
+        dashboardDrainsAsyncStopBeforeNextActivityAndRetry();
+        dashboardMarksSniperInterruptedByUser();
         dashboardResetsOnNextCycle();
 
         System.out.println("PASS: AM plan cycles and activity dashboard accounting");
@@ -238,6 +240,95 @@ public final class AutomationManagerPlanCyclesTest {
             AutoRaid.stop();
             AutoRaid.allowStart = false;
             AutoRaid.status = null;
+            AutomationManager.setPlanCycles(0);
+            AutomationManager.replaceActivities(List.of());
+        }
+    }
+
+    private static void dashboardDrainsAsyncStopBeforeNextActivityAndRetry() {
+        AutomationManager.setPlanCycles(1);
+        AutoRaid.allowStart = true;
+        AutoRaid.asyncStop = true;
+        AutoRaid.status = "Scanning: 0 active raids, 0 eggs";
+        AutoMax.allowStart = true;
+        AutomationManager.replaceActivities(List.of(activity(Kind.RAID, 0), activity(Kind.MAX, 0)));
+        try {
+            AutomationManager.setPresetEnabled(true, null);
+            AutomationManager.tickPlan(false);
+            SystemClock.now += 60_000;
+            AutomationManager.tickPlan(false);
+
+            // Auto Raid is still draining (stopping == true). Neither Auto Max nor the retry may start yet.
+            ActivityDashboard draining = AutomationManager.activityDashboard();
+            check(draining.steps.get(0).state == ActivityState.DEFERRED
+                && draining.steps.get(0).attempts == 1
+                && draining.steps.get(0).elapsedMs == 60_000,
+                "Deferred raid waits while stopping without inflating attempts or duration");
+            check(draining.steps.get(1).state == ActivityState.PENDING
+                && draining.steps.get(1).attempts == 0
+                && !AutoMax.running(),
+                "Auto Max must not start or be skipped while Auto Raid is still stopping");
+
+            // While still stopping, extra ticks keep waiting.
+            SystemClock.now += 2_000;
+            AutomationManager.tickPlan(false);
+            check(AutomationManager.activityDashboard().steps.get(1).state == ActivityState.PENDING
+                && AutomationManager.activityDashboard().steps.get(0).elapsedMs == 60_000,
+                "Subsequent ticks wait for draining controller before advancing");
+
+            // Once native confirms Auto Raid stopped, Auto Max starts cleanly (not skipped).
+            AutoRaid.finishStop();
+            AutomationManager.tickPlan(false);
+            ActivityDashboard afterDrain = AutomationManager.activityDashboard();
+            check(AutoMax.running() && afterDrain.steps.get(1).state == ActivityState.RUNNING
+                && afterDrain.steps.get(1).attempts == 1,
+                "Auto Max starts cleanly once Auto Raid finishes stopping");
+            check(afterDrain.steps.get(0).state == ActivityState.DEFERRED
+                && afterDrain.steps.get(0).attempts == 1,
+                "Deferred raid is not retried before Auto Max runs");
+        } finally {
+            AutoRaid.finishStop();
+            AutoRaid.asyncStop = false;
+            AutoRaid.allowStart = false;
+            AutoRaid.status = null;
+            AutoMax.allowStart = false;
+            AutoMax.stop();
+            AutomationManager.stop();
+            AutomationManager.setPlanCycles(0);
+            AutomationManager.replaceActivities(List.of());
+        }
+    }
+
+    private static void dashboardMarksSniperInterruptedByUser() {
+        AutomationManager.setPlanCycles(1);
+        AutomationManager.replaceActivities(List.of(activity(Kind.SNIPER, 0), activity(Kind.BREAK, 0)));
+        Pad savedPad = null;
+        java.lang.reflect.Field padField = null;
+        Pad testPad = new Pad(new android.app.Activity());
+        try {
+            padField = Control.class.getDeclaredField("pad");
+            padField.setAccessible(true);
+            savedPad = (Pad) padField.get(null);
+            padField.set(null, testPad);
+            AutomationManager.setPresetEnabled(true, null);
+            check(ShundoSniper.active(), "Sniper starts in AM plan");
+            AutomationManager.onSniperStoppedByUser();
+            ShundoSniper.setEnabled(testPad.activity, false);
+            AutomationManager.tickPlan(false);
+            ActivityDashboard afterStop = AutomationManager.activityDashboard();
+            check(afterStop.steps.get(0).state == ActivityState.SKIPPED
+                && afterStop.steps.get(0).reason.contains("interrupted by the user"),
+                "Manually stopping Sniper marks it skipped as interrupted by the user");
+            check(afterStop.steps.get(1).state == ActivityState.RUNNING,
+                "Plan advances to the next activity after user interrupts Sniper");
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("Unable to attach test Pad", e);
+        } finally {
+            AutomationManager.stop();
+            ShundoSniper.setEnabled(null, false);
+            if (padField != null) {
+                try { padField.set(null, savedPad); } catch (ReflectiveOperationException ignored) {}
+            }
             AutomationManager.setPlanCycles(0);
             AutomationManager.replaceActivities(List.of());
         }

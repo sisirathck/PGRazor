@@ -1244,11 +1244,18 @@ public final class ShundoSniper {
     static void toggle(Activity activity) {
         boolean useAny; synchronized (LOCK) { useAny = useFeed || useLive || usePogo; }
         if (!enabled && !useAny) { show(activity); return; }
+        if (enabled) AutomationManager.onSniperStoppedByUser();
         setEnabled(activity, !enabled);
     }
     static boolean overlayShown() { return overlayShown; }
     /** The card's close button: stops the sniper if it is running and hides the card. */
-    static void closeOverlay(Activity activity) { if (runningOrPending()) setEnabled(activity, false); overlayShown = false; }
+    static void closeOverlay(Activity activity) {
+        if (runningOrPending()) {
+            AutomationManager.onSniperStoppedByUser();
+            setEnabled(activity, false);
+        }
+        overlayShown = false;
+    }
     /** One line for the card: the spawn being checked (and for how long), a held Pokémon, or the idle state. */
     static String overlayStep() {
         synchronized (LOCK) {
