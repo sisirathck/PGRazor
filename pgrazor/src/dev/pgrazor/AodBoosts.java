@@ -79,6 +79,11 @@ final class AodBoosts {
         expire(now);
         return "B4|"+(pending+1)+"|"+(pending<0?0:serial)+"|"+settings;
     }
+    synchronized long remainingMs(int i,long now){
+        if(end[i]>now)return end[i]-now;
+        if(end[i]<0&&now-seen[i]<120000)return -1;
+        return 0;
+    }
     synchronized String timer(int i,long now){
         if(end[i]<0&&now-seen[i]<120000)return "—";
         if(end[i]<=now)return "";

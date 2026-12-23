@@ -49,6 +49,9 @@ public final class AutomationManager {
     private static volatile boolean cycleMadeProgress = false;
     private static volatile int walkPasses = 0;
     private static volatile double[][] managerWalkRoute;
+    private static volatile long incenseGuardToken = Math.max(1L, System.currentTimeMillis());
+    private static volatile boolean incenseBirdPaused;
+    private static volatile long incenseBirdMapAt;
     private static int walkSpunCount;
     private static int spinCallbacks, cooldownTransitions;
     private static ManagerPois lastSpinSnapshot;
@@ -151,6 +154,8 @@ public final class AutomationManager {
         if(managerStartedWalk && Control.engine.routeGeneration()==walkGeneration)Control.stopManagedWalk();
         managerStartedWalk=false;
         managerWalkRoute=null;
+        incenseBirdPaused=false;
+        incenseBirdMapAt=0;
         activityDeadline=gymReadDeadline=0;
     }
 
@@ -690,6 +695,8 @@ public final class AutomationManager {
             endPlan("Stopped · manual movement");
         } else if (pauseRequested()) {
             return;
+        } else if (incenseBirdPending()) {
+            return;
         } else if (skipping && maintenanceWalk==null && ownedController==null && !waitingAfterSniper) {
             if(draining!=null && controllerRunning(draining))return;
             if(dailyOwner!=null && EzDailies.running())return;
@@ -701,7 +708,8 @@ public final class AutomationManager {
                 waitingAfterSniper = false;
                 nextActivity(null);
             }
-        } else if (activityDeadline != 0 && android.os.SystemClock.elapsedRealtime() >= activityDeadline) {
+        } else if (activityDeadline != 0 && android.os.SystemClock.elapsedRealtime() >= activityDeadline
+                && !(dailyIncenseHoldActive() && (managerStartedWalk || ownedController == AutomationManagerPlan.Kind.ROUTE))) {
             if (ownedController == AutomationManagerPlan.Kind.SNIPER) {
                 sniperFinishing = ShundoSniper.finishManagedEncounter();
                 if (!sniperFinishing) finishSniperActivity();
@@ -759,7 +767,23 @@ public final class AutomationManager {
                 raidEmptySince = 0;
                 lastResult = controllerStatus(ownedController);
                 if (ownedController == AutomationManagerPlan.Kind.SNIPER) finishSniperActivity();
-                else {
+                else if (ownedController == AutomationManagerPlan.Kind.ROUTE && dailyIncenseHoldActive() && prefs.activity != null) {
+                    ownedController = null;
+                    if (Control.gameRoutesReady() && Control.gameRoutesHaveFreshSnapshot()) {
+                        try {
+                            startController(prefs.activity);
+                            cycleMadeProgress = true;
+                            lastResult = "Starting new route until Daily Adventure Incense ends";
+                        } catch (IllegalStateException | IllegalArgumentException refused) {
+                            skipCurrent(refused.getMessage());
+                            nextActivity(null);
+                        }
+                    } else {
+                        routeStartDeadline = android.os.SystemClock.elapsedRealtime() + 15_000L;
+                        Control.setManagedRouteDiscovery(true);
+                        lastResult = "Waiting for routes to continue Daily Adventure Incense";
+                    }
+                } else {
                     ownedController = null;
                     nextActivity(null);
                 }
@@ -828,9 +852,11 @@ public final class AutomationManager {
     private static void finishWalkPass() {
         Step step = prefs.activity;
         int target = step == null ? (prefs.autoWalkLoop() ? 100 : 1) : step.routeCycles;
-        if (walkPasses < target && managerWalkRoute != null) {
+        boolean extendingForIncense = walkPasses >= target && dailyIncenseHoldActive();
+        if ((walkPasses < target || extendingForIncense) && managerWalkRoute != null) {
             try {
                 startWalkPass(managerWalkRoute, step == null ? 0 : step.walkDistanceM);
+                if (extendingForIncense) lastResult = "Continuing Auto-walk until Daily Adventure Incense ends";
                 return;
             } catch (IllegalArgumentException refused) {
                 managerWalkRoute = null;
@@ -845,6 +871,65 @@ public final class AutomationManager {
         walkSpunCount = 0;
         walkPasses = 0;
         nextActivity(null);
+    }
+
+    static boolean dailyIncenseContinueWalk() { return prefs.dailyIncenseContinueWalk(); }
+    static void setDailyIncenseContinueWalk(boolean on) { prefs.setDailyIncenseContinueWalk(on); Control.saveSettings(); }
+
+    static boolean dailyIncenseActive() {
+        return Control.aodBoosts.remainingMs(3, android.os.SystemClock.elapsedRealtime()) != 0;
+    }
+
+    static boolean dailyIncenseHoldActive() {
+        return prefs.dailyIncenseContinueWalk() && dailyIncenseActive();
+    }
+
+    private static boolean incenseGuardEligible() {
+        return active() && dailyIncenseActive() && dailyOwner == null
+            && (managerStartedWalk || ownedController == AutomationManagerPlan.Kind.ROUTE);
+    }
+
+    static String incenseGuardConfig() {
+        if (!incenseGuardEligible()) return null;
+        int mode = Control.incenseBirdAuto() ? 2 : 1;
+        return "1|" + incenseGuardToken + "|0|0|0|0|0|" + mode;
+    }
+
+    private static boolean incenseBirdPending() {
+        if (!incenseBirdPaused) return false;
+        if (Control.catchScreenVisible()) {
+            incenseBirdMapAt = 0;
+            return true;
+        }
+        if (!Control.incenseMapReady() || !Control.automationReady()) {
+            incenseBirdMapAt = 0;
+            return true;
+        }
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (incenseBirdMapAt == 0) incenseBirdMapAt = now;
+        if (now - incenseBirdMapAt < 10_000L) return true;
+        incenseBirdPaused = false;
+        incenseBirdMapAt = 0;
+        return false;
+    }
+
+    static void onIncenseEvent(String kind, String detail) {
+        if (!incenseGuardEligible() || detail == null || !detail.startsWith("{")) return;
+        try {
+            org.json.JSONObject data = new org.json.JSONObject(detail);
+            if (!Long.toString(incenseGuardToken).equals(data.optString("token"))) return;
+            if ("incense-bird".equals(kind)) {
+                boolean automatic = Control.incenseBirdAuto() && data.optBoolean("auto");
+                incenseBirdPaused = true;
+                incenseBirdMapAt = 0;
+                lastResult = automatic
+                    ? "Opening Galarian bird for Auto Throw"
+                    : "Galarian bird found · waiting for manual catch";
+                Control.event("automation-manager", lastResult);
+            } else if ("incense-open".equals(kind) && "resolved".equals(data.optString("phase"))) {
+                incenseBirdMapAt = 0;
+            }
+        } catch (Exception ignored) {}
     }
 
     public static boolean active() { return prefs.active(); }

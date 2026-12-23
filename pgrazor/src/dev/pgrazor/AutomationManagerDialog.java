@@ -312,6 +312,17 @@ public final class AutomationManagerDialog {
                 resVal[0].setText("1 free / day");
             }
 
+            final CheckBox birdAutoBox = !item.hasReserve ? new CheckBox(ui) : null;
+            final CheckBox continueIncenseBox = !item.hasReserve ? new CheckBox(ui) : null;
+            if (!item.hasReserve) {
+                birdAutoBox.setText("Auto-catch Galarian birds with Auto Throw");
+                birdAutoBox.setTextSize(12f);
+                body.addView(birdAutoBox);
+                continueIncenseBox.setText("Continue walking / start a new route until Daily Adventure Incense ends");
+                continueIncenseBox.setTextSize(12f);
+                body.addView(continueIncenseBox);
+            }
+
             final TextView noteTv = new TextView(ui);
             noteTv.setTextSize(11f);
             noteTv.setLineSpacing(Theme.dp(ui, 1.5f), 1.1f);
@@ -357,7 +368,16 @@ public final class AutomationManagerDialog {
                     noteTv.setText(limit < 0 ? "Waiting for Smart Item Transfer and live bag data."
                         : AutomationManagerPreferences.formatBoostRuleSummary(item, on, condMask, intMin, limit));
                 }
-                if (!item.hasReserve) noteTv.setText("Once daily · shared with EZ Dailies");
+                if (!item.hasReserve) {
+                    boolean birdOn = Control.incenseBirdAuto();
+                    boolean contOn = AutomationManager.dailyIncenseContinueWalk();
+                    if (birdAutoBox.isChecked() != birdOn) birdAutoBox.setChecked(birdOn);
+                    if (continueIncenseBox.isChecked() != contOn) continueIncenseBox.setChecked(contOn);
+                    birdAutoBox.setTextColor(AutomationDesign.textPrimary());
+                    continueIncenseBox.setTextColor(AutomationDesign.textPrimary());
+                    noteTv.setText("Once daily · shared with EZ Dailies"
+                        + (contOn ? " · delays next activity until incense ends" : ""));
+                }
                 noteTv.setTextColor(on ? AutomationDesign.teal() : AutomationDesign.textMuted());
 
                 condRow.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
@@ -385,6 +405,20 @@ public final class AutomationManagerDialog {
                 layout.edit().putBoolean(expandKey, body.getVisibility() != View.VISIBLE).apply();
                 paint.run();
             });
+            if (!item.hasReserve) {
+                birdAutoBox.setOnCheckedChangeListener((btn, checked) -> {
+                    if (syncing[0]) return;
+                    Control.setIncenseBirdAuto(checked);
+                    paint.run();
+                    if (refreshRef[0] != null) refreshRef[0].run();
+                });
+                continueIncenseBox.setOnCheckedChangeListener((btn, checked) -> {
+                    if (syncing[0]) return;
+                    AutomationManager.setDailyIncenseContinueWalk(checked);
+                    paint.run();
+                    if (refreshRef[0] != null) refreshRef[0].run();
+                });
+            }
             enableSwitch.setOnCheckedChangeListener((btn, checked) -> {
                 if (syncing[0]) return;
                 AutomationManager.setBoostEnabled(item, checked);

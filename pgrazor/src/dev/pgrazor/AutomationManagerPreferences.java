@@ -65,6 +65,8 @@ public final class AutomationManagerPreferences {
     private boolean pauseDuringCooldown = true;
     private static final String KEY_TRAVEL_CATCH_SPIN = "automationManagerTravelCatchSpin";
     private boolean catchAndSpinWhileTraveling = true;
+    private static final String KEY_DAILY_INCENSE_CONTINUE_WALK = "automationManagerDailyIncenseContinueWalk";
+    private boolean dailyIncenseContinueWalk = true;
     private boolean batchCatch = true;
     private boolean actionPreset;
     private int smartCatchSpeed = -1;
@@ -290,6 +292,7 @@ public final class AutomationManagerPreferences {
             showActionButton = false;
             pauseDuringCooldown = true;
             catchAndSpinWhileTraveling = true;
+            dailyIncenseContinueWalk = true;
             batchCatch = true;
             smartCatchSpeed = -1;
             return;
@@ -330,6 +333,7 @@ public final class AutomationManagerPreferences {
         showActionButton = Boolean.parseBoolean(p.getProperty(KEY_SHOW_ACTION_BUTTON, "false"));
         pauseDuringCooldown = Boolean.parseBoolean(p.getProperty(KEY_PAUSE_DURING_COOLDOWN, "true"));
         catchAndSpinWhileTraveling = Boolean.parseBoolean(p.getProperty(KEY_TRAVEL_CATCH_SPIN, "true"));
+        dailyIncenseContinueWalk = Boolean.parseBoolean(p.getProperty(KEY_DAILY_INCENSE_CONTINUE_WALK, "true"));
         batchCatch = Boolean.parseBoolean(p.getProperty("automationManagerBatchCatch", "true"));
         smartCatchSpeed = readBounded(p, "automationManagerSmartCatchSpeed", 0, 4, -1);
     }
@@ -374,10 +378,14 @@ public final class AutomationManagerPreferences {
         p.setProperty(KEY_SHOW_ACTION_BUTTON, String.valueOf(showActionButton));
         p.setProperty(KEY_PAUSE_DURING_COOLDOWN, String.valueOf(pauseDuringCooldown));
         p.setProperty(KEY_TRAVEL_CATCH_SPIN, String.valueOf(catchAndSpinWhileTraveling));
+        p.setProperty(KEY_DAILY_INCENSE_CONTINUE_WALK, String.valueOf(dailyIncenseContinueWalk));
         p.setProperty("automationManagerBatchCatch", String.valueOf(batchCatch));
         if (smartCatchSpeed >= 0) p.setProperty("automationManagerSmartCatchSpeed", String.valueOf(smartCatchSpeed));
         else p.remove("automationManagerSmartCatchSpeed");
     }
+
+    public synchronized boolean dailyIncenseContinueWalk() { return dailyIncenseContinueWalk; }
+    public synchronized void setDailyIncenseContinueWalk(boolean on) { dailyIncenseContinueWalk = on; }
 
     public synchronized int savedAutoAreaCatchRadiusM() {
         return savedAutoAreaCatchRadiusM;

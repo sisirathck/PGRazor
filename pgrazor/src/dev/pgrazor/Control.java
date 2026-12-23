@@ -491,7 +491,9 @@ public final class Control {
             if (team != null) return team;
             if (AutoGym.todayRequested()) return "GYM-TODAY";
         }
-        return OneShotAutomation.config();}
+        String oneShot = OneShotAutomation.config();
+        if (oneShot != null) return oneShot;
+        return AutomationManager.incenseGuardConfig();}
     public static String batchEvolutionConfig(){return BatchEvolutionSettings.config();}
     public static String pokemonDumpConfig(){return PokemonDumpSettings.config();}
     public static String researchConfig(){return ResearchSettings.config();}
@@ -2368,7 +2370,7 @@ public final class Control {
                 }
             }catch(Exception ignored){}
         }
-        if("remote-gym".equals(kind)||"incense-bird".equals(kind)||"incense-session".equals(kind)||"incense-open".equals(kind))OneShotAutomation.publish(kind,detail);
+        if("remote-gym".equals(kind)||"incense-bird".equals(kind)||"incense-session".equals(kind)||"incense-open".equals(kind)){OneShotAutomation.publish(kind,detail);AutomationManager.onIncenseEvent(kind,detail);}
         if("batch-evolution".equals(kind))BatchEvolutionSettings.publish(detail);
         if("auto-tag".equals(kind)&&detail.startsWith("{")){
             try{
