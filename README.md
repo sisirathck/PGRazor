@@ -18,6 +18,8 @@ The feature list and how-to guides live on the website, so there is one place to
 
 **Unreleased:** In **Automation → Auto Gym → Gym list**, paste one `lat,lon[,name]` per line. Choose a gym to see the distance and estimated cooldown before walking or teleporting. Settings backups include gym coordinates.
 
+**Raid premium catch** is off by default under **Settings → Battles → Raids**. In manually opened raids, throws against legendary, mythical and Ultra Beast bosses get an Excellent rating. With Catch berries & overlay on, it uses Golden Razz first, then regular Razz, regardless of your berry priority. If both run out, it throws without a berry. Auto-Raid keeps its own settings.
+
 **Unreleased:** **Overlay positions** — Use Overlay positions in Settings to move a panel back on screen or reset its placement.
 
 **Unreleased:** **Automation Manager** — Open **Settings → Automation → Automation Manager** to set **Auto Area Catch** (0–50 m). **Batch Catch** starts with one Smart Catch, then catches nearby Pokémon around that first catch even with Auto Throw, Catch on Map and manual Area Catch off. **Smart Catch** catches one at a time at the manager’s selected speed. At 0 m or while Shiny Scanner is on, the manager pauses catching. Inside EZ Button Dailies, **Daily Route** can inherit or override the global walking speed and catch and spin radii. **Traveling** can catch and spin on the walk to a Daily Route. The **Daily Adventure Incense** walk uses the time left on the current account’s active incense.

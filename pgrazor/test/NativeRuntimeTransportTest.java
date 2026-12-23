@@ -11,7 +11,7 @@ import java.nio.charset.StandardCharsets;
  */
 public final class NativeRuntimeTransportTest {
     // Wire constants mirror runtime_transport.h / NativeRuntimeTransport.
-    private static final int MAGIC_SNAPSHOT = 0x53524750, MAGIC_EVENTS = 0x45524750, VERSION = 31;
+    private static final int MAGIC_SNAPSHOT = 0x53524750, MAGIC_EVENTS = 0x45524750, VERSION = 32;
     private static final int OFF_BOOLS = 32, OFF_INTS = 80, OFF_DOUBLES = 120, OFF_PULSES = 136, OFF_STRINGS = 160;
     private static final int EVENT_HEADER = 32;
 
@@ -101,7 +101,8 @@ public final class NativeRuntimeTransportTest {
         require(snap.get(OFF_BOOLS + 40) == 0);        // gymRepeatEnabled slot 40
         require(snap.get(OFF_BOOLS + 41) == 0);        // managerPaused
         require(snap.get(OFF_BOOLS + 42) == 0);        // gymTodayRequested
-        for (int i = OFF_BOOLS + 43; i < OFF_INTS; i++) require(snap.get(i) == 0);  // 5 zero padding bytes after 43 bools
+        require(snap.get(OFF_BOOLS + 43) == 0);        // raidPremiumCatch (frame v32, 44 bools)
+        for (int i = OFF_BOOLS + 44; i < OFF_INTS; i++) require(snap.get(i) == 0);  // 4 zero padding bytes after 44 bools
         require(snap.getInt(OFF_INTS) == 0);           // battleOptions default 0
         require(Double.isNaN(snap.getDouble(OFF_DOUBLES)));         // latitude NaN -> null coord
         require(Double.isNaN(snap.getDouble(OFF_DOUBLES + 8)));     // longitude NaN
@@ -181,7 +182,6 @@ public final class NativeRuntimeTransportTest {
         Control.paused = false;
         t.tick();
         require(fake.lastSnapshot[OFF_BOOLS + 40] == 0);
-
         require(fake.lastSnapshot[OFF_BOOLS + 41] == 0);
         Control.todayRequested = true;
         t.tick();
@@ -189,6 +189,12 @@ public final class NativeRuntimeTransportTest {
         Control.todayRequested = false;
         t.tick();
         require(fake.lastSnapshot[OFF_BOOLS + 42] == 0);
+        Control.raidPremium = true;
+        t.tick();
+        require(fake.lastSnapshot[OFF_BOOLS + 43] == 1);
+        Control.raidPremium = false;
+        t.tick();
+        require(fake.lastSnapshot[OFF_BOOLS + 43] == 0);
 
         // 3. A valid event batch dispatches to Control exactly once (no replay on the next tick).
         fake.nextEvents = new FrameBuilder()
@@ -206,6 +212,10 @@ public final class NativeRuntimeTransportTest {
                    new long[]{bits(20.0), 7, 1, 9007199254740991L}, new String[0]).build();
         t.tick();
         require(Control.timestamp == 9007199254740991L && !t.isStopped());
+        int point = (751 << 16) | 1202;
+        fake.nextEvents = new FrameBuilder().baseSeq(2).event(60, new long[]{bits(37.5),bits(-122.25),7,12345678901L,point}, new String[0]).build();
+        t.tick();
+        require(Control.timestamp == 12345678901L && Control.screenXY == point && !t.isStopped());
 
         // 5. Validation / domain / type rejections all fault closed (stop + constant diagnostic, no secrets).
         requireFault(57, new long[]{bits(20.0), 7, 1, -1}, new String[0]);                 // negative long arg
@@ -213,6 +223,8 @@ public final class NativeRuntimeTransportTest {
         requireFault(57, new long[]{bits(20.0), 1L << 40, 1, 0}, new String[0]);            // int out of range
         requireFault(57, new long[]{bits(Double.POSITIVE_INFINITY), 7, 1, 0}, new String[0]); // nonfinite double
         requireFault(10 /*applyMapTap*/, new long[]{bits(91), bits(0), 1, 0, bits(100)}, new String[0]); // lat > 90
+        requireFault(60, new long[]{bits(0),bits(-181),7,100,point}, new String[0]);
+        requireFault(60, new long[]{bits(0),bits(0),7,-1,point}, new String[0]);
         requireFault(57, new long[]{bits(20.0), 7, 1, 0, 0}, new String[0]);                // wrong scalar arity
 
         // 6. Malformed frames fault: bad magic, negative native status.
