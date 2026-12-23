@@ -809,6 +809,9 @@ public final class Pad {
             } catch (IllegalArgumentException error) { speed.setError("Enter valid coordinates and a speed of 0 or 0.5–" + MotionEngine.MAX_SPEED_KMH + " km/h."); }
         })); dialog.show();styleTree(form);
     }
+    void openOverlayPositions(){if(!closed)OverlayPositions.show(activity,handles);}
+    void refreshOverlays(){if(!closed)refresh();}
+    void applyOverlayTheme(){if(!closed)applyTheme();}
     /** "Hide overlay": confirm first, naming the three-finger tap that shows the overlays again. */
     void confirmHideOverlays() {
         if(closed||layer.hidden()||activity.isFinishing()||activity.isDestroyed()||hideOverlaysDialog!=null)return;

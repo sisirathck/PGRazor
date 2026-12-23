@@ -1630,6 +1630,10 @@ public final class Control {
     }
     /** Opens the attached overlay's settings panel; the standalone preview shortcut uses this. */
     static void openSettings() { if (pad != null) pad.openSettings(); }
+    static void openOverlayPositions() { if (pad != null) pad.openOverlayPositions(); }
+    static void confirmHideOverlays() { if (pad != null) pad.confirmHideOverlays(); }
+    static void refreshOverlays() { if (pad != null) pad.refreshOverlays(); }
+    static void applyOverlayTheme() { if (pad != null) pad.applyOverlayTheme(); }
     public static void attach(Activity activity) {
         if (activity instanceof LogActivity || activity instanceof GoogleAuthActivity) return;
         if (activity.isFinishing() || activity.isDestroyed()) return;

@@ -433,6 +433,359 @@ public final class AutomationManagerDialog {
         };
     }
 
+    private static Runnable buildScreenOverlaysSection(final Activity activity, final Context ui,
+            final LinearLayout container, final Runnable[] refreshRef, final ManagerRules.Group sectionGroup) {
+        final String[] ivModes = {"Off", "Lv · 15/14/12", "Lv · IV", "Lv · IV · 15/14/12", "Lv · IV · 15/14/12 · PvP"};
+        final NearbyFeeds nearby = NearbyFeeds.get(ui);
+        final boolean[] syncing = {false};
+        final List<Runnable> painters = new ArrayList<>();
+        final List<CheckBox> allChecks = new ArrayList<>();
+        final List<TextView> allLabels = new ArrayList<>();
+
+        Runnable notifyChanged = () -> {
+            Control.refreshOverlays();
+            if (refreshRef[0] != null) refreshRef[0].run();
+        };
+
+        // Helper for compact sub-section headers inside Screen overlays.
+        java.util.function.Consumer<String> groupTitle = title -> {
+            TextView tv = AutomationDesign.eyebrow(ui, title);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.topMargin = Theme.dp(ui, allLabels.isEmpty() ? 2 : 10);
+            lp.bottomMargin = Theme.dp(ui, 3);
+            container.addView(tv, lp);
+            allLabels.add(tv);
+        };
+
+        // Helper for a CheckBox directly backed by a real setting.
+        java.util.function.BiConsumer<String, Object[]> addToggle = (label, hooks) -> {
+            @SuppressWarnings("unchecked")
+            java.util.function.BooleanSupplier getter = (java.util.function.BooleanSupplier) hooks[0];
+            @SuppressWarnings("unchecked")
+            java.util.function.Consumer<Boolean> setter = (java.util.function.Consumer<Boolean>) hooks[1];
+            CheckBox cb = new CheckBox(ui);
+            cb.setText(label);
+            cb.setTextSize(12.5f);
+            cb.setPadding(Theme.dp(ui, 2), Theme.dp(ui, 3), 0, Theme.dp(ui, 3));
+            container.addView(cb);
+            cb.setOnCheckedChangeListener((btn, checked) -> {
+                if (syncing[0]) return;
+                if (checked != getter.getAsBoolean()) {
+                    setter.accept(checked);
+                    notifyChanged.run();
+                }
+            });
+            allChecks.add(cb);
+            painters.add(() -> {
+                boolean on = getter.getAsBoolean();
+                if (cb.isChecked() != on) cb.setChecked(on);
+                cb.setTextColor(AutomationDesign.textPrimary());
+            });
+        };
+
+        // 1. Floating buttons & controls
+        groupTitle.accept("Floating buttons & controls");
+        TextView settingsNote = new TextView(ui);
+        settingsNote.setText("Main PGRazor Settings button always stays visible.");
+        settingsNote.setTextSize(11f);
+        settingsNote.setPadding(Theme.dp(ui, 4), 0, 0, Theme.dp(ui, 4));
+        container.addView(settingsNote);
+        painters.add(() -> settingsNote.setTextColor(AutomationDesign.textMuted()));
+
+        addToggle.accept("Show joystick", new Object[]{
+            (java.util.function.BooleanSupplier) Control::joystickVisible,
+            (java.util.function.Consumer<Boolean>) Control::setJoystickVisible
+        });
+        final TextView[] joySizeVal = new TextView[1];
+        final LinearLayout joySizeRow = AutomationDesign.subRow(ui, container, "Joystick size", joySizeVal, false, true, v -> {
+            String[] labels = {"Auto (scales with UI)", "Small (48 dp)", "Medium (64 dp)", "Large (80 dp)", "Extra large (96 dp)"};
+            int[] values = {Control.JOYSTICK_RADIUS_AUTO, 48, 64, 80, 96};
+            AlertDialog dlg = new AlertDialog.Builder(ui).setTitle("Joystick size")
+                .setItems(labels, (d, which) -> {
+                    Control.setJoystickRadius(values[which]);
+                    notifyChanged.run();
+                }).setNegativeButton("Cancel", null).create();
+            DialogLifecycle.bind(activity, dlg, () -> {});
+            dlg.show();
+            Theme.chrome(dlg);
+        });
+        painters.add(() -> {
+            int r = Control.joystickRadius();
+            joySizeVal[0].setText(r == Control.JOYSTICK_RADIUS_AUTO ? "Auto" : r + " dp");
+            joySizeVal[0].setTextColor(r == Control.JOYSTICK_RADIUS_AUTO ? AutomationDesign.textMuted() : AutomationDesign.teal());
+            joySizeRow.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
+                AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 8f)));
+        });
+
+        addToggle.accept("AM floating button", new Object[]{
+            (java.util.function.BooleanSupplier) AutomationManager::showActionButton,
+            (java.util.function.Consumer<Boolean>) AutomationManager::setShowActionButton
+        });
+        addToggle.accept("Autopilot button", new Object[]{
+            (java.util.function.BooleanSupplier) Control::vgpOverlay,
+            (java.util.function.Consumer<Boolean>) Control::setVgpOverlay
+        });
+        addToggle.accept("Autopilot status pill", new Object[]{
+            (java.util.function.BooleanSupplier) Control::vgpStatusOverlay,
+            (java.util.function.Consumer<Boolean>) Control::setVgpStatusOverlay
+        });
+        addToggle.accept("Keep-all overlay button", new Object[]{
+            (java.util.function.BooleanSupplier) Control::transferOverlayEnabled,
+            (java.util.function.Consumer<Boolean>) Control::setTransferOverlayEnabled
+        });
+        addToggle.accept("Minimal AMOLED moon icon", new Object[]{
+            (java.util.function.BooleanSupplier) Control::amoledIconVisible,
+            (java.util.function.Consumer<Boolean>) Control::setAmoledIconVisible
+        });
+        addToggle.accept("Floating screenshot button", new Object[]{
+            (java.util.function.BooleanSupplier) Control::screenshotButton,
+            (java.util.function.Consumer<Boolean>) Control::setScreenshotButton
+        });
+        addToggle.accept("Screenshot native mode (no overlays/IVs)", new Object[]{
+            (java.util.function.BooleanSupplier) Control::screenshotNative,
+            (java.util.function.Consumer<Boolean>) Control::setScreenshotNative
+        });
+
+        // 2. Map & status overlays
+        groupTitle.accept("Map & status overlays");
+        addToggle.accept("Cooldown overlay", new Object[]{
+            (java.util.function.BooleanSupplier) Control::cooldownOverlay,
+            (java.util.function.Consumer<Boolean>) Control::setCooldownOverlay
+        });
+        addToggle.accept("Local time overlay", new Object[]{
+            (java.util.function.BooleanSupplier) Control::localTimeOverlay,
+            (java.util.function.Consumer<Boolean>) Control::setLocalTimeOverlay
+        });
+        addToggle.accept("Count encounters (24h)", new Object[]{
+            (java.util.function.BooleanSupplier) Control::encounterCounter,
+            (java.util.function.Consumer<Boolean>) Control::setEncounterCounter
+        });
+        addToggle.accept("Encounter count on map", new Object[]{
+            (java.util.function.BooleanSupplier) Control::encounterOverlay,
+            (java.util.function.Consumer<Boolean>) Control::setEncounterOverlay
+        });
+        addToggle.accept("Nearby overlay", new Object[]{
+            (java.util.function.BooleanSupplier) () -> nearby.overlay() != NearbyFeeds.OVERLAY_OFF,
+            (java.util.function.Consumer<Boolean>) nearby::setOverlay
+        });
+        final TextView[] nearbyAlphaVal = new TextView[1];
+        final LinearLayout nearbyAlphaRow = AutomationDesign.subRow(ui, container, "Nearby background opacity", nearbyAlphaVal, false, true, v -> {
+            int[] values = {20, 40, 60, 80, 100};
+            String[] labels = {"20%", "40%", "60%", "80%", "100%"};
+            AlertDialog dlg = new AlertDialog.Builder(ui).setTitle("Nearby opacity")
+                .setItems(labels, (d, which) -> {
+                    nearby.setOverlayAlpha(values[which]);
+                    notifyChanged.run();
+                }).setNegativeButton("Cancel", null).create();
+            DialogLifecycle.bind(activity, dlg, () -> {});
+            dlg.show();
+            Theme.chrome(dlg);
+        });
+        final TextView[] nearbyTapVal = new TextView[1];
+        final LinearLayout nearbyTapRow = AutomationDesign.subRow(ui, container, "Nearby tap action", nearbyTapVal, false, true, v -> {
+            int next = nearby.overlayTap() == NearbyFeeds.TAP_TELEPORT ? NearbyFeeds.TAP_WALK : NearbyFeeds.TAP_TELEPORT;
+            nearby.setOverlayTap(next);
+            notifyChanged.run();
+        });
+        painters.add(() -> {
+            nearbyAlphaVal[0].setText(nearby.overlayAlpha() + "%");
+            nearbyAlphaVal[0].setTextColor(AutomationDesign.teal());
+            nearbyAlphaRow.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
+                AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 8f)));
+            nearbyTapVal[0].setText(nearby.overlayTap() == NearbyFeeds.TAP_TELEPORT ? "Teleport" : "Walk");
+            nearbyTapVal[0].setTextColor(AutomationDesign.teal());
+            nearbyTapRow.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
+                AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 8f)));
+        });
+        addToggle.accept("Show rewards pill", new Object[]{
+            (java.util.function.BooleanSupplier) Control::showRewards,
+            (java.util.function.Consumer<Boolean>) Control::setShowRewards
+        });
+        addToggle.accept("Buddy EP overlay", new Object[]{
+            (java.util.function.BooleanSupplier) BuddyEmotionSettings::overlaySetting,
+            (java.util.function.Consumer<Boolean>) BuddyEmotionSettings::setOverlay
+        });
+        addToggle.accept("Gym Slotter & Feeder overlay", new Object[]{
+            (java.util.function.BooleanSupplier) GymAutomationSettings::overlayEnabled,
+            (java.util.function.Consumer<Boolean>) GymAutomationSettings::setOverlay
+        });
+
+        // 3. Catch, egg & storage labels
+        groupTitle.accept("Catch, egg & storage labels");
+        addToggle.accept("Catch preview", new Object[]{
+            (java.util.function.BooleanSupplier) Control::catchPreview,
+            (java.util.function.Consumer<Boolean>) Control::setCatchPreview
+        });
+        addToggle.accept("Show catch chance", new Object[]{
+            (java.util.function.BooleanSupplier) Control::catchChanceShown,
+            (java.util.function.Consumer<Boolean>) Control::setCatchChanceShown
+        });
+        addToggle.accept("Catch berries & overlay", new Object[]{
+            (java.util.function.BooleanSupplier) Control::encounterBerryEnabled,
+            (java.util.function.Consumer<Boolean>) Control::setEncounterBerryEnabled
+        });
+        final TextView[] ivCatchVal = new TextView[1];
+        final LinearLayout ivCatchRow = AutomationDesign.subRow(ui, container, "Encounter IV label", ivCatchVal, false, true, v -> {
+            Control.setIvCatchMode(Control.nextIvMode(Control.ivCatchMode()));
+            notifyChanged.run();
+        });
+        final TextView[] ivOwnedVal = new TextView[1];
+        final LinearLayout ivOwnedRow = AutomationDesign.subRow(ui, container, "Pokémon stats IV label", ivOwnedVal, false, true, v -> {
+            Control.setIvOwnedMode(Control.nextIvMode(Control.ivOwnedMode()));
+            notifyChanged.run();
+        });
+        final TextView[] storageIvVal = new TextView[1];
+        final LinearLayout storageIvRow = AutomationDesign.subRow(ui, container, "Storage list IV label", storageIvVal, false, true, v -> {
+            Control.setStorageIvMode(Control.nextIvMode(Control.storageIvMode()));
+            notifyChanged.run();
+        });
+        painters.add(() -> {
+            int c = Control.ivCatchMode(), o = Control.ivOwnedMode(), s = Control.storageIvMode();
+            ivCatchVal[0].setText(c >= 0 && c < ivModes.length ? ivModes[c] : "Off");
+            ivCatchVal[0].setTextColor(c == 0 ? AutomationDesign.textMuted() : AutomationDesign.teal());
+            ivOwnedVal[0].setText(o >= 0 && o < ivModes.length ? ivModes[o] : "Off");
+            ivOwnedVal[0].setTextColor(o == 0 ? AutomationDesign.textMuted() : AutomationDesign.teal());
+            storageIvVal[0].setText(s >= 0 && s < ivModes.length ? ivModes[s] : "Off");
+            storageIvVal[0].setTextColor(s == 0 ? AutomationDesign.textMuted() : AutomationDesign.teal());
+            android.graphics.drawable.Drawable rowBg = AutomationDesign.card(ui,
+                AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 8f);
+            ivCatchRow.setBackground(SettingsUi.ripple(rowBg));
+            ivOwnedRow.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
+                AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 8f)));
+            storageIvRow.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
+                AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 8f)));
+        });
+        addToggle.accept("Egg Preview", new Object[]{
+            (java.util.function.BooleanSupplier) Control::eggPreview,
+            (java.util.function.Consumer<Boolean>) Control::setEggPreview
+        });
+
+        // 4. Appearance & privacy
+        groupTitle.accept("Appearance & privacy");
+        CheckBox darkCb = new CheckBox(ui);
+        darkCb.setText("Dark theme");
+        darkCb.setTextSize(12.5f);
+        darkCb.setPadding(Theme.dp(ui, 2), Theme.dp(ui, 3), 0, Theme.dp(ui, 3));
+        container.addView(darkCb);
+        darkCb.setOnCheckedChangeListener((btn, checked) -> {
+            if (syncing[0] || checked == Control.darkTheme()) return;
+            Control.setDarkTheme(checked);
+            Control.applyOverlayTheme();
+            if (refreshRef[0] != null) refreshRef[0].run();
+        });
+        allChecks.add(darkCb);
+        painters.add(() -> {
+            boolean on = Control.darkTheme();
+            if (darkCb.isChecked() != on) darkCb.setChecked(on);
+            darkCb.setTextColor(AutomationDesign.textPrimary());
+        });
+
+        final TextView[] scaleVal = new TextView[1];
+        final LinearLayout scaleRow = AutomationDesign.subRow(ui, container, "Overlay scale", scaleVal, false, true, v -> {
+            final int[] values = {100, 75, 50, 25};
+            String[] labels = {"100%", "75%", "50%", "25%"};
+            int selected = 0;
+            for (int i = 0; i < values.length; i++) if (values[i] == Control.uiScalePercent()) selected = i;
+            AlertDialog dlg = new AlertDialog.Builder(ui).setTitle("Overlay scale")
+                .setSingleChoiceItems(labels, selected, (d, which) -> {
+                    Control.setUiScalePercent(values[which]);
+                    notifyChanged.run();
+                    d.dismiss();
+                }).setNegativeButton("Cancel", null).create();
+            DialogLifecycle.bind(activity, dlg, () -> {});
+            dlg.show();
+            Theme.chrome(dlg);
+        });
+        painters.add(() -> {
+            scaleVal[0].setText(Control.uiScalePercent() + "%");
+            scaleVal[0].setTextColor(AutomationDesign.teal());
+            scaleRow.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
+                AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 8f)));
+        });
+
+        addToggle.accept("Conceal username", new Object[]{
+            (java.util.function.BooleanSupplier) Control::concealUsername,
+            (java.util.function.Consumer<Boolean>) Control::setConcealUsername
+        });
+        final TextView[] concealNameVal = new TextView[1];
+        final LinearLayout concealNameRow = AutomationDesign.subRow(ui, container, "Replacement name", concealNameVal, false, true, v -> {
+            EditText edit = new EditText(ui);
+            edit.setSingleLine(true);
+            edit.setText(Control.concealUsernameText());
+            AlertDialog dlg = new AlertDialog.Builder(ui).setTitle("Replacement name").setView(edit)
+                .setNeutralButton("Default", (d, w) -> {
+                    Control.setConcealUsernameText(Control.CONCEAL_USERNAME_DEFAULT);
+                    notifyChanged.run();
+                })
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Save", null).create();
+            DialogLifecycle.bind(activity, dlg, () -> {});
+            dlg.setOnShowListener(x -> {
+                Theme.style(edit);
+                Theme.chrome(dlg);
+                dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(w -> {
+                    String entered = edit.getText().toString().trim();
+                    if (!Control.validConcealUsernameText(entered)) {
+                        edit.setError("Enter 1–" + Control.CONCEAL_USERNAME_MAX_LEN + " letters or numbers.");
+                        return;
+                    }
+                    Control.setConcealUsernameText(entered);
+                    notifyChanged.run();
+                    dlg.dismiss();
+                });
+            });
+            dlg.show();
+        });
+        painters.add(() -> {
+            boolean on = Control.concealUsername();
+            concealNameVal[0].setText(Control.concealUsernameText());
+            concealNameVal[0].setTextColor(on ? AutomationDesign.teal() : AutomationDesign.textMuted());
+            concealNameRow.setAlpha(on ? 1f : 0.45f);
+            concealNameRow.setEnabled(on);
+            concealNameRow.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
+                AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 8f)));
+        });
+
+        // 5. Quick actions
+        groupTitle.accept("Quick actions");
+        final TextView[] posVal = new TextView[1];
+        final LinearLayout posRow = AutomationDesign.subRow(ui, container, "Overlay positions", posVal, false, true,
+            v -> Control.openOverlayPositions());
+        final TextView[] amoledVal = new TextView[1];
+        final LinearLayout amoledRow = AutomationDesign.subRow(ui, container, "Open Minimal AMOLED", amoledVal, false, true, v -> {
+            AodArchive.chooseManually();
+            Control.setPowerMode(1);
+            Control.refreshOverlays();
+        });
+        final TextView[] hideVal = new TextView[1];
+        final LinearLayout hideRow = AutomationDesign.subRow(ui, container, "Hide all overlays", hideVal, false, true,
+            v -> Control.confirmHideOverlays());
+        painters.add(() -> {
+            posVal[0].setText("Move / reset");
+            posVal[0].setTextColor(AutomationDesign.teal());
+            amoledVal[0].setText("Open");
+            amoledVal[0].setTextColor(AutomationDesign.teal());
+            hideVal[0].setText("3-finger restores");
+            hideVal[0].setTextColor(AutomationDesign.textMuted());
+            posRow.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
+                AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 8f)));
+            amoledRow.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
+                AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 8f)));
+            hideRow.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
+                AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 8f)));
+        });
+
+        return () -> {
+            syncing[0] = true;
+            for (TextView tv : allLabels) tv.setTextColor(AutomationDesign.textEyebrow());
+            for (Runnable p : painters) p.run();
+            int enabledCount = 0;
+            for (CheckBox cb : allChecks) if (cb.isChecked()) enabledCount++;
+            sectionGroup.update(enabledCount + "/" + allChecks.size() + " on", enabledCount > 0);
+            syncing[0] = false;
+        };
+    }
+
     /**
      * Builds the Auto-tag catches card inside Global Settings. Every rule (including Location /
      * country) is checked by default; the master switch starts off until enabled by the user.
@@ -1068,6 +1421,11 @@ public final class AutomationManagerDialog {
         rules.autoTag.addSearchKeywords("auto tag catches iv 100 90 80 shiny shadow dynamax gigantamax raid research bg background costume xxl xxs evolve gym gl ul ml pvp location country");
         final Runnable buildAutoTag = buildAutoTagSection(activity, ui, autoTagBox, refreshRef);
 
+        // --- 6. Screen overlays (Tier-2 Card: unified control center for all visual overlays) ---
+        LinearLayout overlaysBox = rules.screenOverlays.content;
+        rules.screenOverlays.addSearchKeywords("screen overlays display floating button joystick radius am autopilot status keep all transfer moon amoled screenshot native cooldown local time encounter count nearby opacity rewards buddy ep gym slotter feeder catch preview chance berry iv storage egg dark theme scale conceal username positions hide");
+        final Runnable buildScreenOverlays = buildScreenOverlaysSection(activity, ui, overlaysBox, refreshRef, rules.screenOverlays);
+
         // =========================================================================
         // D. PLAN PREVIEW AND FIXED DONE BUTTON
         // =========================================================================
@@ -1288,6 +1646,7 @@ public final class AutomationManagerDialog {
             rules.refresh();
             buildInventoryItems.run();
             buildAutoTag.run();
+            buildScreenOverlays.run();
             editor.refresh(this);
             previewSub.setText(buildPreviewLine(AutomationManager.activities(), decision));
 

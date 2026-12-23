@@ -35,6 +35,8 @@ public final class BuddyEmotionSettings {
     public static String config(){return preferences.config();}
     public static boolean enabled(){return preferences.enabled();}
     public static boolean overlayEnabled(){return preferences.enabled()&&preferences.overlay();}
+    static boolean overlaySetting(){return preferences.overlay();}
+    static void setOverlay(boolean on){set("Overlay",on);}
     private static void set(String key,Object value){preferences.set(key,String.valueOf(value));persist();}
     private static void persist(){Control.saveSettings();}
     /** Builds the same account-aware form used inline and in the modal. */

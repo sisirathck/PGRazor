@@ -30,7 +30,7 @@ final class ManagerRules {
     private final SharedPreferences store;
     private final List<Group> groups = new ArrayList<>();
     private final List<TextView> eyebrows = new ArrayList<>();
-    final Group global, area, spinManager, speed, controls, items, autoTag, activities;
+    final Group global, area, spinManager, speed, controls, items, autoTag, screenOverlays, activities;
     final TextView activitiesAddPill;
     final TextView activitiesCyclesPill;
 
@@ -63,6 +63,8 @@ final class ManagerRules {
             AutomationDesign.SectionIcon.KIND_BAG, null, null);
         autoTag = new Group(global.content, "auto-tag", "Auto-tag catches", null, false,
             AutomationDesign.SectionIcon.KIND_LINKS, null, null);
+        screenOverlays = new Group(global.content, "screen-overlays", "Screen overlays", null, false,
+            AutomationDesign.SectionIcon.KIND_BREAKS, null, null);
 
         TextView actEyebrow = AutomationDesign.eyebrow(ui, "Activities · Execution order");
         LinearLayout.LayoutParams aep = new LinearLayout.LayoutParams(-1, -2);
@@ -76,7 +78,7 @@ final class ManagerRules {
         activitiesAddPill = activities.headerAction;
         activitiesCyclesPill = activities.headerCycles;
 
-        global.update("6 sections", false);
+        global.update("7 sections", false);
     }
 
     /** Re-applies 3-tier surfaces, borders, icon badges, pills, and eyebrows after Theme.style(). */
@@ -88,7 +90,7 @@ final class ManagerRules {
     /** Expands matching Global Settings cards when filtering via search. */
     void filter(String query) {
         String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
-        Group[] sections = {area, spinManager, speed, controls, items, autoTag};
+        Group[] sections = {area, spinManager, speed, controls, items, autoTag, screenOverlays};
         if (q.isEmpty()) {
             global.card.setVisibility(View.VISIBLE);
             for (Group g : sections) {
