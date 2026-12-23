@@ -99,8 +99,36 @@ final class ManagerBattleOptions {
                 AutoRaidPreferences p = AutoRaid.preferences();
                 if (!saved.isEmpty()) p.read(saved);
                 IntSupplier tiers = mask("Raid tiers · none selects any", AutoRaidPreferences.TIER_LABELS, p.tierMask);
-                EditText bosses = field("Boss Dex IDs, comma separated · blank for any", p.bosses);
-                EditText limits = field("Optional caps within the raid limit (Dex:count)", p.bossLimits);
+                final org.json.JSONObject[] names = {null};
+                Button bosses = new Button(ui);
+                bosses.setAllCaps(false);
+                Button limits = new Button(ui);
+                limits.setAllCaps(false);
+                Runnable refreshBosses = () -> {
+                    bosses.setText("Raid bosses: " + raidBossSummary(p.bosses, names[0]));
+                    int limited = AutoRaidPreferences.bossLimitMap(p.bossLimits).size();
+                    limits.setText("Per-boss limits: " + (limited == 0 ? "None" : limited + " set"));
+                    limits.setVisibility(p.bosses == null || p.bosses.isEmpty() ? android.view.View.GONE : android.view.View.VISIBLE);
+                };
+                bosses.setOnClickListener(v -> PokemonSpeciesDialog.showRaidLineup(
+                    activity, "Raid bosses", "bosses", AutoRaidPreferences.MAX_BOSSES, tiers.getAsInt(),
+                    () -> p.bosses, value -> {
+                        p.bosses = AutoRaidPreferences.normalizeBosses(value);
+                        p.bossLimits = AutoRaidPreferences.normalizeBossLimits(p.bossLimits, p.bosses);
+                        refreshBosses.run();
+                    }, null, "Any boss (no selection)"));
+                limits.setOnClickListener(v -> showRaidBossLimits(p, names[0], refreshBosses));
+                box.addView(bosses);
+                box.addView(limits);
+                refreshBosses.run();
+                new Thread(() -> {
+                    org.json.JSONObject loaded = PokemonSpeciesDialog.readNames(activity);
+                    activity.runOnUiThread(() -> {
+                        if (activity.isFinishing() || activity.isDestroyed()) return;
+                        names[0] = loaded;
+                        refreshBosses.run();
+                    });
+                }, "pgrazor-am-raid-names").start();
                 IntSupplier players = number("Minimum players", p.minPlayers);
                 IntSupplier wait = number("Lobby wait (seconds)", p.waitSeconds);
                 travel(p.walk, AutoRaidPreferences.DISTANCE_CHOICES_KM, p.maxDistanceKm,
@@ -113,8 +141,8 @@ final class ManagerBattleOptions {
                 serialize = count -> {
                     p.maxRaids = count;
                     p.tierMask = tiers.getAsInt();
-                    p.bosses = AutoRaidPreferences.normalizeBosses(bosses.getText().toString());
-                    p.bossLimits = AutoRaidPreferences.normalizeBossLimits(limits.getText().toString(), p.bosses);
+                    p.bosses = AutoRaidPreferences.normalizeBosses(p.bosses);
+                    p.bossLimits = AutoRaidPreferences.normalizeBossLimits(p.bossLimits, p.bosses);
                     p.minPlayers = players.getAsInt();
                     p.waitSeconds = wait.getAsInt();
                     p.validate();
@@ -187,6 +215,86 @@ final class ManagerBattleOptions {
         for (int i = 0; i < values.length; i++) if (values[i] == current) spinner.setSelection(i);
         box.addView(spinner);
         return () -> values[spinner.getSelectedItemPosition()];
+    }
+
+    private static String raidBossSummary(String bosses, org.json.JSONObject names) {
+        if (bosses == null || bosses.isEmpty()) return "Any";
+        String[] ids = bosses.split(",");
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < Math.min(3, ids.length); i++) {
+            if (i > 0) out.append(", ");
+            String name = names == null ? "" : names.optString(ids[i], "");
+            out.append(name.isEmpty() ? "#" + ids[i] : name);
+        }
+        if (ids.length > 3) out.append(" +").append(ids.length - 3).append(" more");
+        return out.toString();
+    }
+
+    private void showRaidBossLimits(AutoRaidPreferences p, org.json.JSONObject names, Runnable refresh) {
+        if (p.bosses == null || p.bosses.isEmpty()) return;
+        LinearLayout body = new LinearLayout(ui);
+        body.setOrientation(LinearLayout.VERTICAL);
+        int pad = Theme.dp(ui, 16);
+        body.setPadding(pad, Theme.dp(ui, 8), pad, 0);
+        TextView help = new TextView(ui);
+        help.setText("Raids per boss. Blank = no limit.");
+        body.addView(help);
+        java.util.TreeMap<Integer, Integer> limits = AutoRaidPreferences.bossLimitMap(p.bossLimits);
+        java.util.List<Integer> ids = new java.util.ArrayList<>();
+        java.util.List<EditText> edits = new java.util.ArrayList<>();
+        for (String token : p.bosses.split(",")) {
+            int id = Integer.parseInt(token);
+            LinearLayout row = new LinearLayout(ui);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            TextView label = new TextView(ui);
+            String name = names == null ? "" : names.optString(token, "");
+            label.setText(name.isEmpty() ? "#" + id : name);
+            EditText edit = new EditText(ui);
+            edit.setSingleLine(true);
+            edit.setHint("No limit");
+            edit.setInputType(InputType.TYPE_CLASS_NUMBER);
+            Integer n = limits.get(id);
+            if (n != null) edit.setText(String.valueOf(n));
+            row.addView(label, new LinearLayout.LayoutParams(0, -2, 1f));
+            row.addView(edit, new LinearLayout.LayoutParams(Theme.dp(ui, 110), -2));
+            body.addView(row);
+            ids.add(id);
+            edits.add(edit);
+        }
+        ScrollView scroll = new ScrollView(ui);
+        scroll.addView(body);
+        android.app.AlertDialog d = new android.app.AlertDialog.Builder(ui)
+            .setTitle("Per-boss limits").setView(scroll)
+            .setPositiveButton("Save", null).setNeutralButton("Clear", null).setNegativeButton("Cancel", null).create();
+        DialogLifecycle.bind(activity, d, null);
+        d.setOnShowListener(x -> {
+            Theme.style(body);
+            Theme.chrome(d);
+            Theme.card(d);
+            d.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener(w -> {
+                for (EditText e : edits) e.setText("");
+            });
+            d.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(w -> {
+                StringBuilder out = new StringBuilder();
+                for (int i = 0; i < ids.size(); i++) {
+                    String text = edits.get(i).getText().toString().trim();
+                    if (text.isEmpty()) continue;
+                    int n;
+                    try { n = Integer.parseInt(text); } catch (NumberFormatException e) { n = 0; }
+                    if (n < AutoRaidPreferences.MAX_RAIDS_MIN || n > AutoRaidPreferences.MAX_RAIDS_MAX) {
+                        edits.get(i).setError(AutoRaidPreferences.MAX_RAIDS_MIN + "-" + AutoRaidPreferences.MAX_RAIDS_MAX);
+                        return;
+                    }
+                    if (out.length() > 0) out.append(',');
+                    out.append(ids.get(i)).append(':').append(n);
+                }
+                p.bossLimits = out.toString();
+                refresh.run();
+                d.dismiss();
+            });
+        });
+        d.show();
     }
 
     private IntSupplier mask(String title, String[] labels, int initial) {
