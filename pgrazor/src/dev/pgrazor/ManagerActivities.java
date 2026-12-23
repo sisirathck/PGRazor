@@ -37,7 +37,8 @@ final class ManagerActivities {
         this.activity = activity;
         this.ui = body.getContext();
         installUiBridge();
-        body.setPadding(Theme.dp(ui, 12), Theme.dp(ui, 2), Theme.dp(ui, 12), Theme.dp(ui, 12));
+        int inset = Theme.dp(ui, phone ? 6 : 12);
+        body.setPadding(inset, Theme.dp(ui, 2), inset, inset);
 
         cards = column();
         cards.setShowDividers(LinearLayout.SHOW_DIVIDER_MIDDLE);
@@ -54,8 +55,7 @@ final class ManagerActivities {
         footerAdd.setStateListAnimator(null);
         footerAdd.setElevation(0);
         footerAdd.setOnClickListener(v -> openAddPicker());
-        if (phone) footerAdd.setMinHeight(Theme.dp(ui, 48));
-        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(-1, phone ? -2 : Theme.dp(ui, 40));
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(-1, Theme.dp(ui, 40));
         alp.topMargin = Theme.dp(ui, 8);
         body.addView(footerAdd, alp);
         styleFooterAdd();
@@ -194,7 +194,7 @@ final class ManagerActivities {
         if (key.toString().equals(rendered)) return;
         rendered = key.toString();
         cards.removeAllViews();
-        footerAdd.setVisibility(active || steps.size() >= AutomationManagerPlan.LIMIT ? View.GONE : View.VISIBLE);
+        footerAdd.setVisibility(active || (phone && steps.size() < 3) || steps.size() >= AutomationManagerPlan.LIMIT ? View.GONE : View.VISIBLE);
 
         if (steps.isEmpty()) {
             LinearLayout emptyCard = column();
@@ -219,7 +219,8 @@ final class ManagerActivities {
             LinearLayout row = new LinearLayout(ui);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(Theme.dp(ui, 6), Theme.dp(ui, 9), Theme.dp(ui, 8), Theme.dp(ui, 9));
+            if (phone) row.setPadding(0, Theme.dp(ui, 4), 0, Theme.dp(ui, 4));
+            else row.setPadding(Theme.dp(ui, 6), Theme.dp(ui, 9), Theme.dp(ui, 8), Theme.dp(ui, 9));
             row.setMinimumHeight(Theme.dp(ui, 56));
             row.setBackground(isCurrent
                 ? AutomationDesign.tier2ActiveBackground(ui)
@@ -227,19 +228,10 @@ final class ManagerActivities {
             row.setTag(step);
             cards.addView(row, new LinearLayout.LayoutParams(-1, -2));
 
-            // Keep the outer row as the tagged drag target and click handler.
-            LinearLayout details = row;
-            if (phone && !active) {
-                row.setOrientation(LinearLayout.VERTICAL);
-                details = new LinearLayout(ui);
-                details.setGravity(Gravity.CENTER_VERTICAL);
-                row.addView(details, -1, -2);
-            }
-
             // ⋮⋮ drag grip handle
             AutomationDesign.GripDots grip = new AutomationDesign.GripDots(ui, step.title());
             grip.setVisibility(active ? View.GONE : View.VISIBLE);
-            details.addView(grip, new LinearLayout.LayoutParams(Theme.dp(ui, phone ? 48 : 22), Theme.dp(ui, phone ? 48 : 38)));
+            row.addView(grip, new LinearLayout.LayoutParams(Theme.dp(ui, phone ? 32 : 22), Theme.dp(ui, phone ? 48 : 38)));
             if (!active) reorder.grip(row, grip);
 
             // Priority number badge (1, 2, 3...)
@@ -257,7 +249,7 @@ final class ManagerActivities {
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(Theme.dp(ui, 24), Theme.dp(ui, 24));
             blp.leftMargin = active ? Theme.dp(ui, 4) : Theme.dp(ui, 2);
             blp.rightMargin = Theme.dp(ui, 9);
-            details.addView(badge, blp);
+            row.addView(badge, blp);
 
             // Title + crisp 1-line summary (+ inline daily status pill for EZ Button Dailies)
             LinearLayout textCol = column();
@@ -298,27 +290,42 @@ final class ManagerActivities {
                 sub.setText(summary.toString());
                 sub.setTextSize(11.5f);
                 sub.setTextColor(isCurrent ? AutomationDesign.teal() : AutomationDesign.textMuted());
-                sub.setSingleLine(!phone);
-                if (phone) sub.setMaxLines(2);
+                sub.setSingleLine(true);
                 sub.setEllipsize(TextUtils.TruncateAt.END);
                 textCol.addView(sub);
             }
-            details.addView(textCol, new LinearLayout.LayoutParams(0, -2, 1f));
+            row.addView(textCol, new LinearLayout.LayoutParams(0, -2, 1f));
 
-            if (!active) {
-                LinearLayout actions = row;
-                if (phone) {
-                    actions = new LinearLayout(ui);
-                    actions.setGravity(Gravity.END);
-                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-                    lp.topMargin = Theme.dp(ui, 6);
-                    row.addView(actions, lp);
-                }
-                addRowAction(actions, "⚙", "Configure " + step.title(), AutomationDesign.teal(),
+            if (!active && phone) {
+                TextView more = new TextView(ui);
+                more.setText("⋮");
+                more.setTextSize(20f);
+                more.setTextColor(AutomationDesign.teal());
+                more.setGravity(Gravity.CENTER);
+                more.setContentDescription("Options for " + step.title());
+                more.setOnClickListener(anchor -> {
+                    android.widget.PopupMenu menu = new android.widget.PopupMenu(ui, anchor);
+                    menu.getMenu().add("Configure").setOnMenuItemClickListener(item -> {
+                        edit(index, step);
+                        return true;
+                    });
+                    menu.getMenu().add("Duplicate").setOnMenuItemClickListener(item -> {
+                        duplicateAt(index);
+                        return true;
+                    });
+                    menu.getMenu().add("Delete").setOnMenuItemClickListener(item -> {
+                        confirmDelete(step);
+                        return true;
+                    });
+                    menu.show();
+                });
+                row.addView(more, Theme.dp(ui, 44), Theme.dp(ui, 48));
+            } else if (!active) {
+                addRowAction(row, "⚙", "Configure " + step.title(), AutomationDesign.teal(),
                     () -> edit(index, step));
-                addRowAction(actions, "⧉", "Duplicate " + step.title(), AutomationDesign.teal(),
+                addRowAction(row, "⧉", "Duplicate " + step.title(), AutomationDesign.teal(),
                     () -> duplicateAt(index));
-                addRowAction(actions, "×", "Delete " + step.title(), AutomationDesign.danger(),
+                addRowAction(row, "×", "Delete " + step.title(), AutomationDesign.danger(),
                     () -> confirmDelete(step));
             }
 
@@ -343,7 +350,7 @@ final class ManagerActivities {
         button.setContentDescription(label);
         button.setFocusable(true);
         button.setOnClickListener(v -> action.run());
-        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(Theme.dp(ui, phone ? 48 : 40), Theme.dp(ui, phone ? 48 : 44));
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(Theme.dp(ui, 40), Theme.dp(ui, 44));
         size.leftMargin = Theme.dp(ui, 3);
         row.addView(button, size);
     }

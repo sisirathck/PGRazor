@@ -1060,7 +1060,7 @@ public final class AutomationManagerDialog {
         android.content.res.Configuration config = ui.getResources().getConfiguration();
         final boolean phone = phoneLayout(ui);
         final boolean stackControls = phone && (config.screenWidthDp < 360 || config.fontScale > 1.1f);
-        final int target = Theme.dp(ui, phone ? 48 : 40);
+        final int target = Theme.dp(ui, 40);
 
         // Keep only Done fixed so the controls and plan share the phone's scroll viewport.
         final LinearLayout root = new LinearLayout(ui);
@@ -1090,18 +1090,12 @@ public final class AutomationManagerDialog {
 
         TextView titleTv = new TextView(ui);
         titleTv.setText("Automation Manager");
-        titleTv.setTextSize(18f);
+        titleTv.setTextSize(phone ? 15f : 18f);
         titleTv.setTypeface(Theme.medium());
         titleTv.setSingleLine(!phone);
         if (phone) titleTv.setMaxLines(2);
         titleTv.setEllipsize(TextUtils.TruncateAt.END);
-        if (stackControls) {
-            titleTv.setGravity(Gravity.CENTER);
-            titleTv.setPadding(0, 0, 0, Theme.dp(ui, 6));
-            topHeader.addView(titleTv, 0, new LinearLayout.LayoutParams(-1, -2));
-        } else {
-            titleRow.addView(titleTv, new LinearLayout.LayoutParams(0, -2, 1f));
-        }
+        titleRow.addView(titleTv, new LinearLayout.LayoutParams(0, -2, 1f));
 
         final TextView searchBtn = headerChip(ui, "⌕", "Search settings");
         LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(-2, -2);
@@ -1120,12 +1114,6 @@ public final class AutomationManagerDialog {
 
         if (phone) {
             for (TextView chip : new TextView[]{searchBtn, helpBtn, amMapBtn}) {
-                if (stackControls) {
-                    LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) chip.getLayoutParams();
-                    lp.width = 0;
-                    lp.weight = 1f;
-                    if (chip == searchBtn) lp.leftMargin = 0;
-                }
                 chip.setMinimumWidth(target);
                 chip.setMinimumHeight(target);
             }
@@ -1240,7 +1228,7 @@ public final class AutomationManagerDialog {
                 return false;
             });
         }
-        statusCard.addView(console, -1, Theme.dp(ui, 54));
+        statusCard.addView(console, -1, Theme.dp(ui, phone ? 42 : 54));
 
         // Primary Start / Stop CTA
         final Button enabled = new Button(ui);
@@ -1494,13 +1482,13 @@ public final class AutomationManagerDialog {
 
         final LinearLayout bottomBar = new LinearLayout(ui);
         bottomBar.setOrientation(LinearLayout.VERTICAL);
-        bottomBar.setPadding(Theme.dp(ui, 14), Theme.dp(ui, phone ? 5 : 10), Theme.dp(ui, 14), Theme.dp(ui, phone ? 5 : 12));
+        bottomBar.setPadding(Theme.dp(ui, 14), Theme.dp(ui, phone ? 4 : 10), Theme.dp(ui, 14), Theme.dp(ui, phone ? 4 : 12));
         root.addView(bottomBar, new LinearLayout.LayoutParams(-1, -2));
 
         final LinearLayout previewRow = new LinearLayout(ui);
         previewRow.setOrientation(LinearLayout.HORIZONTAL);
         previewRow.setGravity(Gravity.CENTER_VERTICAL);
-        previewRow.setMinimumHeight(Theme.dp(ui, phone ? 48 : 44));
+        previewRow.setMinimumHeight(Theme.dp(ui, phone ? 40 : 44));
         previewRow.setPadding(Theme.dp(ui, 12), Theme.dp(ui, 8), Theme.dp(ui, 12), Theme.dp(ui, 8));
         previewRow.setClickable(true);
         previewRow.setFocusable(true);
@@ -1534,11 +1522,11 @@ public final class AutomationManagerDialog {
         doneBtn.setTypeface(Theme.medium());
         doneBtn.setStateListAnimator(null);
         doneBtn.setElevation(0);
-        doneBtn.setMinHeight(Theme.dp(ui, phone ? 48 : 44));
+        doneBtn.setMinHeight(Theme.dp(ui, phone ? 40 : 44));
         doneBtn.setOnClickListener(v -> {
             if (dialogRef[0] != null) dialogRef[0].dismiss();
         });
-        bottomBar.addView(doneBtn, new LinearLayout.LayoutParams(-1, phone ? -2 : Theme.dp(ui, 44)));
+        bottomBar.addView(doneBtn, new LinearLayout.LayoutParams(-1, Theme.dp(ui, phone ? 40 : 44)));
 
         // =========================================================================
         // STYLING & LIVE REFRESH
@@ -1850,6 +1838,12 @@ public final class AutomationManagerDialog {
         dialog.setOnShowListener(d -> {
             Theme.style(root);
             Theme.chrome(dialog);
+            if (phone) {
+                // This page already supplies its own gutters inside the dialog.
+                int id = ui.getResources().getIdentifier("customPanel", "id", "android");
+                View panel = id == 0 ? null : dialog.findViewById(id);
+                if (panel != null) panel.setPadding(0, 0, 0, 0);
+            }
             applyVisuals.run();
             Window w = dialog.getWindow();
             if (w != null) {
