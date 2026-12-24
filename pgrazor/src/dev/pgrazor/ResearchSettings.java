@@ -180,14 +180,15 @@ public final class ResearchSettings {
         fill[0].run();
 
         ScrollView scroll = new ScrollView(ui); scroll.addView(body);
-        AlertDialog dialog = new AlertDialog.Builder(ui).setTitle("Research").setView(scroll)
+        AlertDialog dialog = Theme.builder(ui).setTitle("Research").setView(scroll)
             .setPositiveButton("Done", null).create();
         Handler handler = new Handler(Looper.getMainLooper());
         Runnable refresh = new Runnable() {
             public void run() { if (dialog.isShowing()) { status.setText(status()); handler.postDelayed(this, 1000); } }
         };
-        DialogLifecycle.bind(activity, dialog, () -> handler.removeCallbacks(refresh));
+        DialogNavigation.bind(activity, dialog, DialogNavigation.Page.RESEARCH, scroll, search, null, () -> handler.removeCallbacks(refresh));
         dialog.setOnShowListener(d -> {
+            Theme.applyPanelMinimumWidth(dialog);
             Theme.style(body); Theme.chrome(dialog);
             Theme.card(dialog);
             handler.post(refresh);

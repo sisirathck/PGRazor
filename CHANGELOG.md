@@ -2,31 +2,29 @@
 
 ## Unreleased
 
-- AMOLED shows the current Automation Manager activity in a dedicated card. The Activity section lists completed, pending and skipped steps, retries, elapsed time per step and skip reasons.
-
-- Added a floating screenshot button under Display & Performance. Native mode saves the game without PGRazor overlays or IV labels. Hold the button to open screenshot settings.
-
-- Automation Manager adds a rolling 2,400-spin budget per account with manual usage, remaining spins, and a pause after the same known refusal at two different PokéStops.
-
-- Automation Manager scrolls its controls, settings, activities and plan preview together on smaller screens. Done stays visible.
-
-- PokéStop spin diagnostics record the game's returned result code when available.
-
-- Automation Manager requests both scans immediately, starts with configured ranges for one minute and displays live ranges and waiting reasons on the map.
-
-- The floating AM control shows Start or Stop, the current plan activity, and live catch status.
-
-- Automation Manager shows Traveling while walking to a Daily Route. Catch and Spin can run during the approach. New Lucky Egg and Star Piece activations wait until the approach ends.
-
-- Automation Manager lets Daily Route inherit or override walking speed and catch and spin radii. Daily Adventure Incense walks use the actual time left on the active incense.
-
-- Standalone Area Catch works with Auto Throw and Catch on Map off.
-
-- Automation Manager adds ordered EZ Button Dailies and Auto-walk activities, per-step overrides, saved Global Rules sections, live progress and named presets.
-
-- Automation Manager’s **Batch Catch** uses Smart Catch to pick and catch the first Pokémon, then catches nearby Pokémon within its radius even when Auto Throw, Catch on Map and manual Area Catch are off. **Smart Catch** uses Autopilot’s catch rules with an independent, single-encounter speed setting.
-
 - **Automation Manager** adds a manager-owned **Auto Area Catch** radius for Autopilot. In **Settings → Automation → Automation Manager**, enable the manager and choose 0–50 m. While it is active, Autopilot only catches within that distance of your current position; 0 pauses catching while spinning continues. Shiny Scanner temporarily suspends the catch radius and keeps the saved value. Standalone Autopilot keeps its own settings.
+
+### New features
+
+- **iPlateau** joins Feeds with its World map and Hundo Monitor. Sign in with Discord to use the monitor’s 100% IV sightings in Shiny Sniper.
+- **Acrylic UI** adds optional translucent menus and dialogs in both themes. Quick Access can also show icons only. Thanks to @Archit-barge for [#118](https://github.com/jpitty03/PGRazor/pull/118).
+- **Keep Max Battle Pokémon** protects Max Battle catches and Pokémon with an unknown catch origin from auto-transfer. Turn it on under Pokémon & Transfer → Always keep. Thanks to @luisleineweber for [#140](https://github.com/jpitty03/PGRazor/pull/140).
+- **Auto Rocket** lets you choose which Shadow Pokémon to catch. It skips unwanted leads and checks the reward before using a berry or throwing a ball. Thanks to @yijian0905 for [#120](https://github.com/jpitty03/PGRazor/pull/120).
+- **Map and Nearby** show possible Shadow Pokémon catches at Rocket stops with icons and names. A ✨ marks Pokémon that can be shiny, and the date shows when the lineup was last retrieved. Thanks to @luisleineweber for [#144](https://github.com/jpitty03/PGRazor/pull/144).
+
+### Improvements & fixes
+
+- More **PGRazor windows** now pick up where you left off after switching apps, including your scroll position, selections and unsaved edits.
+- **Quick menu** customization now shows each shortcut’s icon and lets you choose how many rows to display before scrolling. Light Acrylic menus have better contrast.
+- **Smart battling** chooses counters for all three slots in Team GO Rocket battles against grunts, leaders and Giovanni. It puts a counter to the likely opener first. Thanks to @luisleineweber for [#137](https://github.com/jpitty03/PGRazor/pull/137).
+- **Auto Rocket** runs more smoothly when opening stops and leaving battles. Settings backups now restore your **Catch only** species selection.
+- **PokéStop Tour** now saves the Visit only count when you finish or stop a tour. Stamp and spin progress stays separate.
+- **Skip cutscenes** now skips Stamp Rally introductions. Auto Gym and Auto Raid wait for the weekly reward button to become available before claiming rewards.
+- Turning off **Hide the 3D world** restores the full map, even after you open other screens while the map is hidden. Thanks to @luisleineweber for [#134](https://github.com/jpitty03/PGRazor/pull/134).
+- **Pokémon storage** refreshes visible IVs when you change the IV format or hide or show the overlay. Thanks to @luisleineweber for [#143](https://github.com/jpitty03/PGRazor/pull/143).
+- Hold the **Autopilot** button to cycle between catching and spinning, catching only, and spinning only. Power Spot collection stays unchanged. Thanks to @7sarus for [#44](https://github.com/jpitty03/PGRazor/pull/44).
+- **Settings backups** now include saved GPX routes. Importing replaces routes with matching names and keeps your other routes. Thanks to @luisleineweber for [#139](https://github.com/jpitty03/PGRazor/pull/139).
+- The new [security policy](SECURITY.md) explains how to report vulnerabilities privately. Thanks to @HarryHicks for [#127](https://github.com/jpitty03/PGRazor/pull/127).
 
 ## v0.3.30
 

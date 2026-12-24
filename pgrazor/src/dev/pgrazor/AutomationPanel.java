@@ -96,19 +96,19 @@ public final class AutomationPanel {
         task(ui, group, holder, recolor, "auto-evolve.png", false, "Mass Evolve", "Evolves a tagged group of Pokémon",
                 BatchEvolutionSettings.enabled(), () -> BatchEvolutionSettings.show(activity));
         flush(ui, body, group);
-        ScrollView scroll = new ScrollView(ui);
-        scroll.addView(body);
-        AlertDialog dialog = new AlertDialog.Builder(ui).setTitle("Automation").setView(scroll)
-                .setPositiveButton("Close", null).create();
+        ScrollView scroll = new ScrollView(ui); scroll.addView(body);
+        AlertDialog dialog = Theme.builder(ui).setTitle("Automation").setView(scroll)
+            .setPositiveButton("Close", null).create();
         holder[0] = dialog;
-        DialogLifecycle.bind(activity, dialog, null);
+        DialogNavigation.bind(activity, dialog, DialogNavigation.Page.AUTOMATION, scroll, null);
         dialog.setOnShowListener(d -> {
             Theme.style(body);
-            Theme.chrome(dialog);
-            for (Runnable r : recolor)
-                r.run(); // after style(), which inks every label alike
-            Theme.card(dialog);
+            for (Runnable r : recolor) r.run();  // after style(), which inks every label alike
+            // Size the window before applying Acrylic. At creation Android can report MATCH_PARENT;
+            // styling that first and narrowing it afterwards skips the floating-window blur setup.
             fitWidth(dialog, body);
+            Theme.chrome(dialog);
+            Theme.card(dialog);
         });
         dialog.show();
     }
@@ -324,21 +324,12 @@ public final class AutomationPanel {
         EditText headingInput = new EditText(ui); headingInput.setSingleLine(true);
         headingInput.setInputType(InputType.TYPE_CLASS_NUMBER); headingInput.setText(defaultHeading());
         body.addView(headingInput);
-        TextView status = new TextView(ui);
-        status.setText(incenseStatus());
-        body.addView(status);
-        Button start = new Button(ui);
-        start.setAllCaps(false);
-        start.setText("Start session");
-        body.addView(start);
-        Button stop = new Button(ui);
-        stop.setAllCaps(false);
-        stop.setText("Stop session");
-        body.addView(stop);
-        ScrollView scroll = new ScrollView(ui);
-        scroll.addView(body);
-        AlertDialog dialog = new AlertDialog.Builder(ui).setTitle("Daily Incense Session").setView(scroll)
-                .setPositiveButton("Close", null).create();
+        TextView status = new TextView(ui); status.setText(incenseStatus()); body.addView(status);
+        Button start = new Button(ui); start.setAllCaps(false); start.setText("Start session"); body.addView(start);
+        Button stop = new Button(ui); stop.setAllCaps(false); stop.setText("Stop session"); body.addView(stop);
+        ScrollView scroll = new ScrollView(ui); scroll.addView(body);
+        AlertDialog dialog = Theme.builder(ui).setTitle("Daily Incense Session").setView(scroll)
+            .setPositiveButton("Close", null).create();
         Handler handler = new Handler(Looper.getMainLooper());
         Runnable update = () -> {
             boolean running = OneShotAutomation.incenseRunning() || EzDailies.running();
@@ -421,25 +412,14 @@ public final class AutomationPanel {
         pinap.setChecked(false);
         body.addView(pinap);
         EditText pinapReserve = numberField(ui, "50");
-        TextView pinapLabel = new TextView(ui);
-        pinapLabel.setText("Pinap Berry reserve (0–1000)");
-        body.addView(pinapLabel);
-        body.addView(pinapReserve);
-        TextView status = new TextView(ui);
-        status.setText(OneShotAutomation.remoteFeedStatus());
-        body.addView(status);
-        Button start = new Button(ui);
-        start.setAllCaps(false);
-        start.setText("Start feed");
-        body.addView(start);
-        Button stop = new Button(ui);
-        stop.setAllCaps(false);
-        stop.setText("Stop feed");
-        body.addView(stop);
-        ScrollView scroll = new ScrollView(ui);
-        scroll.addView(body);
-        AlertDialog dialog = new AlertDialog.Builder(ui).setTitle("Remote Gym Feeding").setView(scroll)
-                .setPositiveButton("Close", null).create();
+        TextView pinapLabel = new TextView(ui); pinapLabel.setText("Pinap Berry reserve (0–1000)"); body.addView(pinapLabel); body.addView(pinapReserve);
+        TextView status = new TextView(ui); status.setText(OneShotAutomation.remoteFeedStatus()); body.addView(status);
+        Button start = new Button(ui); start.setAllCaps(false); start.setText("Start feed"); body.addView(start);
+        Button stop = new Button(ui); stop.setAllCaps(false); stop.setText("Stop feed"); body.addView(stop);
+        ScrollView scroll = new ScrollView(ui); scroll.addView(body);
+        AlertDialog dialog = Theme.builder(ui).setTitle("Remote Gym Feeding").setView(scroll)
+            .setPositiveButton("Close", null).create();
+>>>>>>> origin/main
         Handler handler = new Handler(Looper.getMainLooper());
         Runnable update = () -> {
             boolean running = OneShotAutomation.remoteFeedRunning();

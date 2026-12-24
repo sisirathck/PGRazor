@@ -87,7 +87,10 @@ public final class ShundoSniper {
     private static final Object LOCK = new Object();
     private static volatile boolean enabled;
     private static boolean finishingEncounter;
-    private static boolean useFeed = true, useLive = true, usePogo = true;
+    private static boolean useFeed = true, useLive = true, usePogo = true, usePlateau;
+    private static String plateauNote = "";
+    private static IPlateauData plateauSnapshot;
+    private static long plateauGeneration;
     // The species to search for (dex numbers); empty means every species.
     private static final java.util.TreeSet<Integer> species = new java.util.TreeSet<>();
     private static int gapSeconds = DEFAULT_GAP;
@@ -188,6 +191,7 @@ public final class ShundoSniper {
             useFeed = !"false".equals(p.getProperty("shundoFeed"));
             useLive = !"false".equals(p.getProperty("shundoLive"));
             usePogo = !"false".equals(p.getProperty("shundoPogo"));
+            usePlateau = "true".equals(p.getProperty("shundoIPlateau"));
             species.clear(); species.addAll(parseSpecies(p.getProperty("shundoSpecies", "")));
             gapSeconds = gap(p.getProperty("shundoGap", String.valueOf(DEFAULT_GAP)));
             walkToTargets = "true".equals(p.getProperty("shundoWalk"));
@@ -205,6 +209,7 @@ public final class ShundoSniper {
             p.setProperty("shundoFeed", String.valueOf(useFeed));
             p.setProperty("shundoLive", String.valueOf(useLive));
             p.setProperty("shundoPogo", String.valueOf(usePogo));
+            p.setProperty("shundoIPlateau", String.valueOf(usePlateau));
             p.setProperty("shundoSpecies", speciesList());
             p.setProperty("shundoGap", String.valueOf(gapSeconds));
             p.setProperty("shundoWalk", String.valueOf(walkToTargets));
@@ -296,7 +301,7 @@ public final class ShundoSniper {
         int count;
         synchronized (LOCK) {
             species.clear(); species.addAll(parseSpecies(value)); count = species.size();
-            liveNote = feedNote = pogoNote = "";
+            liveNote = feedNote = pogoNote = plateauNote = "";
             if (count > 0) candidates.values().removeIf(t -> !species.contains(t.dex));
             lastFeed = lastLive = nextLive = nextPogo = nextMoonani = nextShared = 0; liveGen++; pogoTurn = 0;
             if (enabled && target == null && destination == null) status = looking();
@@ -311,7 +316,7 @@ public final class ShundoSniper {
             if (minIv == value) { if (after != null) after.run(); return; }
             if (catchAll && value < minIv) offerPassed();
             minIv = value; candidates.clear();
-            liveNote = feedNote = pogoNote = "";
+            liveNote = feedNote = pogoNote = plateauNote = "";
             lastFeed = lastLive = nextLive = nextPogo = nextMoonani = nextShared = 0; liveGen++; pogoTurn = 0;
             if (enabled && target == null && destination == null) status = looking();
         }
@@ -325,7 +330,7 @@ public final class ShundoSniper {
         synchronized (LOCK) {
             if (maxKm == value) return;
             maxKm = value;
-            liveNote = feedNote = pogoNote = "";
+            liveNote = feedNote = pogoNote = plateauNote = "";
             candidates.values().removeIf(t -> t.located() && outOfRange(t.lat, t.lon));
             lastFeed = lastLive = nextLive = nextPogo = nextMoonani = nextShared = 0; liveGen++; pogoTurn = 0;
             if (enabled && target == null && destination == null) status = looking();
@@ -478,6 +483,7 @@ public final class ShundoSniper {
         if(on&&AutoMax.running()){Toast.makeText(context,"Stop Auto Max first.",Toast.LENGTH_SHORT).show();return;}
         if(on&&AutoGym.running()){Toast.makeText(context,"Stop Auto Gym first.",Toast.LENGTH_SHORT).show();return;}
         if(on&&StampRally.running()){Toast.makeText(context,"Stop PokéStop Tour first.",Toast.LENGTH_SHORT).show();return;}
+        if (on && !hasSource()) { Toast.makeText(context, "Pick a connected source first.", Toast.LENGTH_SHORT).show(); return; }
         if (on && !LiveShare.ready()) {
             synchronized (LOCK) { stopLocked(LiveShare.unavailable()); }
             if (context instanceof Activity && !LiveShare.serverPaused()) {
@@ -516,7 +522,8 @@ public final class ShundoSniper {
     private static void resetRunLocked() {
         dark = false; readinessWait = "";
         finishingEncounter = false;
-        liveNote = feedNote = pogoNote = "";
+        plateauSnapshot = null;
+        liveNote = feedNote = pogoNote = plateauNote = "";
         holding = go = heldShiny = heldBackground = false; targetSince = 0;
         if (walk != null) walk.cancel(Control.engine);
         walk = null; destination = target = null;
@@ -786,6 +793,73 @@ public final class ShundoSniper {
         }
     }
 
+    private static boolean hasSource() {
+        synchronized (LOCK) { return useFeed || useLive || usePogo || (usePlateau && IPlateauFeed.connected()); }
+    }
+
+    static void plateauDisconnected() {
+        synchronized (LOCK) { if (!usePlateau) return; }
+        selectPlateau(false);
+    }
+
+    private static void selectPlateau(boolean on) {
+        synchronized (LOCK) {
+            usePlateau = on && IPlateauFeed.connected();
+            plateauSnapshot = null;
+            plateauNote = "";
+            if (!usePlateau) {
+                candidates.values().removeIf(t -> IPlateauData.NAME.equals(t.source));
+                if (destination != null && IPlateauData.NAME.equals(destination.source)) {
+                    if (walk != null) walk.cancel(Control.engine);
+                    walk = null; destination = null;
+                }
+                if (target != null && IPlateauData.NAME.equals(target.source) && !go)
+                    done("iPlateau switched off");
+                if (!hasSource() && (enabled || resumeAt != 0)) stopLocked("No connected sources selected.");
+            }
+        }
+        Control.saveSettings();
+    }
+
+    // Read only the monitor. The world map uses opaque IDs unsuitable for native encounters.
+    private static void readPlateau(SniperSharing run, long now) {
+        IPlateauData data;
+        long generation;
+        synchronized (LOCK) {
+            if (!usePlateau || !IPlateauFeed.connected() || session != run || !run.allowed() || !LiveShare.ready()) return;
+            IPlateauFeed.refresh(app);
+            data = IPlateauFeed.latest();
+            if (data == null || data.stale) {
+                if (plateauSnapshot != null) {
+                    candidates.values().removeIf(t -> IPlateauData.NAME.equals(t.source));
+                    plateauSnapshot = null;
+                }
+                plateauNote = "iPlateau: " + IPlateauFeed.message();
+                return;
+            }
+            generation = liveGen;
+            if (plateauSnapshot == data && plateauGeneration == generation) return;
+            // Drop disappeared rows when the monitor rolls over. Other feeds own their own targets.
+            candidates.values().removeIf(t -> IPlateauData.NAME.equals(t.source));
+        }
+        int matched = 0;
+        for (IPlateauData.Spawn row : data.rows) {
+            if (row.expires <= now + MIN_LEFT_MS) continue;
+            String name = speciesName(row.dex, row.name);
+            synchronized (LOCK) {
+                if (session != run || generation != liveGen || !usePlateau || !IPlateauFeed.connected()
+                        || !LiveShare.ready() || data != IPlateauFeed.latest()) return;
+                matched += add(run, row.id, row.dex, name, IPlateauData.NAME, row.lat, row.lon, row.expires, null);
+            }
+        }
+        synchronized (LOCK) {
+            if (session != run || generation != liveGen || !usePlateau || data != IPlateauFeed.latest()) return;
+            plateauSnapshot = data;
+            plateauGeneration = generation;
+            plateauNote = "iPlateau: " + matched + " matched of " + data.rows.size() + (data.limited ? " · limited" : "");
+        }
+    }
+
     // Both PGRazor checks precede third-party requests, even when candidates are already queued.
     private static void fetch(SniperSharing run, long now, double lat, double lon) {
         LiveFeedClient liveClient; PogoFeedClient pogoClient; boolean wantLive, wantPogo, wantFeed, checkFeed;
@@ -836,6 +910,7 @@ public final class ShundoSniper {
             if (!run.allowed()) status = looking();
             run.accepted();
         }
+        readPlateau(run, now);
         if (wantLive && liveClient != null && now >= liveDue && (!localSearch || liveClient.localWaitMs() == 0)) {
             try {
                 if (!liveClient.signedIn()) {
@@ -1165,6 +1240,7 @@ public final class ShundoSniper {
             // The player can stop, restart, or change settings while this is queued on the UI thread.
             if (destination != chosen) return;
             if (!ready || !LiveShare.ready() || busy || walking != walkToTargets || candidates.get(chosen.encounter) != chosen
+                    || (IPlateauData.NAME.equals(chosen.source) && (plateauSnapshot == null || plateauSnapshot != IPlateauFeed.latest()))
                     || (walking && !ShundoWalk.reachable(km, Control.engine.speedKmh,
                         System.currentTimeMillis(), chosen.expiresAt, MIN_LEFT_MS))) {
                 destination = null;
@@ -1278,8 +1354,7 @@ public final class ShundoSniper {
 
     /** Start or stop from the on-map card; starting needs at least one feed ticked. */
     static void toggle(Activity activity) {
-        boolean useAny; synchronized (LOCK) { useAny = useFeed || useLive || usePogo; }
-        if (!enabled && !useAny) { show(activity); return; }
+        if (!enabled && !hasSource()) { show(activity); return; }
         if (enabled) AutomationManager.onSniperStoppedByUser();
         setEnabled(activity, !enabled);
     }
@@ -1331,6 +1406,7 @@ public final class ShundoSniper {
             if (!status.isEmpty()) b.append(status);
             if (enabled && useLive && !liveNote.isEmpty()) b.append('\n').append(liveNote);
             if (enabled && useFeed && !feedNote.isEmpty()) b.append('\n').append(feedNote);
+            if (enabled && usePlateau && !plateauNote.isEmpty()) b.append('\n').append(plateauNote);
             if (enabled && usePogo && !pogoNote.isEmpty()) b.append('\n').append(pogoNote);
             b.append(b.length() > 0 ? "\n" : "").append("This session: checked ").append(activityStats.checked).append(" · shiny ").append(activityStats.shinies).append(" · caught ").append(activityStats.caught);
             activityStats.appendRecent(b);
@@ -1339,6 +1415,45 @@ public final class ShundoSniper {
     }
 
     public static void show(Activity activity) {
+        Control.openSniper(activity);
+    }
+
+    /** Plain navigation data only. Reopening the UI must not start Sniper or commit the picker. */
+    static final class DialogState {
+        final int scrollY;
+        final SpeciesPickerDraft species;
+        DialogState(int scrollY, SpeciesPickerDraft species) {
+            this.scrollY = scrollY;
+            this.species = species;
+        }
+    }
+
+    /** The current Pad owns the dialog and its picker, even when Settings isn't open. */
+    static final class DialogSession {
+        private AlertDialog dialog;
+        private ScrollView scroll;
+        private PokemonSpeciesDialog.Session editors;
+
+        DialogState save() {
+            if (dialog == null || !dialog.isShowing()) return null;
+            return new DialogState(scroll.getScrollY(), editors.snapshot());
+        }
+
+        void show(Activity activity, DialogState previous) {
+            if (dialog != null && dialog.isShowing()) return;
+            showDialog(activity, this, previous);
+        }
+
+        void close() {
+            if (editors != null) editors.close();
+            if (dialog != null && dialog.isShowing()) dialog.dismiss();
+            dialog = null;
+            scroll = null;
+            editors = null;
+        }
+    }
+
+    private static void showDialog(Activity activity, DialogSession session, DialogState previous) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         Context ui = Theme.wrap(activity);
         LinearLayout body = new LinearLayout(ui); body.setOrientation(LinearLayout.VERTICAL);
@@ -1374,6 +1489,20 @@ public final class ShundoSniper {
         synchronized (LOCK) { feedBox.setChecked(useFeed); liveBox.setChecked(useLive); pogoBox.setChecked(usePogo); }
         TextView sources = new TextView(ui); sources.setText("Sources"); sources.setPadding(0, pad / 2, 0, 0);
         body.addView(sources); body.addView(feedBox); body.addView(liveBox); body.addView(pogoBox);
+        IPlateauFeed.recheck(activity);
+        CheckBox plateauBox = new CheckBox(ui);
+        body.addView(plateauBox);
+        Runnable updatePlateau = () -> {
+            boolean linked = IPlateauFeed.connected();
+            boolean selected;
+            synchronized (LOCK) { selected = linked && usePlateau; }
+            plateauBox.setEnabled(linked);
+            plateauBox.setChecked(selected);
+            String label = "iPlateau (100% IV only)" + (linked ? "" : " · " + IPlateauFeed.message());
+            if (!label.contentEquals(plateauBox.getText())) plateauBox.setText(label);
+        };
+        updatePlateau.run();
+        plateauBox.setOnClickListener(v -> selectPlateau(plateauBox.isChecked()));
         android.widget.Button liveIntervalButton = new android.widget.Button(ui); liveIntervalButton.setAllCaps(false);
         android.widget.Button liveAreaButton = new android.widget.Button(ui); liveAreaButton.setAllCaps(false);
         TextView distanceHelp = new TextView(ui);
@@ -1407,14 +1536,15 @@ public final class ShundoSniper {
         updateCoverage.run();
         android.widget.Button speciesButton = new android.widget.Button(ui); speciesButton.setAllCaps(false);
         speciesButton.setText(speciesLabel()); body.addView(speciesButton);
-        speciesButton.setOnClickListener(v -> SmartCatchSpeciesDialog.show(activity, "Shiny Sniper species", "species", MAX_SPECIES,
+        PokemonSpeciesDialog.Session editors = new PokemonSpeciesDialog.Session();
+        editors.bind(SpeciesPickerDraft.Setting.SNIPER, speciesButton, activity, "Shiny Sniper species", MAX_SPECIES,
             ShundoSniper::speciesList, ShundoSniper::setSpecies, () -> {
                 speciesButton.setText(speciesLabel()); updateCoverage.run();
-            }));
+            }, "All species (no selection)");
         android.widget.Button minIvButton = new android.widget.Button(ui); minIvButton.setAllCaps(false);
         minIvButton.setText(minIvLabel()); body.addView(minIvButton);
         minIvButton.setOnClickListener(v -> {
-            AlertDialog choose = ChoiceList.attach(new AlertDialog.Builder(ui).setTitle("Min IV")
+            AlertDialog choose = ChoiceList.attach(Theme.builder(ui).setTitle("Min IV")
                 .setNegativeButton("Cancel", null).create(), MIN_IV_LABELS, i -> setMinIv(MIN_IVS[i], () -> {
                     minIvButton.setText(minIvLabel()); updateCoverage.run();
                 }));
@@ -1451,7 +1581,7 @@ public final class ShundoSniper {
             Control.saveSettings();
         });
         gapButton.setOnClickListener(v -> {
-            AlertDialog choose = ChoiceList.attach(new AlertDialog.Builder(ui).setTitle("Time between teleports")
+            AlertDialog choose = ChoiceList.attach(Theme.builder(ui).setTitle("Time between teleports")
                 .setNegativeButton("Cancel", null).create(), GAP_LABELS, i -> {
                     synchronized (LOCK) { gapSeconds = GAPS[i]; }
                     Control.saveSettings(); gapButton.setText(gapLabel());
@@ -1465,7 +1595,7 @@ public final class ShundoSniper {
         maxKmButton.setText(maxKmLabel()); body.addView(maxKmButton);
         body.addView(distanceHelp);
         maxKmButton.setOnClickListener(v -> {
-            AlertDialog choose = ChoiceList.attach(new AlertDialog.Builder(ui).setTitle("Max distance from start")
+            AlertDialog choose = ChoiceList.attach(Theme.builder(ui).setTitle("Max distance from start")
                 .setNegativeButton("Cancel", null).create(), MAX_KM_LABELS, i -> {
                     setMaxKm(MAX_KMS[i]); maxKmButton.setText(maxKmLabel()); updateCoverage.run();
                 });
@@ -1478,7 +1608,7 @@ public final class ShundoSniper {
         extraButton.setOnClickListener(v -> {
             String[] labels = new String[EXTRA_MINS.length];
             for (int i = 0; i < labels.length; i++) labels[i] = EXTRA_MINS[i] == 0 ? "None" : "+" + EXTRA_MINS[i] + " min";
-            AlertDialog choose = ChoiceList.attach(new AlertDialog.Builder(ui).setTitle("Extra wait after cooldown")
+            AlertDialog choose = ChoiceList.attach(Theme.builder(ui).setTitle("Extra wait after cooldown")
                 .setNegativeButton("Cancel", null).create(), labels, i -> {
                     synchronized (LOCK) { extraMin = EXTRA_MINS[i]; }
                     Control.saveSettings(); extraButton.setText(extraLabel());
@@ -1490,7 +1620,7 @@ public final class ShundoSniper {
         });
         liveIntervalButton.setText(liveIntervalLabel()); body.addView(liveIntervalButton);
         liveIntervalButton.setOnClickListener(v -> {
-            AlertDialog choose = ChoiceList.attach(new AlertDialog.Builder(ui).setTitle("LivePokeMap refresh")
+            AlertDialog choose = ChoiceList.attach(Theme.builder(ui).setTitle("LivePokeMap refresh")
                 .setNegativeButton("Cancel", null).create(), ShundoPacing.LIVE_INTERVAL_LABELS, i -> {
                     int chosen = ShundoPacing.LIVE_INTERVALS[i];
                     synchronized (LOCK) {
@@ -1534,7 +1664,7 @@ public final class ShundoSniper {
         TextView state = new TextView(ui); state.setText(statusText()); state.setPadding(0, pad / 2, 0, 0); body.addView(state);
         on.setOnClickListener(v -> {
             boolean start = !enabled;
-            if (start && !useFeed && !useLive && !usePogo) { Toast.makeText(activity, "Pick a source first.", Toast.LENGTH_SHORT).show(); return; }
+            if (start && !hasSource()) { Toast.makeText(activity, "Pick a source first.", Toast.LENGTH_SHORT).show(); return; }
             setEnabled(activity, start); on.setText(startLabel()); state.setText(statusText());
         });
         allBox.setOnCheckedChangeListener((v, checked) -> { setCatchAll(checked); state.setText(statusText()); });
@@ -1544,12 +1674,13 @@ public final class ShundoSniper {
         pogoBox.setOnCheckedChangeListener((v, checked) -> { synchronized (LOCK) { usePogo = checked; nextPogo = 0; } Control.saveSettings(); });
 
         ScrollView scroll = new ScrollView(ui); scroll.addView(body);
-        AlertDialog dialog = new AlertDialog.Builder(ui).setTitle("Shiny Sniper").setView(scroll).setPositiveButton("Done", null).create();
+        AlertDialog dialog = Theme.builder(ui).setTitle("Shiny Sniper").setView(scroll).setPositiveButton("Done", null).create();
         Runnable refresh = new Runnable() {
             public void run() {
                 if (!dialog.isShowing()) return;
                 on.setText(startLabel());
                 state.setText(statusText());
+                updatePlateau.run();
                 boolean signedIn = SniperAccess.signedIn(activity);
                 access.setText(signedIn ? "" : SniperAccess.status(activity));
                 accessButton.setText(signedIn ? "Sign out" : SniperAccess.linking() ? "Waiting…" : "Sign in");
@@ -1558,13 +1689,25 @@ public final class ShundoSniper {
                 main.postDelayed(this, 1000);
             }
         };
-        DialogLifecycle.bind(activity, dialog, () -> main.removeCallbacks(refresh));
+        DialogLifecycle.bind(activity, dialog, () -> {
+            main.removeCallbacks(refresh);
+            // A delayed dismiss from a previous window must not close its replacement.
+            if (session.dialog == dialog) session.close();
+        });
         dialog.setOnShowListener(d -> {
             Theme.style(body); Theme.chrome(dialog);
             warning.setTextColor(Theme.warn());
             Theme.card(dialog);
             main.post(refresh);
         });
+        session.dialog = dialog;
+        session.scroll = scroll;
+        session.editors = editors;
         dialog.show();
+        if (previous != null) {
+            scroll.post(() -> { if (dialog.isShowing()) scroll.scrollTo(0, previous.scrollY); });
+            if (dialog.isShowing()) Control.event("sniper-window-restored", "Shiny Sniper");
+            editors.restore(previous.species);
+        }
     }
 }

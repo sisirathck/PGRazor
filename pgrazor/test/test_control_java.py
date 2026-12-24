@@ -106,6 +106,7 @@ public class Activity extends android.content.Context {
 }''',
     'android/app/Application.java': '''package android.app;
 public class Application extends android.content.Context {
+ public java.io.File getCacheDir(){throw new UnsupportedOperationException("Cache not exercised");}
  public java.io.File getFilesDir(){throw new UnsupportedOperationException("Files not exercised");}
  public java.io.File getExternalFilesDir(String type){return null;}
  public int checkSelfPermission(String permission){return 0;}
@@ -225,7 +226,7 @@ public class AccountProfiles {
  public static void logoutFailed(){} static void signInResetComplete(){} static void sessionSaved(){}
 }""",
     'dev/pgrazor/Pad.java': '''package dev.pgrazor;
-public class Pad {public final android.app.Activity activity; public Pad(android.app.Activity a){activity=a;latest=this;} public void close(){} public void openSettings(){} public void openOverlayPositions(){} public void confirmHideOverlays(){} public void refreshOverlays(){} public void applyOverlayTheme(){} public void confirmStopRoute(){} public void confirmMapTeleport(double lat,double lon,int mode,int epoch){teleports++;destination=lat;} public void holdReady(){}
+public class Pad {public final android.app.Activity activity; public Pad(android.app.Activity a){activity=a;latest=this;} public void close(){} public void openSettings(){} public void openOverlayPositions(){} public void confirmHideOverlays(){} public void refreshOverlays(){} public void applyOverlayTheme(){} public void openSniper(){sniperOpens++;} public int sniperOpens; public void confirmStopRoute(){} public void confirmMapTeleport(double lat,double lon,int mode,int epoch){teleports++;destination=lat;} public void holdReady(){}
  public int teleports; public double destination;
  public static class Screen {}
  public static Pad latest;
@@ -404,7 +405,8 @@ class ControlJavaTests(unittest.TestCase):
                 source.write_text(text, encoding='utf-8')
                 sources.append(source)
             sources.extend(ROOT / 'src/dev/pgrazor' / name for name in (
-                'Control.java', 'SpinManager.java', 'MapCatchStatus.java', 'MotionEngine.java', 'LocationState.java', 'GameRoutesController.java', 'ManagerPois.java',
+                'Control.java', 'SpinManager.java', 'RocketLineups.java', 'RaidLineup.java',
+                'MapCatchStatus.java', 'MotionEngine.java', 'LocationState.java', 'GameRoutesController.java', 'ManagerPois.java',
                 'CameraHeadingState.java', 'CameraSteering.java', 'JoystickVisibilityState.java',
                 'BerryPriority.java', 'MapTapSequence.java', 'CooldownState.java',
                 'VgpController.java', 'CatchOutcomeController.java', 'OverlayLayerState.java', 'SettingsWriter.java', 'SmartCatchPreferences.java', 'AutoWalkPlanner.java', 'AutomationManagerPlan.java', 'AutomationStepRegistry.java', 'AutomationManagerPreferences.java', 'AutoTagPreferences.java', 'AutomationManager.java', 'SmartItems.java', 'VgpTriggerPreferences.java', 'SessionStatsHistory.java', 'GymAutomationPreferences.java', 'BuddyEmotionPreferences.java', 'ResearchPreferences.java',
