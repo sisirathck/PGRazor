@@ -20,6 +20,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -601,6 +603,10 @@ final class ScreenBlankOverlay {
             ?"MMM d, yyyy  ·  HH:mm:ss":"MMM d, yyyy  ·  h:mm:ss a",Locale.getDefault()).format(new Date(time));
     }
 
+    private String sessionDay(long time){
+        return new SimpleDateFormat("MMM d, yyyy",Locale.getDefault()).format(new Date(time));
+    }
+
     private String savedSummary(org.json.JSONObject entry)throws org.json.JSONException{
         long start=entry.getLong("start"),end=entry.getLong("end");
         String summary=sessionDate(start)+"\n"+(entry.optBoolean("managed")?"Automation Manager":"AMOLED")
@@ -652,27 +658,44 @@ final class ScreenBlankOverlay {
                 java.io.File[] files=AodArchive.list(directory);
                 handler.post(()->{
                     if(page!=archivePage||!AodArchive.verified(account))return;
-                    String message=files.length==0?"No previous sessions saved.":"Newest first  ·  Tap a session for details";
+                    String message=files.length==0?"No previous sessions saved.":"Grouped by day  ·  Tap a session for details";
                     note.setText(AodArchive.writeFailed()?"Could not save the last update. Check storage.":message);
+                    final List<java.io.File> sessions=new ArrayList<>();
+                    final List<String> rows=new ArrayList<>();
+                    String previousDay=null;
+                    for(java.io.File file:files){
+                        long start=AodArchive.start(file);
+                        String day=sessionDay(start);
+                        if(!day.equals(previousDay)){
+                            rows.add(day);
+                            sessions.add(null);
+                            previousDay=day;
+                        }
+                        rows.add("    "+sessionDate(start).substring(day.length()).trim()+"    ›");
+                        sessions.add(file);
+                    }
                     list.setAdapter(new android.widget.BaseAdapter(){
-                        public int getCount(){return files.length;}
-                        public java.io.File getItem(int i){return files[i];}
+                        public int getCount(){return rows.size();}
+                        public java.io.File getItem(int i){return sessions.get(i);}
                         public long getItemId(int i){return i;}
                         public View getView(int i,View recycled,ViewGroup parent){
                             TextView label=recycled==null?new TextView(activity):(TextView)recycled;
-                            label.setTextColor(WHITE);
-                            size(label,14);
-                            label.setPadding(0,dp(18),0,dp(18));
-                            label.setText(sessionDate(AodArchive.start(files[i]))+"    ›");
+                            boolean heading=sessions.get(i)==null;
+                            label.setTextColor(heading?MINT:WHITE);
+                            size(label,heading?13:14);
+                            label.setTypeface(heading?Theme.medium():Typeface.DEFAULT);
+                            label.setPadding(0,dp(heading?12:18),0,dp(heading?6:18));
+                            label.setText(rows.get(i));
                             return label;
                         }
                     });
                     list.setOnItemClickListener((parent,view,index,id)->{
+                        if(sessions.get(index)==null)return;
                         if(!AodArchive.verified(account))return;
                         list.setEnabled(false);
                         AodArchive.IO.execute(()->{
                             try{
-                                org.json.JSONObject record=AodArchive.read(files[index]);
+                                org.json.JSONObject record=AodArchive.read(sessions.get(index));
                                 AodCatches rows=AodCatches.restore(record);
                                 handler.post(()->{
                                     if(page!=archivePage||!AodArchive.verified(account))return;
