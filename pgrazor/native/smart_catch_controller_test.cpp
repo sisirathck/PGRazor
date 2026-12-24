@@ -77,10 +77,15 @@ void confirm_berry_then_throw(){
 }
 void assert_clean(){PgrVgpControllerSample s{};assert(api->sample(&s)==0);if(s.roots||!roots.empty())std::fprintf(stderr,"roots=%llu handles=%zu phase=%u idle_clock=%llu\n",(unsigned long long)s.roots,roots.size(),s.phase,(unsigned long long)idle_clock);assert(s.roots==0&&roots.empty());}
 }
+extern "C" void pgr_vgp_attempt_radii(int *catch_m, int *spin_m);
 extern "C" int pgr_smart_parse_settings(const char *text,size_t len,PgrSmartSettings *out){
  if(!out)return PGR_SMART_ERR_NULL_ARG;*out={};out->enabled=len>3&&text&&text[0]=='1'&&text[2]=='1';if(out->enabled&&std::string(text,len).find('L')!=std::string::npos)out->speed=5;
  out->auto_area_catch_m = -1;
- out->auto_area_spin_m = std::string(text,len) == "managed spin" ? 35 : -1;
+ out->auto_area_spin_m = std::string(text,len) == "managed spin" ? 35
+     : std::string(text,len) == "managed spin 30" ? 30
+     : std::string(text,len) == "managed spin 10" ? 10 : -1;
+ if (std::string(text,len) == "managed catch 25") out->auto_area_catch_m = 25;
+ if (std::string(text,len) == "managed catch 12") out->auto_area_catch_m = 12;
  return 0;
 }
 extern "C" int pgr_smart_ensure_bound(uint64_t owner){assert(owner==tid);return 0;}
@@ -235,6 +240,65 @@ int main(){
   DSC.at = dsc_at;
   DSC.enumerate = dsc_enumerate;
   CND.inspect = cnd_inspect;
+ }
+ // Rolled attempt radii are bounded by the configured slider max and disabled at or below 15 m.
+ {
+  resetScenario();
+  smart_text = "managed spin 30";
+  g_count = 0;
+  auto spin = makeTick();
+  spin.mask = 2;
+  spin.flags |= PGR_VGC_TF_MAP_VISIBLE | PGR_VGC_TF_ROLL_SPIN;
+  // Wait past the spin lane cooldown left by the 3-stop sweep above.
+  const uint64_t readyDeadline = clock_ms() + 1500;
+  for (;;) {
+   auto o = run(spin);
+   int cm = -1, sm = -1;
+   pgr_vgp_attempt_radii(&cm, &sm);
+   if (sm != 0) {
+    assert(sm >= 15 && sm <= 30 && cm == 0);
+    break;
+   }
+   assert(clock_ms() < readyDeadline);
+   usleep(20000);
+  }
+  for (int i = 0; i < 64; ++i) {
+   auto o = run(spin);
+   int cm = -1, sm = -1;
+   pgr_vgp_attempt_radii(&cm, &sm);
+   if (!(sm >= 15 && sm <= 30 && cm == 0)) {
+    std::fprintf(stderr, "spin roll i=%d sm=%d cm=%d status=%u phase=%u\n", i, sm, cm, o.status, o.phase);
+    assert(false);
+   }
+  }
+  smart_text = "managed spin 10";
+  run(spin);
+  {
+   int cm = -1, sm = -1;
+   pgr_vgp_attempt_radii(&cm, &sm);
+   assert(sm == 0 && cm == 0);
+  }
+  smart_text = "managed catch 25";
+  auto ctick = makeTick();
+  ctick.mask = 1;
+  ctick.flags |= PGR_VGC_TF_MAP_VISIBLE | PGR_VGC_TF_ROLL_CATCH;
+  for (int i = 0; i < 64; ++i) {
+   run(ctick);
+   int cm = -1, sm = -1;
+   pgr_vgp_attempt_radii(&cm, &sm);
+   assert(cm >= 15 && cm <= 25 && sm == 0);
+  }
+  smart_text = "managed catch 12";
+  run(ctick);
+  {
+   int cm = -1, sm = -1;
+   pgr_vgp_attempt_radii(&cm, &sm);
+   assert(cm == 0 && sm == 0);
+  }
+  ctick.mask = 0;
+  run(ctick);
+  assert_clean();
+  smart_text = "1;1;3;0;1;1500;30;3;1;";
  }
  {const int thrown=selected_calls,berries=berry_calls;
   begin_wait();assert(api->stop(tid)==0);assert_clean();next_poll();step();assert(selected_calls==thrown&&berry_calls==berries);assert_clean();}

@@ -36,6 +36,13 @@ public final class AutomationManagerDialog {
     private AutomationManagerDialog() {}
 
     /** Helper for a clean slider header: left label + optional range hint + right teal readout. */
+    private static String randomizeRadiusLabel(int catchM, int spinM) {
+        return "Roll a new radius per attempt (Catch "
+            + AutomationManagerPreferences.formatAttemptRadius(catchM)
+            + ", Spin "
+            + AutomationManagerPreferences.formatAttemptRadius(spinM) + ")";
+    }
+
     private static TextView[] sliderHeader(Context ui, LinearLayout parent, String title, String rangeHint, int topDp) {
         LinearLayout header = new LinearLayout(ui);
         header.setOrientation(LinearLayout.HORIZONTAL);
@@ -1074,7 +1081,9 @@ public final class AutomationManagerDialog {
         // =========================================================================
         final LinearLayout topHeader = new LinearLayout(ui);
         topHeader.setOrientation(LinearLayout.VERTICAL);
-        topHeader.setPadding(Theme.dp(ui, 14), Theme.dp(ui, 12), Theme.dp(ui, 14), Theme.dp(ui, 10));
+        int pageGutter = phone ? 10 : 14;
+        topHeader.setPadding(Theme.dp(ui, pageGutter), Theme.dp(ui, phone ? 10 : 12),
+            Theme.dp(ui, pageGutter), Theme.dp(ui, phone ? 8 : 10));
         page.addView(topHeader, new LinearLayout.LayoutParams(-1, -2));
 
         LinearLayout titleRow = new LinearLayout(ui);
@@ -1288,7 +1297,9 @@ public final class AutomationManagerDialog {
         // =========================================================================
         final LinearLayout body = new LinearLayout(ui);
         body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(Theme.dp(ui, 12), Theme.dp(ui, 12), Theme.dp(ui, 12), Theme.dp(ui, 12));
+        int bodyGutter = phone ? 8 : 12;
+        body.setPadding(Theme.dp(ui, bodyGutter), Theme.dp(ui, phone ? 8 : 12),
+            Theme.dp(ui, bodyGutter), Theme.dp(ui, phone ? 8 : 12));
         page.addView(body, new LinearLayout.LayoutParams(-1, -2));
 
         final ManagerActivities[] editorRef = new ManagerActivities[1];
@@ -1440,7 +1451,9 @@ public final class AutomationManagerDialog {
         lanes.addView(spinWhileWalking);
 
         final CheckBox randomize = new CheckBox(ui);
-        randomize.setText("Roll a new radius per attempt (Catch 15–50 m, Spin 15–80 m)");
+        randomize.setText(randomizeRadiusLabel(
+            AutomationManager.savedAutoAreaCatchRadiusM(),
+            AutomationManager.savedAutoAreaSpinRadiusM()));
         randomize.setTextSize(12.5f);
         randomize.setPadding(Theme.dp(ui, 2), Theme.dp(ui, 6), 0, Theme.dp(ui, 2));
         lanes.addView(randomize);
@@ -1516,7 +1529,8 @@ public final class AutomationManagerDialog {
 
         final LinearLayout bottomBar = new LinearLayout(ui);
         bottomBar.setOrientation(LinearLayout.VERTICAL);
-        bottomBar.setPadding(Theme.dp(ui, 14), Theme.dp(ui, phone ? 4 : 10), Theme.dp(ui, 14), Theme.dp(ui, phone ? 4 : 12));
+        bottomBar.setPadding(Theme.dp(ui, pageGutter), Theme.dp(ui, phone ? 4 : 10),
+            Theme.dp(ui, pageGutter), Theme.dp(ui, phone ? 4 : 12));
         root.addView(bottomBar, new LinearLayout.LayoutParams(-1, -2));
 
         final LinearLayout previewRow = new LinearLayout(ui);
@@ -1709,6 +1723,7 @@ public final class AutomationManagerDialog {
                 int savedSpin = AutomationManager.savedAutoAreaSpinRadiusM();
                 if (spinRadiusSlider.getProgress() != savedSpin) spinRadiusSlider.setProgress(savedSpin);
                 ManagerLiveStatus.setText(spinHeader[1], AutomationManagerPreferences.formatAutoAreaSpin(savedSpin));
+                ManagerLiveStatus.setText(randomize, randomizeRadiusLabel(savedCatch, savedSpin));
 
                 int savedSpeed = AutomationManager.savedWalkSpeedKmh();
                 if (speedSlider.getProgress() != savedSpeed) speedSlider.setProgress(savedSpeed);
@@ -1835,6 +1850,7 @@ public final class AutomationManagerDialog {
         radiusSlider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
                 catchHeader[1].setText(AutomationManagerPreferences.formatAutoAreaCatch(progress));
+                ManagerLiveStatus.setText(randomize, randomizeRadiusLabel(progress, spinRadiusSlider.getProgress()));
                 if (fromUser && !refreshing[0]) AutomationManager.setAutoAreaCatchRadiusM(progress);
             }
             public void onStartTrackingTouch(SeekBar seekBar) {}
@@ -1843,6 +1859,7 @@ public final class AutomationManagerDialog {
         spinRadiusSlider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
                 spinHeader[1].setText(AutomationManagerPreferences.formatAutoAreaSpin(progress));
+                ManagerLiveStatus.setText(randomize, randomizeRadiusLabel(radiusSlider.getProgress(), progress));
                 if (fromUser && !refreshing[0]) AutomationManager.setAutoAreaSpinRadiusM(progress);
             }
             public void onStartTrackingTouch(SeekBar seekBar) {}
@@ -1891,8 +1908,8 @@ public final class AutomationManagerDialog {
                     android.graphics.Rect visible = new android.graphics.Rect();
                     activity.getWindow().getDecorView().getWindowVisibleDisplayFrame(visible);
                     if (!visible.isEmpty()) {
-                        maxW = Math.round(visible.width() * .98f);
-                        maxH = Math.round(visible.height() * .95f);
+                        maxW = Math.round(visible.width() * .985f);
+                        maxH = Math.round(visible.height() * .97f);
                     }
                 }
                 w.setLayout(maxW, maxH);

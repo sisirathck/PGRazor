@@ -188,7 +188,7 @@ const char *stage_name(Stage s){
 // Why the gym screens are being closed, and what comes after.
 enum class Why {Failed,Defeated,Cleared,Raid,Loss,Stop,Team,Refused};
 constexpr int64_t kHeartbeatMs=4500,kScanMs=2000,kStepMs=250,kArriveM=30,kRangeM=80,kTapRetryMs=6000,kActionMs=1500;
-constexpr int64_t kOpenTimeoutMs=30000,kApproachTimeoutMs=45000,kPrepTimeoutMs=30000,kTeamBlockedMs=10000;
+constexpr int64_t kOpenTimeoutMs=15000,kApproachTimeoutMs=45000,kPrepTimeoutMs=30000,kTeamBlockedMs=10000;
 // Battling time per gym; one that has not fallen by then (busy gyms get fed between rounds) is left
 // alone for kSlowGymSkipMs.
 constexpr int64_t kGymTimeMs=900000,kSlowGymSkipMs=1800000,kMaxLockoutWaitMs=300000;

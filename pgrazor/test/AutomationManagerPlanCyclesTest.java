@@ -190,6 +190,7 @@ public final class AutomationManagerPlanCyclesTest {
         scheduledConsumablesWaitForConfirmationAndIgnoreReserves();
         scheduledConsumablesReleaseRequestsOnSkip();
         scheduledIncenseTimesOutAndKeepsTheSessionMoving();
+        randomizedAttemptRadiusRespectsConfiguredMax();
 
         System.out.println("PASS: AM plan cycles and activity dashboard accounting");
     }
@@ -662,5 +663,36 @@ public final class AutomationManagerPlanCyclesTest {
             AutomationManager.replaceActivities(List.of());
             Control.activityBoosts.reset();
         }
+    }
+
+    private static void randomizedAttemptRadiusRespectsConfiguredMax() {
+        check("off".equals(AutomationManagerPreferences.formatAttemptRadius(0)), "Zero formats as off");
+        check("10 m".equals(AutomationManagerPreferences.formatAttemptRadius(10)), "Below 15 m stays fixed");
+        check("15 m".equals(AutomationManagerPreferences.formatAttemptRadius(15)), "Exactly 15 m stays fixed");
+        check("15–30 m".equals(AutomationManagerPreferences.formatAttemptRadius(30)), "Spin max formats dynamically");
+        check("15–35 m".equals(AutomationManagerPreferences.formatAttemptRadius(35)), "Catch max formats dynamically");
+
+        AutomationManagerPreferences p = new AutomationManagerPreferences();
+        p.setRandomizeRadii(true);
+        p.setActive(true);
+
+        p.setAutoAreaCatchRadiusM(0);
+        p.setAutoAreaSpinRadiusM(0);
+        check(!p.randomizeAttempt(true) && !p.randomizeAttempt(false), "Zero disables rolling");
+
+        p.setAutoAreaCatchRadiusM(10);
+        p.setAutoAreaSpinRadiusM(14);
+        check(!p.randomizeAttempt(true) && !p.randomizeAttempt(false), "Below 15 m uses fixed slider value");
+
+        p.setAutoAreaCatchRadiusM(15);
+        p.setAutoAreaSpinRadiusM(15);
+        check(!p.randomizeAttempt(true) && !p.randomizeAttempt(false), "Exactly 15 m skips degenerate roll");
+
+        p.setAutoAreaCatchRadiusM(35);
+        p.setAutoAreaSpinRadiusM(30);
+        check(p.randomizeAttempt(true) && p.randomizeAttempt(false), "Above 15 m enables rolling up to slider max");
+
+        p.setRandomizeRadii(false);
+        check(!p.randomizeAttempt(true) && !p.randomizeAttempt(false), "Unchecked toggle disables rolling");
     }
 }

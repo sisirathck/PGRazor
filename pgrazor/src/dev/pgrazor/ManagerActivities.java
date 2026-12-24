@@ -253,7 +253,9 @@ final class ManagerActivities {
             Step step = steps.get(i);
             renderActivityRow(cards, reorder,
                 step, index, active, active && current == index, active && current > index,
-                () -> edit(index, step), () -> duplicateAt(index), () -> confirmDelete(step));
+                () -> edit(index, step), () -> duplicateAt(index), () -> confirmDelete(step),
+                () -> toggleRunOnce(index, step), step.kind == Kind.SET ? null : () -> moveIntoSet(index, step),
+                step.kind != Kind.SET);
         }
     }
 
@@ -267,7 +269,8 @@ final class ManagerActivities {
 
     private void renderActivityRow(LinearLayout list, DragReorder drag, Step step, int position,
                                    boolean active, boolean isCurrent, boolean isDone,
-                                   Runnable configure, Runnable duplicate, Runnable delete) {
+                                   Runnable configure, Runnable duplicate, Runnable delete,
+                                   Runnable toggleOnce, Runnable moveToSet, boolean canMoveToSet) {
         LinearLayout row = new LinearLayout(ui);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -306,7 +309,7 @@ final class ManagerActivities {
         // Title and configuration summary or daily status
         LinearLayout textCol = column();
         TextView title = new TextView(ui);
-        title.setText(step.title());
+        title.setText(step.title() + (step.runOnce ? " · once" : ""));
         title.setTextSize(13.5f);
         title.setTypeface(Theme.medium());
         title.setTextColor(AutomationDesign.textPrimary());
@@ -363,6 +366,16 @@ final class ManagerActivities {
                     configure.run();
                     return true;
                 });
+                if (canMoveToSet && moveToSet != null)
+                    menu.getMenu().add("Move to Activity Set…").setOnMenuItemClickListener(item -> {
+                        moveToSet.run();
+                        return true;
+                    });
+                menu.getMenu().add("Run once per session").setCheckable(true).setChecked(step.runOnce)
+                    .setOnMenuItemClickListener(item -> {
+                        toggleOnce.run();
+                        return true;
+                    });
                 menu.getMenu().add("Duplicate").setOnMenuItemClickListener(item -> {
                     duplicate.run();
                     return true;
@@ -377,6 +390,11 @@ final class ManagerActivities {
         } else if (!active) {
             addRowAction(row, "⚙", "Configure " + step.title(), AutomationDesign.teal(),
                 configure);
+            if (canMoveToSet && moveToSet != null)
+                addRowAction(row, "⇩", "Move " + step.title() + " to an Activity Set", AutomationDesign.teal(),
+                    moveToSet);
+            addRowAction(row, step.runOnce ? "✓1×" : "1×", "Run " + step.title() + " once per session", AutomationDesign.teal(),
+                toggleOnce);
             addRowAction(row, "⧉", "Duplicate " + step.title(), AutomationDesign.teal(),
                 duplicate);
             addRowAction(row, "×", "Delete " + step.title(), AutomationDesign.danger(),
@@ -446,6 +464,68 @@ final class ManagerActivities {
         steps.add(copy);
         save(steps);
         Toast.makeText(ui, "Duplicated " + source.title(), Toast.LENGTH_SHORT).show();
+    }
+
+    private void toggleRunOnce(int index, Step expected) {
+        if (AutomationManager.active()) return;
+        List<Step> steps = AutomationManager.activities();
+        if (index < 0 || index >= steps.size() || !steps.get(index).id.equals(expected.id)) return;
+        boolean enabled = !steps.get(index).runOnce;
+        steps.set(index, steps.get(index).withRunOnce(enabled));
+        save(steps);
+        Toast.makeText(ui, enabled ? "Runs once per session" : "Repeats with the full plan", Toast.LENGTH_SHORT).show();
+    }
+
+    private void moveIntoSet(int index, Step step) {
+        if (AutomationManager.active() || step.kind == Kind.SET) return;
+        List<Step> current = AutomationManager.activities();
+        if (index < 0 || index >= current.size() || !current.get(index).id.equals(step.id)) return;
+        List<Step> targets = new ArrayList<>();
+        List<String> labels = new ArrayList<>();
+        for (Step candidate : current) {
+            if (candidate.kind != Kind.SET || candidate.children.size() >= AutomationManagerPlan.LIMIT) continue;
+            targets.add(candidate);
+            labels.add(candidate.title() + " · " + candidate.children.size() + " steps");
+        }
+        labels.add("Create new Activity Set…");
+        new AlertDialog.Builder(ui)
+            .setTitle("Move " + step.title() + " to an Activity Set")
+            .setItems(labels.toArray(new String[0]), (dialog, choice) -> {
+                if (choice == targets.size()) {
+                    Step draft = Step.set(UUID.randomUUID().toString(), 1, java.util.Collections.singletonList(step));
+                    editSet(draft, changed -> {
+                        List<Step> steps = AutomationManager.activities();
+                        int source = findStep(steps, step.id);
+                        if (source < 0) return;
+                        steps.remove(source);
+                        steps.add(Math.min(source, steps.size()), changed);
+                        save(steps);
+                    });
+                    return;
+                }
+                Step target = targets.get(choice);
+                List<Step> steps = AutomationManager.activities();
+                int source = findStep(steps, step.id);
+                int targetIndex = findStep(steps, target.id);
+                if (source < 0 || targetIndex < 0 || steps.get(targetIndex).children.size() >= AutomationManagerPlan.LIMIT) return;
+                Step liveTarget = steps.get(targetIndex);
+                List<Step> children = new ArrayList<>(liveTarget.children);
+                children.add(step);
+                Step changed = Step.set(liveTarget.id, liveTarget.count, children, liveTarget.runOnce);
+                steps.remove(source);
+                targetIndex = findStep(steps, liveTarget.id);
+                if (targetIndex < 0) return;
+                steps.set(targetIndex, changed);
+                save(steps);
+                Toast.makeText(ui, "Moved to " + changed.title(), Toast.LENGTH_SHORT).show();
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
+    private static int findStep(List<Step> steps, String id) {
+        for (int i = 0; i < steps.size(); i++) if (steps.get(i).id.equals(id)) return i;
+        return -1;
     }
 
     private void save(List<Step> steps) {
@@ -573,7 +653,11 @@ final class ManagerActivities {
                     .setPositiveButton("Delete", (d, which) -> {
                         draft.remove(index);
                         renderSetChildren(draft, children, order);
-                    }).create()));
+                    }).create()),
+                () -> {
+                    draft.set(index, step.withRunOnce(!step.runOnce));
+                    renderSetChildren(draft, children, order);
+                }, null, false);
         }
     }
 

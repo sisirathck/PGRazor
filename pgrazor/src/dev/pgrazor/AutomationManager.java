@@ -50,6 +50,7 @@ public final class AutomationManager {
     private static List<Step> runPlan = java.util.Collections.emptyList();
     private static final List<Integer> activityRows = new ArrayList<>();
     private static final List<SetRun> activitySets = new ArrayList<>();
+    private static final java.util.Set<String> completedOnce = new java.util.HashSet<>();
     private static final int CONSUMABLE_READY_SECONDS = 15;
     private static final int CONSUMABLE_CONFIRM_SECONDS = 12;
     static final int CONSUMABLE_MAX_SECONDS = CONSUMABLE_READY_SECONDS + CONSUMABLE_CONFIRM_SECONDS;
@@ -58,13 +59,17 @@ public final class AutomationManager {
     private static final List<String> consumableIssues = new ArrayList<>();
 
     private static final class SetRun {
+        final String id;
         final int start, end, count;
+        final boolean once;
         final AutoGymPreferences maintenance;
         int remaining;
 
         SetRun(int start, Step set) {
+            id = set.id;
             this.start = start;
             end = start + set.children.size() - 1;
+            once = set.runOnce;
             count = remaining = set.count;
             maintenance = planMaintenance(set.children);
         }
@@ -400,7 +405,18 @@ public final class AutomationManager {
 
     private static int nextRunnable(int index) {
         while (index < runPlan.size()) {
+            Step step = runPlan.get(index);
             SetRun set = activitySets.get(index);
+            if (step.runOnce && completedOnce.contains(step.id)) {
+                outcomes.putIfAbsent(index, ActivityState.COMPLETED);
+                index++;
+                continue;
+            }
+            if (set != null && index == set.start && set.once && completedOnce.contains(set.id)) {
+                for (int i = set.start; i <= set.end; i++) outcomes.putIfAbsent(i, ActivityState.COMPLETED);
+                index = set.end + 1;
+                continue;
+            }
             if (set == null || set.remaining > 0) break;
             index = set.end + 1;
         }
@@ -765,17 +781,27 @@ public final class AutomationManager {
 
     private static int advanceActivity() {
         int next = cursor + 1;
+        if (cursor >= 0 && cursor < runPlan.size()) {
+            Step step = runPlan.get(cursor);
+            if (step.runOnce) completedOnce.add(step.id);
+        }
         if (cursor >= 0 && cursor < activitySets.size()) {
             SetRun set = activitySets.get(cursor);
-            if (set != null && cursor == set.end && --set.remaining > 0) {
-                for (int i = set.start; i <= set.end; i++) {
-                    outcomes.remove(i);
-                    skipReasons.remove(i);
-                    activityTimes.remove(i);
-                    activityAttempts.remove(i);
-                    retriedSteps.remove(i);
+            if (set != null && cursor == set.end) {
+                if (--set.remaining > 0) {
+                    for (int i = set.start; i <= set.end; i++) {
+                        outcomes.remove(i);
+                        skipReasons.remove(i);
+                        activityTimes.remove(i);
+                        activityAttempts.remove(i);
+                        retriedSteps.remove(i);
+                        if (completedOnce.contains(runPlan.get(i).id))
+                            outcomes.put(i, ActivityState.COMPLETED);
+                    }
+                    next = set.start;
+                } else if (set.once) {
+                    completedOnce.add(set.id);
                 }
-                next = set.start;
             }
         }
         return cursor = nextRunnable(next);
@@ -1534,6 +1560,7 @@ public final class AutomationManager {
             activityTimes.clear();
             activityAttempts.clear();
             totals.clear();
+            completedOnce.clear();
             outcomes.clear();
             skipReasons.clear();
             pendingRetryIndex = -1;

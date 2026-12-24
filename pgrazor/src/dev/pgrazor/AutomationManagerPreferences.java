@@ -19,6 +19,7 @@ public final class AutomationManagerPreferences {
     public static final int AUTO_AREA_SPIN_MIN_M = 0;
     public static final int AUTO_AREA_SPIN_MAX_M = 80;
     public static final int AUTO_AREA_SPIN_DEFAULT_M = 30;
+    public static final int AUTO_AREA_RANDOM_MIN_M = 15;
     public static final int WALK_SPEED_MIN_KMH = 0;
     public static final int WALK_SPEED_MAX_KMH = 30;
     public static final int WALK_SPEED_DEFAULT_KMH = 10;
@@ -114,6 +115,12 @@ public final class AutomationManagerPreferences {
     public static String formatAutoAreaSpin(int meters) {
         if (meters < AUTO_AREA_SPIN_MIN_M) return "Unmanaged";
         return meters == 0 ? "Off" : meters + " m";
+    }
+
+    public static String formatAttemptRadius(int meters) {
+        if (meters <= 0) return "off";
+        if (meters <= AUTO_AREA_RANDOM_MIN_M) return meters + " m";
+        return AUTO_AREA_RANDOM_MIN_M + "–" + meters + " m";
     }
 
     static final String[] BOOST_TIMING = {
@@ -577,10 +584,10 @@ public final class AutomationManagerPreferences {
         AutomationManagerPlan.Step step = activity;
         if (catchLane) {
             int override = step == null ? -1 : dailyRouteActive ? step.routeCatchM : step.catchM;
-            return override < 0 && runtimeAutoAreaCatchOverrideM == null && savedAutoAreaCatchRadiusM > 0;
+            return override < 0 && runtimeAutoAreaCatchOverrideM == null && savedAutoAreaCatchRadiusM > AUTO_AREA_RANDOM_MIN_M;
         }
         int override = step == null ? -1 : dailyRouteActive ? step.routeSpinM : step.spinM;
-        return override < 0 && runtimeAutoAreaSpinOverrideM == null && savedAutoAreaSpinRadiusM > 0;
+        return override < 0 && runtimeAutoAreaSpinOverrideM == null && savedAutoAreaSpinRadiusM > AUTO_AREA_RANDOM_MIN_M;
     }
 
     public synchronized boolean active() {

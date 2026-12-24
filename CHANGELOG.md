@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Tighten Automation Manager's phone layout and recover Auto Gym when a battle screen stops responding.
 - **Automation Manager** adds a manager-owned **Auto Area Catch** radius for Autopilot. In **Settings → Automation → Automation Manager**, enable the manager and choose 0–50 m. While it is active, Autopilot only catches within that distance of your current position; 0 pauses catching while spinning continues. Shiny Scanner temporarily suspends the catch radius and keeps the saved value. Standalone Autopilot keeps its own settings.
 
 ### New features

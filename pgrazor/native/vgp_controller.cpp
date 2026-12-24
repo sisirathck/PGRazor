@@ -291,6 +291,7 @@ int smartAutoAreaSpinM(const std::string &s){PgrSmartSettings options{};pgr_smar
 int rolledCatchRadius = 0, rolledSpinRadius = 0;
 uint64_t nowMs();
 int rollAttemptRadius(int maxRadius) {
+  if (maxRadius <= 15) return maxRadius;
   static std::mt19937 rng(static_cast<unsigned>(nowMs()) ^ static_cast<unsigned>(gettid()));
   return std::uniform_int_distribution<int>(15, maxRadius)(rng);
 }
@@ -1165,16 +1166,18 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
 
   // Draw after the eligibility gates. An empty scan can try another radius at the
   // next scan, so a small roll cannot leave all loaded targets permanently out of reach.
-  const bool rollCatch = canCatch && baseCatchRadiusM > 0 && (in->flags & PGR_VGC_TF_ROLL_CATCH);
-  const bool rollSpin = canSpin && baseSpinRadiusM > 0 && (in->flags & PGR_VGC_TF_ROLL_SPIN);
-  const int32_t catchRadiusM = rollCatch ? (rolledCatchRadius = rollAttemptRadius(50)) : baseCatchRadiusM;
+  const bool rollCatch = canCatch && baseCatchRadiusM > 15 && (in->flags & PGR_VGC_TF_ROLL_CATCH);
+  const bool rollSpin = canSpin && baseSpinRadiusM > 15 && (in->flags & PGR_VGC_TF_ROLL_SPIN);
+  const int32_t catchRadiusM = rollCatch ? (rolledCatchRadius = rollAttemptRadius(baseCatchRadiusM))
+      : (rolledCatchRadius = 0, baseCatchRadiusM);
   if (spinLane && spinForget.exchange(false)) spinSweepDrop();
   const bool drainingSpin = canSpin && spinSweep.pending() &&
       spinSweep.batchBaseRadius == baseSpinRadiusM && spinSweep.batchRoll == rollSpin &&
       usableLocation(in->lat, in->lon) && rootGet(spinSweep.arr);
   if (spinLane && !drainingSpin) spinSweep.clearBatch();
   const int32_t spinRadiusM = drainingSpin ? spinSweep.batchRadius
-      : rollSpin ? (rolledSpinRadius = rollAttemptRadius(80)) : baseSpinRadiusM;
+      : rollSpin ? (rolledSpinRadius = rollAttemptRadius(baseSpinRadiusM))
+      : (rolledSpinRadius = 0, baseSpinRadiusM);
 
   for (uint32_t a = 0; a < 2; a++) {
     const bool isCatch = actions[a] == PGR_VGC_PH_CATCH;

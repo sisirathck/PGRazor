@@ -495,9 +495,11 @@ public final class Pad {
             int catchM = AutomationManager.effectiveAutoAreaCatchRadiusM();
             int spinM = AutomationManager.effectiveAutoAreaSpinRadiusM();
             String ranges = (AutomationManager.batchCatchActive() ? "Batch " : "Smart ")
-                + (catchM <= 0 ? "off" : AutomationManager.randomizeCatchAttempt() ? "15–50 m" : catchM + " m")
+                + (catchM <= 0 ? "off" : AutomationManager.randomizeCatchAttempt()
+                    ? AutomationManagerPreferences.formatAttemptRadius(catchM) : catchM + " m")
                 + " · Spin "
-                + (spinM <= 0 ? "off" : AutomationManager.randomizeSpinAttempt() ? "15–80 m" : spinM + " m");
+                + (spinM <= 0 ? "off" : AutomationManager.randomizeSpinAttempt()
+                    ? AutomationManagerPreferences.formatAttemptRadius(spinM) : spinM + " m");
             String reason;
             if (paused) reason = "Plan paused";
             else if (AutomationManager.cooldownPaused()) reason = "Paused · cooldown";
