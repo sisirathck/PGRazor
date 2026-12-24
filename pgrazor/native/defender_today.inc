@@ -100,7 +100,7 @@ std::string today_player(){
 }
 bool refresh_today(int64_t now,TodayData &data){
  if(!today.request){
-  if(now<today.next||session.active)return false;
+  if(now<today.next)return false;
   today.next=now+60000; // Retry failed reads sooner than normal refreshes.
   today.player=today_player();
   require(!today.player.empty(),"Today account");

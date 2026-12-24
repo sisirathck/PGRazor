@@ -151,6 +151,10 @@ public final class AutomationManagerPlanCyclesTest {
         dashboardHandlesGymHandoff(true, true);
         dashboardMarksSniperInterruptedByUser();
         dashboardResetsOnNextCycle();
+        activitySetsRunInOrderAndExhaustBeforeLaterCycles();
+        scheduledConsumablesWaitForConfirmationAndIgnoreReserves();
+        scheduledConsumablesReleaseRequestsOnSkip();
+        scheduledIncenseTimesOutAndKeepsTheSessionMoving();
 
         System.out.println("PASS: AM plan cycles and activity dashboard accounting");
     }
@@ -397,6 +401,155 @@ public final class AutomationManagerPlanCyclesTest {
             AutomationManager.stop();
             AutomationManager.setPlanCycles(0);
             AutomationManager.replaceActivities(List.of());
+        }
+    }
+
+    private static void activitySetsRunInOrderAndExhaustBeforeLaterCycles() {
+        Step rest = activity(Kind.BREAK, 0);
+        Step use = Step.consumables("use-star", 1 << 1);
+        Step group = Step.set("set", 2, List.of(rest, use, rest.duplicate(true)));
+        Properties saved = new Properties();
+        AutomationManagerPlan.write(saved, List.of(group, rest.duplicate(true)));
+        List<Step> decoded = AutomationManagerPlan.read(saved);
+        Step loaded = decoded.get(0);
+        check(loaded.count == 2 && loaded.children.size() == 3 && loaded.children.get(1).consumables == 2,
+            "Set count, child order and consumables survive settings round trip");
+        Step copy = loaded.duplicate(true);
+        check(copy.count == 2 && !copy.id.equals(loaded.id) && !copy.children.get(1).id.equals(use.id),
+            "Duplicating an Activity Set makes independent children");
+
+        AutomationManager.setPlanCycles(2);
+        AutomationManager.replaceActivities(decoded);
+        try {
+            AutomationManager.setPresetEnabled(true, null);
+            for (int run = 1; run <= 2; run++) {
+                check(AutomationManager.currentActivity() == 0
+                    && AutomationManager.liveAction().contains("Activity Set " + run + "/2")
+                    && AutomationManager.activityDashboard().steps.get(0).state == ActivityState.RUNNING,
+                    "Each run starts with the first activity in the set");
+                SystemClock.now += 60_000;
+                AutomationManager.tickPlan(false);
+                check(AutomationManager.usingConsumables(), "Consumable runs between the set's two activities");
+                Control.activityBoosts.accept("0|0|0|0|0|0|0|0|0|1", SystemClock.now);
+                AutomationManager.tickPlan(false);
+                ActivityDashboard duringSet = AutomationManager.activityDashboard();
+                check(duringSet.steps.get(1).state == ActivityState.SKIPPED
+                    && duringSet.steps.get(2).state == ActivityState.RUNNING,
+                    "An unavailable item skips its step and lets the set advance");
+                SystemClock.now += 60_000;
+                AutomationManager.tickPlan(false);
+            }
+            check(AutomationManager.currentActivity() == 1 && AutomationManager.activityDashboard().cycle == 1,
+                "The following ordinary activity starts after both passes of the set");
+            SystemClock.now += 60_000;
+            AutomationManager.tickPlan(false);
+            ActivityDashboard next = AutomationManager.activityDashboard();
+            check(next.cycle == 2 && next.steps.get(3).state == ActivityState.RUNNING
+                && next.steps.get(0).reason.contains("run count reached"),
+                "The second main cycle skips the exhausted set");
+            SystemClock.now += 60_000;
+            AutomationManager.tickPlan(false);
+            check(!AutomationManager.active(), "The plan stops after its configured cycle limit");
+            AutomationManager.setPresetEnabled(true, null);
+            check(AutomationManager.currentActivity() == 0 && AutomationManager.liveAction().contains("Activity Set 1/2"),
+                "Starting a new session restores the set's configured runs");
+            AutomationManager.stop();
+            AutomationManager.setPlanCycles(0);
+            AutomationManager.replaceActivities(List.of(Step.set("sets-only", 2, List.of(rest))));
+            AutomationManager.setPresetEnabled(true, null);
+            SystemClock.now += 60_000;
+            AutomationManager.tickPlan(false);
+            SystemClock.now += 60_000;
+            AutomationManager.tickPlan(false);
+            check(!AutomationManager.active() && AutomationManager.activityDashboard().cycle == 1,
+                "An unlimited plan with only a finite set ends when the set is exhausted");
+        } finally {
+            AutomationManager.stop();
+            AutomationManager.setPlanCycles(0);
+            AutomationManager.replaceActivities(List.of());
+            Control.activityBoosts.reset();
+        }
+    }
+
+    private static void scheduledConsumablesWaitForConfirmationAndIgnoreReserves() {
+        AutomationManagerPreferences.BoostItem egg = AutomationManagerPreferences.BoostItem.LUCKY_EGG;
+        int reserve = AutomationManager.boostReserve(egg);
+        AutomationManager.setBoostReserve(egg, 100);
+        AutomationManager.setPlanCycles(1);
+        AutomationManager.replaceActivities(List.of(Step.consumables("items", 15), activity(Kind.BREAK, 0)));
+        try {
+            Control.activityBoosts.accept("1|0|2|0|3|0|1|0|0|1", SystemClock.now);
+            AutomationManager.setPresetEnabled(true, null);
+            check(Control.autoBoostConfig().startsWith("B5|0|0|"), "Scheduled steps poll without opening AMOLED");
+            AutomationManager.tickPlan(false);
+            check(Control.autoBoostConfig().startsWith("B5|4|"), "Daily wins when both incense types were selected");
+            String dailyRequest = Control.autoBoostConfig();
+            AutomationManager.tickPlan(false);
+            check(dailyRequest.equals(Control.autoBoostConfig()) && AutomationManager.currentActivity() == 0,
+                "The session waits on the same request until native confirms it");
+
+            SystemClock.now += 2_000;
+            Control.activityBoosts.accept("1|0|2|0|3|0|0|900|1|1", SystemClock.now);
+            AutomationManager.tickPlan(false);
+            check(Control.autoBoostConfig().startsWith("B5|1|") && AutomationManager.boostReserve(egg) == 100,
+                "An explicit Lucky Egg request uses stock below its reserve without changing the rule");
+            SystemClock.now += 2_000;
+            Control.activityBoosts.accept("0|1800|2|0|3|0|0|898|1|1", SystemClock.now);
+            AutomationManager.tickPlan(false);
+            check(Control.autoBoostConfig().startsWith("B5|2|"), "Star Piece follows the confirmed Lucky Egg");
+            SystemClock.now += 2_000;
+            Control.activityBoosts.accept("0|1798|1|1800|3|0|0|896|1|1", SystemClock.now);
+            AutomationManager.tickPlan(false);
+            ActivityDashboard done = AutomationManager.activityDashboard();
+            check(done.steps.get(0).state == ActivityState.COMPLETED
+                && done.steps.get(0).reason.equals("Incense (another incense is active)")
+                && done.steps.get(1).state == ActivityState.RUNNING,
+                "The step reports the incense conflict and advances after its other requests succeed");
+        } finally {
+            AutomationManager.stop();
+            AutomationManager.setBoostReserve(egg, reserve);
+            AutomationManager.setPlanCycles(0);
+            AutomationManager.replaceActivities(List.of());
+            Control.activityBoosts.reset();
+        }
+    }
+
+    private static void scheduledConsumablesReleaseRequestsOnSkip() {
+        AutomationManager.replaceActivities(List.of(Step.consumables("use-egg", 1), activity(Kind.BREAK, 0)));
+        try {
+            Control.activityBoosts.accept("2|0|0|0|0|0|0|0|0|1", SystemClock.now);
+            AutomationManager.setPresetEnabled(true, null);
+            AutomationManager.tickPlan(false);
+            check(Control.autoBoostConfig().startsWith("B5|1|"), "Lucky Egg request is pending");
+            AutomationManager.skipActivity();
+            check(Control.autoBoostConfig().startsWith("B5|0|0|"), "Skip withdraws the outstanding request");
+            AutomationManager.tickPlan(false);
+            check(AutomationManager.currentActivity() == 1, "Skipping a consumable advances to the next activity");
+        } finally {
+            AutomationManager.stop();
+            AutomationManager.replaceActivities(List.of());
+            Control.activityBoosts.reset();
+        }
+    }
+
+    private static void scheduledIncenseTimesOutAndKeepsTheSessionMoving() {
+        AutomationManager.replaceActivities(List.of(Step.consumables("use-incense", 1 << 2), activity(Kind.BREAK, 0)));
+        try {
+            Control.activityBoosts.accept("0|0|0|0|3|0|1|0|0|1", SystemClock.now);
+            AutomationManager.setPresetEnabled(true, null);
+            AutomationManager.tickPlan(false);
+            check(Control.autoBoostConfig().startsWith("B5|3|"), "Regular Incense can be used by itself");
+            SystemClock.now += 12_000;
+            AutomationManager.tickPlan(false);
+            ActivityDashboard dashboard = AutomationManager.activityDashboard();
+            check(dashboard.steps.get(0).state == ActivityState.SKIPPED
+                && dashboard.steps.get(0).reason.contains("start unconfirmed")
+                && dashboard.steps.get(1).state == ActivityState.RUNNING,
+                "An unconfirmed request expires and the activity after it starts");
+        } finally {
+            AutomationManager.stop();
+            AutomationManager.replaceActivities(List.of());
+            Control.activityBoosts.reset();
         }
     }
 }

@@ -1257,7 +1257,11 @@ final class ScreenBlankOverlay {
             int dex=d.species[i];
             String name=dex<=0?"Defender "+(i+1):table==null?"#"+dex:table.optString(""+dex,"#"+dex);
             textIfChanged((TextView)row.getChildAt(0),name);
-            textIfChanged((TextView)row.getChildAt(1),d.durations[i]);
+            String timing=d.durations[i];
+            if(i<d.coins.length&&d.coins[i]>=0){
+                timing+=" · ~"+d.coins[i]+(d.coins[i]==1?" coin":" coins");
+            }
+            textIfChanged((TextView)row.getChildAt(1),timing);
         }
     }
 

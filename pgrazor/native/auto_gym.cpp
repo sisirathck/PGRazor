@@ -445,7 +445,7 @@ void observe_today(int64_t now){
  if(now<next_read)return;
  next_read=now+500;
  if(!md)return;
- if(now<next_bag&&!today.request&&(session.active||now<today.next))return;
+ if(now<next_bag&&!today.request&&now<today.next)return;
  next_read=now+1600;
  if(!ready){auto api=static_cast<const PgrBootApi*>(pgrazor_runtime_bootstrap_api(1));boot.version=1;boot.size=sizeof(boot);require(api&&api->snapshot(&boot)==0,"Runtime unavailable");ready=true;}
  TodayData data;bool direct=false;
@@ -463,6 +463,7 @@ void observe_today(int64_t now){
  try{forts=read_defending(scanned,&roster,data.gyms?&data:nullptr,&names);last_bag_err.clear();}
  catch(const Failure &f){scanned=0;roster.clear();names.clear();if(last_bag_err!=f.where){last_bag_err=f.where;diag("today",std::string("roster read failed: ")+f.where);}}
  if(forts.empty()&&data.gyms&&!data.order.empty())today.next=now+90000;
+ else if(data.gyms&&forts.size()>data.order.size())today.next=std::min(today.next,now+60000);
  next_bag=now+(scanned?30000:5000);
  if(!scanned&&amount<0&&!data.gyms)return;
  if(scanned&&session.active){

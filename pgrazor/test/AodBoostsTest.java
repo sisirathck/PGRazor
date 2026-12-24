@@ -39,5 +39,14 @@ public final class AodBoostsTest {
         assert !boosts.available(0, 36105);
         boosts.accept(ready, 36106);
         assert boosts.available(0, 36107);
+        assert boosts.stockLabel(0, 36107).equals("3 in bag");
+        assert boosts.availability(0, 36107) == AodBoosts.Availability.READY;
+        assert boosts.request(0, 36107);
+        assert boosts.config("B1|0|0", 36108, false).startsWith("B5|1|");
+        boosts.cancelRequest();
+        assert boosts.config("B1|0|0", 36109, false).equals("B5|0|0|B1|0|0");
+        boosts.accept("-1|0|4|0|1|0|1|0|0|1", 51000);
+        assert boosts.stockLabel(0, 51106).equals("3 in bag · Last known");
+        assert boosts.availability(0, 51106) == AodBoosts.Availability.WAITING;
     }
 }

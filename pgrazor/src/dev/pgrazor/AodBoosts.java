@@ -1,12 +1,17 @@
 package dev.pgrazor;
 
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicLong;
 
 /** A fresh inventory reading authorizes at most one short-lived request. */
 final class AodBoosts {
+    static final int DAILY_INCENSE=3;
     static final String[] NAMES={"Lucky Egg","Star Piece","Incense","Daily Adventure Incense"};
+    enum Availability { WAITING, READY, ACTIVE, EMPTY, OTHER_INCENSE }
+    private static final AtomicLong REQUEST_SEQUENCE=new AtomicLong();
     private final int[] count={-1,-1,-1,-1};
     private final long[] seen=new long[4];
+    private final long[] stockSeen=new long[4];
     private final boolean[] usable=new boolean[4],missing=new boolean[4];
     // Zero means inactive, -1 active without a reported end time.
     private final long[] end=new long[4];
@@ -41,7 +46,7 @@ final class AodBoosts {
         for(int i=0;i<4;i++){
             int stock=values[2*i],seconds=values[2*i+1];
             usable[i]=stock>=0&&seconds==0;
-            if(stock>=0)count[i]=stock;
+            if(stock>=0){count[i]=stock;stockSeen[i]=now;}
             // One empty poll can occur while switching scenes. A different active
             // incense replaces the previous one immediately.
             boolean replaced=i>=2&&values[2*(5-i)+1]!=0;
@@ -72,12 +77,34 @@ final class AodBoosts {
     synchronized boolean request(int i,long now){
         if(!available(i,now))return false;
         pending=i;failed=-1;deadline=now+12000;
-        serial=Math.max(serial+1,now);
+        serial=REQUEST_SEQUENCE.updateAndGet(previous->Math.max(previous+1,now));
         return true;
     }
     synchronized String config(String settings,long now){
+        return config(settings,now,true);
+    }
+    synchronized String config(String settings,long now,boolean dashboard){
         expire(now);
-        return "B4|"+(pending+1)+"|"+(pending<0?0:serial)+"|"+settings;
+        return (dashboard?"B4|":"B5|")+(pending+1)+"|"+(pending<0?0:serial)+"|"+settings;
+    }
+    synchronized void cancelRequest(){
+        pending=-1;
+    }
+    synchronized boolean observingRequest(long now){
+        return now<deadline;
+    }
+    synchronized Availability availability(int i,long now){
+        if(now>=freshUntil||!onMap)return Availability.WAITING;
+        if(remainingMs(i,now)!=0)return Availability.ACTIVE;
+        if(i>=2&&incenseBusy)return Availability.OTHER_INCENSE;
+        if(available(i,now))return Availability.READY;
+        if(usable[i]&&count[i]==0)return Availability.EMPTY;
+        return Availability.WAITING;
+    }
+    synchronized String stockLabel(int i,long now){
+        if(count[i]<0)return "Checking bag…";
+        String location=i==DAILY_INCENSE?" available today":" in bag";
+        return count[i]+location+(now-stockSeen[i]<15000?"":" · Last known");
     }
     synchronized long remainingMs(int i,long now){
         if(end[i]>now)return end[i]-now;

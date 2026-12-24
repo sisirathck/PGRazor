@@ -13,6 +13,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import dev.pgrazor.AutomationEvaluator.Decision;
 import dev.pgrazor.AutomationManagerPlan.Duration;
+import dev.pgrazor.AutomationManagerPlan.Kind;
 import dev.pgrazor.AutomationManagerPlan.Step;
 import java.util.ArrayList;
 import java.util.List;
@@ -56,9 +57,11 @@ final class ManagerPreview {
         AutomationManagerDialog.readPresetSnapshot());
     private final List<Entry> entries = new ArrayList<>();
     private final Duration total = new Duration();
+    private final Duration repeatTime = new Duration();
+    private final int planCycles = AutomationManager.planCycles();
     private final int outstanding = EzDailies.pending(EzDailies.ALL);
     private int pending = outstanding;
-    private boolean repeats, hasWalk, hasDailies;
+    private boolean repeats, hasWalk, hasDailies, hasSets, hasRepeatableSteps;
     private int walkStepCount, totalWalkStops;
     private double lat = Control.engine.latitude, lon = Control.engine.longitude;
 
@@ -133,8 +136,10 @@ final class ManagerPreview {
         hasWalk = false;
         hasDailies = false;
         double[][] points = null;
-        int planCycles = AutomationManager.planCycles();
+        repeatTime.low = repeatTime.high = 0;
         repeats = planCycles <= 0 || planCycles > 1;
+        hasSets = false;
+        hasRepeatableSteps = false;
         for (int i = 0; i < steps.size(); i++) {
             if (Thread.currentThread().isInterrupted()) return;
             Step step = steps.get(i);
@@ -149,7 +154,27 @@ final class ManagerPreview {
                 : active && i == currentIndex ? "In progress" : "Pending";
             Entry entry = new Entry(i, step.title(), status, "", settings);
 
-            if (step.daily()) {
+            if (step.kind == Kind.SET) {
+                hasSets = true;
+                entry.lines.add(step.summary());
+                for (Step child : step.children) {
+                    entry.lines.add(child.title() + " · " + child.summary());
+                    if (child.kind == Kind.BREAK) {
+                        time.add(child.count * 60L, child.count * 60L);
+                    } else if (child.kind == Kind.CONSUMABLES) {
+                        time.add(0, (long) AutomationManager.CONSUMABLE_MAX_SECONDS * Integer.bitCount(child.consumables));
+                    } else {
+                        int minutes = child.durationMinutes();
+                        time.add(0, minutes == 0 ? -1 : minutes * 60L);
+                    }
+                    if (child.walk()) lat = lon = Double.NaN;
+                }
+                time.low *= step.count;
+                if (time.high >= 0) time.high *= step.count;
+            } else if (step.kind == Kind.CONSUMABLES) {
+                entry.lines.add(step.summary());
+                time.add(0, (long) AutomationManager.CONSUMABLE_MAX_SECONDS * Integer.bitCount(step.consumables));
+            } else if (step.daily()) {
                 hasDailies = true;
                 if (step.timeLimitMinutes > 0) entry.lines.add("Time limit · " + step.timeLimitMinutes + " min");
                 for (EzDailies.Step task : EzDailies.ORDER) {
@@ -219,19 +244,18 @@ final class ManagerPreview {
                 time.low = Math.min(time.low, limit);
                 time.high = time.high < 0 ? limit : Math.min(time.high, limit);
             }
+            if (step.kind != Kind.SET) {
+                hasRepeatableSteps = true;
+                repeatTime.add(time.low, time.high);
+            }
             total.add(time.low, time.high);
             Entry done = new Entry(entry.index, entry.title, entry.status,
                 "Done".equals(status) ? "Done" : time.range(), entry.settings);
             done.lines.addAll(entry.lines);
             entries.add(done);
         }
-        if (!steps.isEmpty()) {
-            int cycles = AutomationManager.planCycles();
-            if (cycles > 0) {
-                total.low *= cycles;
-                if (total.high >= 0) total.high *= cycles;
-            }
-        }
+        if (planCycles > 1) total.add(repeatTime.low * (planCycles - 1),
+            repeatTime.high < 0 ? -1 : repeatTime.high * (planCycles - 1));
     }
 
     private void render(LinearLayout body) {
@@ -286,26 +310,27 @@ final class ManagerPreview {
         hlp.bottomMargin = Theme.dp(ui, 10);
         body.addView(hero, hlp);
 
-        int planCycles = AutomationManager.planCycles();
+        boolean unlimited = planCycles <= 0 && hasRepeatableSteps;
         TextView heroLabel = new TextView(ui);
-        heroLabel.setText(planCycles <= 0 ? "Per-cycle estimate" : "Estimated completion");
+        heroLabel.setText(unlimited ? "Per-cycle estimate" : "Estimated completion");
         heroLabel.setTextSize(11.5f);
         heroLabel.setTextColor(AutomationDesign.textMuted());
         hero.addView(heroLabel);
 
         TextView heroValue = new TextView(ui);
         heroValue.setText(steps.isEmpty() ? "No activities"
-            : planCycles <= 0 ? "Runs until stopped" : total.range());
+            : unlimited ? "Runs until stopped" : total.range());
         heroValue.setTextSize(20f);
         heroValue.setTypeface(Theme.medium());
         heroValue.setTextColor(AutomationDesign.teal());
         heroValue.setPadding(0, Theme.dp(ui, 2), 0, Theme.dp(ui, 3));
         hero.addView(heroValue);
 
-        if (repeats && !steps.isEmpty()) {
+        if (hasRepeatableSteps && repeats) {
             TextView firstPass = new TextView(ui);
-            firstPass.setText(planCycles <= 0
-                ? "Full plan cycles  ·  ∞ Unlimited  (" + total.range() + " / cycle)"
+            firstPass.setText(unlimited
+                ? (hasSets ? "First cycle · " + total.range() + "\n" : "")
+                    + "Full plan cycles  ·  ∞ Unlimited  (" + repeatTime.range() + " / cycle)"
                 : "Full plan cycles  ·  " + planCycles + "×");
             firstPass.setTextSize(12f);
             firstPass.setTextColor(AutomationDesign.textPrimary());

@@ -48,6 +48,12 @@ final class DefenderGoal {
         int count=-1,earned=-1,total=-1;
         int[] species=new int[0];
         String[] durations=new String[0];
+        long[] ages=new long[0];
+        int[] coins=new int[0];
+    }
+    static int estimatedCoins(long age){
+        if(age<0)return -1;
+        return (int)Math.min(CAP,age/600);
     }
     static String duration(long age){
         if(age<0)return "—";
@@ -82,11 +88,19 @@ final class DefenderGoal {
         boolean missingTimes=roster.size()!=gyms.size();
         for(Defender member:roster.values())if(member.start==Long.MAX_VALUE)missingTimes=true;
         if(timedCard&&(!freshBag||gyms.isEmpty()||(missingTimes&&todayTimers.length==gyms.size()&&!current))){
-            d.total=projected(earned,todayTimers,(now-todayAt)/1000);
+            long elapsed=Math.max(0,(now-todayAt)/1000);
+            d.total=projected(earned,todayTimers,elapsed);
             d.count=todayTimers.length;
             d.species=todaySpecies.clone();
+            d.ages=new long[d.count];
+            d.coins=new int[d.count];
             d.durations=new String[d.count];
-            for(int i=0;i<d.count;i++)d.durations[i]=duration(todayTimers[i]+(now-todayAt)/1000);
+            for(int i=0;i<d.count;i++){
+                long age=todayTimers[i]+elapsed;
+                d.ages[i]=age;
+                d.coins[i]=estimatedCoins(age);
+                d.durations[i]=duration(age);
+            }
             return d;
         }
         // A complete inventory scan can be empty even when Today omits the gym card.
@@ -101,7 +115,7 @@ final class DefenderGoal {
         if(fresh){
             d.total=projected(earned,seconds,(now-sampledAt)/1000);
         }
-        d.species=new int[d.count];d.durations=new String[d.count];
+        d.species=new int[d.count];d.ages=new long[d.count];d.coins=new int[d.count];d.durations=new String[d.count];
         boolean identified=!missingTimes;
         // Keep unmatched deployment times anonymous.
         boolean anonymous=!identified&&fresh&&seconds.length==d.count;
@@ -109,9 +123,18 @@ final class DefenderGoal {
         if(!anonymous)for(Defender member:roster.values()){
             if(i==d.count)break;
             d.species[i]=member.dex;
-            d.durations[i++]=member.start>now?"—":duration((now-member.start)/1000);
+            long age=member.start>now?-1:(now-member.start)/1000;
+            d.ages[i]=age;
+            d.coins[i]=estimatedCoins(age);
+            d.durations[i++]=duration(age);
         }
-        for(;i<d.count;i++)d.durations[i]=anonymous?duration(seconds[i]+(now-sampledAt)/1000):"—";
+        long elapsed=Math.max(0,(now-sampledAt)/1000);
+        for(;i<d.count;i++){
+            long age=anonymous?seconds[i]+elapsed:-1;
+            d.ages[i]=age;
+            d.coins[i]=estimatedCoins(age);
+            d.durations[i]=duration(age);
+        }
         return d;
     }
 

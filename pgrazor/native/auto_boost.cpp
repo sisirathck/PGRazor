@@ -73,9 +73,10 @@ Config configured(bool &on_map,bool &dashboard,int &request,uint64_t &serial){
  if(!tr||tr->sample(&a)||!a.snapshot_fresh||a.fault||tr->get_string(26,s,sizeof(s)-1,&n)||n>=sizeof(s))return {};
  s[n]=0;
  const char *settings=s;
- if(!std::memcmp(s,"B4|",3)){
+ // B5 reuses the boost snapshot and explicit request format outside AMOLED.
+ if(!std::memcmp(s,"B4|",3)||!std::memcmp(s,"B5|",3)){
   unsigned long long value=0;int offset=0;
-  if(std::sscanf(s,"B4|%d|%llu|%n",&request,&value,&offset)!=2||offset<=0||request<0||request>4)return {};
+  if(std::sscanf(s+3,"%d|%llu|%n",&request,&value,&offset)!=2||offset<=0||request<0||request>4)return {};
   serial=uint64_t(value);settings=s+offset;dashboard=true;
  }
  c=parse(settings);if(!c.valid){dashboard=false;return {};}
@@ -100,6 +101,7 @@ struct State {
  void *incense_class=nullptr,*server_now=nullptr;
  void *activate_buff_item=nullptr,*get_active_incense=nullptr,*daily_is_usable=nullptr;
  uint64_t last_request=0;
+ bool observing=false;
  Boost boost[4]={
   {"Lucky Egg","LuckyEgg",false,false},
   {"Star Piece","StarPiece",false,false},
@@ -272,9 +274,11 @@ void pgr_auto_boost_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata){
  bool on_map=false,dashboard=false;int request=0;uint64_t serial=0;
  const Config c=configured(on_map,dashboard,request,serial);const uint64_t now=clock_ms();
  const bool new_request=dashboard&&on_map&&request>0&&serial>st.last_request&&now>=serial&&now-serial<12000;
+ const bool new_observer=dashboard&&!st.observing;
+ st.observing=dashboard;
  try{
   if(!dashboard&&((!c.egg&&!c.star&&!c.incense&&!c.daily_incense)||!on_map))return;
-  if(now<st.next_poll&&!new_request)return;
+  if(now<st.next_poll&&!new_request&&!new_observer)return;
   st.next_poll=now+kPollMs;
   ensure_init(metadata,tid);
   require(fn<void*(*)()>(boot.runtime.thread_current)()!=nullptr,"owner thread not attached");
@@ -289,5 +293,6 @@ void pgr_auto_boost_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata){
 void pgr_auto_boost_stop(uint64_t tid){
  if(!initialized||tid!=owner||tid!=uint64_t(gettid()))return;
  st.buffs_service.reset();st.items.reset();st.daily_service.reset();
+ st.observing=false;
  for(auto &b:st.boost){b.pending=false;b.misses=0;b.not_before=0;b.last_used_ms=0;}
 }

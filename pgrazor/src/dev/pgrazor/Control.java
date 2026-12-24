@@ -44,6 +44,8 @@ public final class Control {
         AodArchive.save(true);
         aodCatches.reset();
         aodBoosts.reset();
+        activityBoosts.reset();
+        boostInventoryUntil=0;
         aodBattles.reset();
         TrainerTeam.reset();
         EzDailies.accountChanged();
@@ -1009,13 +1011,23 @@ public final class Control {
     // Auto Lucky Egg / Auto Star Piece (off by default): native uses one whenever that boost is not
     // running and the bag has one, while the map shows. Slot 26, "B1|egg|star".
     private static volatile boolean autoLuckyEgg, autoStarPiece;
+    private static volatile long boostInventoryUntil;
     public static boolean autoLuckyEgg(){return autoLuckyEgg;}
     public static void setAutoLuckyEgg(boolean on){autoLuckyEgg=on;saveSettings();event("auto-lucky-egg",on?"ON":"OFF");}
     public static boolean autoStarPiece(){return autoStarPiece;}
     public static void setAutoStarPiece(boolean on){autoStarPiece=on;saveSettings();event("auto-star-piece",on?"ON":"OFF");}
     public static String autoBoostConfig(){
         String settings = AutomationManager.boostConfigString(autoLuckyEgg, autoStarPiece);
-        return screenBlankActive() ? aodBoosts.config(settings, SystemClock.elapsedRealtime()) : settings;
+        long now = SystemClock.elapsedRealtime();
+        boolean dashboard = screenBlankActive();
+        if (AutomationManager.usingConsumables()) return activityBoosts.config(settings, now, dashboard);
+        if (dashboard) return aodBoosts.config(settings, now);
+        return observeActivityBoosts(now) ? activityBoosts.config(settings, now, false) : settings;
+    }
+    static void requestBoostInventory(){boostInventoryUntil=SystemClock.elapsedRealtime()+5000;}
+    private static boolean observeActivityBoosts(long now){
+        return now<boostInventoryUntil||AutomationManager.usingConsumables()
+            ||activityBoosts.observingRequest(now)||activityBoosts.remainingMs(AodBoosts.DAILY_INCENSE,now)!=0;
     }
     // Conceal username (off by default): replaces the active account's trainer name in game UI text
     // with "PGRazor" or a custom 1..24 alphanumeric name. Slot 30, "U2|enabled|name".
@@ -1231,6 +1243,7 @@ public final class Control {
     private static volatile int powerMode;
     static final AodCatches aodCatches = new AodCatches();
     static final AodBoosts aodBoosts = new AodBoosts();
+    static final AodBoosts activityBoosts = new AodBoosts();
     static final BattleFeed aodBattles = new BattleFeed();
     static int powerMode() { return powerMode; }
     static void setPowerMode(int mode) {
@@ -2399,7 +2412,11 @@ public final class Control {
         if ("aod-catch-request".equals(kind)) { acceptAodCatch(detail); return; }
         if ("aod-pokemon-details".equals(kind)) { if (screenBlankActive()) acceptAodDetails(detail); return; }
         if ("aod-boosts".equals(kind)) {
-            if (screenBlankActive() && detail != null) aodBoosts.accept(detail, SystemClock.elapsedRealtime());
+            if (detail != null) {
+                long now = SystemClock.elapsedRealtime();
+                if (screenBlankActive()) aodBoosts.accept(detail, now);
+                if (observeActivityBoosts(now)) activityBoosts.accept(detail, now);
+            }
             return;
         }
         if("auto-gym".equals(kind)){

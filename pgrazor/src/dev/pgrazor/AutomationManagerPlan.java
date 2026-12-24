@@ -1,6 +1,7 @@
 package dev.pgrazor;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Properties;
 
@@ -49,7 +50,9 @@ final class AutomationManagerPlan {
         ROUTE("route_map", "Route Map", "Number of Routes", 1, 50),
         GIFTS("gifts", "Send & Open Gifts", "", 1, 1),
         SCANNER("shiny_scanner", "Shiny Scanner", "Duration (minutes)", 10, 240),
-        SNIPER("shiny_sniper", "Shiny Sniper", "Duration (minutes)", 10, 240);
+        SNIPER("shiny_sniper", "Shiny Sniper", "Duration (minutes)", 10, 240),
+        CONSUMABLES("consumables", "Use consumables", "", 1, 1),
+        SET("activity_set", "Activity Set", "Run count", 1, 999);
 
         final String id, title, quantity;
         final int defaultCount, maxCount;
@@ -79,6 +82,8 @@ final class AutomationManagerPlan {
         final int walkDistanceM, routeCycles, timeLimitMinutes;
         final boolean loop, returnAfterSniper;
         final Kind kind;
+        final int consumables;
+        final List<Step> children;
         private final String options;
 
         Properties battleOptions() {
@@ -134,10 +139,28 @@ final class AutomationManagerPlan {
         private Step(String id, Kind kind, int mask, int count, int routeCycles, int catchM, int spinM, int speed,
                      int routeCatchM, int routeSpinM, int routeSpeed, int walkDistanceM, String options, int timeLimitMinutes,
                      boolean returnAfterSniper) {
+            this(id, kind, mask, count, routeCycles, catchM, spinM, speed, routeCatchM, routeSpinM, routeSpeed,
+                walkDistanceM, options, timeLimitMinutes, returnAfterSniper, 0, Collections.emptyList());
+        }
+
+        private Step(String id, Kind kind, int mask, int count, int routeCycles, int catchM, int spinM, int speed,
+                     int routeCatchM, int routeSpinM, int routeSpeed, int walkDistanceM, String options, int timeLimitMinutes,
+                     boolean returnAfterSniper, int consumables, List<Step> children) {
             if (!options.isEmpty()) for (String pair : options.split("&", -1))
                 if (!pair.matches("auto[A-Za-z]+=[a-z0-9:~]*")) throw new IllegalArgumentException("Invalid activity options");
             this.options = options;
             this.kind = kind;
+            if (consumables < 0 || consumables >= (1 << AodBoosts.NAMES.length)
+                    || (kind == Kind.CONSUMABLES) != (consumables != 0))
+                throw new IllegalArgumentException("Invalid consumable selection");
+            if ((kind == Kind.SET) != !children.isEmpty() || children.size() > LIMIT)
+                throw new IllegalArgumentException("Invalid Activity Set");
+            for (Step child : children) {
+                if (child.kind == Kind.SET) throw new IllegalArgumentException("Activity Sets cannot be nested");
+            }
+            this.consumables = consumables;
+            this.children = children.isEmpty() ? Collections.emptyList()
+                : Collections.unmodifiableList(new ArrayList<>(children));
             if (timeLimitMinutes < 0 || timeLimitMinutes > MAX_TIME_LIMIT_MINUTES
                     || (kind.usesDuration() && timeLimitMinutes != 0))
                 throw new IllegalArgumentException("Invalid activity time limit");
@@ -171,6 +194,19 @@ final class AutomationManagerPlan {
                 0, 0, 0, -1, -1, -1);
         }
 
+        static Step consumables(String id, int selection) {
+            return special(id, Kind.CONSUMABLES, 1, selection, Collections.emptyList());
+        }
+
+        static Step set(String id, int count, List<Step> children) {
+            return special(id, Kind.SET, count, 0, children);
+        }
+
+        private static Step special(String id, Kind kind, int count, int selection, List<Step> children) {
+            return new Step(id, kind, 0, count, 1, -1, -1, -1, -1, -1, -1, 0, "", 0, false,
+                selection, children);
+        }
+
         boolean daily() { return kind == Kind.DAILIES; }
         boolean walk() { return kind == Kind.WALK; }
         String typeId() { return kind.id; }
@@ -189,6 +225,13 @@ final class AutomationManagerPlan {
         }
 
         String summary() {
+            if (kind == Kind.CONSUMABLES) {
+                List<String> names = new ArrayList<>();
+                for (int i = 0; i < AodBoosts.NAMES.length; i++)
+                    if ((consumables & (1 << i)) != 0) names.add(AodBoosts.NAMES[i]);
+                return String.join(" + ", names);
+            }
+            if (kind == Kind.SET) return "×" + count + " · " + children.size() + (children.size() == 1 ? " step" : " steps");
             String limit = timeLimitMinutes == 0 ? "" : " · " + timeLimitMinutes + " min max";
             if (kind == Kind.BREAK) {
                 return count + " min" + (catchM != 0 ? " · Catch" : "") + (spinM != 0 ? " · Spin" : "");
@@ -203,11 +246,24 @@ final class AutomationManagerPlan {
 
         /** Creates an independent copy with a fresh step ID (non-final copies clear {@code loop}). */
         Step duplicate(boolean keepLoop) {
-            return new Step(java.util.UUID.randomUUID().toString(), kind, dailyMask, count,
+            String copyId = java.util.UUID.randomUUID().toString();
+            if (kind == Kind.CONSUMABLES) return consumables(copyId, consumables);
+            if (kind == Kind.SET) {
+                List<Step> copies = new ArrayList<>();
+                for (Step child : children) copies.add(child.duplicate(true));
+                return set(copyId, count, copies);
+            }
+            return new Step(copyId, kind, dailyMask, count,
                 keepLoop ? routeCycles : 1, catchM, spinM, speed, routeCatchM, routeSpinM, routeSpeed, walkDistanceM, options, timeLimitMinutes, returnAfterSniper);
         }
 
         String encode() {
+            if (kind == Kind.CONSUMABLES) return "I:" + id + ":" + consumables;
+            if (kind == Kind.SET) {
+                List<String> entries = new ArrayList<>();
+                for (Step child : children) entries.add(child.encode());
+                return "S:" + id + ":" + count + ":" + String.join("/", entries);
+            }
             return dailyMask + "," + count + "," + (loop ? 1 : 0) + "," + catchM + "," + spinM + "," + speed + "," + id
                 + "," + routeCatchM + "," + routeSpinM + "," + routeSpeed + "," + kind.id + "," + walkDistanceM
                 + "," + routeCycles + (returnAfterSniper ? "," + options + ",0,1"
@@ -217,13 +273,30 @@ final class AutomationManagerPlan {
     }
 
     static List<Step> read(Properties p) {
-        List<Step> steps = new ArrayList<>();
         String value = p == null ? "" : p.getProperty(KEY, "");
-        if (value.isEmpty()) return steps;
         try {
-            for (String row : value.split(";", -1)) {
+            return decode(value, ";", true);
+        } catch (IllegalArgumentException invalid) {
+            return new ArrayList<>();
+        }
+    }
+
+    private static List<Step> decode(String value, String separator, boolean allowSets) {
+        List<Step> steps = new ArrayList<>();
+        if (value.isEmpty()) return steps;
+        for (String row : value.split(separator, -1)) {
+            if (steps.size() >= LIMIT) throw new IllegalArgumentException();
+            if (row.startsWith("I:")) {
+                String[] parts = row.split(":", -1);
+                if (parts.length != 3) throw new IllegalArgumentException();
+                steps.add(Step.consumables(parts[1], Integer.parseInt(parts[2])));
+            } else if (allowSets && row.startsWith("S:")) {
+                String[] parts = row.split(":", 4);
+                if (parts.length != 4) throw new IllegalArgumentException();
+                steps.add(Step.set(parts[1], Integer.parseInt(parts[2]), decode(parts[3], "/", false)));
+            } else {
                 String[] f = row.split(",", -1);
-                if (steps.size() >= LIMIT || (f.length != 6 && f.length != 7 && f.length != 10 && f.length != 11 && f.length != 12 && f.length != 13 && f.length != 14 && f.length != 15 && f.length != 16) || !("0".equals(f[2]) || "1".equals(f[2])))
+                if ((f.length != 6 && f.length != 7 && f.length != 10 && f.length != 11 && f.length != 12 && f.length != 13 && f.length != 14 && f.length != 15 && f.length != 16) || !("0".equals(f[2]) || "1".equals(f[2])))
                     throw new IllegalArgumentException();
                 int catchM = Integer.parseInt(f[3]), spinM = Integer.parseInt(f[4]), speed = Integer.parseInt(f[5]);
                 int mask = Integer.parseInt(f[0]);
@@ -242,8 +315,6 @@ final class AutomationManagerPlan {
                         f.length >= 10 ? Integer.parseInt(f[9]) : speed, distance));
                 }
             }
-        } catch (IllegalArgumentException invalid) {
-            steps.clear();
         }
         return steps;
     }
