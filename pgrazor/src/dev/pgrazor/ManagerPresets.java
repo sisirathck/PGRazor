@@ -7,6 +7,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.PopupMenu;
@@ -95,7 +96,8 @@ final class ManagerPresets {
 
     void refresh(Button picker) {
         picker.setEnabled(!AutomationManager.active());
-        picker.setText(activeName());
+        String label = activeName() + "   ▾";
+        if (!TextUtils.equals(picker.getText(), label)) picker.setText(label);
     }
 
     /** Encodes a Properties snapshot into a versioned JSON envelope with forward-compatible slots. */

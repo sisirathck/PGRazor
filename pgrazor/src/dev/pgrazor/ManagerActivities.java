@@ -29,15 +29,14 @@ import java.util.function.Consumer;
 final class ManagerActivities {
     private final Activity activity;
     private final Context ui;
-    private final LinearLayout setSection;
-    private final LinearLayout setCards;
-    private final TextView setTitle;
-    private final TextView addSet;
     private final LinearLayout cards;
     private final DragReorder reorder;
     private final Button footerAdd;
     private final boolean phone;
-    private String rendered;
+    private List<Step> renderedSteps;
+    private boolean renderedActive;
+    private int renderedCurrent;
+    private int renderedPending;
     private Runnable update;
 
     ManagerActivities(Activity activity, LinearLayout body, boolean phone) {
@@ -47,34 +46,6 @@ final class ManagerActivities {
         installUiBridge();
         int inset = Theme.dp(ui, phone ? 6 : 12);
         body.setPadding(inset, Theme.dp(ui, 2), inset, inset);
-
-        setSection = column();
-        int setInset = Theme.dp(ui, phone ? 8 : 12);
-        setSection.setPadding(setInset, setInset, setInset, setInset);
-        LinearLayout.LayoutParams sectionParams = new LinearLayout.LayoutParams(-1, -2);
-        sectionParams.bottomMargin = Theme.dp(ui, 8);
-        body.addView(setSection, sectionParams);
-
-        LinearLayout setHeader = new LinearLayout(ui);
-        setHeader.setGravity(Gravity.CENTER_VERTICAL);
-        setSection.addView(setHeader);
-        setTitle = new TextView(ui);
-        setTitle.setText(Kind.SET.title);
-        setTitle.setTextSize(14f);
-        setTitle.setTypeface(Theme.medium());
-        setHeader.addView(setTitle, new LinearLayout.LayoutParams(0, -2, 1f));
-        addSet = AutomationDesign.tealPill(ui, "+ Add set");
-        addSet.setMinHeight(Theme.dp(ui, 40));
-        addSet.setGravity(Gravity.CENTER);
-        addSet.setContentDescription("Add Activity Set");
-        addSet.setOnClickListener(v -> {
-            if (!AutomationManager.active() && canAdd(AutomationManager.activities())) {
-                editSet(null, step -> saveStep(-1, step));
-            }
-        });
-        setHeader.addView(addSet);
-        setCards = activityCards();
-        setSection.addView(setCards);
 
         cards = activityCards();
         body.addView(cards);
@@ -105,18 +76,13 @@ final class ManagerActivities {
     }
 
     private void styleAddControls() {
-        setSection.setBackground(AutomationDesign.tealSoftBackground(ui, 10f));
-        setTitle.setTextColor(AutomationDesign.textPrimary());
-        addSet.setBackground(SettingsUi.ripple(AutomationDesign.tier2Background(ui)));
-        addSet.setTextColor(AutomationDesign.teal());
         footerAdd.setBackground(SettingsUi.ripple(AutomationDesign.tealSoftBackground(ui, 10f)));
         footerAdd.setTextColor(AutomationDesign.teal());
     }
 
     void applyTheme() {
         styleAddControls();
-        rendered = null;
-        if (update != null) update.run();
+        renderedSteps = null;
     }
 
     private void show(AlertDialog dialog) {
@@ -140,26 +106,18 @@ final class ManagerActivities {
 
     private void commitVisualOrder() {
         if (AutomationManager.active()) return;
+        List<Step> steps = AutomationManager.activities();
+        if (cards.getChildCount() != steps.size()) return;
         List<Step> reordered = new ArrayList<>();
         for (int i = 0; i < cards.getChildCount(); i++) {
             Object tag = cards.getChildAt(i).getTag();
-            if (tag instanceof Step) reordered.add((Step) tag);
+            if (!(tag instanceof Step) || !steps.contains(tag)) return;
+            reordered.add((Step) tag);
         }
-        List<Step> steps = AutomationManager.activities();
-        List<Step> ordinary = new ArrayList<>(steps);
-        ordinary.removeIf(step -> step.kind == Kind.SET);
-        if (reordered.size() != cards.getChildCount() || reordered.size() != ordinary.size()
-                || !ordinary.containsAll(reordered)) return;
-
-        // The activity rows can be rearranged without moving any of the set positions.
-        int next = 0;
-        for (int i = 0; i < steps.size(); i++) {
-            if (steps.get(i).kind != Kind.SET) steps.set(i, reordered.get(next++));
-        }
-        save(steps);
+        save(reordered);
     }
 
-    /** Opens the registry-driven picker with the individual activities shared by both lists. */
+    /** Opens the main queue picker. */
     void openAddPicker() {
         if (AutomationManager.active()) {
             Toast.makeText(ui, "Stop the active session before editing activities.", Toast.LENGTH_SHORT).show();
@@ -201,6 +159,12 @@ final class ManagerActivities {
                     step = Step.create(kind);
                 }
                 editStep(step, inSet, onSave);
+            });
+        }
+        if (!inSet) {
+            addPickerRow(list, Kind.SET.title, "Run an ordered group of activities", () -> {
+                holder[0].dismiss();
+                editSet(null, onSave);
             });
         }
 
@@ -249,29 +213,28 @@ final class ManagerActivities {
         list.addView(row, rlp);
     }
 
-    void refresh(Runnable update) {
+    void setUpdate(Runnable update) {
         this.update = update;
+    }
+
+    void refresh() {
         if (reorder.dragging()) return;
         List<Step> steps = AutomationManager.activities();
         boolean active = AutomationManager.active();
         int current = AutomationManager.currentActivity();
-        StringBuilder key = new StringBuilder().append(active).append(current);
-        for (Step step : steps) {
-            key.append('/').append(step.encode());
-            if (step.daily()) {
-                key.append(':').append(EzDailies.pending(step.dailyMask));
-                if (active) for (EzDailies.Step task : EzDailies.ORDER) key.append(EzDailies.result(task));
-            }
-        }
-        if (key.toString().equals(rendered)) return;
-        rendered = key.toString();
+        int dailyMask = 0;
+        for (Step step : steps) if (step.daily()) dailyMask |= step.dailyMask;
+        int pending = dailyMask == 0 ? 0 : EzDailies.pending(dailyMask);
+        if (active == renderedActive && current == renderedCurrent && pending == renderedPending
+            && sameSteps(steps, renderedSteps)) return;
+        renderedSteps = steps;
+        renderedActive = active;
+        renderedCurrent = current;
+        renderedPending = pending;
         cards.removeAllViews();
-        setCards.removeAllViews();
-        addSet.setVisibility(active || steps.size() >= AutomationManagerPlan.LIMIT ? View.GONE : View.VISIBLE);
         footerAdd.setVisibility(active || (phone && steps.size() < 3) || steps.size() >= AutomationManagerPlan.LIMIT ? View.GONE : View.VISIBLE);
 
         if (steps.isEmpty()) {
-            setSection.setVisibility(active ? View.GONE : View.VISIBLE);
             LinearLayout emptyCard = column();
             emptyCard.setPadding(Theme.dp(ui, 12), Theme.dp(ui, 12), Theme.dp(ui, 12), Theme.dp(ui, 12));
             emptyCard.setBackground(AutomationDesign.tier2Background(ui));
@@ -288,12 +251,18 @@ final class ManagerActivities {
         for (int i = 0; i < steps.size(); i++) {
             final int index = i;
             Step step = steps.get(i);
-            boolean set = step.kind == Kind.SET;
-            renderActivityRow(set ? setCards : cards, set ? null : reorder,
+            renderActivityRow(cards, reorder,
                 step, index, active, active && current == index, active && current > index,
                 () -> edit(index, step), () -> duplicateAt(index), () -> confirmDelete(step));
         }
-        setSection.setVisibility(!active || setCards.getChildCount() > 0 ? View.VISIBLE : View.GONE);
+    }
+
+    private static boolean sameSteps(List<Step> steps, List<Step> rendered) {
+        if (steps.equals(rendered)) return true;
+        // The legacy Auto-walk fallback creates a new Step on every read.
+        return rendered != null && steps.size() == 1 && rendered.size() == 1
+            && "legacy-walk".equals(steps.get(0).id)
+            && steps.get(0).encode().equals(rendered.get(0).encode());
     }
 
     private void renderActivityRow(LinearLayout list, DragReorder drag, Step step, int position,
@@ -311,7 +280,7 @@ final class ManagerActivities {
         row.setTag(step);
         list.addView(row, new LinearLayout.LayoutParams(-1, -2));
 
-        if (!active && drag != null) {
+        if (!active) {
             AutomationDesign.GripDots grip = new AutomationDesign.GripDots(ui, step.title());
             row.addView(grip, new LinearLayout.LayoutParams(Theme.dp(ui, phone ? 32 : 22), Theme.dp(ui, phone ? 48 : 38)));
             drag.grip(row, grip);
@@ -330,11 +299,11 @@ final class ManagerActivities {
             isCurrent ? AutomationDesign.teal() : isDone ? AutomationDesign.successStroke() : AutomationDesign.tier2Stroke(),
             7f));
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(Theme.dp(ui, 24), Theme.dp(ui, 24));
-        blp.leftMargin = Theme.dp(ui, active || drag == null ? 4 : 2);
+        blp.leftMargin = Theme.dp(ui, active ? 4 : 2);
         blp.rightMargin = Theme.dp(ui, 9);
         row.addView(badge, blp);
 
-        // Title + crisp 1-line summary (+ inline daily status pill for EZ Button Dailies)
+        // Title and configuration summary or daily status
         LinearLayout textCol = column();
         TextView title = new TextView(ui);
         title.setText(step.title());
@@ -366,20 +335,22 @@ final class ManagerActivities {
             statusPill.setPadding(Theme.dp(ui, 6), Theme.dp(ui, 1.5f), Theme.dp(ui, 6), Theme.dp(ui, 1.5f));
             pillRow.addView(statusPill);
         } else {
-            StringBuilder summary = new StringBuilder(step.summary());
+            StringBuilder summary = new StringBuilder(step.kind == Kind.SET ? setSummary(step) : step.summary());
             if (isCurrent) summary.append(" · Active");
             else if (isDone) summary.append(" · Done");
             TextView sub = new TextView(ui);
             sub.setText(summary.toString());
             sub.setTextSize(11.5f);
             sub.setTextColor(isCurrent ? AutomationDesign.teal() : AutomationDesign.textMuted());
-            sub.setMaxLines(step.kind == Kind.CONSUMABLES ? 3 : 1);
-            sub.setEllipsize(TextUtils.TruncateAt.END);
+            if (step.kind != Kind.SET) {
+                sub.setMaxLines(step.kind == Kind.CONSUMABLES ? 3 : 1);
+                sub.setEllipsize(TextUtils.TruncateAt.END);
+            }
             textCol.addView(sub);
         }
         row.addView(textCol, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        if (!active && (phone || step.kind == Kind.SET)) {
+        if (!active && phone) {
             TextView more = new TextView(ui);
             more.setText("⋮");
             more.setTextSize(20f);
@@ -400,7 +371,6 @@ final class ManagerActivities {
                     delete.run();
                     return true;
                 });
-                if (step.kind == Kind.SET) addPositionActions(menu, step);
                 menu.show();
             });
             row.addView(more, Theme.dp(ui, 44), Theme.dp(ui, 48));
@@ -424,32 +394,20 @@ final class ManagerActivities {
         });
     }
 
-    private void addPositionActions(PopupMenu menu, Step step) {
-        List<Step> steps = AutomationManager.activities();
-        int position = steps.indexOf(step);
-        if (position > 0) {
-            menu.getMenu().add("Move earlier in plan").setOnMenuItemClickListener(item -> {
-                moveSet(step, -1);
-                return true;
-            });
+    private static String setSummary(Step set) {
+        List<String> sequence = new ArrayList<>();
+        for (Step child : set.children) {
+            if (child.kind == Kind.CONSUMABLES) {
+                sequence.add(child.summary());
+            } else if (child.kind.usesDuration()) {
+                sequence.add(child.title() + " (" + child.count + " min)");
+            } else if (!child.kind.quantity.isEmpty()) {
+                sequence.add(child.title() + " (" + child.count + ")");
+            } else {
+                sequence.add(child.title());
+            }
         }
-        if (position >= 0 && position < steps.size() - 1) {
-            menu.getMenu().add("Move later in plan").setOnMenuItemClickListener(item -> {
-                moveSet(step, 1);
-                return true;
-            });
-        }
-    }
-
-    private void moveSet(Step step, int offset) {
-        if (AutomationManager.active()) return;
-        List<Step> steps = AutomationManager.activities();
-        int position = steps.indexOf(step);
-        int destination = position + offset;
-        if (position < 0 || destination < 0 || destination >= steps.size()) return;
-        steps.remove(position);
-        steps.add(destination, step);
-        save(steps);
+        return "×" + set.count + " · " + String.join(" > ", sequence);
     }
 
     private void addRowAction(LinearLayout row, String icon, String label, int color, Runnable action) {
@@ -491,7 +449,7 @@ final class ManagerActivities {
     }
 
     private void save(List<Step> steps) {
-        rendered = null;
+        renderedSteps = null;
         AutomationManager.replaceActivities(steps);
         if (update != null) update.run();
     }

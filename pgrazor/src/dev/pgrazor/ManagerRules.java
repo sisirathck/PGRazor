@@ -12,6 +12,7 @@ import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Supplier;
 
 /**
  * 3-tier container layout for Automation Manager:
@@ -34,6 +35,7 @@ final class ManagerRules {
     final Group global, area, spinManager, speed, controls, items, autoTag, screenOverlays, activities;
     final TextView activitiesAddPill;
     final TextView activitiesCyclesPill;
+    private Boolean cyclesAccent;
 
     ManagerRules(LinearLayout parent, Runnable onAddActivity) {
         this(parent, onAddActivity, null);
@@ -87,6 +89,12 @@ final class ManagerRules {
     void applyTheme() {
         for (TextView e : eyebrows) e.setTextColor(AutomationDesign.textEyebrow());
         for (Group g : groups) g.draw();
+        cyclesAccent = null;
+    }
+
+    void refreshVisibleDetails() {
+        items.refreshContent();
+        autoTag.refreshContent();
     }
 
     /** Expands matching Global Settings cards when filtering via search. */
@@ -99,6 +107,7 @@ final class ManagerRules {
                 g.card.setVisibility(View.VISIBLE);
                 g.draw();
             }
+            refreshVisibleDetails();
             return;
         }
         boolean any = false;
@@ -112,6 +121,7 @@ final class ManagerRules {
         }
         global.card.setVisibility(any ? View.VISIBLE : View.GONE);
         if (any) global.setTempExpanded(true);
+        refreshVisibleDetails();
     }
 
     void resetTempFilter() {
@@ -137,6 +147,8 @@ final class ManagerRules {
         private boolean summaryWarning;
         private boolean summaryMuted;
         private Boolean tempExpanded;
+        private Supplier<Runnable> contentBuilder;
+        private Runnable contentRefresh;
         private final StringBuilder searchKeywords = new StringBuilder();
 
         Group(LinearLayout parent, String key, String title, String subtitle,
@@ -250,6 +262,8 @@ final class ManagerRules {
                 tempExpanded = null;
                 store.edit().putBoolean(key, next).apply();
                 draw();
+                if (this == global) refreshVisibleDetails();
+                else refreshContent();
             });
             groups.add(this);
             draw();
@@ -292,6 +306,20 @@ final class ManagerRules {
 
         void addSearchKeywords(String keywords) {
             if (keywords != null) searchKeywords.append(' ').append(keywords.toLowerCase(Locale.ROOT));
+        }
+
+        void buildContentOnOpen(Supplier<Runnable> builder) {
+            contentBuilder = builder;
+        }
+
+        private void refreshContent() {
+            if (!content.isShown()) return;
+            if (contentBuilder != null) {
+                contentRefresh = contentBuilder.get();
+                contentBuilder = null;
+                Theme.style(content);
+            }
+            if (contentRefresh != null) contentRefresh.run();
         }
 
         boolean matches(String q) {
@@ -375,14 +403,15 @@ final class ManagerRules {
             String label = running && count > 0
                 ? cur + "/" + (target <= 0 ? "∞" : target + "×")
                 : AutomationManagerPreferences.formatPlanCycles(target);
-            activitiesCyclesPill.setText(label);
+            if (!label.contentEquals(activitiesCyclesPill.getText())) activitiesCyclesPill.setText(label);
             activitiesCyclesPill.setAlpha(running ? 0.85f : 1f);
-            if (target > 0 || (running && count > 0)) {
+            boolean accent = target > 0 || (running && count > 0);
+            if (cyclesAccent == null || cyclesAccent != accent) {
+                cyclesAccent = accent;
                 AutomationDesign.stylePill(activitiesCyclesPill.getContext(), activitiesCyclesPill,
-                    AutomationDesign.teal(), AutomationDesign.tealSoft(), AutomationDesign.tealSoftStroke());
-            } else {
-                AutomationDesign.stylePill(activitiesCyclesPill.getContext(), activitiesCyclesPill,
-                    AutomationDesign.textMuted(), AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke());
+                    accent ? AutomationDesign.teal() : AutomationDesign.textMuted(),
+                    accent ? AutomationDesign.tealSoft() : AutomationDesign.tier2Card(),
+                    accent ? AutomationDesign.tealSoftStroke() : AutomationDesign.tier2Stroke());
             }
         }
         if (activitiesAddPill != null) {

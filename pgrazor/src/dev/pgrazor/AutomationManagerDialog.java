@@ -24,13 +24,9 @@ import dev.pgrazor.AutomationEvaluator.Decision;
 import dev.pgrazor.AutomationEvaluator.PresetSnapshot;
 import dev.pgrazor.AutomationEvaluator.State;
 import dev.pgrazor.AutomationManagerPlan.Step;
-import java.text.SimpleDateFormat;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Date;
 import java.util.List;
-import java.util.Locale;
 
 /**
  * Automation Manager control center using PGRazor's 3-tier dark-slate &amp; teal design system
@@ -187,7 +183,6 @@ public final class AutomationManagerDialog {
         LinearLayout transfer = AutomationDesign.subRow(ui, container, "Item transfer rules", status, false, true,
             v -> SmartItemsDialog.show(activity, ui, refreshRef[0]));
         refreshers.add(() -> {
-            if (container.getVisibility() == View.VISIBLE) Control.requestItemCatalog();
             SmartItems data = Control.inventory;
             status[0].setText(!data.enabled ? "Off" : data.smart ? "On" : "Fixed");
             status[0].setTextColor(data.enabled ? AutomationDesign.teal() : AutomationDesign.textMuted());
@@ -429,6 +424,7 @@ public final class AutomationManagerDialog {
         }
 
         return () -> {
+            Control.requestItemCatalog();
             for (Runnable r : refreshers) r.run();
         };
     }
@@ -1494,17 +1490,17 @@ public final class AutomationManagerDialog {
         // --- 4. Inventory items (Tier-2 Card: Lucky Egg, Star Piece, Incense, Daily Adventure Incense) ---
         LinearLayout itemsBox = rules.items.content;
         rules.items.addSearchKeywords("inventory items lucky egg star piece incense daily adventure boost reserve interval condition when");
-        final Runnable buildInventoryItems = buildInventoryItemsSection(activity, ui, itemsBox, refreshRef);
+        rules.items.buildContentOnOpen(() -> buildInventoryItemsSection(activity, ui, itemsBox, refreshRef));
 
         // --- 5. Auto-tag catches (Tier-2 Card) ---
         LinearLayout autoTagBox = rules.autoTag.content;
         rules.autoTag.addSearchKeywords("auto tag catches iv 100 90 80 shiny shadow dynamax gigantamax raid research bg background costume xxl xxs evolve cant max maxed tradable untradable special trade gym gl ul ml pvp location country");
-        final Runnable buildAutoTag = buildAutoTagSection(activity, ui, autoTagBox, refreshRef);
+        rules.autoTag.buildContentOnOpen(() -> buildAutoTagSection(activity, ui, autoTagBox, refreshRef));
 
         // --- 6. Screen overlays (Tier-2 Card: unified control center for all visual overlays) ---
         LinearLayout overlaysBox = rules.screenOverlays.content;
         rules.screenOverlays.addSearchKeywords("screen overlays display floating button joystick radius am autopilot status keep all transfer moon amoled screenshot native cooldown local time encounter count nearby opacity rewards buddy ep gym slotter feeder catch preview chance berry iv storage egg dark theme scale conceal username positions hide");
-        final Runnable buildScreenOverlays = buildScreenOverlaysSection(activity, ui, overlaysBox, refreshRef, rules.screenOverlays);
+        final Runnable refreshScreenOverlays = buildScreenOverlaysSection(activity, ui, overlaysBox, refreshRef, rules.screenOverlays);
 
         // =========================================================================
         // D. PLAN PREVIEW AND FIXED DONE BUTTON
@@ -1563,10 +1559,9 @@ public final class AutomationManagerDialog {
         // =========================================================================
         // STYLING & LIVE REFRESH
         // =========================================================================
-        final ArrayDeque<String> history = new ArrayDeque<>();
-        final String[] previous = {null};
-        final SimpleDateFormat clock = new SimpleDateFormat("HH:mm:ss", Locale.getDefault());
-        final boolean[] styledOnce = {false};
+        final ManagerLiveStatus liveStatus = new ManagerLiveStatus(enabled, pausePlan, skipPlan, statusDot, statusBadge, statusLog);
+        final boolean[] refreshing = {false};
+        final Boolean[] styledMapButton = {null};
 
         final Runnable applyVisuals = () -> {
             root.setBackgroundColor(AutomationDesign.tier0Canvas());
@@ -1590,8 +1585,8 @@ public final class AutomationManagerDialog {
 
             statusCard.setBackground(AutomationDesign.tier1Background(ui));
             statusDivider.setBackgroundColor(AutomationDesign.tier1Stroke());
-            statusLog.setTypeface(Theme.mono());
-            statusLog.setTextColor(AutomationDesign.dark() ? 0xFFB7F5D5 : 0xFF0F5C43);
+            liveStatus.applyTheme(AutomationManager.active());
+            styledMapButton[0] = null;
 
             rules.applyTheme();
 
@@ -1624,7 +1619,6 @@ public final class AutomationManagerDialog {
             AutomationDesign.styleSeekBar(spinRadiusSlider);
             AutomationDesign.styleSeekBar(speedSlider);
             AutomationDesign.styleSeekBar(speedIntervalSlider);
-            buildInventoryItems.run();
 
             previewRow.setBackground(SettingsUi.ripple(AutomationDesign.tier1Background(ui)));
             previewTitle.setTextColor(AutomationDesign.textPrimary());
@@ -1632,145 +1626,114 @@ public final class AutomationManagerDialog {
             doneBtn.setBackground(SettingsUi.ripple(AutomationDesign.primaryButtonBackground(ui, false)));
             doneBtn.setTextColor(Color.WHITE);
 
-            if (styledOnce[0]) editor.applyTheme();
-            styledOnce[0] = true;
+            editor.applyTheme();
         };
 
-        final boolean[] refreshing = {false};
-        final Runnable update = new Runnable() { public void run() {
+        final Runnable updateLive = () -> {
             refreshing[0] = true;
-            SpinManager.Usage spins = SpinManager.usage();
-            if (rules.spinManager.headerToggle != null && rules.spinManager.headerToggle.isChecked() != spins.enabled) {
-                rules.spinManager.headerToggle.setChecked(spins.enabled);
+            try {
+                SpinManager.Usage spins = SpinManager.usage();
+                if (rules.spinManager.headerToggle != null && rules.spinManager.headerToggle.isChecked() != spins.enabled) {
+                    rules.spinManager.headerToggle.setChecked(spins.enabled);
+                }
+                ManagerLiveStatus.setText(spinCap[0], String.format(java.util.Locale.US, "%,d", spins.dailyLimit));
+                ManagerLiveStatus.setText(manualSpins[0], String.format(java.util.Locale.US, "%,d", SpinManager.manualCount()));
+                ManagerLiveStatus.setText(spinWeeklyCap[0], String.format(java.util.Locale.US, "%,d", spins.weeklyLimit));
+                ManagerLiveStatus.setText(manualWeeklySpins[0], String.format(java.util.Locale.US, "%,d", SpinManager.weeklyManualCount()));
+                String spinCounts = String.format(java.util.Locale.US,
+                    "24h: %,d used · %,d remaining\n7d: %,d used · %,d remaining",
+                    spins.used, spins.remaining, spins.weeklyUsed, spins.weeklyRemaining);
+                spinUsage.setTextColor(AutomationDesign.textMuted());
+                StringBuilder spinNote = new StringBuilder(spinCounts);
+                if (!spins.enabled) spinNote.append("\nDisabled · Bypassing cap and pauses; tracking spins in background");
+                if (spins.adaptive || spins.weeklyAdaptive) spinNote.append("\nAdaptive · History is incomplete");
+                if (spins.enabled && !spins.pause.isEmpty()) spinNote.append("\n").append(spins.pause);
+                ManagerLiveStatus.setText(spinUsage, spinNote.toString());
+                rules.spinManager.update(
+                    !spins.enabled ? "Disabled"
+                        : spins.pause.isEmpty() ? String.format(java.util.Locale.US, "%,d left", Math.min(spins.remaining, spins.weeklyRemaining))
+                        : "Paused",
+                    spins.enabled && !spins.pause.isEmpty(),
+                    !spins.enabled);
+                State state = readEvaluatorState();
+                PresetSnapshot preset = readPresetSnapshot();
+                Decision decision = AutomationEvaluator.getNextAction(state, preset);
+                liveStatus.refresh(state, decision);
+
+                boolean showAm = AutomationManager.showActionButton();
+                if (styledMapButton[0] == null || styledMapButton[0] != showAm) {
+                    styledMapButton[0] = showAm;
+                    amMapBtn.setTextColor(showAm ? AutomationDesign.teal() : AutomationDesign.textMuted());
+                    amMapBtn.setBackground(showAm
+                        ? SettingsUi.ripple(AutomationDesign.tealSoftBackground(ui, 8f))
+                        : SettingsUi.ripple(AutomationDesign.tier2Background(ui)));
+                }
+
+                presets.refresh(picker);
+                picker.setAlpha(state.active ? 0.55f : 1f);
+
+                showActionBtn.setChecked(showAm);
+                boolean batch = AutomationManager.batchCatch();
+                ManagerLiveStatus.setText(catchModeVal[0], catchModes[batch ? 0 : 1]);
+                ManagerLiveStatus.setText(batchHelp, batch
+                    ? "Catches one Pokémon with Smart Catch, then nearby Pokémon inside the radius."
+                    : "Catches one at a time using Autopilot’s catch rules.");
+                pauseCooldown.setChecked(AutomationManager.pauseDuringCooldown());
+                travelCatchSpin.setChecked(AutomationManager.catchAndSpinWhileTraveling());
+                randomize.setChecked(AutomationManager.randomizeRadii());
+                randomizeSpeed.setChecked(AutomationManager.randomizeWalkSpeed());
+                intervals.setVisibility(randomizeSpeed.isChecked() ? View.VISIBLE : View.GONE);
+
+                boolean shinyOn = ShinyScanner.managed();
+                int savedCatch = AutomationManager.savedAutoAreaCatchRadiusM();
+                if (radiusSlider.getProgress() != savedCatch) radiusSlider.setProgress(savedCatch);
+                ManagerLiveStatus.setText(catchHeader[1], shinyOn && savedCatch > 0
+                    ? "Paused (" + savedCatch + " m)"
+                    : AutomationManagerPreferences.formatAutoAreaCatch(savedCatch));
+                catchHeader[1].setTextColor(shinyOn && savedCatch > 0 ? AutomationDesign.amber() : AutomationDesign.teal());
+                radiusSlider.setAlpha(shinyOn ? 0.45f : 1f);
+                shinyConflictBanner.setVisibility(shinyOn && savedCatch > 0 ? View.VISIBLE : View.GONE);
+
+                int speedIdx = SmartCatchSettings.speedIndex(AutomationManager.smartCatchSpeed());
+                catchSpeedRow.setVisibility(batch ? View.GONE : View.VISIBLE);
+                smartOptionsRow.setVisibility(batch ? View.GONE : View.VISIBLE);
+                ManagerLiveStatus.setText(catchSpeedVal[0], SmartCatchSettings.SPEED_NAMES[speedIdx]);
+
+                int savedSpin = AutomationManager.savedAutoAreaSpinRadiusM();
+                if (spinRadiusSlider.getProgress() != savedSpin) spinRadiusSlider.setProgress(savedSpin);
+                ManagerLiveStatus.setText(spinHeader[1], AutomationManagerPreferences.formatAutoAreaSpin(savedSpin));
+
+                int savedSpeed = AutomationManager.savedWalkSpeedKmh();
+                if (speedSlider.getProgress() != savedSpeed) speedSlider.setProgress(savedSpeed);
+                ManagerLiveStatus.setText(speedHeader[1], AutomationManagerPreferences.formatWalkSpeed(savedSpeed));
+
+                int rMin = AutomationManager.walkSpeedRandomMinKmh();
+                int rMax = AutomationManager.walkSpeedRandomMaxKmh();
+                int rInt = AutomationManager.walkSpeedIntervalS();
+                speedRange.refresh(rMin, rMax);
+                int intervalProgress = rInt - AutomationManagerPreferences.WALK_SPEED_INTERVAL_MIN_S;
+                if (speedIntervalSlider.getProgress() != intervalProgress) speedIntervalSlider.setProgress(intervalProgress);
+                ManagerLiveStatus.setText(intervalHeader[1], rInt + " s");
+
+                rules.refresh();
+                rules.refreshVisibleDetails();
+                ManagerLiveStatus.setText(previewSub, buildPreviewLine(preset.steps, decision));
+
+                if (state.active && state.awaitingPois) {
+                    Control.leaseMapPoi();
+                    AutomationManager.onPresetPois(ManagerPois.current().points);
+                }
+            } finally {
+                refreshing[0] = false;
             }
-            spinCap[0].setText(String.format(java.util.Locale.US, "%,d", spins.dailyLimit));
-            manualSpins[0].setText(String.format(java.util.Locale.US, "%,d", SpinManager.manualCount()));
-            spinWeeklyCap[0].setText(String.format(java.util.Locale.US, "%,d", spins.weeklyLimit));
-            manualWeeklySpins[0].setText(String.format(java.util.Locale.US, "%,d", SpinManager.weeklyManualCount()));
-            String spinCounts = String.format(java.util.Locale.US,
-                "24h: %,d used · %,d remaining\n7d: %,d used · %,d remaining",
-                spins.used, spins.remaining, spins.weeklyUsed, spins.weeklyRemaining);
-            spinUsage.setTextColor(AutomationDesign.textMuted());
-            StringBuilder spinNote = new StringBuilder(spinCounts);
-            if (!spins.enabled) spinNote.append("\nDisabled · Bypassing cap and pauses; tracking spins in background");
-            if (spins.adaptive || spins.weeklyAdaptive) spinNote.append("\nAdaptive · History is incomplete");
-            if (spins.enabled && !spins.pause.isEmpty()) spinNote.append("\n").append(spins.pause);
-            spinUsage.setText(spinNote.toString());
-            rules.spinManager.update(
-                !spins.enabled ? "Disabled"
-                    : spins.pause.isEmpty() ? String.format(java.util.Locale.US, "%,d left", Math.min(spins.remaining, spins.weeklyRemaining))
-                    : "Paused",
-                spins.enabled && !spins.pause.isEmpty(),
-                !spins.enabled);
-            boolean running = AutomationManager.active();
-            Decision decision = AutomationEvaluator.getNextAction(readEvaluatorState(), readPresetSnapshot());
-
-            String action = AutomationManager.liveAction();
-            boolean paused = AutomationManager.pauseRequested();
-            pausePlan.setVisibility(running ? View.VISIBLE : View.GONE);
-            pausePlan.setText(paused ? "Resume" : "Pause");
-            skipPlan.setVisibility(running ? View.VISIBLE : View.GONE);
-            skipPlan.setEnabled(AutomationManager.canSkip());
-            skipPlan.setAlpha(skipPlan.isEnabled() ? 1f : .45f);
-            enabled.setText(running ? "■   Stop plan" : "▶   Start plan");
-            enabled.setBackground(SettingsUi.ripple(AutomationDesign.primaryButtonBackground(ui, running)));
-            enabled.setTextColor(Color.WHITE);
-
-            statusDot.setColor(running ? AutomationDesign.success()
-                : !decision.warnings.isEmpty() ? AutomationDesign.amber()
-                : AutomationDesign.textMuted());
-            statusBadge.setText(running ? action : action.isEmpty() ? decision.action : action);
-            statusBadge.setTextColor(running ? AutomationDesign.success()
-                : !decision.warnings.isEmpty() ? AutomationDesign.amber()
-                : AutomationDesign.textPrimary());
-
-
-            boolean showAm = AutomationManager.showActionButton();
-            amMapBtn.setTextColor(showAm ? AutomationDesign.teal() : AutomationDesign.textMuted());
-            amMapBtn.setBackground(showAm
-                ? SettingsUi.ripple(AutomationDesign.tealSoftBackground(ui, 8f))
-                : SettingsUi.ripple(AutomationDesign.tier2Background(ui)));
-
-            presets.refresh(picker);
-            picker.setText(picker.getText() + "   ▾");
-            picker.setAlpha(running ? 0.55f : 1f);
-
-            showActionBtn.setChecked(showAm);
-            boolean batch = AutomationManager.batchCatch();
-            catchModeVal[0].setText(catchModes[batch ? 0 : 1]);
-            batchHelp.setText(batch
-                ? "Catches one Pokémon with Smart Catch, then nearby Pokémon inside the radius."
-                : "Catches one at a time using Autopilot’s catch rules.");
-            pauseCooldown.setChecked(AutomationManager.pauseDuringCooldown());
-            travelCatchSpin.setChecked(AutomationManager.catchAndSpinWhileTraveling());
-            randomize.setChecked(AutomationManager.randomizeRadii());
-            randomizeSpeed.setChecked(AutomationManager.randomizeWalkSpeed());
-            intervals.setVisibility(randomizeSpeed.isChecked() ? View.VISIBLE : View.GONE);
-
-            boolean shinyOn = ShinyScanner.managed();
-            int savedCatch = AutomationManager.savedAutoAreaCatchRadiusM();
-            if (radiusSlider.getProgress() != savedCatch) radiusSlider.setProgress(savedCatch);
-            catchHeader[1].setText(shinyOn && savedCatch > 0
-                ? "Paused (" + savedCatch + " m)"
-                : AutomationManagerPreferences.formatAutoAreaCatch(savedCatch));
-            catchHeader[1].setTextColor(shinyOn && savedCatch > 0 ? AutomationDesign.amber() : AutomationDesign.teal());
-            radiusSlider.setAlpha(shinyOn ? 0.45f : 1f);
-            shinyConflictBanner.setVisibility(shinyOn && savedCatch > 0 ? View.VISIBLE : View.GONE);
-
-            int speedIdx = SmartCatchSettings.speedIndex(AutomationManager.smartCatchSpeed());
-            catchSpeedRow.setVisibility(batch ? View.GONE : View.VISIBLE);
-            smartOptionsRow.setVisibility(batch ? View.GONE : View.VISIBLE);
-            catchSpeedVal[0].setText(SmartCatchSettings.SPEED_NAMES[speedIdx]);
-
-            int savedSpin = AutomationManager.savedAutoAreaSpinRadiusM();
-            if (spinRadiusSlider.getProgress() != savedSpin) spinRadiusSlider.setProgress(savedSpin);
-            spinHeader[1].setText(AutomationManagerPreferences.formatAutoAreaSpin(savedSpin));
-
-            int savedSpeed = AutomationManager.savedWalkSpeedKmh();
-            if (speedSlider.getProgress() != savedSpeed) speedSlider.setProgress(savedSpeed);
-            speedHeader[1].setText(AutomationManagerPreferences.formatWalkSpeed(savedSpeed));
-
-            int rMin = AutomationManager.walkSpeedRandomMinKmh();
-            int rMax = AutomationManager.walkSpeedRandomMaxKmh();
-            int rInt = AutomationManager.walkSpeedIntervalS();
-            speedRange.refresh(rMin, rMax);
-            int intervalProgress = rInt - AutomationManagerPreferences.WALK_SPEED_INTERVAL_MIN_S;
-            if (speedIntervalSlider.getProgress() != intervalProgress) speedIntervalSlider.setProgress(intervalProgress);
-            intervalHeader[1].setText(rInt + " s");
-
-            rules.refresh();
-            buildInventoryItems.run();
-            buildAutoTag.run();
-            buildScreenOverlays.run();
-            editor.refresh(this);
-            previewSub.setText(buildPreviewLine(AutomationManager.activities(), decision));
-
-            if (running && AutomationManager.awaitingPresetPois()) {
-                Control.leaseMapPoi();
-                AutomationManager.onPresetPois(ManagerPois.current().points);
-            }
-
-            StringBuilder state = new StringBuilder();
-            state.append(running ? (AutomationManager.breaking() ? "Break" : action)
-                : action.isEmpty() ? decision.action : action);
-            String upNext = AutomationManager.nextActivityTitle();
-            if (running && !upNext.isEmpty()) state.append('\n').append("Next  ·  ").append(upNext);
-            if (!decision.reason.isEmpty()) state.append('\n').append(decision.reason);
-            if (!decision.blockedBy.isEmpty()) state.append("  [").append(decision.blockedBy).append(']');
-            for (String w : decision.warnings) state.append('\n').append("⚠ ").append(w);
-            if (running && Control.vgpEnabled() && !action.equals(Control.vgpStatus())) {
-                state.append('\n').append(Control.vgpStatus());
-            }
-            String stateStr = state.toString();
-            if (!stateStr.equals(previous[0])) {
-                previous[0] = stateStr;
-                history.addFirst(clock.format(new Date()) + "  " + stateStr);
-                if (history.size() > 30) history.removeLast();
-                statusLog.setText(TextUtils.join("\n\n", history));
-            }
-            refreshing[0] = false;
-        }};
+        };
+        final Runnable update = () -> {
+            refreshScreenOverlays.run();
+            updateLive.run();
+            editor.refresh();
+        };
         refreshRef[0] = update;
+        editor.setUpdate(update);
 
         searchBtn.setOnClickListener(v -> {
             boolean show = searchInput.getVisibility() != View.VISIBLE;
@@ -1874,8 +1837,6 @@ public final class AutomationManagerDialog {
             public void onStopTrackingTouch(SeekBar seekBar) { if (!refreshing[0]) update.run(); }
         });
 
-        update.run();
-
         final AlertDialog dialog = new AlertDialog.Builder(ui)
             .setView(root)
             .create();
@@ -1885,12 +1846,19 @@ public final class AutomationManagerDialog {
         final Runnable refresh = new Runnable() {
             public void run() {
                 if (dialog.isShowing()) {
-                    update.run();
+                    updateLive.run();
+                    editor.refresh();
                     handler.postDelayed(this, 1000);
                 }
             }
         };
-        DialogLifecycle.bind(activity, dialog, () -> handler.removeCallbacks(refresh));
+        final android.view.ViewTreeObserver.OnWindowFocusChangeListener focusChanged = hasFocus -> {
+            if (hasFocus) update.run();
+        };
+        DialogLifecycle.bind(activity, dialog, () -> {
+            handler.removeCallbacks(refresh);
+            root.getViewTreeObserver().removeOnWindowFocusChangeListener(focusChanged);
+        });
         dialog.setOnShowListener(d -> {
             Theme.style(root);
             Theme.chrome(dialog);
@@ -1917,7 +1885,9 @@ public final class AutomationManagerDialog {
                 }
                 w.setLayout(maxW, maxH);
             }
-            handler.post(refresh);
+            update.run();
+            root.getViewTreeObserver().addOnWindowFocusChangeListener(focusChanged);
+            handler.postDelayed(refresh, 1000);
         });
         dialog.show();
     }
