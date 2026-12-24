@@ -166,14 +166,9 @@ final class DefenderGoal {
         updateRoster(rows,now,direct);
         Set<String> found=new HashSet<>();
         if(!ids.isEmpty())found.addAll(Arrays.asList(ids.split(",")));
-        if(!found.containsAll(gyms)){
+        // Existing Today timers cannot establish a projection for a changed roster.
+        if(!found.equals(gyms)){
             current=false;previous=null;
-        }
-        if(current&&found.size()>gyms.size()){
-            long elapsed=(now-sampledAt)/1000;
-            for(int i=0;i<seconds.length;i++)seconds[i]+=elapsed;
-            seconds=Arrays.copyOf(seconds,found.size());
-            sampledAt=now;
         }
         if(!found.isEmpty())emptyConfirmed=false;
 

@@ -960,9 +960,18 @@ final class ScreenBlankOverlay {
         });
     }
 
+    private static String boostOffMapReason(){
+        if(AutoGym.running())return "Auto Gym in progress";
+        if(AutoRaid.running())return "Auto Raid in progress";
+        if(AutoRocket.running())return "Auto Rocket in progress";
+        if(AutoMax.running())return "Auto Max in progress";
+        return "Only usable from the map";
+    }
+
     private void updateBoosts(){
         long now=android.os.SystemClock.elapsedRealtime();
         AodBoosts boosts=Control.aodBoosts;
+        String offMapReason=boostOffMapReason();
         boolean any=false;
         for(int i=0;i<4;i++){
             String timer=boosts.timer(i,now);
@@ -976,7 +985,7 @@ final class ScreenBlankOverlay {
             }
             boostState[i].setTextColor(active?MINT:SOFT);
             textIfChanged(boostName[i],boosts.name(i,now));
-            textIfChanged(boostState[i],boosts.status(i,now));
+            textIfChanged(boostState[i],boosts.status(i,now,offMapReason));
             boolean enabled=boosts.available(i,now);
             useBoost[i].setEnabled(enabled);
             useBoost[i].setAlpha(enabled?1f:.4f);

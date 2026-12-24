@@ -26,6 +26,17 @@ void *today_field(void *o,const char *name,bool object){
  if(object)require(!fn<bool(*)(void*)>(exp("class_is_valuetype"))(k),"Today list type");
  return f;
 }
+void *today_promise(const Root &request){
+ // Keep the wrapper rooted for the lifetime of the refresh. The observer reads
+ // completion flags from the inner promise, as in the Gym details flow.
+ if(today_class(request.get())!="PromiseKeeper`1")return request.get();
+ auto class_namespace=fn<const char*(*)(void*)>(exp("class_get_namespace"));
+ if(std::strcmp(class_namespace(klass(request.get())),"Niantic.Holoholo")!=0)return request.get();
+ void *field=today_field(request.get(),"promise",true);
+ void *promise=read<void*>(request.get(),field);
+ require(promise,"Today inner promise");
+ return promise;
+}
 template<class T>T today_number(void *o,const char *name,const char *expected){
  void *f=today_field(o,name,false);
  void *t=fn<void*(*)(void*)>(boot.meta.field_get_type)(f);
@@ -113,10 +124,11 @@ bool refresh_today(int64_t now,TodayData &data){
  auto api=static_cast<const PgrVgpResultsApi*>(pgrazor_vgp_results_api(1));
  require(api&&api->poll,"Today result observer");
  PgrVgpResultsResult out{};
- const int rc=api->poll(today.request.get(),PGR_VR_PHASE_REFRESH,owner,&out);
+ void *promise=today_promise(today.request);
+ const int rc=api->poll(promise,PGR_VR_PHASE_REFRESH,owner,&out);
  Root result;result.h=out.value_handle;
  if(!rc&&now-today.started<20000)return false;
- const std::string unexpectedPromise=rc==PGR_VR_ERR_SHAPE?today_class(today.request.get()):std::string();
+ const std::string unexpectedPromise=rc==PGR_VR_ERR_SHAPE?today_class(today_promise(today.request)):std::string();
  today.request=Root();
  if(rc!=PGR_VR_DONE){
   if(rc==PGR_VR_PENDING)throw Failure{"Today refresh timed out"};

@@ -36,8 +36,8 @@ public class DefenderGoalTest {
         assert d.needed("a",3,4000)==0;
         assert d.needed("b",5,4000)==0;
         assert d.needed("a",5,96000)==0;
-        d.observe("a","1,2,3,4",-1,"",8000);
-        assert d.needed("a",5,8000)==1;
+        d.observe("a","1,2,3,4",-1,"",8000,false,"100:460:-1");
+        liveUnknownDefender(d);
         d.observe("a","1,2,4",-1,"",9000);
         assert d.needed("a",5,9000)==0;
         d.observe("a","1",25,"5:00:00",11000);
@@ -124,5 +124,13 @@ public class DefenderGoalTest {
         live=d.display("empty gym",2130000);
         assert live.count==0&&live.earned==0;
         System.out.println("Defender goals passed");
+    }
+    private static void liveUnknownDefender(DefenderGoal d){
+        DefenderGoal.Display display=d.display("a",8000);
+        assert display.count==4&&display.earned==0&&display.total==-1;
+        assert display.species[0]==460&&display.ages[0]==-1&&display.coins[0]==-1;
+        assert display.durations[0].equals("—");
+        assert !d.coinAllowsGym("a",8000)&&!d.coinGoalReached("a",8000);
+        assert d.needed("a",5,8000)==0&&d.needed("a",5,8000,false)==1;
     }
 }

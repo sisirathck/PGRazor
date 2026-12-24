@@ -1069,15 +1069,20 @@ public final class AutomationManager {
             } else if (AutoGym.goalReady(settings) || android.os.SystemClock.elapsedRealtime() >= gymReadDeadline) {
                 boolean missingToday = !AutoGym.goalReady(settings);
                 gymReadDeadline = 0;
-                try {
-                    allowMissingGymToday = missingToday;
-                    startController(prefs.activity);
-                    cycleMadeProgress = true;
-                    if (missingToday) lastResult = "Auto Gym started · Today data unavailable (proceeding without coin/defender check)";
-                } catch (IllegalStateException | IllegalArgumentException refused) {
-                    allowMissingGymToday = false;
-                    skipCurrent(refused.getMessage());
+                if (missingToday && settings.skipAtCoinCap) {
+                    skipCurrent("Could not verify today's PokéCoin cap");
                     nextActivity(null);
+                } else {
+                    try {
+                        allowMissingGymToday = missingToday;
+                        startController(prefs.activity);
+                        cycleMadeProgress = true;
+                        if (missingToday) lastResult = "Auto Gym started · Today data unavailable (proceeding without defender check)";
+                    } catch (IllegalStateException | IllegalArgumentException refused) {
+                        allowMissingGymToday = false;
+                        skipCurrent(refused.getMessage());
+                        nextActivity(null);
+                    }
                 }
             } else AutoGym.requestToday();
         } else if (routeStartDeadline != 0) {

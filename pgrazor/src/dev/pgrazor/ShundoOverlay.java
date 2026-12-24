@@ -140,6 +140,16 @@ public final class ShundoOverlay extends LinearLayout {
         dark.setTextColor(Theme.ink());
         close.setTextColor(Theme.muted());
         String nowStep = ShundoSniper.overlayStep();
+        if (AutomationManager.active()) {
+            String amStatus = AutomationManager.status();
+            nowStep = (amStatus != null && !amStatus.isEmpty())
+                    ? "AM: " + amStatus + (nowStep.isEmpty() ? "" : " · " + nowStep)
+                    : nowStep;
+            step.setOnClickListener(v -> AutomationPanel.showRunning(activity));
+        } else {
+            step.setOnClickListener(null);
+            step.setClickable(false);
+        }
         if (!nowStep.equals(lastStep)) { lastStep = nowStep; step.setText(nowStep); }
         int[] counts = ShundoSniper.overlayCounts();
         for (int i = 0; i < numbers.length && i < counts.length; i++) {
@@ -157,5 +167,5 @@ public final class ShundoOverlay extends LinearLayout {
         return String.format(java.util.Locale.US, "%.1fM", n / 1_000_000.0).replace(".0M", "M");
     }
 
-    public void close() { toggle.setOnClickListener(null); dark.setOnClickListener(null); close.setOnClickListener(null); setVisibility(GONE); }
+    public void close() { step.setOnClickListener(null); toggle.setOnClickListener(null); dark.setOnClickListener(null); close.setOnClickListener(null); setVisibility(GONE); }
 }

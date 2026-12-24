@@ -23,7 +23,7 @@ public final class AutoGym {
     private static long token=System.currentTimeMillis(), lastEvent, route, travelSerial, motionGeneration;
     private static boolean running,stopping,cleanupFailed,battlePhase;
     private static String message="Not running";
-    private static int defeated,deployed,completedRounds;
+    private static int defeated,deployed,completedRounds,activityCompletedRounds=-1;
     private static long nextGoalCheck;
     private static final DefenderGoal goal = new DefenderGoal();
     private static int initialDefenders;
@@ -97,8 +97,11 @@ public final class AutoGym {
     public static boolean pausesVgp(){synchronized(LOCK){return (running||stopping)&&(session==null||!session.walk);}}
     public static String status(){synchronized(LOCK){
         if(session==null)return message;
-        String rounds=running&&battlePhase
-            ? " · "+completedRounds+(completedRounds==1?" round completed":" rounds completed")
+        boolean hasActivityTotal=activityCompletedRounds>=0;
+        int count=hasActivityTotal?activityCompletedRounds:completedRounds;
+        String rounds=running&&(battlePhase||activityCompletedRounds>0)
+            ? " · "+count+(count==1?" round completed":" rounds completed")
+                +(hasActivityTotal?" this activity":" at this gym")
             : "";
         return message+rounds+" · "+defeated+(session.maxGyms>0?"/"+session.maxGyms:"")+" won"+(session.deploy?" · "+deployed+" placed":"");
     }}
@@ -147,7 +150,7 @@ public final class AutoGym {
         if (copy.maintainFiveDefenders) copy.deploy = true;
         int count = copy.maintainFiveDefenders ? Math.max(0, defenderDisplay().count) : 0;
         if(save)configure(copy);
-        synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Already running.");selectedGym=id;session=copy.copy();token++;defeated=deployed=completedRounds=0;nextGoalCheck=0;initialDefenders=count;maintenanceVisit=maintenance;travelSerial=route=0;motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=cleanupFailed=battlePhase=false;message="Looking for gyms";}
+        synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Already running.");selectedGym=id;session=copy.copy();token++;defeated=deployed=completedRounds=0;activityCompletedRounds=-1;nextGoalCheck=0;initialDefenders=count;maintenanceVisit=maintenance;travelSerial=route=0;motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=cleanupFailed=battlePhase=false;message="Looking for gyms";}
         Control.event("auto-gym-session","Started; within "+AutoGymPreferences.radiusSummary(value.radiusM)+(value.walk?"; walking":"; teleporting")
             +(value.deploy?"; placing defenders":"")+(value.maxGyms>0?"; up to "+value.maxGyms+" gyms":""));
     }
@@ -216,6 +219,7 @@ public final class AutoGym {
                 defeated=Math.max(defeated,event.optInt("defeated",defeated));
                 deployed=Math.max(deployed,event.optInt("deployed",deployed));
                 completedRounds=event.optInt("completedRounds",completedRounds);
+                activityCompletedRounds=event.optInt("activityCompletedRounds",activityCompletedRounds);
                 battlePhase="battle".equals(phase);
                 if("done".equals(phase)||"stopped".equals(phase)||"error".equals(phase)){
                     stopMovement();

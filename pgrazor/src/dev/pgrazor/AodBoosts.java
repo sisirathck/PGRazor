@@ -117,20 +117,21 @@ final class AodBoosts {
         long seconds=(end[i]-now+999)/1000;
         return String.format(Locale.US,"%d:%02d",seconds/60,seconds%60);
     }
-    synchronized String status(int i,long now){
+    synchronized String status(int i,long now,String offMapReason){
         expire(now);
         if(pending==i)return "Starting…";
         if(end[i]>now)return "Active";
         if(end[i]<0&&now-seen[i]<120000)return "Active · Time unknown";
-        if(i==3&&!onMap&&now<freshUntil)return "Waiting for map";
-        if(count[i]<0)return "Checking inventory…";
-        if(now>=freshUntil||!usable[i])return "Last known · Refreshing";
-        if(end[i]>0)return "Checking…";
-        if(failed==i)return "Start unconfirmed";
+        if(count[i]<0)return "Inventory not confirmed";
+        if(now>=freshUntil)return "Inventory needs refresh";
+        if(end[i]!=0)return "Confirming boost has ended";
+        if(!usable[i])return "Inventory not confirmed";
+        if(count[i]==0)return i==DAILY_INCENSE?"None available today":"None in bag";
+        if(pending>=0)return NAMES[pending]+" is starting";
         if(i>=2&&incenseBusy)return "Other incense active";
-        if(i==3)return count[i]>0?(onMap?"Available today":"Available today · Waiting for map"):"Unavailable today";
-        if(count[i]==0)return "Unavailable";
-        return onMap?"Ready":"Ready · Waiting for map";
+        if(!onMap)return offMapReason;
+        if(failed==i)return "Start unconfirmed";
+        return i==DAILY_INCENSE?"Available today":"Ready";
     }
     synchronized String name(int i,long now){
         String name=NAMES[i];

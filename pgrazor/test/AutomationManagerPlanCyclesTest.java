@@ -151,6 +151,7 @@ public final class AutomationManagerPlanCyclesTest {
         dashboardHandlesGymHandoff(false, false);
         dashboardHandlesGymHandoff(true, false);
         dashboardHandlesGymHandoff(true, true);
+        dashboardSkipsGymWhenCoinCapCannotBeVerified();
         dashboardMarksSniperInterruptedByUser();
         dashboardResetsOnNextCycle();
         individualActivityPickerHasOneEntryPerKind();
@@ -305,6 +306,34 @@ public final class AutomationManagerPlanCyclesTest {
             AutoMax.allowStart = false;
             AutoMax.stop();
             AutomationManager.stop();
+            AutomationManager.setPlanCycles(0);
+            AutomationManager.replaceActivities(List.of());
+        }
+    }
+
+    private static void dashboardSkipsGymWhenCoinCapCannotBeVerified() {
+        Properties options = new Properties();
+        options.setProperty("autoGymSkipAtCoinCap", "true");
+        AutomationManager.setPlanCycles(1);
+        AutoGym.todayReady = false;
+        AutoRocket.allowStart = true;
+        AutomationManager.replaceActivities(List.of(activity(Kind.GYM, 0).withOptions(options),
+            activity(Kind.ROCKET, 0)));
+        try {
+            AutomationManager.setPresetEnabled(true, null);
+            check(!AutoGym.running() && !AutoRocket.running(), "Gym waits for Today data");
+            SystemClock.now += 30_001;
+            AutomationManager.tickPlan(false);
+            ActivityDashboard dashboard = AutomationManager.activityDashboard();
+            check(!AutoGym.running() && dashboard.steps.get(0).state == ActivityState.SKIPPED
+                && dashboard.steps.get(0).reason.contains("Could not verify today's PokéCoin cap"),
+                "Configured coin cap must not be bypassed when Today data times out");
+            check(AutoRocket.running(), "The plan advances to Rocket after skipping Gym");
+        } finally {
+            AutoGym.todayReady = true;
+            AutoGym.reset();
+            AutomationManager.stop();
+            AutoRocket.allowStart = false;
             AutomationManager.setPlanCycles(0);
             AutomationManager.replaceActivities(List.of());
         }

@@ -20,6 +20,7 @@ STUBS = {
     "dev/pgrazor/AutoGym.java": '''package dev.pgrazor;
 public class AutoGym {
     private static boolean active, cleanupFailed;
+    static boolean todayReady=true;
     private static String status;
     static int dashboardCount(){return 0;}
     public static String status(){return status;}
@@ -50,7 +51,7 @@ public class AutoGym {
     static void startMaintenance(AutoGymPreferences p){}
     static boolean maintenanceInterrupted(){return false;}
     static String goalBlock(AutoGymPreferences p){return null;}
-    static boolean goalReady(AutoGymPreferences p){return true;}
+    static boolean goalReady(AutoGymPreferences p){return todayReady;}
     static void requestToday(){}
     static boolean todayRequested(){return false;}
     public static void publish(String s){}

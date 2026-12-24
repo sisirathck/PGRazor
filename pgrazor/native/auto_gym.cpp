@@ -209,6 +209,8 @@ struct Session {
  Gym target;Kind kind=Kind::Skip;int taps=0,presses=0,surrenders=0;
  // The battle at the current gym: Battle presses, whether a repeat session took it, rounds seen.
  int starts=0,restarts=0,rounds=0,completed_rounds=0,refusals_in_row=0;bool battled=false,repeat_armed=false;uint64_t repeat_sessions=0;
+ // Confirmed outcomes across all gyms in this activity.
+ int activity_completed_rounds=0;
  int64_t battle_ms=0,blocked_ms=0,gym_ms=0,last_surrender=0,stuck_ms=0;
  Why why=Why::Failed;std::string leave_message;
  int64_t deploy_from=0,deploy_started=0,lockout_end=0,winner_lock=0;bool won=false;
@@ -233,6 +235,7 @@ void status(const char *phase,const std::string &message,const std::string &extr
  if(!session.command.token)return;
  emit("{\"token\":"+quote(std::to_string(session.command.token))+",\"phase\":"+quote(phase)+",\"message\":"+quote(message)+
       ",\"completedRounds\":"+std::to_string(session.completed_rounds)+
+      ",\"activityCompletedRounds\":"+std::to_string(session.activity_completed_rounds)+
       ",\"defeated\":"+std::to_string(session.tally.defeated)+",\"deployed\":"+std::to_string(session.tally.deployed)+extra+"}");
  session.phase=phase;session.message=message;session.last_heartbeat=clock_ms();
 }
@@ -715,11 +718,15 @@ void step_prep(int64_t now){
  // This press arms "Battle until defeated" (its hook takes every press that is not its own).
  call(gui.get(),"Battle");++session.presses;++session.starts;session.last_tap=now;if(!session.gym_ms)session.gym_ms=now;session.battled=true;session.battle_ms=now;
  session.refusals_in_row=0;
- status("battle",session.starts>1?"Battling the gym (round "+std::to_string(session.starts)+")":"Battling the gym");
+ status("battle","Battling the gym (round "+std::to_string(session.starts)+")");
  enter(Stage::Battle,now);session.last_tap=now;
 }
 // A gym gets kGymTimeMs of battling from the first round (wins and lost rounds alike).
 bool gym_time_up(int64_t now){return session.gym_ms&&now-session.gym_ms>kGymTimeMs;}
+void record_completed_rounds(int count){
+ session.completed_rounds+=count;
+ session.activity_completed_rounds+=count;
+}
 void step_battle(const Permission &p,int64_t now){
  const int64_t wall=wall_ms();
  const GymScreen r=gym_screen();
@@ -733,7 +740,7 @@ void step_battle(const Permission &p,int64_t now){
  if(rep&&session.repeat_armed&&repeat_running(s)){
   const int rounds=int(s.rounds);
   if(rounds!=session.rounds||session.message.rfind("Battling",0)!=0){
-   if(rounds>session.rounds){session.completed_rounds+=rounds-session.rounds;on_round_won(session.tally);}
+   if(rounds>session.rounds){record_completed_rounds(rounds-session.rounds);on_round_won(session.tally);}
    session.rounds=rounds;status("battle",rounds>0?"Battling the gym ("+std::to_string(rounds)+(rounds==1?" round won)":" rounds won)"):"Battling the gym");
   }
   if(gym_time_up(now)){skip(session.target.fort_id,now+kSlowGymSkipMs);begin_leave(now,Why::Failed,"Gym not falling; trying another");}
@@ -747,9 +754,10 @@ void step_battle(const Permission &p,int64_t now){
    case Round::Raid:raid_took(now,session.target.raid_end_ms);return;
    case Round::Loss:
     // A lost round: heal and go again at the same gym; kMaxLossesInRow in a row ends the session.
+    if(s.last_end==pgr_gym_repeat::END_LOSS)record_completed_rounds(1);
     if(session.stop_requested){begin_leave(now,Why::Stop,"Stopping");return;}
     on_loss(session.tally);
-    ++session.completed_rounds;
+    if(s.last_end!=pgr_gym_repeat::END_LOSS)++session.completed_rounds;
     if(session.tally.losses_in_row>=kMaxLossesInRow){begin_leave(now,Why::Loss,"Lost "+std::to_string(kMaxLossesInRow)+" rounds in a row; stopping");return;}
     if(gym_time_up(now)){skip(session.target.fort_id,now+kSlowGymSkipMs);begin_leave(now,Why::Failed,"Gym not falling; trying another");return;}
     status("battle","Lost a round; trying again");enter(Stage::Heal,now);return;
@@ -919,17 +927,18 @@ bool stop_leaves(){return session.stage==Stage::Open||session.stage==Stage::Appr
 
 }  // namespace
 
-bool pgr_auto_gym_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata){
- if(busy||!tid||tid!=uint64_t(gettid()))return session.active;
- if(owner&&owner!=tid)return session.active;
+bool pgr_auto_gym_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata,bool allow_gameplay){
+ if(busy||!tid||tid!=uint64_t(gettid()))return allow_gameplay&&session.active;
+ if(owner&&owner!=tid)return allow_gameplay&&session.active;
  struct Guard{Guard(){busy=true;}~Guard(){busy=false;}}guard;
  owner=tid;if(metadata)md=metadata;
  const Permission p=read_permission();
- if(!p.coherent)return session.active;
+ if(!p.coherent)return allow_gameplay&&session.active;
  const int64_t now=clock_ms();
  if(p.foreground&&p.coords&&(p.today||p.valid)){
   try{observe_today(now);}catch(const Failure&){today=TodayRefresh{};}
  }else if(today.request){today=TodayRefresh{};}
+ if(!allow_gameplay)return false;
  if(!session.active){
   if(!p.valid||!p.command.running||p.command.token<=finished_token)return false;
   if(!p.foreground||!p.coords)return false;

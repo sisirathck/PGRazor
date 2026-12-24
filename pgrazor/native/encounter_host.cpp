@@ -2939,8 +2939,8 @@ static int api_tick(uint64_t proven_tid) {
   // Auto Max likewise owns the map between its battles; Auto throw catches its Max Battle Pokemon.
   const bool max_only=!raid_block&&!rocket_block&&pgr_auto_max_tick(os_tid,&g_md);
   PGR_LAP(lap,"auto_max");
-  // Auto Gym likewise owns the map while its session runs; it lets Gym automation place defenders.
-  const bool gym_only=!raid_block&&!rocket_block&&!max_only&&pgr_auto_gym_tick(os_tid,&g_md);
+  // Keep Today/defender readings fresh while another controller owns the map.
+  const bool gym_only=pgr_auto_gym_tick(os_tid,&g_md,!raid_block&&!rocket_block&&!max_only);
   PGR_LAP(lap,"auto_gym");
   // Stamp Rally owns the map only while it stamps a point; between points the map is free (Java keeps
   // VGP+ off for a teleporting rally).

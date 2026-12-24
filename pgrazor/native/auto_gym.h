@@ -7,8 +7,9 @@ struct PgrSharedMetadataOutput;
 // slot 12, "A1|...") and the movement; this controller owns choosing gyms and pressing the game's own
 // screens. "Battle until defeated" (gym_repeat.cpp) repeats the rounds; Gym automation (gym_runtime.cpp)
 // places the defenders. Unity owner thread only.
-// Returns true while a session owns the game, so other map automation waits.
-bool pgr_auto_gym_tick(uint64_t tid, const PgrSharedMetadataOutput* metadata);
+// Always tick the read-only Today observer. Returns true only when gameplay is allowed and
+// a Gym session owns the game, so other map automation waits.
+bool pgr_auto_gym_tick(uint64_t tid, const PgrSharedMetadataOutput* metadata, bool allow_gameplay);
 void pgr_auto_gym_stop(uint64_t tid);
 // True while a session is only looking for or travelling to its next gym.
 bool pgr_auto_gym_between_battles();
