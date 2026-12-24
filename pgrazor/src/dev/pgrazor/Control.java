@@ -346,7 +346,13 @@ public final class Control {
         int held = SmartCatchSettings.vgpHeldLanes();
         if (AutomationManager.catchLaneHeld()) held |= 1;
         if (AutomationManager.spinLaneHeld()) held |= 2;
-        if (AutomationManager.traveling() && (!AutomationManager.catchAndSpinWhileTraveling() || engine.speedKmh <= 0)) held |= 3;
+        if (AutomationManager.traveling()) {
+            if (engine.speedKmh <= 0) held |= 3;
+            else {
+                if (!AutomationManager.catchWhileTraveling()) held |= 1;
+                if (!AutomationManager.spinWhileTraveling()) held |= 2;
+            }
+        }
         return held;
     }
     private static int requestedVgpLanes(boolean batch) {

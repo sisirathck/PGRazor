@@ -1389,6 +1389,12 @@ public final class AutomationManagerDialog {
         radiusSlider.setMax(AutomationManagerPreferences.AUTO_AREA_CATCH_MAX_M);
         lanes.addView(radiusSlider);
 
+        final CheckBox catchWhileWalking = new CheckBox(ui);
+        catchWhileWalking.setText("Catch while walking between activities");
+        catchWhileWalking.setTextSize(12.5f);
+        catchWhileWalking.setPadding(Theme.dp(ui, 2), Theme.dp(ui, 4), 0, Theme.dp(ui, 2));
+        lanes.addView(catchWhileWalking);
+
         // Only the running Scanner step owns the catch lane.
         final LinearLayout shinyConflictBanner = AutomationDesign.amberBanner(ui,
             "Shiny Scanner activity is running — Auto Area Catch is suspended. Tap to open Shiny Scanner.");
@@ -1426,6 +1432,12 @@ public final class AutomationManagerDialog {
         spinRadiusSlider.setContentDescription("Auto Area Spin radius in metres");
         spinRadiusSlider.setMax(AutomationManagerPreferences.AUTO_AREA_SPIN_MAX_M);
         lanes.addView(spinRadiusSlider);
+
+        final CheckBox spinWhileWalking = new CheckBox(ui);
+        spinWhileWalking.setText("Spin while walking between activities");
+        spinWhileWalking.setTextSize(12.5f);
+        spinWhileWalking.setPadding(Theme.dp(ui, 2), Theme.dp(ui, 4), 0, Theme.dp(ui, 2));
+        lanes.addView(spinWhileWalking);
 
         final CheckBox randomize = new CheckBox(ui);
         randomize.setText("Roll a new radius per attempt (Catch 15–50 m, Spin 15–80 m)");
@@ -1480,12 +1492,6 @@ public final class AutomationManagerDialog {
         pauseCooldown.setTextSize(13f);
         pauseCooldown.setPadding(Theme.dp(ui, 2), Theme.dp(ui, 4), 0, Theme.dp(ui, 4));
         controlsBox.addView(pauseCooldown);
-
-        final CheckBox travelCatchSpin = new CheckBox(ui);
-        travelCatchSpin.setText("Catch & Spin while traveling");
-        travelCatchSpin.setTextSize(13f);
-        travelCatchSpin.setPadding(Theme.dp(ui, 2), Theme.dp(ui, 4), 0, Theme.dp(ui, 2));
-        controlsBox.addView(travelCatchSpin);
 
         // --- 4. Inventory items (Tier-2 Card: Lucky Egg, Star Piece, Incense, Daily Adventure Incense) ---
         LinearLayout itemsBox = rules.items.content;
@@ -1679,7 +1685,8 @@ public final class AutomationManagerDialog {
                     ? "Catches one Pokémon with Smart Catch, then nearby Pokémon inside the radius."
                     : "Catches one at a time using Autopilot’s catch rules.");
                 pauseCooldown.setChecked(AutomationManager.pauseDuringCooldown());
-                travelCatchSpin.setChecked(AutomationManager.catchAndSpinWhileTraveling());
+                catchWhileWalking.setChecked(AutomationManager.catchWhileTraveling());
+                spinWhileWalking.setChecked(AutomationManager.spinWhileTraveling());
                 randomize.setChecked(AutomationManager.randomizeRadii());
                 randomizeSpeed.setChecked(AutomationManager.randomizeWalkSpeed());
                 intervals.setVisibility(randomizeSpeed.isChecked() ? View.VISIBLE : View.GONE);
@@ -1783,9 +1790,14 @@ public final class AutomationManagerDialog {
             AutomationManager.setShowActionButton(checked);
             update.run();
         });
-        travelCatchSpin.setOnCheckedChangeListener((v, checked) -> {
+        catchWhileWalking.setOnCheckedChangeListener((v, checked) -> {
             if (refreshing[0]) return;
-            AutomationManager.setCatchAndSpinWhileTraveling(checked);
+            AutomationManager.setCatchWhileTraveling(checked);
+            update.run();
+        });
+        spinWhileWalking.setOnCheckedChangeListener((v, checked) -> {
+            if (refreshing[0]) return;
+            AutomationManager.setSpinWhileTraveling(checked);
             update.run();
         });
         pauseCooldown.setOnCheckedChangeListener((v, checked) -> {

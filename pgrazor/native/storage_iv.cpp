@@ -584,7 +584,6 @@ void hook_initialize(void *self,void *initializer,const void *info){
  try{pokemon=initializer?field<void*>(initializer,"PokemonProto","Holoholo.Rpc.PokemonProto"):nullptr;}
  catch(...){if(!faulted.exchange(true))status("error","Storage IVs stopped: PokemonProto");return;}
  if(pgr_storage_background_cell)pgr_storage_background_cell(self,pokemon);  // never throws
- CaptureCell *capture=owner==uint64_t(gettid())&&!busy?remember_cell(self,pokemon):nullptr;
  if(faulted.load(std::memory_order_acquire))return;
  const int m=mode.load(std::memory_order_acquire);
  Cell &cell=remember(self,pokemon,m);

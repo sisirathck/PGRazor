@@ -419,7 +419,6 @@ public final class AutomationPanel {
         ScrollView scroll = new ScrollView(ui); scroll.addView(body);
         AlertDialog dialog = Theme.builder(ui).setTitle("Remote Gym Feeding").setView(scroll)
             .setPositiveButton("Close", null).create();
->>>>>>> origin/main
         Handler handler = new Handler(Looper.getMainLooper());
         Runnable update = () -> {
             boolean running = OneShotAutomation.remoteFeedRunning();

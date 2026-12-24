@@ -19,7 +19,7 @@ public final class AutoRocket {
     private static final Handler MAIN=new Handler(Looper.getMainLooper());
     private static AutoRocketPreferences preferences=new AutoRocketPreferences(), session;
     private static long token=System.currentTimeMillis(), lastEvent, route, travelSerial, motionGeneration;
-    private static boolean running,stopping;
+    private static boolean running,stopping,traveling;
     private static String message="Not running";
     private static int completed;
     public static AutoRocketPreferences preferences(){synchronized(LOCK){return preferences.copy();}}
@@ -28,10 +28,11 @@ public final class AutoRocket {
         synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Stop Auto Rocket before changing its settings.");preferences=copy;}
         Control.saveSettings();
     }
-    public static void read(Properties p){synchronized(LOCK){preferences=new AutoRocketPreferences();preferences.read(p);running=stopping=false;session=null;token++;route=travelSerial=0;message="Not running";}}
+    public static void read(Properties p){synchronized(LOCK){preferences=new AutoRocketPreferences();preferences.read(p);running=stopping=traveling=false;session=null;token++;route=travelSerial=0;message="Not running";}}
     public static void write(Properties p){synchronized(LOCK){preferences.write(p);}}
     static int dashboardCount(){ synchronized(LOCK){return completed;} }
     public static boolean running(){synchronized(LOCK){return running||stopping;}}
+    static boolean traveling(){synchronized(LOCK){return running&&session!=null&&session.walk&&traveling&&route!=0&&Control.engine.activeRouteToken()==route;}}
     /** VGP+ stays off for a teleporting session; a walking one lets the native controller run it between stops. */
     public static boolean pausesVgp(){synchronized(LOCK){return (running||stopping)&&(session==null||!session.walk);}}
     public static String status(){synchronized(LOCK){return message+(session==null?"":" · "+completed+"/"+session.maxBattles+" battles");}}
@@ -45,12 +46,12 @@ public final class AutoRocket {
         if(Control.engine.walking||Control.gameRoutesRunning()||Control.automationPlanning())throw new IllegalStateException("Stop the current walk or Route first.");
         AutoRocketPreferences copy=value.copy();copy.validate();
         if(save)configure(copy);
-        synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Already running.");session=copy.copy();token++;completed=0;travelSerial=route=0;motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=false;message="Looking for Team GO Rocket stops";}
+        synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Already running.");session=copy.copy();token++;completed=0;travelSerial=route=0;motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=traveling=false;message="Looking for Team GO Rocket stops";}
         Control.event("auto-rocket-session","Started; "+AutoRocketPreferences.TARGET_LABELS[value.targets]+", "+(value.useTransferRules?"transfer rules":"keep all")+(value.species.isEmpty()?"":", catch only "+value.species));
     }
-    public static void stop(){synchronized(LOCK){if(!running&&!stopping)return;running=false;stopping=true;message="Stopping after the current battle";stopMovement();}}
-    private static void stopMovement(){if(route!=0){Control.engine.stopRoute(route);route=0;}}
-    public static void reset(){synchronized(LOCK){stopMovement();running=stopping=false;token++;session=null;travelSerial=0;message="Not running";}}
+    public static void stop(){synchronized(LOCK){if(!running&&!stopping)return;running=false;stopping=true;traveling=false;message="Stopping after the current battle";stopMovement();}}
+    private static void stopMovement(){traveling=false;if(route!=0){Control.engine.stopRoute(route);route=0;}}
+    public static void reset(){synchronized(LOCK){stopMovement();running=stopping=traveling=false;token++;session=null;travelSerial=0;message="Not running";}}
     /** Called by the main movement loop. Manual movement ends the session's travel. */
     public static void tick(boolean manual){synchronized(LOCK){
         if(!running&&!stopping)return;
@@ -91,8 +92,11 @@ public final class AutoRocket {
                 if("done".equals(phase)||"stopped".equals(phase)||"error".equals(phase)){stopMovement();running=stopping=false;return;}
                 // Never keep walking once a battle is under way, whatever the travel state.
                 if("opening".equals(phase)||"challenge".equals(phase)||"party".equals(phase)||"battle".equals(phase)||"catching".equals(phase)){
+                    traveling=false;
                     // Our own stop changes the route generation; record it so tick() doesn't read it as manual movement.
                     if(route!=0){stopMovement();motionGeneration=Control.engine.routeGeneration();}
+                } else if(!"travel".equals(phase)){
+                    traveling=false;
                 }
                 if("travel".equals(phase)&&running){
                     if(serial<=travelSerial)return;travelSerial=serial;
@@ -107,8 +111,8 @@ public final class AutoRocket {
         if(received!=token||!running||serial!=travelSerial)return;
         if(!Control.automationReady()){stop();message="Stopping: game unavailable before travel";return;}
         try{
-            if(session.walk){Control.walkRoute(new double[][]{{lat,lon}});route=Control.engine.activeRouteToken();}
-            else {Control.teleport(lat,lon);route=0;}
+            if(session.walk){Control.walkRoute(new double[][]{{lat,lon}});route=Control.engine.activeRouteToken();traveling=route!=0;}
+            else {Control.teleport(lat,lon);route=0;traveling=false;}
             motionGeneration=Control.engine.routeGeneration();
         }catch(IllegalArgumentException unavailable){stop();message="Stopping: "+unavailable.getMessage();}
     }}

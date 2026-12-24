@@ -1289,9 +1289,17 @@ public final class AutomationManager {
     public static boolean active() { return prefs.active(); }
 
     static boolean traveling() {
-        return active() && Control.gameRouteWalkingToStart()
+        if (!active()) return false;
+        if (Control.gameRouteWalkingToStart()
             && (ownedController == AutomationManagerPlan.Kind.ROUTE
-                || (dailyOwner != null && EzDailies.routeRunning()));
+                || (dailyOwner != null && EzDailies.routeRunning()))) {
+            return true;
+        }
+        if (ownedController == AutomationManagerPlan.Kind.ROCKET) return AutoRocket.traveling();
+        if (ownedController == AutomationManagerPlan.Kind.RAID) return AutoRaid.traveling();
+        if (ownedController == AutomationManagerPlan.Kind.MAX) return AutoMax.traveling();
+        if (ownedController == AutomationManagerPlan.Kind.GYM) return AutoGym.traveling();
+        return false;
     }
 
     static int boostTiming(boolean luckyEgg) { return prefs.boostTiming(luckyEgg); }
@@ -1474,11 +1482,28 @@ public final class AutomationManager {
         return autoTag.configString(active(), keepIvPct, keepLevel, glRank, ulRank, mlRank, country);
     }
 
+    static boolean catchWhileTraveling() { return prefs.catchWhileTraveling(); }
+
+    static void setCatchWhileTraveling(boolean enabled) {
+        prefs.setCatchWhileTraveling(enabled);
+        Control.saveSettings();
+        syncManagerVgp();
+    }
+
+    static boolean spinWhileTraveling() { return prefs.spinWhileTraveling(); }
+
+    static void setSpinWhileTraveling(boolean enabled) {
+        prefs.setSpinWhileTraveling(enabled);
+        Control.saveSettings();
+        syncManagerVgp();
+    }
+
     static boolean catchAndSpinWhileTraveling() { return prefs.catchAndSpinWhileTraveling(); }
 
     static void setCatchAndSpinWhileTraveling(boolean enabled) {
         prefs.setCatchAndSpinWhileTraveling(enabled);
         Control.saveSettings();
+        syncManagerVgp();
     }
     static Object sessionToken() { return prefs.sessionToken(); }
 
@@ -1606,8 +1631,7 @@ public final class AutomationManager {
         return prefs.active()
             && !pauseRequested()
             && !cooldownPaused()
-            && !(traveling() && !catchAndSpinWhileTraveling())
-            && (!prefs.isCatchLaneHeld(ShinyScanner.managed()) || !prefs.isSpinLaneHeld());
+            && (!catchLaneHeld() || !spinLaneHeld());
     }
 
     private static void syncManagerVgp() {
@@ -1960,7 +1984,7 @@ public final class AutomationManager {
      */
     public static int effectiveAutoAreaCatchRadiusM() {
         if (cooldownPaused()) return 0;
-        return prefs.resolveAutoAreaCatchRadiusM(ShinyScanner.managed());
+        return prefs.resolveAutoAreaCatchRadiusM(ShinyScanner.managed(), traveling());
     }
 
     /** Resolved Auto Area Catch radius in metres (0..50 m); 0 when inactive, Off, or suspended. */
@@ -1975,7 +1999,7 @@ public final class AutomationManager {
      */
     public static int effectiveAutoAreaSpinRadiusM() {
         if (cooldownPaused()) return 0;
-        return prefs.resolveAutoAreaSpinRadiusM();
+        return prefs.resolveAutoAreaSpinRadiusM(traveling());
     }
 
     /** Resolved Auto Area Spin radius in metres (0..80 m); 0 when inactive or Off. */
@@ -2006,12 +2030,18 @@ public final class AutomationManager {
 
     /** True when the manager owns operation and blocks only the catch lane (radius 0 or suspended). */
     public static boolean catchLaneHeld() {
-        return pauseRequested() || cooldownPaused() || prefs.isCatchLaneHeld(ShinyScanner.managed());
+        boolean walking = traveling();
+        return pauseRequested() || cooldownPaused()
+            || (walking && (!prefs.catchWhileTraveling() || Control.engine.speedKmh <= 0))
+            || prefs.isCatchLaneHeld(ShinyScanner.managed(), walking);
     }
 
     /** True when the manager owns operation and blocks only the spin lane (radius 0). */
     public static boolean spinLaneHeld() {
-        return pauseRequested() || cooldownPaused() || prefs.isSpinLaneHeld();
+        boolean walking = traveling();
+        return pauseRequested() || cooldownPaused()
+            || (walking && (!prefs.spinWhileTraveling() || Control.engine.speedKmh <= 0))
+            || prefs.isSpinLaneHeld(walking);
     }
 
     static String catchHeldStatus(int wantedOptions) {
@@ -2019,7 +2049,8 @@ public final class AutomationManager {
         if (cooldownPaused()) {
             return "Paused: Catch & Spin paused during cooldown";
         }
-        if (prefs.activityBlocksCatchSpin()) {
+        boolean walking = traveling();
+        if (prefs.activityBlocksCatchSpin(walking)) {
             Step step = prefs.activity;
             return step == null || prefs.waitingForActivity
                 ? "Paused until activity allows Catch & Spin"

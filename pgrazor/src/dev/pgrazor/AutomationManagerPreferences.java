@@ -68,7 +68,11 @@ public final class AutomationManagerPreferences {
     private boolean showActionButton = false;
     private boolean pauseDuringCooldown = true;
     private static final String KEY_TRAVEL_CATCH_SPIN = "automationManagerTravelCatchSpin";
+    private static final String KEY_TRAVEL_CATCH = "automationManagerTravelCatch";
+    private static final String KEY_TRAVEL_SPIN = "automationManagerTravelSpin";
     private boolean catchAndSpinWhileTraveling = true;
+    private boolean catchWhileTraveling = true;
+    private boolean spinWhileTraveling = true;
     private static final String KEY_DAILY_INCENSE_CONTINUE_WALK = "automationManagerDailyIncenseContinueWalk";
     private boolean dailyIncenseContinueWalk = true;
     private boolean batchCatch = true;
@@ -296,6 +300,8 @@ public final class AutomationManagerPreferences {
             showActionButton = false;
             pauseDuringCooldown = true;
             catchAndSpinWhileTraveling = true;
+            catchWhileTraveling = true;
+            spinWhileTraveling = true;
             dailyIncenseContinueWalk = true;
             batchCatch = true;
             smartCatchSpeed = -1;
@@ -337,6 +343,8 @@ public final class AutomationManagerPreferences {
         showActionButton = Boolean.parseBoolean(p.getProperty(KEY_SHOW_ACTION_BUTTON, "false"));
         pauseDuringCooldown = Boolean.parseBoolean(p.getProperty(KEY_PAUSE_DURING_COOLDOWN, "true"));
         catchAndSpinWhileTraveling = Boolean.parseBoolean(p.getProperty(KEY_TRAVEL_CATCH_SPIN, "true"));
+        catchWhileTraveling = Boolean.parseBoolean(p.getProperty(KEY_TRAVEL_CATCH, String.valueOf(catchAndSpinWhileTraveling)));
+        spinWhileTraveling = Boolean.parseBoolean(p.getProperty(KEY_TRAVEL_SPIN, String.valueOf(catchAndSpinWhileTraveling)));
         dailyIncenseContinueWalk = Boolean.parseBoolean(p.getProperty(KEY_DAILY_INCENSE_CONTINUE_WALK, "true"));
         batchCatch = Boolean.parseBoolean(p.getProperty("automationManagerBatchCatch", "true"));
         smartCatchSpeed = readBounded(p, "automationManagerSmartCatchSpeed", 0, 4, -1);
@@ -381,7 +389,9 @@ public final class AutomationManagerPreferences {
         p.setProperty(KEY_PLAN_CYCLES, String.valueOf(planCycles));
         p.setProperty(KEY_SHOW_ACTION_BUTTON, String.valueOf(showActionButton));
         p.setProperty(KEY_PAUSE_DURING_COOLDOWN, String.valueOf(pauseDuringCooldown));
-        p.setProperty(KEY_TRAVEL_CATCH_SPIN, String.valueOf(catchAndSpinWhileTraveling));
+        p.setProperty(KEY_TRAVEL_CATCH_SPIN, String.valueOf(catchWhileTraveling && spinWhileTraveling));
+        p.setProperty(KEY_TRAVEL_CATCH, String.valueOf(catchWhileTraveling));
+        p.setProperty(KEY_TRAVEL_SPIN, String.valueOf(spinWhileTraveling));
         p.setProperty(KEY_DAILY_INCENSE_CONTINUE_WALK, String.valueOf(dailyIncenseContinueWalk));
         p.setProperty("automationManagerBatchCatch", String.valueOf(batchCatch));
         if (smartCatchSpeed >= 0) p.setProperty("automationManagerSmartCatchSpeed", String.valueOf(smartCatchSpeed));
@@ -638,6 +648,10 @@ public final class AutomationManagerPreferences {
     }
 
     synchronized boolean activityBlocksCatchSpin() {
+        return activityBlocksCatchSpin(false);
+    }
+
+    synchronized boolean activityBlocksCatchSpin(boolean traveling) {
         if (!active || !hasPlan) return false;
         if (waitingForActivity || maintenanceActive) return true;
         AutomationManagerPlan.Step step = activity;
@@ -649,6 +663,11 @@ public final class AutomationManagerPreferences {
                 return false;
             case DAILIES:
                 return !dailyRouteActive && !dailyIncenseActive;
+            case ROCKET:
+            case RAID:
+            case MAX:
+            case GYM:
+                return !traveling;
             default:
                 return true;
         }
@@ -664,9 +683,14 @@ public final class AutomationManagerPreferences {
      * </ul>
      */
     public synchronized int resolveAutoAreaCatchRadiusM(boolean shinyScannerActive) {
+        return resolveAutoAreaCatchRadiusM(shinyScannerActive, false);
+    }
+
+    public synchronized int resolveAutoAreaCatchRadiusM(boolean shinyScannerActive, boolean traveling) {
         if (!active) return UNMANAGED_RADIUS_M;
         if (shinyScannerActive) return 0;
-        if (activityBlocksCatchSpin()) return 0;
+        if (activityBlocksCatchSpin(traveling)) return 0;
+        if (traveling && !catchWhileTraveling) return 0;
         AutomationManagerPlan.Step step = activity;
         int override = step == null ? -1 : dailyRouteActive ? step.routeCatchM : step.catchM;
         if (override >= 0) return override;
@@ -683,8 +707,13 @@ public final class AutomationManagerPreferences {
      * </ul>
      */
     public synchronized int resolveAutoAreaSpinRadiusM() {
+        return resolveAutoAreaSpinRadiusM(false);
+    }
+
+    public synchronized int resolveAutoAreaSpinRadiusM(boolean traveling) {
         if (!active) return UNMANAGED_RADIUS_M;
-        if (activityBlocksCatchSpin()) return 0;
+        if (activityBlocksCatchSpin(traveling)) return 0;
+        if (traveling && !spinWhileTraveling) return 0;
         AutomationManagerPlan.Step step = activity;
         int override = step == null ? -1 : dailyRouteActive ? step.routeSpinM : step.spinM;
         if (override >= 0) return override;
@@ -697,16 +726,42 @@ public final class AutomationManagerPreferences {
     }
 
     public synchronized boolean isCatchLaneHeld(boolean shinyScannerActive) {
-        return active && resolveAutoAreaCatchRadiusM(shinyScannerActive) == 0;
+        return isCatchLaneHeld(shinyScannerActive, false);
+    }
+
+    public synchronized boolean isCatchLaneHeld(boolean shinyScannerActive, boolean traveling) {
+        return active && resolveAutoAreaCatchRadiusM(shinyScannerActive, traveling) == 0;
     }
 
     public synchronized boolean isSpinLaneHeld() {
-        return active && resolveAutoAreaSpinRadiusM() == 0;
+        return isSpinLaneHeld(false);
     }
 
-    synchronized boolean catchAndSpinWhileTraveling() { return catchAndSpinWhileTraveling; }
+    public synchronized boolean isSpinLaneHeld(boolean traveling) {
+        return active && resolveAutoAreaSpinRadiusM(traveling) == 0;
+    }
 
-    synchronized void setCatchAndSpinWhileTraveling(boolean enabled) { catchAndSpinWhileTraveling = enabled; }
+    synchronized boolean catchWhileTraveling() { return catchWhileTraveling; }
+
+    synchronized void setCatchWhileTraveling(boolean enabled) {
+        catchWhileTraveling = enabled;
+        catchAndSpinWhileTraveling = catchWhileTraveling && spinWhileTraveling;
+    }
+
+    synchronized boolean spinWhileTraveling() { return spinWhileTraveling; }
+
+    synchronized void setSpinWhileTraveling(boolean enabled) {
+        spinWhileTraveling = enabled;
+        catchAndSpinWhileTraveling = catchWhileTraveling && spinWhileTraveling;
+    }
+
+    synchronized boolean catchAndSpinWhileTraveling() { return catchWhileTraveling || spinWhileTraveling; }
+
+    synchronized void setCatchAndSpinWhileTraveling(boolean enabled) {
+        catchAndSpinWhileTraveling = enabled;
+        catchWhileTraveling = enabled;
+        spinWhileTraveling = enabled;
+    }
 
     public synchronized boolean pauseDuringCooldown() {
         return pauseDuringCooldown;

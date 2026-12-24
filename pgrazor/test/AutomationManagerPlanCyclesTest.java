@@ -85,6 +85,36 @@ public final class AutomationManagerPlanCyclesTest {
             check(gated.resolveAutoAreaCatchRadiusM(false) == 0 && gated.resolveAutoAreaSpinRadiusM() == 0,
                 blocked.title + " resolves both radii to 0");
         }
+        // Walking to a stop allows Catch & Spin for battle controllers, independently toggled.
+        for (Kind walkBattle : new Kind[]{Kind.RAID, Kind.ROCKET, Kind.MAX, Kind.GYM}) {
+            gated.activity = new Step("w-" + walkBattle.id.replace('_', '-'), walkBattle, 0, walkBattle.defaultCount, false, -1, -1, -1, -1, -1, -1);
+            check(gated.resolveAutoAreaCatchRadiusM(false, true) == 30 && gated.resolveAutoAreaSpinRadiusM(true) == 40,
+                walkBattle.title + " allows Catch and Spin while walking to stop");
+            gated.setCatchWhileTraveling(false);
+            check(gated.isCatchLaneHeld(false, true) && !gated.isSpinLaneHeld(true),
+                walkBattle.title + " holds only Catch when Catch-while-walking is off");
+            gated.setCatchWhileTraveling(true);
+            gated.setSpinWhileTraveling(false);
+            check(!gated.isCatchLaneHeld(false, true) && gated.isSpinLaneHeld(true),
+                walkBattle.title + " holds only Spin when Spin-while-walking is off");
+            gated.setSpinWhileTraveling(true);
+            check(gated.isCatchLaneHeld(false, false) && gated.isSpinLaneHeld(false),
+                walkBattle.title + " holds both lanes once not walking");
+        }
+        // Legacy migration and independent persistence for traveling flags.
+        java.util.Properties legacy = new java.util.Properties();
+        legacy.setProperty("automationManagerTravelCatchSpin", "false");
+        AutomationManagerPreferences migrated = new AutomationManagerPreferences();
+        migrated.read(legacy);
+        check(!migrated.catchWhileTraveling() && !migrated.spinWhileTraveling(),
+            "Legacy false migrates both Catch and Spin traveling flags to false");
+        migrated.setCatchWhileTraveling(true);
+        java.util.Properties travelSaved = new java.util.Properties();
+        migrated.write(travelSaved);
+        AutomationManagerPreferences reloaded = new AutomationManagerPreferences();
+        reloaded.read(travelSaved);
+        check(reloaded.catchWhileTraveling() && !reloaded.spinWhileTraveling(),
+            "Independent Catch and Spin traveling flags persist across save/read");
         gated.activity = new Step("walk-step", Kind.WALK, 0, 50, false, -1, -1, -1, -1, -1, -1);
         check(gated.resolveAutoAreaCatchRadiusM(false) == 30 && gated.resolveAutoAreaSpinRadiusM() == 40,
             "Auto-walk uses saved Catch and Spin radii");
