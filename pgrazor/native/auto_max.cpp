@@ -366,15 +366,20 @@ bool vgp_busy(){
  PgrVgpControllerSample sample{};sample.version=1;sample.size=sizeof(sample);
  return api->sample(&sample)==0&&sample.phase!=PGR_VGC_PH_NONE;
 }
-// The game's generic modal dialog, when one is open: its title, else "".
+// The game's generic or warning modal dialog (ModalDialog / WarningModalDialog), when one is open:
+// its title, else "".
 Root open_modal(std::string *title){
- static void *modal=nullptr,*title_f=nullptr;static bool is_screen=false;
+ static void *modal=nullptr,*warning=nullptr,*title_f=nullptr;static bool modal_screen=false,warning_screen=false;
  if(!modal){
-  void *k=cls("Niantic.Holoholo.UI","ModalDialog");title_f=field_info(cls("Niantic.Holoholo.UI","BaseModalDialog"),"titleText");
-  is_screen=fn<bool(*)(void*,void*)>(boot.meta.class_is_assignable_from)(cls("Niantic.Holoholo.NUI","GuiController"),k);
-  modal=k;
+  void *gui=cls("Niantic.Holoholo.NUI","GuiController");
+  modal=cls("Niantic.Holoholo.UI","ModalDialog");
+  try{warning=cls("Niantic.Holoholo.UI","WarningModalDialog");}catch(const Failure&){warning=nullptr;}
+  title_f=field_info(cls("Niantic.Holoholo.UI","BaseModalDialog"),"titleText");
+  modal_screen=fn<bool(*)(void*,void*)>(boot.meta.class_is_assignable_from)(gui,modal);
+  warning_screen=warning&&fn<bool(*)(void*,void*)>(boot.meta.class_is_assignable_from)(gui,warning);
  }
- Root s=is_screen?screen(modal):live(modal);
+ Root s=modal_screen?screen(modal):live(modal);
+ if(!s&&warning)s=warning_screen?screen(warning):live(warning);
  if(s&&title){title->clear();try{if(void *t=read<void*>(s.get(),title_f))*title=text(call(t,"get_text"));}catch(const Failure&){}}
  return s;
 }
@@ -682,6 +687,16 @@ void step_battle(int64_t now){
 }
 void step_resolve(const Permission &p,int64_t now){
  if(encounter_open()){session.won=true;session.losses_in_row=0;status("catching","Catching the Max Battle Pokémon");enter(Stage::Encounter,now);return;}
+ if(session.station_step==3){
+  std::string title;
+  if(Root m=open_modal(&title)){
+   if(now-session.last_tap>=kActionMs&&press_modal_ok(m.get())){
+    session.last_tap=now;
+    diag("station-skip-confirm",title.empty()?"pressed OK":"pressed OK: "+title);
+   }
+   return;
+  }
+ }
  note_modal();
  Root gui=resolve_screen();
  if(!gui){
