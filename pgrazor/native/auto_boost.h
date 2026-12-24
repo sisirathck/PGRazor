@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <cstdio>
+#include <cstring>
 struct PgrSharedMetadataOutput;
 // Auto inventory boosts: Lucky Egg, Star Piece, Incense, and Daily Adventure Incense.
 // While the map shows, uses an enabled item whenever it is not active, stock exceeds its reserve,
@@ -8,6 +9,7 @@ struct PgrSharedMetadataOutput;
 // Settings ride transport string slot 26:
 //   B1|egg|star (legacy)
 //   B2|egg|eggRes|eggInt|star|starRes|starInt|inc|incRes|incInt|dai|daiInt
+//   B4|item|serial|settings (AMOLED), B5|item|serial|settings (Activity Session)
 // Unity owner thread only.
 void pgr_auto_boost_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata);
 void pgr_auto_boost_stop(uint64_t tid);
@@ -61,6 +63,21 @@ inline Config parse(const char *s){
   return c;
  }
  return c;
+}
+
+inline Config parse_snapshot(const char *snapshot,bool &observe,int &request,uint64_t &serial){
+ if(std::strncmp(snapshot,"B4|",3)!=0&&std::strncmp(snapshot,"B5|",3)!=0)return parse(snapshot);
+ const char *payload=snapshot+3;
+ int item=0,offset=0;
+ unsigned long long value=0;
+ if(std::sscanf(payload,"%d|%llu|%n",&item,&value,&offset)!=2||offset<=0||item<0||item>4)return {};
+ Config config=parse(payload+offset);
+ if(config.valid){
+  observe=true;
+  request=item;
+  serial=uint64_t(value);
+ }
+ return config;
 }
 
 // Legacy helper kept for existing tests.

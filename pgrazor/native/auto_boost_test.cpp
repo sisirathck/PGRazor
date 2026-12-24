@@ -24,6 +24,23 @@ int main(){
  assert(large.valid&&large.rules[0].reserve==12000&&large.rules[2].reserve==3000);
  assert(!parse("B2|1|100001|15|1|25|30|1|3000|60|1|0").valid);
 
+ // Use the exact slot 26 snapshot format sent by Java, including its request prefix.
+ bool observe=false;
+ int request=0;
+ uint64_t serial=0;
+ const Config dashboard=parse_snapshot("B4|0|0|B1|0|0",observe,request,serial);
+ assert(dashboard.valid&&observe&&request==0&&serial==0);
+ observe=false;
+ const Config activity=parse_snapshot("B5|4|4294967310|B2|1|5|30|1|2|60|1|10|45|1|0",observe,request,serial);
+ assert(activity.valid&&observe&&request==4&&serial==4294967310ULL);
+ assert(activity.daily_incense&&activity.rules[0].reserve==5&&activity.rules[2].interval_min==45);
+ observe=false;request=0;serial=0;
+ assert(parse_snapshot("B1|1|0",observe,request,serial).egg&&!observe);
+ assert(!parse_snapshot("B4|2|1|B2|1|1",observe,request,serial).valid);
+ assert(!parse_snapshot("B5|5|1|B1|1|0",observe,request,serial).valid);
+ assert(!parse_snapshot("B4|0|0B1|0|0",observe,request,serial).valid);
+ assert(!observe&&request==0&&serial==0);
+
  // Legacy decision helper.
  assert(should_use(true,false,3,100,100));
  assert(!should_use(false,false,3,100,0));
@@ -40,6 +57,6 @@ int main(){
  assert(!should_use_rule(true,true,10,0,9999999,0,0,0));       // already active
  assert(!should_use_rule(false,false,10,0,9999999,0,0,0));     // disabled
  assert(!should_use_rule(true,false,10,0,99,100,0,0));         // settle/backoff wait
- std::puts("PASS auto boost: B1/B2 parsing, reserve, interval, and use decisions");
+ std::puts("PASS auto boost: B1/B2/B4/B5 parsing, reserve, interval, and use decisions");
  return 0;
 }

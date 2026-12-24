@@ -72,14 +72,7 @@ Config configured(bool &on_map,bool &dashboard,int &request,uint64_t &serial){
  Config c;on_map=false;auto tr=transport();PgrRuntimeTransportSample a{};char s[128]{};uint32_t n=0;
  if(!tr||tr->sample(&a)||!a.snapshot_fresh||a.fault||tr->get_string(26,s,sizeof(s)-1,&n)||n>=sizeof(s))return {};
  s[n]=0;
- const char *settings=s;
- // B5 reuses the boost snapshot and explicit request format outside AMOLED.
- if(!std::memcmp(s,"B4|",3)||!std::memcmp(s,"B5|",3)){
-  unsigned long long value=0;int offset=0;
-  if(std::sscanf(s+3,"%d|%llu|%n",&request,&value,&offset)!=2||offset<=0||request<0||request>4)return {};
-  serial=uint64_t(value);settings=s+offset;dashboard=true;
- }
- c=parse(settings);if(!c.valid){dashboard=false;return {};}
+ c=parse_snapshot(s,dashboard,request,serial);if(!c.valid)return {};
  int active=0,ready=0,map=0;tr->get_bool(3,&active);tr->get_bool(16,&ready);tr->get_bool(38,&map);
  if(!active||!ready){
   dashboard=false;request=0;
