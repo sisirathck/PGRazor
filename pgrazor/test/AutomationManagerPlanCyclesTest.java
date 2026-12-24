@@ -5,6 +5,8 @@ import dev.pgrazor.AutomationManager.ActivityDashboard;
 import dev.pgrazor.AutomationManager.ActivityState;
 import dev.pgrazor.AutomationManagerPlan.Kind;
 import dev.pgrazor.AutomationManagerPlan.Step;
+import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Properties;
 
@@ -151,6 +153,8 @@ public final class AutomationManagerPlanCyclesTest {
         dashboardHandlesGymHandoff(true, true);
         dashboardMarksSniperInterruptedByUser();
         dashboardResetsOnNextCycle();
+        individualActivityPickerHasOneEntryPerKind();
+        activitySetSettingsAreIndependent();
         activitySetsRunInOrderAndExhaustBeforeLaterCycles();
         scheduledConsumablesWaitForConfirmationAndIgnoreReserves();
         scheduledConsumablesReleaseRequestsOnSkip();
@@ -402,6 +406,54 @@ public final class AutomationManagerPlanCyclesTest {
             AutomationManager.setPlanCycles(0);
             AutomationManager.replaceActivities(List.of());
         }
+    }
+
+    private static void individualActivityPickerHasOneEntryPerKind() {
+        EnumSet<Kind> remaining = EnumSet.allOf(Kind.class);
+        remaining.remove(Kind.SET);
+        for (AutomationStepRegistry.AutomationStepAdapter adapter : AutomationStepRegistry.all()) {
+            check(remaining.remove(Kind.fromId(adapter.id())),
+                "Unexpected or duplicate individual activity: " + adapter.id());
+        }
+        check(remaining.isEmpty(), "Both pickers should offer every individual kind: " + remaining);
+    }
+
+    private static void activitySetSettingsAreIndependent() {
+        Step walk = new Step("walk-main", Kind.WALK, 0, 40, 1, 10, 20, 5, -1, -1, -1, 200);
+        Step setWalk = new Step("walk-set", Kind.WALK, 0, 70, 3, 15, 30, 8, -1, -1, -1, 500);
+        Properties gymOptions = new Properties();
+        gymOptions.setProperty("autoGymRadiusM", "250");
+        Step gym = Step.create(Kind.GYM).withOptions(gymOptions);
+        gymOptions.setProperty("autoGymRadiusM", "500");
+        Step setGym = Step.create(Kind.GYM).withOptions(gymOptions);
+        Properties raidOptions = new Properties();
+        raidOptions.setProperty("autoRaidBosses", "150");
+        Step raid = Step.create(Kind.RAID).withOptions(raidOptions);
+        raidOptions.setProperty("autoRaidBosses", "249,250");
+        Step setRaid = Step.create(Kind.RAID).withOptions(raidOptions);
+        Step items = Step.consumables("items-main", 1);
+        Step setItems = Step.consumables("items-set", 6);
+
+        Step set = Step.set("independent-set", 2, List.of(setWalk, setGym, setRaid, setItems));
+        List<Step> configured = List.of(walk, gym, set, raid, items);
+        Properties saved = new Properties();
+        AutomationManagerPlan.write(saved, configured);
+        List<Step> reloaded = AutomationManagerPlan.read(saved);
+        check(reloaded.size() == configured.size(), "Main and set activities survive the settings round trip");
+        for (int i = 0; i < configured.size(); i++) {
+            check(configured.get(i).encode().equals(reloaded.get(i).encode()),
+                "Each activity keeps its own configuration at plan position " + (i + 1));
+        }
+
+        Step loadedSet = reloaded.get(2);
+        List<Step> editedChildren = new ArrayList<>(loadedSet.children);
+        editedChildren.set(0, loadedSet.children.get(0).withTimeLimit(25));
+        AutomationManagerPlan.write(saved, List.of(reloaded.get(0), reloaded.get(1),
+            Step.set(loadedSet.id, loadedSet.count, editedChildren), reloaded.get(3), reloaded.get(4)));
+        List<Step> edited = AutomationManagerPlan.read(saved);
+        check(edited.get(0).encode().equals(walk.encode())
+                && edited.get(2).children.get(0).timeLimitMinutes == 25,
+            "Editing the set's Auto-walk keeps the main Auto-walk settings");
     }
 
     private static void activitySetsRunInOrderAndExhaustBeforeLaterCycles() {

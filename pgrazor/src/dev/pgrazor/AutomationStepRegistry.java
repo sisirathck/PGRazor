@@ -103,8 +103,11 @@ final class AutomationStepRegistry {
         });
 
         for (AutomationManagerPlan.Kind kind : AutomationManagerPlan.Kind.values()) {
-            if (kind == AutomationManagerPlan.Kind.WALK || kind == AutomationManagerPlan.Kind.DAILIES) continue;
-            register(new BaseAdapter(kind.id, kind.title, kind.quantity) {
+            if (kind == AutomationManagerPlan.Kind.WALK || kind == AutomationManagerPlan.Kind.DAILIES
+                    || kind == AutomationManagerPlan.Kind.SET) continue;
+            String subtitle = kind == AutomationManagerPlan.Kind.CONSUMABLES
+                ? "Use selected items before the next activity" : kind.quantity;
+            register(new BaseAdapter(kind.id, kind.title, subtitle) {
                 @Override public String summary(AutomationManagerPlan.Step step) {
                     return step == null ? kind.quantity : step.summary();
                 }

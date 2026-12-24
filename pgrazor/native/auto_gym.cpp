@@ -116,13 +116,18 @@ int32_t gui_state(void *gui){
  static void *f=nullptr;if(!f)f=field_info(gui_class(),"currentState");
  return read<int32_t>(gui,f);
 }
-// The first open instance (GuiController state 2) of a screen class.
-Root screen(void *k){
+// The first open instance (GuiController state 2, or opening state 1 when requested) of a screen class.
+Root screen(void *k,int32_t *state_out=nullptr){
  if(!k||!is_gui(k))return Root();
  static void *find=nullptr;if(!find)find=method(cls("UnityEngine","Resources"),"FindObjectsOfTypeAll",1);
  void *args[]={type_object(k)};Root arr(invoke(find,nullptr,args));if(!arr)return Root();
  const size_t n=array_length(arr.get());
- for(size_t i=0;i<n&&i<16;++i){void *o=element(arr.get(),i);if(o&&alive(o)&&gui_state(o)==2)return Root(o);}
+ for(size_t i=0;i<n&&i<16;++i){
+  void *o=element(arr.get(),i);
+  if(!o||!alive(o))continue;
+  const int32_t st=gui_state(o);
+  if(st==2||(state_out&&st==1)){if(state_out)*state_out=st;return Root(o);}
+ }
  return Root();
 }
 Root live(void *k){
@@ -201,10 +206,10 @@ struct Session {
  uint64_t travel_seq=0;
  double anchor_lat=0,anchor_lon=0;bool returned_to_anchor=false;
  bool vgp_closed=false;int64_t arrive_ms=0,close_ms=0;
- Gym target;Kind kind=Kind::Skip;int taps=0,presses=0;
+ Gym target;Kind kind=Kind::Skip;int taps=0,presses=0,surrenders=0;
  // The battle at the current gym: Battle presses, whether a repeat session took it, rounds seen.
  int starts=0,restarts=0,rounds=0,completed_rounds=0,refusals_in_row=0;bool battled=false,repeat_armed=false;uint64_t repeat_sessions=0;
- int64_t battle_ms=0,blocked_ms=0,gym_ms=0;
+ int64_t battle_ms=0,blocked_ms=0,gym_ms=0,last_surrender=0,stuck_ms=0;
  Why why=Why::Failed;std::string leave_message;
  int64_t deploy_from=0,deploy_started=0,lockout_end=0,winner_lock=0;bool won=false;
  Tally tally;
@@ -247,7 +252,7 @@ void finish(const char *phase,const std::string &message,bool cleanup_failed=fal
  defenders=Defenders{};  // checked again next session (the account may change)
  session=Session{};
 }
-void enter(Stage s,int64_t now){session.stage=s;session.stage_ms=now;session.taps=0;session.presses=0;session.last_tap=0;session.gone_ms=0;session.blocked_ms=0;}
+void enter(Stage s,int64_t now){session.stage=s;session.stage_ms=now;session.taps=0;session.presses=0;session.surrenders=0;session.last_tap=0;session.last_surrender=0;session.gone_ms=0;session.blocked_ms=0;session.stuck_ms=0;}
 void next(int64_t now,const std::string &why){
  if(!session.selected.empty()){finish("done",why);return;}
  switch(end_rule(session.command,session.tally)){
@@ -369,13 +374,26 @@ bool vgp_busy(){
  PgrVgpControllerSample sample{};sample.version=1;sample.size=sizeof(sample);
  return api->sample(&sample)==0&&sample.phase!=PGR_VGC_PH_NONE;
 }
-// The game's generic modal dialog, when one is open: its title, else "".
-Root open_modal(std::string *title){
- static void *modal=nullptr,*title_f=nullptr;
- if(!modal){title_f=field_info(cls("Niantic.Holoholo.UI","BaseModalDialog"),"titleText");modal=cls("Niantic.Holoholo.UI","ModalDialog");}
- Root s=open_ui(modal);
- if(s&&title){title->clear();try{if(void *t=read<void*>(s.get(),title_f))*title=text(call(t,"get_text"));}catch(const Failure&){}}
- return s;
+// The game's generic or warning modal dialog (ModalDialog / WarningModalDialog), when one is open:
+// its title, else "". When state_out is supplied, opening dialogs (GuiController state 1) are also returned.
+Root open_modal(std::string *title,int32_t *state_out=nullptr){
+ static void *modal=nullptr,*warning=nullptr,*title_f=nullptr;
+ if(!modal){
+  title_f=field_info(cls("Niantic.Holoholo.UI","BaseModalDialog"),"titleText");
+  modal=cls("Niantic.Holoholo.UI","ModalDialog");
+  warning=cls_or_null("Niantic.Holoholo.UI","WarningModalDialog");
+ }
+ for(int i=0;i<2;++i){
+  void *k=i==0?modal:warning;
+  if(!k)continue;
+  int32_t st=2;
+  Root s=is_gui(k)?screen(k,state_out?&st:nullptr):live(k);
+  if(!s)continue;
+  if(state_out)*state_out=st;
+  if(title){title->clear();if(st==2){try{if(void *t=read<void*>(s.get(),title_f))*title=text(call(t,"get_text"));}catch(const Failure&){}}}
+  return s;
+ }
+ return Root();
 }
 // Answers an open modal with its OK, as tapping OK would; false if it was already answered.
 bool press_modal_ok(void *modal){
@@ -761,6 +779,17 @@ void step_battle(const Permission &p,int64_t now){
   status("opening","Back to the gym");enter(Stage::Open,now);return;
  }
  session.gone_ms=0;
+ if(!session.repeat_armed&&now-session.battle_ms>=kPrepStuckMs){
+  if(Root pop=popup()){
+   if(now-session.last_tap>=kActionMs&&on_top(pop.get())){dismiss(pop.get());session.last_tap=now;diag("battle","closed a popup");}
+   session.stuck_ms=0;
+  }else if(battle_ui()||continue_screen()||open_modal(nullptr)){
+   session.stuck_ms=0;
+  }else{
+   if(!session.stuck_ms)session.stuck_ms=now;
+   if(now-session.stuck_ms>=kOpenTimeoutMs){skip(session.target.fort_id,now+kFailSkipMs);begin_leave(now,Why::Failed,"Stuck in gym; leaving");return;}
+  }
+ }else session.stuck_ms=0;
  if(gym_time_up(now)){skip(session.target.fort_id,now+kSlowGymSkipMs);begin_leave(now,Why::Failed,"Gym not falling; trying another");}
 }
 // Back to the map from whatever gym screen is open, one press at a time, then on.
@@ -779,26 +808,32 @@ void left(int64_t now){
  }
 }
 void step_leave(const Permission &p,int64_t now){
- std::string title;Root modal=open_modal(&title);
+ std::string title;int32_t modal_state=0;Root modal=open_modal(&title,&modal_state);
  Root pop=modal?Root():popup();
  const GymScreen r=gym_screen();
  if(!modal&&!pop&&!r.active&&p.map_ready){left(now);return;}
  if(now-session.stage_ms>kLeaveTimeoutMs){finish("error","Could not leave the gym; check the game",true);return;}
  if(now-session.last_tap<kActionMs||session.presses>=12)return;
  auto pressed=[&](const std::string &what){++session.presses;session.last_tap=now;diag("leave",what);};
- // A confirmation the game asks (for example to quit the battle) is answered with its OK.
- if(modal){if(press_modal_ok(modal.get()))pressed(title.empty()?std::string("pressed OK"):"pressed OK: "+title);return;}
+ // A confirmation the game asks (for example WarningModalDialog to give up a battle) is answered with its OK.
+ if(modal){
+  if(modal_state==2&&press_modal_ok(modal.get()))pressed(title.empty()?std::string("pressed OK"):"pressed OK: "+title);
+  return;
+ }
  if(pop){if(on_top(pop.get())){dismiss(pop.get());pressed("closed a popup");}return;}
  if(Root ui=continue_screen()){call(ui.get(),"LeaveBattle");pressed("left between defenders");return;}
  if(Root ui=prep_screen()){call(ui.get(),"ExitPressed");pressed("closed the team screen");return;}
  if(Root ui=approach_screen()){if(on_top(ui.get())){call(ui.get(),"OnBackButtonPressed");pressed("closed the gym");}return;}
  if(Root ui=raid_approach()){call(ui.get(),"OnBackButtonPressed");pressed("closed the raid screen");return;}
- // Still fighting: only a raid boss or a stop quits a battle; otherwise its results lead back to the gym.
- if(session.why==Why::Raid||session.why==Why::Stop||session.why==Why::Failed){
-  if(Root ui=battle_ui()){
-   Root button(call(ui.get(),"get_SurrenderButton"));
-   if(button&&alive(button.get())){call(button.get(),"TrySurrender");pressed("surrendered the battle");}
-   else{call(ui.get(),"PressBackButton");pressed("pressed the battle back button");}
+ // Still fighting: only a raid boss, a stop or a failure quits right away; after 15 s, exit a stuck battle either way.
+ if(session.why==Why::Raid||session.why==Why::Stop||session.why==Why::Failed||now-session.stage_ms>15000){
+  if(session.surrenders<2&&(session.last_surrender==0||now-session.last_surrender>=kTapRetryMs)){
+   if(Root ui=battle_ui()){
+    ++session.surrenders;session.last_surrender=now;
+    Root button(call(ui.get(),"get_SurrenderButton"));
+    if(button&&alive(button.get())){call(button.get(),"TrySurrender");pressed("surrendered the battle");}
+    else{call(ui.get(),"PressBackButton");pressed("pressed the battle back button");}
+   }
   }
  }
 }
