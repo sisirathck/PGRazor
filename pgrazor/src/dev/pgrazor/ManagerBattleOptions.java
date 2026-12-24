@@ -34,6 +34,27 @@ final class ManagerBattleOptions {
                 String[] types = new String[18];
                 for (int i = 0; i < types.length; i++) types[i] = PokemonTypes.name(i + 1);
                 IntSupplier typesMask = mask("Grunt types", types, p.gruntTypes >> 1);
+                final org.json.JSONObject[] names = {null};
+                Button species = new Button(ui);
+                species.setAllCaps(false);
+                Runnable refreshSpecies = () ->
+                    species.setText("Catch only: " + AutoMaxDialog.bossSummary(p.species, names[0]));
+                species.setOnClickListener(v -> PokemonSpeciesDialog.show(
+                    activity, "Pokémon to catch", "Pokémon",
+                    AutoRocketPreferences.MAX_SPECIES, () -> p.species, value -> {
+                        p.species = AutoRocketPreferences.normalizeSpecies(value);
+                        refreshSpecies.run();
+                    }, null, "Any (no selection)", null));
+                box.addView(species);
+                refreshSpecies.run();
+                new Thread(() -> {
+                    org.json.JSONObject loaded = PokemonSpeciesDialog.readNames(activity);
+                    activity.runOnUiThread(() -> {
+                        if (activity.isFinishing() || activity.isDestroyed()) return;
+                        names[0] = loaded;
+                        refreshSpecies.run();
+                    });
+                }, "pgrazor-am-rocket-names").start();
                 travel(p.walk, AutoRocketPreferences.DISTANCE_CHOICES_KM, p.maxDistanceKm,
                     (walk, km) -> { p.walk = walk; p.maxDistanceKm = km; });
                 flag("Apply transfer rules to shadow catches", p.useTransferRules, v -> p.useTransferRules = v);
@@ -43,6 +64,7 @@ final class ManagerBattleOptions {
                     int bits = typesMask.getAsInt() << 1;
                     p.gruntTypes = bits == 0 || bits == AutoRocketPreferences.GRUNTS_ALL - 1
                         ? AutoRocketPreferences.GRUNTS_ALL : bits;
+                    p.species = AutoRocketPreferences.normalizeSpecies(p.species);
                     p.validate();
                     Properties out = new Properties();
                     p.write(out);

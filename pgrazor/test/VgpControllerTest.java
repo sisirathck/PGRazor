@@ -130,7 +130,7 @@ public final class VgpControllerTest {
 
         // The option mask is a saved preference, independent of the runtime flag.
         Control.setVgpOptions(3);
-        check(Control.vgpOptions()==3,"Option mask stored");
+        check(Control.vgpOptionsSetting()==3,"Option mask stored");
         // Mode cycle: Pokémon & PokéStops (3) -> Pokémon only (1) -> PokéStops only (2) -> 3,
         // preserving notification (4) and Power Spot (8) bits.
         check(Control.cycleVgpMode()==1 && Control.vgpOptionsSetting()==1,"Cycle from 3 -> Pokémon only (1)");
