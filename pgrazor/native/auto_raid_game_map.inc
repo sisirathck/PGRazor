@@ -753,6 +753,99 @@ void real_dismiss_modal_ticket(void* modal) {
     }
 }
 
+bool is_raid_group_join_refusal(std::string text) {
+    for (size_t apostrophe = text.find("’"); apostrophe != std::string::npos; apostrophe = text.find("’", apostrophe + 1)) {
+        text.replace(apostrophe, std::strlen("’"), "'");
+    }
+    std::string normalized;
+    bool space = false;
+    for (unsigned char c : text) {
+        if (std::isspace(c)) {
+            space = !normalized.empty();
+        } else {
+            if (space) normalized += ' ';
+            space = false;
+            normalized += static_cast<char>(std::tolower(c));
+        }
+    }
+    if (!normalized.empty() && normalized.back() == '.') normalized.pop_back();
+    return normalized == "couldn't join the raid group (36)"
+        || normalized == "couldn't join the raid group. (36)"
+        || normalized == "could not join the raid group (36)"
+        || normalized == "could not join the raid group. (36)";
+}
+
+bool is_raid_join_refusal_label(void* label) {
+    if (!label || !unity_obj_alive(label)) return false;
+    Root value(call_obj(label, "get_text", 0));
+    return value && is_raid_group_join_refusal(read_managed_string(value.get()));
+}
+
+bool is_raid_join_refusal_notice(void* ui) {
+    if (unbox_val<bool>(call_obj(ui, "get_IsFullyDismissed", 0))) return false;
+    if (obj_class_name(ui) == "GlobalErrorController") {
+        Root label(read_field_val<void*>(ui, require_map_field(obj_klass(ui), "errorMessage", "UnityEngine.UI.Text")));
+        return is_raid_join_refusal_label(label.get());
+    }
+    if (!unbox_val<bool>(call_obj(ui, "get_IsTopGui", 0))) return false;
+    // The text can be in the modal body. Read only active text components under this foreground dialog.
+    Root type(type_object_of(resolve_class("UnityEngine.UI", "Text")));
+    bool include_inactive = false;
+    void* args[] = {type.get(), &include_inactive};
+    void* children = require_map_method(resolve_class("UnityEngine", "Component"), "GetComponentsInChildren", 2,
+                                      "UnityEngine.Component[]", "System.Type", "System.Boolean");
+    Root labels(invoke_method(children, ui, args));
+    if (!labels) return false;
+    const size_t count = std::min<size_t>(32, fn<size_t(*)(void*)>(exp_sym("array_length"))(labels.get()));
+    auto* elements = reinterpret_cast<void**>(static_cast<char*>(labels.get()) + 32);
+    for (size_t i = 0; i < count; ++i) {
+        if (is_raid_join_refusal_label(elements[i])) return true;
+    }
+    return false;
+}
+
+bool real_settle_join_refusal(bool allow_capture) {
+    try {
+        if (!session.raid_join_error && allow_capture) {
+            // A lobby open in front has no blocking dialog. Avoid scene scans throughout its countdown.
+            if (session.lobby_ui && unity_obj_alive(session.lobby_ui.get())
+                && unbox_val<bool>(call_obj(session.lobby_ui.get(), "get_IsTopGui", 0))) return false;
+            for (const char* name : {"GlobalErrorController", "ModalDialog", "WarningModalDialog"}) {
+                void* k = resolve_class_optional("Niantic.Holoholo.UI", name);
+                Root notice = find_live_unity_object(k, is_raid_join_refusal_notice);
+                if (notice) {
+                    session.raid_join_error = std::move(notice);
+                    break;
+                }
+            }
+        }
+        void* ui = session.raid_join_error.get();
+        if (!ui || !unity_obj_alive(ui) || unbox_val<bool>(call_obj(ui, "get_IsFullyDismissed", 0))) {
+            session.raid_join_error.reset();
+            return false;
+        }
+        if (!session.join_error_dismissed && unbox_val<bool>(call_obj(ui, "get_IsOpen", 0))
+            && unbox_val<bool>(call_obj(ui, "get_IsTopGui", 0))) {
+            session.join_error_dismissed = true;
+            if (obj_class_name(ui) == "GlobalErrorController") {
+                invoke_method(require_method(resolve_class("Niantic.Holoholo.NUI", "GuiController"), "Dismiss", 0),
+                              ui, nullptr);
+            } else {
+                void* base = resolve_class("Niantic.Holoholo.UI", "BaseModalDialog");
+                if (!read_field_val<uint8_t>(ui, require_map_field(base, "buttonClicked", "System.Boolean"))) {
+                    int32_t ok = read_enum_literal(resolve_class("Niantic.Holoholo.UI", "ModalEvent"), "OK");
+                    void* args[] = {&ok};
+                    call_obj(ui, "ButtonPressed", 1, args);
+                }
+            }
+        }
+    } catch (const Failure&) {
+        // Missing optional dialog bindings cannot authorize a second join attempt.
+        // If the notice was already matched, hold cleanup for its bounded deadline.
+    }
+    return bool(session.raid_join_error);
+}
+
 // A game dialog can open between confirming the pass and the lobby, and the lobby does not open until it
 // is answered. Seen: "Allow Friend Requests from raid members?" (Turn On / Maybe Later), a one-time opt-in
 // shown as the generic ModalDialog. It is answered with Cancel, which is that dialog's Maybe Later and

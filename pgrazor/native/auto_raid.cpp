@@ -24,6 +24,7 @@ extern int pgrazor_hook(void*,void*,void**);
 #include <atomic>
 #include <algorithm>
 #include <cmath>
+#include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -214,6 +215,7 @@ struct ActiveSession {
     Root raid_state;
     Root approach_ui;
     Root ticket_modal;
+    Root raid_join_error;
     Root lobby_ui;
     Root resolve_ui;
     Root raid_map_pokemon;
@@ -230,6 +232,8 @@ struct ActiveSession {
     pgr_auto_raid::PassSelectionResult pass_decision{};
     int modal_cycle_attempts = 0;
     bool join_invoked = false;
+    bool join_error_dismissed = false;
+    bool recovering_refused_join = false;
 
     // Lobby / battle / resolve / encounter tracking
     int64_t stage_started_ms = 0;
@@ -268,6 +272,8 @@ struct ActiveSession {
         resolve_ui.reset();
         lobby_ui.reset();
         ticket_modal.reset();
+        raid_join_error.reset();
+        join_error_dismissed = false;
         approach_ui.reset();
         raid_state.reset();
         gym_root_state.reset();
@@ -290,6 +296,7 @@ struct ActiveSession {
         pass_decision = pgr_auto_raid::PassSelectionResult{};
         modal_cycle_attempts = 0;
         join_invoked = false;
+        recovering_refused_join = false;
         stage_started_ms = 0;
         last_step_ms = 0;
         last_dialogue_check_ms = 0;
@@ -315,14 +322,15 @@ struct ActiveSession {
 pgr_auto_raid::SessionTracker tracker{};
 ActiveSession session{};
 
-void emit_status(uint64_t token, const char* phase, const std::string& message, int completed) {
+void emit_status(uint64_t token, const char* phase, const std::string& message, int completed, bool cleanup_failed = false) {
     if (token == 0 || !phase) return;
     const std::string tok_str = std::to_string(token);
     std::string json = "{\"token\":" + json_quote(tok_str) +
                        ",\"phase\":" + json_quote(phase) +
                        ",\"message\":" + json_quote(message) +
                        ",\"outcome\":" + json_quote(session.outcome) +
-                       ",\"completed\":" + std::to_string(completed) + "}";
+                       ",\"completed\":" + std::to_string(completed) +
+                       (cleanup_failed ? ",\"cleanupFailed\":true}" : "}");
     emit_raw_event(json);
     if (session.active && session.command.token == token) {
         session.last_phase = phase;
@@ -371,7 +379,8 @@ void finish_session(const char* terminal_phase, const std::string& message) {
     const int completed = tracker.completed_raids;
     if (tok != 0) {
         tracker.finished_token = std::max(tracker.finished_token,tok);
-        emit_status(tok, terminal_phase, message, completed);
+        if (session.recovering_refused_join) session.outcome = "unresolved";
+        emit_status(tok, terminal_phase, message, completed, session.recovering_refused_join);
     }
     tracker.clear_active();
     session.reset();
@@ -447,6 +456,8 @@ struct RuntimeAdapter {
     // Taps a Team GO Rocket dialogue screen (IncidentInvasionDialogGui) open over the raid screens once;
     // true when it tapped. Optional: a null entry does nothing.
     bool (*press_invasion_dialogue)() = nullptr;
+    // True while the matching join-refusal notice is open or closing.
+    bool (*settle_join_refusal)(bool allow_capture) = nullptr;
 };
 
 RuntimeAdapter* g_test_adapter = nullptr;
@@ -458,7 +469,7 @@ void* resolve_raid_class(const char* name) {
     return nullptr;
 }
 
-Root find_live_unity_object(void* klass) {
+Root find_live_unity_object(void* klass, bool (*matches)(void*) = nullptr) {
     if (!klass) return {};
     require(fn<bool(*)(void*,void*)>(boot.meta.class_is_assignable_from)(resolve_class("UnityEngine","Object"),klass),
             "FindObjectsOfType requires a UnityEngine.Object subclass");
@@ -475,7 +486,7 @@ Root find_live_unity_object(void* klass) {
     for (size_t i = 0; i < n; ++i) {
         void** elems = reinterpret_cast<void**>(static_cast<char*>(arr.get()) + 32);
         Root candidate(elems[i]);
-        if (candidate && unity_obj_alive(candidate.get())) {
+        if (candidate && unity_obj_alive(candidate.get()) && (!matches || matches(candidate.get()))) {
             return candidate;
         }
     }
@@ -541,6 +552,7 @@ RuntimeAdapter kRealAdapter = {
     real_poll_berry_promise,
     real_clear_raid_berry,
     real_press_invasion_dialogue,
+    real_settle_join_refusal,
 };
 
 RuntimeAdapter& adapter() {
@@ -615,7 +627,9 @@ void step_leave(const TransportPermission& perm, int64_t now_ms) {
         return;
     }
     session.last_step_ms = now_ms;
-    if (perm.item_access && adapter().map_ready()) {
+    const bool notice_open = session.recovering_refused_join && adapter().settle_join_refusal(false);
+    if (!notice_open && perm.item_access && adapter().map_ready()) {
+        session.recovering_refused_join = false;
         const std::string message = session.leave_message;
         session.release_roots();
         session.target = pgr_auto_raid::RaidCandidate{};
@@ -628,10 +642,12 @@ void step_leave(const TransportPermission& perm, int64_t now_ms) {
         return;
     }
     if (now_ms - session.stage_started_ms >= kLeaveTimeoutMs) {
-        finish_session("error", "Left the raid, but the game did not return to the map; check the game");
+        finish_session("error", session.recovering_refused_join
+            ? "Raid group rejected the join (36); could not return to the map"
+            : "Left the raid, but the game did not return to the map; check the game");
         return;
     }
-    adapter().exit_raid_or_gym(session.approach_ui.get(), session.raid_state.get(), session.gym_root_state.get());
+    if (!notice_open) adapter().exit_raid_or_gym(session.approach_ui.get(), session.raid_state.get(), session.gym_root_state.get());
     maybe_emit_heartbeat(now_ms);
 }
 
@@ -650,6 +666,14 @@ void quarantine_and_rescan(const std::string& reason, int64_t now_ms,
                            int64_t retry_ms = pgr_auto_raid::SessionTracker::kDefaultQuarantineMs) {
     tracker.quarantine_raid(session.target_key, now_ms, retry_ms);
     begin_leave(reason, now_ms);
+}
+
+bool recover_refused_join(int64_t now_ms) {
+    if (!session.join_invoked || !adapter().settle_join_refusal || !adapter().settle_join_refusal(true)) return false;
+    session.recovering_refused_join = true;
+    session.outcome = "none";
+    quarantine_and_rescan("Couldn’t join the raid group (36); skipping this raid", now_ms, kTransientRetryMs);
+    return true;
 }
 
 constexpr double kAnchorReturnM = 300.0;
@@ -940,23 +964,23 @@ void step_verify_pass(int64_t now_ms) {
 }
 
 void step_confirm_modal_pass(int64_t now_ms) {
+    if (!session.stop_requested && session.last_step_ms != 0 && now_ms - session.last_step_ms < kActionStepMs) {
+        maybe_emit_heartbeat(now_ms);
+        return;
+    }
+    session.last_step_ms = now_ms;
+    if (recover_refused_join(now_ms)) return;
     if (session.stop_requested) {
         adapter().dismiss_modal_ticket(session.ticket_modal.get());
         adapter().exit_raid_or_gym(session.approach_ui.get(), session.raid_state.get(), session.gym_root_state.get());
         finish_session("stopped", "Auto-Raid stopped before confirming raid pass");
         return;
     }
-
     if (now_ms - session.stage_started_ms >= kPassConfirmTimeoutMs) {
         adapter().dismiss_modal_ticket(session.ticket_modal.get());
         finish_session("error", "Raid entry did not reach a confirmed lobby; check the game before restarting");
         return;
     }
-    if (session.last_step_ms != 0 && now_ms - session.last_step_ms < kActionStepMs) {
-        maybe_emit_heartbeat(now_ms);
-        return;
-    }
-    session.last_step_ms = now_ms;
 
     // Check if free entry bypassed the ticket modal and went straight to lobby.
     bool battle_started = false;
@@ -1018,6 +1042,8 @@ void step_lobby(int64_t now_ms) {
         transition_stage(RaidStage::Battle, now_ms, "battle", "Raid battle in progress");
         return;
     }
+
+    if (recover_refused_join(now_ms)) return;
 
     bool battle_started = false;
     int current_players = 0;

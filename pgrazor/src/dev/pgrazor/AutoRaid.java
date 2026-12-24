@@ -13,10 +13,11 @@ public final class AutoRaid {
     private static final Handler MAIN=new Handler(Looper.getMainLooper());
     private static AutoRaidPreferences preferences=new AutoRaidPreferences(), session;
     private static long token=System.currentTimeMillis(), lastEvent, route, travelSerial, abandonedSerial, motionGeneration;
-    private static boolean running,stopping,traveling;
+    private static boolean running,stopping,traveling,cleanupFailed;
     // Only a terminal event for this session can release account rotation. A watchdog
     // timeout, missing outcome or controller reset never implies a finished encounter.
     private static boolean rotationSafe;
+    static boolean cleanupFailed(){synchronized(LOCK){return cleanupFailed;}}
     static boolean rotationSafe(){synchronized(LOCK){return session!=null&&!running&&!stopping&&rotationSafe;}}
     private static String message="Not running";
     private static int completed;
@@ -26,7 +27,7 @@ public final class AutoRaid {
         synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Stop Auto-Raid before changing its settings.");preferences=copy;}
         Control.saveSettings();
     }
-    public static void read(Properties p){synchronized(LOCK){preferences=new AutoRaidPreferences();preferences.read(p);running=stopping=traveling=false;session=null;token++;route=travelSerial=0;message="Not running";}}
+    public static void read(Properties p){synchronized(LOCK){preferences=new AutoRaidPreferences();preferences.read(p);running=stopping=traveling=cleanupFailed=false;session=null;token++;route=travelSerial=0;message="Not running";}}
     public static void write(Properties p){synchronized(LOCK){preferences.write(p);}}
     static int dashboardCount(){ synchronized(LOCK){return completed;} }
     public static boolean running(){synchronized(LOCK){return running||stopping;}}
@@ -46,12 +47,12 @@ public final class AutoRaid {
     static void start(AutoRaidPreferences value,boolean save){
         AutoRaidPreferences copy=value.copy();validateStart(copy);
         if(save)configure(copy);
-        synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Already running.");session=copy.copy();token++;completed=0;travelSerial=abandonedSerial=route=0;motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=traveling=false;rotationSafe=false;message="Checking raid support";}
+        synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Already running.");session=copy.copy();token++;completed=0;travelSerial=abandonedSerial=route=0;motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=traveling=cleanupFailed=false;rotationSafe=false;message="Checking raid support";}
         Control.event("auto-raid-session","Started; Premium passes "+(value.premiumPass?"allowed":"disabled"));
     }
     public static void stop(){synchronized(LOCK){if(!running&&!stopping)return;running=false;stopping=true;traveling=false;message="Stopping; waiting for the current raid action";stopMovement();}}
     private static void stopMovement(){traveling=false;if(route!=0){Control.engine.stopRoute(route);route=0;}}
-    public static void reset(){synchronized(LOCK){stopMovement();running=stopping=traveling=false;token++;session=null;travelSerial=abandonedSerial=0;message="Not running";}}
+    public static void reset(){synchronized(LOCK){stopMovement();running=stopping=traveling=cleanupFailed=false;token++;session=null;travelSerial=abandonedSerial=0;message="Not running";}}
     /** Called by the main movement loop. Manual movement revokes this session's travel. */
     public static void tick(boolean manual){synchronized(LOCK){
         if(!running&&!stopping)return;
@@ -86,7 +87,8 @@ public final class AutoRaid {
                 message=event.optString("message",message);completed=Math.min(session.maxRaids,Math.max(completed,event.optInt("completed",completed)));
                 if("done".equals(phase)||"stopped".equals(phase)||"error".equals(phase)){
                     String outcome=event.optString("outcome","");
-                    rotationSafe="none".equals(outcome)||"lost".equals(outcome)||"caught".equals(outcome)||"fled".equals(outcome);
+                    cleanupFailed=event.optBoolean("cleanupFailed");
+                    rotationSafe=!cleanupFailed&&("none".equals(outcome)||"lost".equals(outcome)||"caught".equals(outcome)||"fled".equals(outcome));
                     stopMovement();running=stopping=false;return;
                 }
                 // The raid was given up: stop walking to it, or the walk goes on while the next one is chosen.

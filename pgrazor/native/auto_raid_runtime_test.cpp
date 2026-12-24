@@ -74,8 +74,8 @@ int fake_transport_get_string(uint32_t slot, char* buf, uint32_t cap, uint32_t* 
 }
 
 int fake_transport_get_bool(uint32_t slot, int* out_val) {
-    assert(slot == 3 || slot == 16);
-    *out_val = (slot == 3) ? (t_foreground ? 1 : 0) : (t_item_access ? 1 : 0);
+    assert(slot == 3 || slot == 16 || slot == 41);
+    *out_val = slot == 3 ? t_foreground : slot == 16 && t_item_access;
     return 0;
 }
 
@@ -155,6 +155,8 @@ struct FakeWorld {
     unsigned modal_dismisses = 0;
 
     bool lobby_open = false;
+    bool join_notice_open = false;
+    bool join_notice_dismissed = false;
     bool lobby_battle_started = false;
     int lobby_players = 1;
     bool lobby_has_countdown = true;
@@ -269,6 +271,11 @@ void fake_leave_lobby(void*, void*) {
     world.lobby_open = false;
 }
 
+bool fake_settle_join_refusal(bool allow_capture) {
+    if (allow_capture && world.join_notice_open) world.join_notice_dismissed = true;
+    return world.join_notice_dismissed && world.join_notice_open;
+}
+
 bool fake_is_battle_active() { return world.battle_active; }
 
 bool fake_poll_resolve_state(Root& out_resolve_ui, int& out_battle_status, bool& out_advanced) {
@@ -364,6 +371,7 @@ RuntimeAdapter g_fake_adapter = {
     fake_poll_berry,
     fake_clear_berry,
     fake_press_dialogue,
+    fake_settle_join_refusal,
 };
 
 pgr_auto_raid::RaidCandidate make_active_raid(const std::string& fort_id,
@@ -665,6 +673,67 @@ int main() {
     assert(t_events.back().find("\"outcome\":\"unresolved\"") != std::string::npos);
     assert(world.join_presses == 1 && world.modal_confirms == 0);
     assert(!session.active && test_roots.empty());
+
+    assert(is_raid_group_join_refusal("Couldn't join the raid group (36)"));
+    assert(is_raid_group_join_refusal("Couldn’t join the raid group.\n(36)"));
+    assert(!is_raid_group_join_refusal("Couldn't join the raid group (37)"));
+    assert(!is_raid_group_join_refusal("Allow Friend Requests from raid members?"));
+
+    // A confirmed group rejection is recoverable during pass confirmation or after committing
+    // a pass. Wait for both the notice and gym to close before selecting another raid.
+    for (bool after_pass : {false, true}) {
+        reset_fixture(); g_test_adapter = &g_fake_adapter;
+        world.gyms = {make_active_raid("rejected", 556, t_lat, t_lon),
+                      make_active_raid("next-raid", 557, t_lat + .005, t_lon)};
+        auto pass = award_opt;
+        pass.satisfied_in_bag = true;
+        world.entry_costs = {pass};
+        world.modal_cost = pass;
+        t_command = "R1|320|1|0|2|1|45|0|1|0|0||0";
+        auto tick_join = [&] (int64_t elapsed = kActionStepMs) {
+            test_clock_override_ms += elapsed;
+            return pgr_auto_raid_tick(tid, &metadata);
+        };
+        assert(tick_join() && session.stage == RaidStage::Travel);
+        assert(tick_join() && session.stage == RaidStage::OpenGym);
+        assert(tick_join() && session.stage == RaidStage::VerifyPass);
+        assert(tick_join() && session.stage == RaidStage::ConfirmModalPass);
+        if (after_pass) {
+            assert(tick_join() && session.stage == RaidStage::Lobby);
+            world.lobby_open = false;
+        }
+        const std::string rejected_key = session.target_key;
+        world.join_notice_open = true;
+        assert(tick_join() && session.stage == RaidStage::Leave && world.join_notice_dismissed);
+        assert(t_events.back().find("raid group (36)") != std::string::npos);
+        assert(tracker.is_raid_excluded(rejected_key, test_clock_override_ms));
+        assert(world.join_presses == 1 && world.modal_confirms == unsigned(after_pass));
+        assert(tick_join(kLeaveStepMs) && session.stage == RaidStage::Leave && world.exit_calls == 0);
+        world.join_notice_open = false;
+        world.map_ready = false;
+        assert(tick_join(kLeaveStepMs) && session.stage == RaidStage::Leave && world.exit_calls == 1);
+        world.map_ready = true;
+        assert(tick_join(kLeaveStepMs) && session.stage == RaidStage::Scan);
+        assert(tick_join(kDiscoveryScanMs) && session.stage == RaidStage::Travel);
+        assert(session.target.fort_id == "next-raid" && tracker.completed_raids == 0);
+        pgr_auto_raid_stop(tid);
+        assert(test_roots.empty());
+    }
+
+    // A surviving refusal dialog cannot authorize a handoff or a second join.
+    reset_fixture(); g_test_adapter = &g_fake_adapter;
+    t_command = "R1|321|1|0|2|1|45|0|1|0|0||0";
+    assert(pgr_auto_raid_tick(tid, &metadata));
+    transition_stage(RaidStage::Lobby, test_clock_override_ms);
+    session.join_invoked = true;
+    session.target_key = "blocked#321";
+    world.join_notice_open = true;
+    assert(pgr_auto_raid_tick(tid, &metadata) && session.stage == RaidStage::Leave);
+    test_clock_override_ms += kLeaveTimeoutMs;
+    assert(!pgr_auto_raid_tick(tid, &metadata));
+    assert(t_events.back().find("\"cleanupFailed\":true") != std::string::npos);
+    assert(t_events.back().find("\"outcome\":\"unresolved\"") != std::string::npos);
+    assert(world.exit_calls == 0 && world.join_presses == 0 && test_roots.empty());
 
     // With no award, it still stops once the wait is over, without pressing join.
     reset_fixture();

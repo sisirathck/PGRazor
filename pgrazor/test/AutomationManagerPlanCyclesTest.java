@@ -181,6 +181,7 @@ public final class AutomationManagerPlanCyclesTest {
         dashboardHandlesGymHandoff(false, false);
         dashboardHandlesGymHandoff(true, false);
         dashboardHandlesGymHandoff(true, true);
+        dashboardBlocksHandoffWhenRaidScreenStaysOpen();
         dashboardSkipsGymWhenCoinCapCannotBeVerified();
         dashboardMarksSniperInterruptedByUser();
         dashboardResetsOnNextCycle();
@@ -408,6 +409,36 @@ public final class AutomationManagerPlanCyclesTest {
         } finally {
             AutoGym.reset();
             AutomationManager.stop();
+            AutoRocket.allowStart = false;
+            AutomationManager.setPlanCycles(0);
+            AutomationManager.replaceActivities(List.of());
+        }
+    }
+
+    private static void dashboardBlocksHandoffWhenRaidScreenStaysOpen() {
+        AutomationManager.setPlanCycles(1);
+        AutoRaid.allowStart = true;
+        AutoRocket.allowStart = true;
+        AutomationManager.replaceActivities(List.of(activity(Kind.RAID, 0), activity(Kind.ROCKET, 0)));
+        String failure = "Raid group rejected the join (36); could not return to the map";
+        try {
+            AutomationManager.setPresetEnabled(true, null);
+            check(AutoRaid.running(), "Auto Raid starts in the plan");
+            AutoRaid.cleanupFailed = true;
+            AutoRaid.status = failure;
+            AutoRaid.finishStop();
+            AutomationManager.tickPlan(false);
+            ActivityDashboard dashboard = AutomationManager.activityDashboard();
+            check(!AutomationManager.active()
+                && dashboard.steps.get(0).state == ActivityState.SKIPPED
+                && dashboard.steps.get(0).reason.equals(failure),
+                "A raid error with an open screen stops the plan and explains the incomplete step");
+            check(dashboard.steps.get(1).state == ActivityState.PENDING && !AutoRocket.running(),
+                "Rocket cannot begin behind the raid error");
+        } finally {
+            AutoRaid.reset();
+            AutomationManager.stop();
+            AutoRaid.allowStart = false;
             AutoRocket.allowStart = false;
             AutomationManager.setPlanCycles(0);
             AutomationManager.replaceActivities(List.of());

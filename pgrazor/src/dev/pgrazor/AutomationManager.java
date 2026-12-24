@@ -864,12 +864,15 @@ public final class AutomationManager {
     }
 
     private static void nextActivity(double[][] points) {
-        // Gym may release its controller without getting back to the map.
-        if (countedStep >= 0 && runPlan.get(countedStep).kind == AutomationManagerPlan.Kind.GYM
-                && AutoGym.cleanupFailed()) {
-            skipCurrent(AutoGym.status());
-            endPlan("Plan stopped · " + lastResult);
-            return;
+        // A controller can stop before its screen closes. Do not start another activity on that screen.
+        if (countedStep >= 0) {
+            AutomationManagerPlan.Kind kind = runPlan.get(countedStep).kind;
+            if ((kind == AutomationManagerPlan.Kind.GYM && AutoGym.cleanupFailed())
+                    || (kind == AutomationManagerPlan.Kind.RAID && AutoRaid.cleanupFailed())) {
+                skipCurrent(controllerStatus(kind));
+                endPlan("Plan stopped · " + lastResult);
+                return;
+            }
         }
         finishActivityTiming();
         if(countedStep>=0){

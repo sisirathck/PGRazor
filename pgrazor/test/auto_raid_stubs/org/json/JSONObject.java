@@ -37,6 +37,10 @@ public class JSONObject {
         try { return Double.parseDouble(v); } catch (NumberFormatException e) { throw new JSONException("double " + key); }
     }
 
+    public boolean optBoolean(String key) {
+        return "true".equals(values.get(key));
+    }
+
     public int optInt(String key, int fallback) {
         String v = values.get(key);
         if (v == null) return fallback;
