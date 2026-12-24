@@ -44,8 +44,6 @@ final class ManagerActivities {
         this.activity = activity;
         this.ui = body.getContext();
         installUiBridge();
-        int inset = Theme.dp(ui, phone ? 6 : 12);
-        body.setPadding(inset, Theme.dp(ui, 2), inset, inset);
 
         cards = activityCards();
         body.addView(cards);
@@ -237,7 +235,7 @@ final class ManagerActivities {
         if (steps.isEmpty()) {
             LinearLayout emptyCard = column();
             emptyCard.setPadding(Theme.dp(ui, 12), Theme.dp(ui, 12), Theme.dp(ui, 12), Theme.dp(ui, 12));
-            emptyCard.setBackground(AutomationDesign.tier2Background(ui));
+            emptyCard.setBackground(SettingsUi.cardBackground(ui));
             TextView empty = new TextView(ui);
             empty.setText("Catch & spin run using Global Settings. Tap + Add to build an ordered sequence.");
             empty.setTextSize(12f);
@@ -274,12 +272,12 @@ final class ManagerActivities {
         LinearLayout row = new LinearLayout(ui);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        if (phone) row.setPadding(0, Theme.dp(ui, 4), 0, Theme.dp(ui, 4));
-        else row.setPadding(Theme.dp(ui, 6), Theme.dp(ui, 9), Theme.dp(ui, 8), Theme.dp(ui, 9));
+        row.setPadding(Theme.dp(ui, active ? 10 : 4), Theme.dp(ui, 8),
+            Theme.dp(ui, 8), Theme.dp(ui, 8));
         row.setMinimumHeight(Theme.dp(ui, 56));
         row.setBackground(isCurrent
             ? AutomationDesign.tier2ActiveBackground(ui)
-            : SettingsUi.ripple(AutomationDesign.tier2Background(ui)));
+            : SettingsUi.ripple(SettingsUi.cardBackground(ui)));
         row.setTag(step);
         list.addView(row, new LinearLayout.LayoutParams(-1, -2));
 
@@ -313,9 +311,7 @@ final class ManagerActivities {
         title.setTextSize(13.5f);
         title.setTypeface(Theme.medium());
         title.setTextColor(AutomationDesign.textPrimary());
-        title.setSingleLine(!phone);
-        if (phone) title.setMaxLines(2);
-        title.setEllipsize(TextUtils.TruncateAt.END);
+        title.setIncludeFontPadding(false);
         textCol.addView(title);
 
         if (step.daily()) {
@@ -345,10 +341,7 @@ final class ManagerActivities {
             sub.setText(summary.toString());
             sub.setTextSize(11.5f);
             sub.setTextColor(isCurrent ? AutomationDesign.teal() : AutomationDesign.textMuted());
-            if (step.kind != Kind.SET) {
-                sub.setMaxLines(step.kind == Kind.CONSUMABLES ? 3 : 1);
-                sub.setEllipsize(TextUtils.TruncateAt.END);
-            }
+            sub.setIncludeFontPadding(false);
             textCol.addView(sub);
         }
         row.addView(textCol, new LinearLayout.LayoutParams(0, -2, 1f));

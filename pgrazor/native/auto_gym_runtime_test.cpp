@@ -1,4 +1,4 @@
-// Exercise Today promise binding, target selection and placement without a live game.
+// Exercise Today binding, gym placement, and battle recovery without a live game.
 #include <dlfcn.h>
 static void *fixture_symbol(void *,const char *name);
 #define dlsym fixture_symbol
@@ -10,6 +10,14 @@ static PgrGymDeployNote reported;
 PgrGymDeployNote pgr_gym_last_deploy(){return reported;}
 void pgr_gym_battle_won(const char*){}
 void pgr_gym_allow_neutral(bool){}
+static int repeat_stops=0;
+static void fixture_repeat_stop(uint64_t){++repeat_stops;}
+extern "C" const void *pgrazor_gym_repeat_api(uint32_t version){
+ static PgrGymRepeatApi api{};
+ api.size=sizeof(api);
+ api.stop=fixture_repeat_stop;
+ return version==PGR_GYM_REPEAT_API_VERSION?&api:nullptr;
+}
 extern "C" const void *pgrazor_runtime_transport_api(uint32_t){return nullptr;}
 extern "C" const void *pgrazor_runtime_metadata_api(uint32_t){assert(false);return nullptr;}
 
@@ -73,8 +81,60 @@ static void *fixture_symbol(void *,const char *name){
  return nullptr;
 }
 
+static void test_battle_recovery(){
+ const int64_t start=10000, watch=start+kPrepStuckMs, timeout=watch+kBattleTransitionTimeoutMs;
+ auto begin=[&](bool repeat){
+  session=Session{};session.command.token=1;session.target.fort_id="stuck";
+  session.battle_ms=start;session.repeat_armed=repeat;enter(Stage::Battle,start);
+ };
+
+ // A fighting screen can remain up well beyond the transition timeout.
+ begin(true);
+ assert(!watch_battle_transition(watch,false,true,false,false,true));
+ assert(!watch_battle_transition(timeout+1,false,true,false,false,true));
+ assert(session.stage==Stage::Battle&&repeat_stops==0);
+
+ // A stale repeat session parked on a team screen gives way to normal exit handlers.
+ assert(!watch_battle_transition(watch,false,false,true,false,true));
+ assert(!watch_battle_transition(timeout-1,false,false,true,false,true));
+ assert(watch_battle_transition(timeout,false,false,true,false,true));
+ assert(session.stage==Stage::Leave&&session.why==Why::Failed&&!session.repeat_armed);
+ assert(repeat_stops==1&&quarantine.at("stuck")==timeout+kFailSkipMs);
+
+ // A map-ready sample interrupted by another UI cannot authorize a movement handoff.
+ assert(!leave_map_confirmed(timeout+1,true));
+ assert(!leave_map_confirmed(timeout+kActionMs,false));
+ assert(!leave_map_confirmed(timeout+kActionMs+1,true));
+ assert(leave_map_confirmed(timeout+2*kActionMs+1,true));
+
+ // Both dimensions can be unavailable while the game is between screens.
+ begin(false);
+ assert(!watch_battle_transition(watch,false,false,false,false,false));
+ assert(!watch_battle_transition(timeout-1,false,false,false,false,false));
+ assert(watch_battle_transition(timeout,false,false,false,false,false));
+ assert(session.stage==Stage::Leave&&repeat_stops==1);
+
+ // A blocking dialog masks the combat screen underneath it. A transient one clearing
+ // before the deadline resets the timer. A persistent one must leave the battle.
+ begin(true);
+ assert(!watch_battle_transition(watch,false,true,false,true,true));
+ assert(!watch_battle_transition(timeout-1,false,true,false,false,true));
+ assert(!watch_battle_transition(timeout,false,true,false,true,true));
+ assert(watch_battle_transition(timeout+kBattleTransitionTimeoutMs,false,true,false,true,true));
+ assert(session.stage==Stage::Leave&&repeat_stops==2);
+
+ // Without repeat, the normal approach/prep/continue handlers own that screen.
+ begin(false);
+ assert(!watch_battle_transition(watch,false,false,true,false,false));
+ assert(!watch_battle_transition(timeout,false,false,true,false,false));
+ assert(session.stage==Stage::Battle);
+
+ session=Session{};
+ quarantine.clear();
+}
 int main(){
  test_today_promise();
+ test_battle_recovery();
  const int64_t now=10000;
  Gym a;a.fort_id="A";a.enabled=a.friendly=true;a.slots=5;a.lat=37;a.lon=-122;
  Gym b=a;b.fort_id="B";b.lat+=0.0004;
@@ -121,5 +181,5 @@ int main(){
  session.command.deploy=false;assert(!deploy_possible());
  finish("done","Done");
  assert(session.completed_rounds==0&&session.activity_completed_rounds==0);
- std::puts("PASS Auto Gym: round totals across gyms, next placement and post-battle deployment");
+ std::puts("PASS Auto Gym: battle recovery, round totals and defender placement");
 }

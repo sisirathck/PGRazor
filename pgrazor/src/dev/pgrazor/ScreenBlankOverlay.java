@@ -696,13 +696,13 @@ final class ScreenBlankOverlay {
                         AodArchive.IO.execute(()->{
                             try{
                                 org.json.JSONObject record=AodArchive.read(sessions.get(index));
-                                AodCatches rows=AodCatches.restore(record);
+                                AodCatches restoredRows=AodCatches.restore(record);
                                 handler.post(()->{
                                     if(page!=archivePage||!AodArchive.verified(account))return;
                                     list.setEnabled(true);
                                     try{
                                         archivedSummary=savedSummary(record);
-                                        archivedRows=rows;
+                                        archivedRows=restoredRows;
                                         showCatchHistory(root,false);
                                     }catch(org.json.JSONException e){note.setText("Session details unavailable.");}
                                 });

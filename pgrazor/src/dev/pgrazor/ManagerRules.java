@@ -2,7 +2,6 @@ package dev.pgrazor;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -14,16 +13,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.function.Supplier;
 
-/**
- * 3-tier container layout for Automation Manager:
- * <ul>
- *   <li>Master Tier-1 {@code GLOBAL SETTINGS} card with the 3 real Tier-2 collapsible sub-cards
- *       ({@code Catch & spin}, {@code Walk speed}, {@code Controls & cooldown}), all defaulting to
- *       collapsed.</li>
- *   <li>Master Tier-1 {@code ACTIVITIES} card with an inline teal {@code + Add} pill on its header
- *       bar.</li>
- * </ul>
- */
+/** Collapsible groups on the Automation Manager settings page. */
 final class ManagerRules {
     static SharedPreferences layout(Context ui) {
         return ui.getSharedPreferences("am-layout-" + AccountProfiles.currentId(), Context.MODE_PRIVATE);
@@ -31,7 +21,6 @@ final class ManagerRules {
 
     private final SharedPreferences store;
     private final List<Group> groups = new ArrayList<>();
-    private final List<TextView> eyebrows = new ArrayList<>();
     final Group global, area, spinManager, speed, controls, items, autoTag, screenOverlays, activities;
     final TextView activitiesAddPill;
     final TextView activitiesCyclesPill;
@@ -45,15 +34,8 @@ final class ManagerRules {
         Context ui = parent.getContext();
         store = layout(ui);
 
-        TextView globalEyebrow = AutomationDesign.eyebrow(ui, "Global Settings · Shared defaults");
-        LinearLayout.LayoutParams gep = new LinearLayout.LayoutParams(-1, -2);
-        gep.leftMargin = Theme.dp(ui, 4);
-        gep.bottomMargin = Theme.dp(ui, 6);
-        parent.addView(globalEyebrow, gep);
-        eyebrows.add(globalEyebrow);
-
         global = new Group(parent, "global", "Global Settings", "Shared defaults for all activities", true, -1, null, null);
-        // Real Global Settings sections — all default to collapsed!
+        // Remember each section's expansion independently.
         area = new Group(global.content, "catch-spin", "Catch & spin", null, false,
             AutomationDesign.SectionIcon.KIND_CATCH, null, null);
         spinManager = new Group(global.content, "spin-manager", "Spin Manager", null, false,
@@ -70,24 +52,13 @@ final class ManagerRules {
         screenOverlays = new Group(global.content, "screen-overlays", "Screen overlays", null, false,
             AutomationDesign.SectionIcon.KIND_BREAKS, null, null);
 
-        TextView actEyebrow = AutomationDesign.eyebrow(ui, "Activities · Execution order");
-        LinearLayout.LayoutParams aep = new LinearLayout.LayoutParams(-1, -2);
-        aep.leftMargin = Theme.dp(ui, 4);
-        aep.topMargin = Theme.dp(ui, 6);
-        aep.bottomMargin = Theme.dp(ui, 6);
-        parent.addView(actEyebrow, aep);
-        eyebrows.add(actEyebrow);
-
         activities = new Group(parent, "activities", "Activities", "Drag to prioritize", true, -1, onAddActivity, onPickCycles);
         activitiesAddPill = activities.headerAction;
         activitiesCyclesPill = activities.headerCycles;
-
-        global.update("7 sections", false);
     }
 
-    /** Re-applies 3-tier surfaces, borders, icon badges, pills, and eyebrows after Theme.style(). */
+    /** Re-applies the settings palette after a theme change. */
     void applyTheme() {
-        for (TextView e : eyebrows) e.setTextColor(AutomationDesign.textEyebrow());
         for (Group g : groups) g.draw();
         cyclesAccent = null;
     }
@@ -161,23 +132,22 @@ final class ManagerRules {
             card = new LinearLayout(ui);
             card.setOrientation(LinearLayout.VERTICAL);
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-            params.bottomMargin = Theme.dp(ui, outer ? 10 : 8);
+            params.bottomMargin = Theme.dp(ui, outer ? 14 : 8);
             parent.addView(card, params);
 
             header = new LinearLayout(ui);
             header.setOrientation(LinearLayout.HORIZONTAL);
             header.setGravity(Gravity.CENTER_VERTICAL);
-            int padH = Theme.dp(ui, outer ? 13 : 11);
-            int padV = Theme.dp(ui, AutomationManagerDialog.phoneLayout(ui) ? 6 : outer ? 11 : 10);
-            header.setPadding(padH, padV, padH, padV);
-            header.setMinimumHeight(Theme.dp(ui, outer ? 50 : 48));
+            header.setPadding(Theme.dp(ui, outer ? 4 : 12), Theme.dp(ui, 10),
+                Theme.dp(ui, outer ? 4 : 10), Theme.dp(ui, 10));
+            header.setMinimumHeight(Theme.dp(ui, SettingsUi.rowMinHeight(ui)));
             header.setClickable(true);
             header.setFocusable(true);
             card.addView(header);
 
             if (iconKind >= 0) {
                 icon = new AutomationDesign.SectionIcon(ui, iconKind);
-                LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(Theme.dp(ui, 28), Theme.dp(ui, 28));
+                LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(Theme.dp(ui, 40), Theme.dp(ui, 40));
                 ilp.rightMargin = Theme.dp(ui, 10);
                 header.addView(icon, ilp);
             } else {
@@ -188,17 +158,15 @@ final class ManagerRules {
             titleCol.setOrientation(LinearLayout.VERTICAL);
             name = new TextView(ui);
             name.setText(title);
-            name.setTextSize(outer && !AutomationManagerDialog.phoneLayout(ui) ? 15f : 13.5f);
+            name.setTextSize(outer ? 16f : Theme.TYPE_BODY);
             name.setTypeface(Theme.medium());
-            name.setSingleLine(true);
-            name.setEllipsize(TextUtils.TruncateAt.END);
+            name.setIncludeFontPadding(false);
             titleCol.addView(name);
             if (subtitle != null && !subtitle.isEmpty()) {
                 subtitleView = new TextView(ui);
                 subtitleView.setText(subtitle);
                 subtitleView.setTextSize(11.5f);
-                subtitleView.setSingleLine(true);
-                subtitleView.setEllipsize(TextUtils.TruncateAt.END);
+                subtitleView.setIncludeFontPadding(false);
                 subtitleView.setPadding(0, Theme.dp(ui, 1), 0, 0);
                 titleCol.addView(subtitleView);
             } else {
@@ -237,23 +205,18 @@ final class ManagerRules {
                 headerAction = null;
             }
 
-            summary = outer && headerAddClick != null
-                ? AutomationDesign.mutedPill(ui, "")
-                : AutomationDesign.tealPill(ui, "");
-            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, -2);
-            slp.leftMargin = Theme.dp(ui, 6);
-            slp.rightMargin = Theme.dp(ui, 6);
-            header.addView(summary, slp);
+            summary = SettingsUi.caption(ui, "");
+            summary.setPadding(0, Theme.dp(ui, 3), 0, 0);
+            titleCol.addView(summary, new LinearLayout.LayoutParams(-1, -2));
 
             chevron = new SettingsUi.Chevron(ui);
-            header.addView(chevron, new LinearLayout.LayoutParams(Theme.dp(ui, 15), Theme.dp(ui, 15)));
+            header.addView(chevron, new LinearLayout.LayoutParams(Theme.dp(ui, 22), Theme.dp(ui, 22)));
 
             content = new LinearLayout(ui);
             content.setOrientation(LinearLayout.VERTICAL);
-            if (outer) {
-                content.setPadding(Theme.dp(ui, 12), Theme.dp(ui, 2), Theme.dp(ui, 12), Theme.dp(ui, 12));
-            } else {
-                content.setPadding(Theme.dp(ui, 12), Theme.dp(ui, 4), Theme.dp(ui, 12), Theme.dp(ui, 12));
+            if (!outer) {
+                content.setPadding(Theme.dp(ui, 4), 0, Theme.dp(ui, 4), Theme.dp(ui, 8));
+                content.setShowDividers(LinearLayout.SHOW_DIVIDER_BEGINNING);
             }
             card.addView(content);
 
@@ -271,22 +234,6 @@ final class ManagerRules {
 
         Switch addHeaderToggle(String description) {
             Context ui = header.getContext();
-            boolean phone = AutomationManagerDialog.phoneLayout(ui);
-            if (phone) {
-                int padH = Theme.dp(ui, 9);
-                header.setPadding(padH, header.getPaddingTop(), padH, header.getPaddingBottom());
-                if (icon != null) {
-                    LinearLayout.LayoutParams ilp = (LinearLayout.LayoutParams) icon.getLayoutParams();
-                    ilp.width = Theme.dp(ui, 26);
-                    ilp.height = Theme.dp(ui, 26);
-                    ilp.rightMargin = Theme.dp(ui, 6);
-                }
-                summary.setPadding(Theme.dp(ui, 5), summary.getPaddingTop(),
-                    Theme.dp(ui, 5), summary.getPaddingBottom());
-                LinearLayout.LayoutParams slp = (LinearLayout.LayoutParams) summary.getLayoutParams();
-                slp.leftMargin = Theme.dp(ui, 3);
-                slp.rightMargin = Theme.dp(ui, 3);
-            }
             Switch toggle = new Switch(ui);
             toggle.setContentDescription(description);
             toggle.setShowText(false);
@@ -294,10 +241,10 @@ final class ManagerRules {
             toggle.setPadding(0, 0, 0, 0);
             toggle.setMinimumWidth(0);
             toggle.setMinimumHeight(Theme.dp(ui, 32));
-            toggle.setSwitchMinWidth(Theme.dp(ui, phone ? 32 : 40));
+            toggle.setSwitchMinWidth(Theme.dp(ui, 40));
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, -2);
             tlp.leftMargin = 0;
-            tlp.rightMargin = Theme.dp(ui, phone ? 3 : 6);
+            tlp.rightMargin = Theme.dp(ui, 8);
             header.addView(toggle, header.indexOfChild(chevron), tlp);
             headerToggle = toggle;
             draw();
@@ -347,34 +294,17 @@ final class ManagerRules {
             chevron.invalidate();
             if (icon != null) icon.applyTheme();
             if (headerToggle != null) Theme.styleSwitch(headerToggle);
-            if (outer) {
-                card.setBackground(AutomationDesign.tier1Background(ui));
-                name.setTextColor(AutomationDesign.textPrimary());
-                if (subtitleView != null) subtitleView.setTextColor(AutomationDesign.textMuted());
-                header.setBackground(Theme.rowRipple(ui));
-                if (headerAction != null) {
-                    AutomationDesign.stylePill(ui, headerAction,
-                        AutomationDesign.teal(), AutomationDesign.tealSoft(), AutomationDesign.tealSoftStroke());
-                }
-                AutomationDesign.stylePill(ui, summary,
-                    AutomationDesign.textMuted(), AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke());
-            } else {
-                GradientDrawable bg = AutomationDesign.tier2Background(ui);
-                card.setBackground(bg);
-                name.setTextColor(AutomationDesign.textPrimary());
-                if (subtitleView != null) subtitleView.setTextColor(AutomationDesign.textMuted());
-                header.setBackground(Theme.rowRipple(ui));
-                if (summaryWarning) {
-                    AutomationDesign.stylePill(ui, summary,
-                        AutomationDesign.amber(), AutomationDesign.amberSoft(), AutomationDesign.amberStroke());
-                } else if (summaryMuted) {
-                    AutomationDesign.stylePill(ui, summary,
-                        AutomationDesign.textMuted(), AutomationDesign.tier1Card(), AutomationDesign.tier2Stroke());
-                } else {
-                    AutomationDesign.stylePill(ui, summary,
-                        AutomationDesign.teal(), AutomationDesign.tealSoft(), AutomationDesign.tealSoftStroke());
-                }
+            card.setBackground(outer ? null : SettingsUi.cardBackground(ui));
+            header.setBackground(SettingsUi.pressable(ui));
+            name.setTextColor(Theme.ink());
+            if (subtitleView != null) subtitleView.setTextColor(Theme.muted());
+            if (!outer) content.setDividerDrawable(SettingsUi.hairline(ui));
+            if (headerAction != null) {
+                AutomationDesign.stylePill(ui, headerAction,
+                    AutomationDesign.teal(), AutomationDesign.tealSoft(), AutomationDesign.tealSoftStroke());
             }
+            summary.setTextColor(summaryWarning ? AutomationDesign.amber()
+                : summaryMuted || outer ? Theme.muted() : Theme.accent());
             summary.setVisibility(TextUtils.isEmpty(summary.getText()) ? View.GONE : View.VISIBLE);
         }
 
@@ -395,7 +325,7 @@ final class ManagerRules {
 
     void refresh() {
         int count = AutomationManager.activities().size();
-        activities.update(count == 0 ? "0" : String.valueOf(count), false);
+        activities.update(count == 0 ? "" : count + (count == 1 ? " activity" : " activities"), false);
         if (activitiesCyclesPill != null) {
             boolean running = AutomationManager.active();
             int target = AutomationManager.planCycles();

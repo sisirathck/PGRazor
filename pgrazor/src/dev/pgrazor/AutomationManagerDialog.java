@@ -2,6 +2,7 @@ package dev.pgrazor;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.Context;
 import android.graphics.Color;
 import android.os.Handler;
@@ -10,12 +11,14 @@ import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.Gravity;
+import android.view.WindowManager;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.Window;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
@@ -29,8 +32,7 @@ import java.util.Arrays;
 import java.util.List;
 
 /**
- * Automation Manager control center using PGRazor's 3-tier dark-slate &amp; teal design system
- * (with matching Light theme tokens). Contains only implemented features.
+ * Automation Manager settings, live plan controls, and activity editor.
  */
 public final class AutomationManagerDialog {
     private AutomationManagerDialog() {}
@@ -187,14 +189,14 @@ public final class AutomationManagerDialog {
         final android.content.SharedPreferences layout = ManagerRules.layout(ui);
 
         TextView[] status = new TextView[1];
-        LinearLayout transfer = AutomationDesign.subRow(ui, container, "Item transfer rules", status, false, true,
+        container.setShowDividers(LinearLayout.SHOW_DIVIDER_BEGINNING | LinearLayout.SHOW_DIVIDER_MIDDLE);
+        container.setDividerDrawable(SettingsUi.hairline(ui));
+        AutomationDesign.subRow(ui, container, "Item transfer rules", status, false, true,
             v -> SmartItemsDialog.show(activity, ui, refreshRef[0]));
         refreshers.add(() -> {
             SmartItems data = Control.inventory;
             status[0].setText(!data.enabled ? "Off" : data.smart ? "On" : "Fixed");
             status[0].setTextColor(data.enabled ? AutomationDesign.teal() : AutomationDesign.textMuted());
-            transfer.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
-                AutomationDesign.tier1Card(), AutomationDesign.tier2Stroke(), 9f)));
         });
 
         for (int idx = 0; idx < all.length; idx++) {
@@ -204,7 +206,6 @@ public final class AutomationManagerDialog {
             final LinearLayout card = new LinearLayout(ui);
             card.setOrientation(LinearLayout.VERTICAL);
             LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
-            clp.topMargin = Theme.dp(ui, 7);
             container.addView(card, clp);
 
             final LinearLayout head = new LinearLayout(ui);
@@ -222,8 +223,7 @@ public final class AutomationManagerDialog {
             titleTv.setText(item.label);
             titleTv.setTextSize(13f);
             titleTv.setTypeface(Theme.medium());
-            titleTv.setSingleLine(true);
-            titleTv.setEllipsize(TextUtils.TruncateAt.END);
+            titleTv.setIncludeFontPadding(false);
             titleCol.addView(titleTv);
 
             head.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -251,7 +251,7 @@ public final class AutomationManagerDialog {
 
             // 2. When to use (multi-select conditions)
             final TextView[] condVal = new TextView[1];
-            final LinearLayout condRow = AutomationDesign.subRow(ui, body, "When to use", condVal, false, true, v -> {
+            AutomationDesign.subRow(ui, body, "When to use", condVal, false, true, v -> {
                 final int current = AutomationManager.boostConditions(item);
                 final boolean[] checked = new boolean[AutomationManagerPreferences.BOOST_COND_FLAGS.length];
                 for (int i = 0; i < checked.length; i++) {
@@ -279,7 +279,6 @@ public final class AutomationManagerDialog {
                 dlg.show();
                 Theme.chrome(dlg);
             });
-            ((LinearLayout.LayoutParams) condRow.getLayoutParams()).topMargin = 0;
 
             final TextView[] intVal = new TextView[1];
             final LinearLayout intRow = AutomationDesign.subRow(ui, body, "Use every", intVal, false, true,
@@ -292,9 +291,8 @@ public final class AutomationManagerDialog {
 
             // 4. Reserve (bag items only: activates strictly when bag count > reserve)
             final TextView[] resVal = new TextView[1];
-            final LinearLayout resRow;
             if (item.hasReserve) {
-                resRow = AutomationDesign.subRow(ui, body, "Reserve in bag", resVal, false, true, v -> {
+                AutomationDesign.subRow(ui, body, "Reserve in bag", resVal, false, true, v -> {
                     SmartItemsDialog.reserve(activity, ui, item, refreshRef[0], () -> {
                     int cur = AutomationManager.boostReserve(item);
                     promptBoostNumber(activity, ui, item.label + " · Reserve",
@@ -310,7 +308,7 @@ public final class AutomationManagerDialog {
                     });
                 });
             } else {
-                resRow = AutomationDesign.subRow(ui, body, "Reserve", resVal, false, false, null);
+                AutomationDesign.subRow(ui, body, "Reserve", resVal, false, false, null);
                 resVal[0].setText("1 free / day");
             }
 
@@ -344,9 +342,7 @@ public final class AutomationManagerDialog {
                 Theme.styleSwitch(enableSwitch);
                 enableSwitch.setTextColor(AutomationDesign.textPrimary());
 
-                card.setBackground(AutomationDesign.card(ui,
-                    AutomationDesign.tier1Card(), AutomationDesign.tier2Stroke(), 9f));
-                head.setBackground(Theme.rowRipple(ui));
+                head.setBackground(SettingsUi.pressable(ui));
                 titleTv.setTextColor(AutomationDesign.textPrimary());
 
 
@@ -382,15 +378,6 @@ public final class AutomationManagerDialog {
                 }
                 noteTv.setTextColor(on ? AutomationDesign.teal() : AutomationDesign.textMuted());
 
-                condRow.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
-                    AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 8f)));
-                intRow.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
-                    AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 8f)));
-                resRow.setBackground(item.hasReserve
-                    ? SettingsUi.ripple(AutomationDesign.card(ui,
-                        AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 8f))
-                    : AutomationDesign.card(ui,
-                        AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 8f));
 
                 pill.setText(on ? "On" : "Off");
                 if (on) {
@@ -500,7 +487,7 @@ public final class AutomationManagerDialog {
             (java.util.function.Consumer<Boolean>) Control::setJoystickVisible
         });
         final TextView[] joySizeVal = new TextView[1];
-        final LinearLayout joySizeRow = AutomationDesign.subRow(ui, container, "Joystick size", joySizeVal, false, true, v -> {
+        AutomationDesign.subRow(ui, container, "Joystick size", joySizeVal, false, true, v -> {
             String[] labels = {"Auto (scales with UI)", "Small (48 dp)", "Medium (64 dp)", "Large (80 dp)", "Extra large (96 dp)"};
             int[] values = {Control.JOYSTICK_RADIUS_AUTO, 48, 64, 80, 96};
             AlertDialog dlg = new AlertDialog.Builder(ui).setTitle("Joystick size")
@@ -516,8 +503,6 @@ public final class AutomationManagerDialog {
             int r = Control.joystickRadius();
             joySizeVal[0].setText(r == Control.JOYSTICK_RADIUS_AUTO ? "Auto" : r + " dp");
             joySizeVal[0].setTextColor(r == Control.JOYSTICK_RADIUS_AUTO ? AutomationDesign.textMuted() : AutomationDesign.teal());
-            joySizeRow.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
-                AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 8f)));
         });
 
         addToggle.accept("AM floating button", new Object[]{
@@ -572,7 +557,7 @@ public final class AutomationManagerDialog {
             (java.util.function.Consumer<Boolean>) nearby::setOverlay
         });
         final TextView[] nearbyAlphaVal = new TextView[1];
-        final LinearLayout nearbyAlphaRow = AutomationDesign.subRow(ui, container, "Nearby background opacity", nearbyAlphaVal, false, true, v -> {
+        AutomationDesign.subRow(ui, container, "Nearby background opacity", nearbyAlphaVal, false, true, v -> {
             int[] values = {20, 40, 60, 80, 100};
             String[] labels = {"20%", "40%", "60%", "80%", "100%"};
             AlertDialog dlg = new AlertDialog.Builder(ui).setTitle("Nearby opacity")
@@ -585,7 +570,7 @@ public final class AutomationManagerDialog {
             Theme.chrome(dlg);
         });
         final TextView[] nearbyTapVal = new TextView[1];
-        final LinearLayout nearbyTapRow = AutomationDesign.subRow(ui, container, "Nearby tap action", nearbyTapVal, false, true, v -> {
+        AutomationDesign.subRow(ui, container, "Nearby tap action", nearbyTapVal, false, true, v -> {
             int next = nearby.overlayTap() == NearbyFeeds.TAP_TELEPORT ? NearbyFeeds.TAP_WALK : NearbyFeeds.TAP_TELEPORT;
             nearby.setOverlayTap(next);
             notifyChanged.run();
@@ -593,12 +578,8 @@ public final class AutomationManagerDialog {
         painters.add(() -> {
             nearbyAlphaVal[0].setText(nearby.overlayAlpha() + "%");
             nearbyAlphaVal[0].setTextColor(AutomationDesign.teal());
-            nearbyAlphaRow.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
-                AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 8f)));
             nearbyTapVal[0].setText(nearby.overlayTap() == NearbyFeeds.TAP_TELEPORT ? "Teleport" : "Walk");
             nearbyTapVal[0].setTextColor(AutomationDesign.teal());
-            nearbyTapRow.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
-                AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 8f)));
         });
         addToggle.accept("Show rewards pill", new Object[]{
             (java.util.function.BooleanSupplier) Control::showRewards,
@@ -628,17 +609,17 @@ public final class AutomationManagerDialog {
             (java.util.function.Consumer<Boolean>) Control::setEncounterBerryEnabled
         });
         final TextView[] ivCatchVal = new TextView[1];
-        final LinearLayout ivCatchRow = AutomationDesign.subRow(ui, container, "Encounter IV label", ivCatchVal, false, true, v -> {
+        AutomationDesign.subRow(ui, container, "Encounter IV label", ivCatchVal, false, true, v -> {
             Control.setIvCatchMode(Control.nextIvMode(Control.ivCatchMode()));
             notifyChanged.run();
         });
         final TextView[] ivOwnedVal = new TextView[1];
-        final LinearLayout ivOwnedRow = AutomationDesign.subRow(ui, container, "Pokémon stats IV label", ivOwnedVal, false, true, v -> {
+        AutomationDesign.subRow(ui, container, "Pokémon stats IV label", ivOwnedVal, false, true, v -> {
             Control.setIvOwnedMode(Control.nextIvMode(Control.ivOwnedMode()));
             notifyChanged.run();
         });
         final TextView[] storageIvVal = new TextView[1];
-        final LinearLayout storageIvRow = AutomationDesign.subRow(ui, container, "Storage list IV label", storageIvVal, false, true, v -> {
+        AutomationDesign.subRow(ui, container, "Storage list IV label", storageIvVal, false, true, v -> {
             Control.setStorageIvMode(Control.nextIvMode(Control.storageIvMode()));
             notifyChanged.run();
         });
@@ -650,13 +631,6 @@ public final class AutomationManagerDialog {
             ivOwnedVal[0].setTextColor(o == 0 ? AutomationDesign.textMuted() : AutomationDesign.teal());
             storageIvVal[0].setText(s >= 0 && s < ivModes.length ? ivModes[s] : "Off");
             storageIvVal[0].setTextColor(s == 0 ? AutomationDesign.textMuted() : AutomationDesign.teal());
-            android.graphics.drawable.Drawable rowBg = AutomationDesign.card(ui,
-                AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 8f);
-            ivCatchRow.setBackground(SettingsUi.ripple(rowBg));
-            ivOwnedRow.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
-                AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 8f)));
-            storageIvRow.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
-                AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 8f)));
         });
         addToggle.accept("Egg Preview", new Object[]{
             (java.util.function.BooleanSupplier) Control::eggPreview,
@@ -684,7 +658,7 @@ public final class AutomationManagerDialog {
         });
 
         final TextView[] scaleVal = new TextView[1];
-        final LinearLayout scaleRow = AutomationDesign.subRow(ui, container, "Overlay scale", scaleVal, false, true, v -> {
+        AutomationDesign.subRow(ui, container, "Overlay scale", scaleVal, false, true, v -> {
             final int[] values = {100, 75, 50, 25};
             String[] labels = {"100%", "75%", "50%", "25%"};
             int selected = 0;
@@ -702,8 +676,6 @@ public final class AutomationManagerDialog {
         painters.add(() -> {
             scaleVal[0].setText(Control.uiScalePercent() + "%");
             scaleVal[0].setTextColor(AutomationDesign.teal());
-            scaleRow.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
-                AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 8f)));
         });
 
         addToggle.accept("Conceal username", new Object[]{
@@ -745,23 +717,21 @@ public final class AutomationManagerDialog {
             concealNameVal[0].setTextColor(on ? AutomationDesign.teal() : AutomationDesign.textMuted());
             concealNameRow.setAlpha(on ? 1f : 0.45f);
             concealNameRow.setEnabled(on);
-            concealNameRow.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
-                AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 8f)));
         });
 
         // 5. Quick actions
         groupTitle.accept("Quick actions");
         final TextView[] posVal = new TextView[1];
-        final LinearLayout posRow = AutomationDesign.subRow(ui, container, "Overlay positions", posVal, false, true,
+        AutomationDesign.subRow(ui, container, "Overlay positions", posVal, false, true,
             v -> Control.openOverlayPositions());
         final TextView[] amoledVal = new TextView[1];
-        final LinearLayout amoledRow = AutomationDesign.subRow(ui, container, "Open Minimal AMOLED", amoledVal, false, true, v -> {
+        AutomationDesign.subRow(ui, container, "Open Minimal AMOLED", amoledVal, false, true, v -> {
             AodArchive.chooseManually();
             Control.setPowerMode(1);
             Control.refreshOverlays();
         });
         final TextView[] hideVal = new TextView[1];
-        final LinearLayout hideRow = AutomationDesign.subRow(ui, container, "Hide all overlays", hideVal, false, true,
+        AutomationDesign.subRow(ui, container, "Hide all overlays", hideVal, false, true,
             v -> Control.confirmHideOverlays());
         painters.add(() -> {
             posVal[0].setText("Move / reset");
@@ -770,12 +740,6 @@ public final class AutomationManagerDialog {
             amoledVal[0].setTextColor(AutomationDesign.teal());
             hideVal[0].setText("3-finger restores");
             hideVal[0].setTextColor(AutomationDesign.textMuted());
-            posRow.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
-                AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 8f)));
-            amoledRow.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
-                AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 8f)));
-            hideRow.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
-                AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 8f)));
         });
 
         return () -> {
@@ -865,7 +829,7 @@ public final class AutomationManagerDialog {
         container.addView(locationCheck);
 
         final TextView[] rulesVal = new TextView[1];
-        final LinearLayout rulesRow = AutomationDesign.subRow(ui, container, "Tag rules", rulesVal, false, true, v -> {
+        AutomationDesign.subRow(ui, container, "Tag rules", rulesVal, false, true, v -> {
             final int current = AutomationManager.autoTagMask();
             final boolean[] checked = new boolean[AutoTagPreferences.RULE_FLAGS.length];
             for (int i = 0; i < checked.length; i++) {
@@ -895,7 +859,7 @@ public final class AutomationManagerDialog {
         });
 
         final TextView[] gymCpVal = new TextView[1];
-        final LinearLayout gymCpRow = AutomationDesign.subRow(ui, container, "Gym min CP", gymCpVal, false, true, v ->
+        AutomationDesign.subRow(ui, container, "Gym min CP", gymCpVal, false, true, v ->
             promptBoostNumber(activity, ui, "Gym minimum CP",
                 "Tag kept Pokémon at or above this CP with Gym (" + AutoTagPreferences.MIN_GYM_CP
                     + "–" + AutoTagPreferences.MAX_GYM_CP + ").",
@@ -935,10 +899,6 @@ public final class AutomationManagerDialog {
             gymCpVal[0].setText("≥ " + AutomationManager.autoTagGymMinCp() + " CP");
             gymCpVal[0].setTextColor(AutomationManager.autoTagRuleEnabled(AutoTagPreferences.RULE_GYM)
                 ? AutomationDesign.teal() : AutomationDesign.textMuted());
-            rulesRow.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
-                AutomationDesign.tier1Card(), AutomationDesign.tier2Stroke(), 9f)));
-            gymCpRow.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
-                AutomationDesign.tier1Card(), AutomationDesign.tier2Stroke(), 9f)));
             String loc = Control.autoTagCurrentCountry();
             String last = AutomationManager.autoTagStatus();
             StringBuilder note = new StringBuilder();
@@ -1058,12 +1018,13 @@ public final class AutomationManagerDialog {
     public static void show(Activity activity) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         final Context ui = Theme.wrap(activity);
-        final AlertDialog[] dialogRef = new AlertDialog[1];
+        final Dialog managerDialog = new Dialog(ui);
+        managerDialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
         android.content.res.Configuration config = ui.getResources().getConfiguration();
         final boolean phone = phoneLayout(ui);
         final boolean stackControls = phone && (config.screenWidthDp < 360 || config.fontScale > 1.1f);
-        final int target = Theme.dp(ui, 40);
+        final int target = Theme.dp(ui, 48);
 
         // Keep only Done fixed so the controls and plan share the phone's scroll viewport.
         final LinearLayout root = new LinearLayout(ui);
@@ -1071,6 +1032,7 @@ public final class AutomationManagerDialog {
 
         final ScrollView scroll = new ScrollView(ui);
         scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
         final LinearLayout page = new LinearLayout(ui);
         page.setOrientation(LinearLayout.VERTICAL);
@@ -1081,8 +1043,8 @@ public final class AutomationManagerDialog {
         // =========================================================================
         final LinearLayout topHeader = new LinearLayout(ui);
         topHeader.setOrientation(LinearLayout.VERTICAL);
-        int pageGutter = phone ? 10 : 14;
-        topHeader.setPadding(Theme.dp(ui, pageGutter), Theme.dp(ui, phone ? 10 : 12),
+        int pageGutter = SettingsUi.gutter(ui);
+        topHeader.setPadding(Theme.dp(ui, pageGutter), Theme.dp(ui, 8),
             Theme.dp(ui, pageGutter), Theme.dp(ui, phone ? 8 : 10));
         page.addView(topHeader, new LinearLayout.LayoutParams(-1, -2));
 
@@ -1093,45 +1055,38 @@ public final class AutomationManagerDialog {
         trp.bottomMargin = Theme.dp(ui, 9);
         topHeader.addView(titleRow, trp);
 
-        TextView titleTv = new TextView(ui);
-        titleTv.setText("Automation Manager");
-        titleTv.setTextSize(phone ? 15f : 18f);
-        titleTv.setTypeface(Theme.medium());
-        titleTv.setSingleLine(!phone);
-        if (phone) titleTv.setMaxLines(2);
-        titleTv.setEllipsize(TextUtils.TruncateAt.END);
+        TextView titleTv = SettingsUi.title(ui, "Automation Manager");
+        titleTv.setMinHeight(target);
+        titleTv.setGravity(Gravity.CENTER_VERTICAL);
         titleRow.addView(titleTv, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        final TextView searchBtn = headerChip(ui, "⌕", "Search settings");
-        LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(-2, -2);
-        sblp.leftMargin = Theme.dp(ui, 6);
-        titleRow.addView(searchBtn, sblp);
-
         final TextView helpBtn = headerChip(ui, "?", "Help");
-        LinearLayout.LayoutParams hblp = new LinearLayout.LayoutParams(-2, -2);
-        hblp.leftMargin = Theme.dp(ui, 6);
-        titleRow.addView(helpBtn, hblp);
+        titleRow.addView(helpBtn, new LinearLayout.LayoutParams(target, target));
 
         final TextView amMapBtn = headerChip(ui, "AM", "Show or hide action button on map");
-        LinearLayout.LayoutParams amlp = new LinearLayout.LayoutParams(-2, -2);
-        amlp.leftMargin = Theme.dp(ui, 6);
-        titleRow.addView(amMapBtn, amlp);
+        titleRow.addView(amMapBtn, new LinearLayout.LayoutParams(target, target));
 
-        if (phone) {
-            for (TextView chip : new TextView[]{searchBtn, helpBtn, amMapBtn}) {
-                chip.setMinimumWidth(target);
-                chip.setMinimumHeight(target);
-            }
-        }
-
+        LinearLayout searchBar = new LinearLayout(ui);
+        searchBar.setOrientation(LinearLayout.HORIZONTAL);
+        searchBar.setGravity(Gravity.CENTER_VERTICAL);
+        searchBar.setPadding(Theme.dp(ui, 12), 0, 0, 0);
+        SettingsUi.SearchGlyph glass = new SettingsUi.SearchGlyph(ui);
+        searchBar.addView(glass, new LinearLayout.LayoutParams(Theme.dp(ui, 18), Theme.dp(ui, 18)));
         final EditText searchInput = new EditText(ui);
         searchInput.setSingleLine(true);
         searchInput.setHint("Search global settings…");
-        searchInput.setTextSize(13f);
-        searchInput.setVisibility(View.GONE);
-        LinearLayout.LayoutParams silp = new LinearLayout.LayoutParams(-1, -2);
-        silp.bottomMargin = Theme.dp(ui, 8);
-        topHeader.addView(searchInput, silp);
+        searchInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        searchInput.setTextSize(Theme.TYPE_BODY);
+        searchInput.setMinHeight(target);
+        searchBar.addView(searchInput, new LinearLayout.LayoutParams(0, -2, 1f));
+        SettingsUi.ClearGlyph clearSearch = new SettingsUi.ClearGlyph(ui);
+        clearSearch.setContentDescription("Clear search");
+        clearSearch.setVisibility(View.GONE);
+        clearSearch.setOnClickListener(v -> searchInput.setText(""));
+        searchBar.addView(clearSearch, new LinearLayout.LayoutParams(target, target));
+        LinearLayout.LayoutParams searchPadding = new LinearLayout.LayoutParams(-1, -2);
+        searchPadding.bottomMargin = Theme.dp(ui, 12);
+        topHeader.addView(searchBar, searchPadding);
 
         // Preset selector + Save / Overflow (⋮)
         final ManagerPresets presets = new ManagerPresets(ui);
@@ -1145,14 +1100,14 @@ public final class AutomationManagerDialog {
         final Button picker = new Button(ui);
         picker.setAllCaps(false);
         picker.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        picker.setSingleLine(true);
-        picker.setEllipsize(TextUtils.TruncateAt.END);
+        picker.setMaxLines(2);
         picker.setTextSize(13f);
         picker.setTypeface(Theme.medium());
         picker.setPadding(Theme.dp(ui, 12), 0, Theme.dp(ui, 12), 0);
         picker.setStateListAnimator(null);
         picker.setElevation(0);
-        LinearLayout.LayoutParams pickerLp = new LinearLayout.LayoutParams(0, target, 1f);
+        picker.setMinHeight(target);
+        LinearLayout.LayoutParams pickerLp = new LinearLayout.LayoutParams(0, -2, 1f);
         pickerLp.rightMargin = Theme.dp(ui, 7);
         presetRow.addView(picker, pickerLp);
 
@@ -1206,8 +1161,7 @@ public final class AutomationManagerDialog {
         statusBadge.setText("Ready");
         statusBadge.setTextSize(11.5f);
         statusBadge.setTypeface(Theme.medium());
-        statusBadge.setSingleLine(true);
-        statusBadge.setEllipsize(TextUtils.TruncateAt.END);
+        statusBadge.setIncludeFontPadding(false);
         statusHead.addView(statusBadge, new LinearLayout.LayoutParams(0, -2, 1f));
 
 
@@ -1289,17 +1243,14 @@ public final class AutomationManagerDialog {
             : new LinearLayout.LayoutParams(0, -2, 1.25f));
         topHeader.addView(planControls, new LinearLayout.LayoutParams(-1, -2));
 
-        final View headerRule = AutomationDesign.divider(ui);
-        page.addView(headerRule, new LinearLayout.LayoutParams(-1, Math.max(1, Theme.dp(ui, 1))));
 
         // =========================================================================
         // B & C. GLOBAL SETTINGS + ACTIVITIES
         // =========================================================================
         final LinearLayout body = new LinearLayout(ui);
         body.setOrientation(LinearLayout.VERTICAL);
-        int bodyGutter = phone ? 8 : 12;
-        body.setPadding(Theme.dp(ui, bodyGutter), Theme.dp(ui, phone ? 8 : 12),
-            Theme.dp(ui, bodyGutter), Theme.dp(ui, phone ? 8 : 12));
+        body.setPadding(Theme.dp(ui, pageGutter), Theme.dp(ui, 10),
+            Theme.dp(ui, pageGutter), 0);
         page.addView(body, new LinearLayout.LayoutParams(-1, -2));
 
         final ManagerActivities[] editorRef = new ManagerActivities[1];
@@ -1376,7 +1327,7 @@ public final class AutomationManagerDialog {
 
         final String[] catchModes = {"Batch Catch", "Smart Catch"};
         final TextView[] catchModeVal = new TextView[1];
-        final LinearLayout catchModeRow = AutomationDesign.subRow(ui, lanes, "Catch mode", catchModeVal, true, false,
+        AutomationDesign.subRow(ui, lanes, "Catch mode", catchModeVal, true, false,
             v -> new AlertDialog.Builder(ui)
                 .setTitle("AM catch mode")
                 .setSingleChoiceItems(catchModes, AutomationManager.batchCatch() ? 0 : 1, (dialog, choice) -> {
@@ -1386,7 +1337,6 @@ public final class AutomationManagerDialog {
                 })
                 .setNegativeButton("Cancel", null)
                 .show());
-        ((LinearLayout.LayoutParams) catchModeRow.getLayoutParams()).topMargin = 0;
 
         final TextView batchHelp = new TextView(ui);
         batchHelp.setTextSize(11.5f);
@@ -1529,23 +1479,21 @@ public final class AutomationManagerDialog {
 
         final LinearLayout bottomBar = new LinearLayout(ui);
         bottomBar.setOrientation(LinearLayout.VERTICAL);
-        bottomBar.setPadding(Theme.dp(ui, pageGutter), Theme.dp(ui, phone ? 4 : 10),
-            Theme.dp(ui, pageGutter), Theme.dp(ui, phone ? 4 : 12));
+        bottomBar.setPadding(Theme.dp(ui, pageGutter), Theme.dp(ui, 8),
+            Theme.dp(ui, pageGutter), Theme.dp(ui, 8));
         root.addView(bottomBar, new LinearLayout.LayoutParams(-1, -2));
 
         final LinearLayout previewRow = new LinearLayout(ui);
         previewRow.setOrientation(LinearLayout.HORIZONTAL);
         previewRow.setGravity(Gravity.CENTER_VERTICAL);
-        previewRow.setMinimumHeight(Theme.dp(ui, phone ? 40 : 44));
+        previewRow.setMinimumHeight(Theme.dp(ui, SettingsUi.rowMinHeight(ui)));
         previewRow.setPadding(Theme.dp(ui, 12), Theme.dp(ui, 8), Theme.dp(ui, 12), Theme.dp(ui, 8));
         previewRow.setClickable(true);
         previewRow.setFocusable(true);
         previewRow.setOnClickListener(v -> ManagerPreview.show(activity));
         LinearLayout.LayoutParams prevLp = new LinearLayout.LayoutParams(-1, -2);
         prevLp.bottomMargin = Theme.dp(ui, 9);
-        prevLp.leftMargin = Theme.dp(ui, 14);
-        prevLp.rightMargin = Theme.dp(ui, 14);
-        page.addView(previewRow, prevLp);
+        body.addView(previewRow, prevLp);
 
         LinearLayout previewTexts = new LinearLayout(ui);
         previewTexts.setOrientation(LinearLayout.VERTICAL);
@@ -1556,8 +1504,7 @@ public final class AutomationManagerDialog {
         previewTexts.addView(previewTitle);
         final TextView previewSub = new TextView(ui);
         previewSub.setTextSize(11.5f);
-        previewSub.setSingleLine(true);
-        previewSub.setEllipsize(TextUtils.TruncateAt.END);
+        previewSub.setIncludeFontPadding(false);
         previewTexts.addView(previewSub);
         previewRow.addView(previewTexts, new LinearLayout.LayoutParams(0, -2, 1f));
         SettingsUi.Chevron previewChev = new SettingsUi.Chevron(ui);
@@ -1570,11 +1517,9 @@ public final class AutomationManagerDialog {
         doneBtn.setTypeface(Theme.medium());
         doneBtn.setStateListAnimator(null);
         doneBtn.setElevation(0);
-        doneBtn.setMinHeight(Theme.dp(ui, phone ? 40 : 44));
-        doneBtn.setOnClickListener(v -> {
-            if (dialogRef[0] != null) dialogRef[0].dismiss();
-        });
-        bottomBar.addView(doneBtn, new LinearLayout.LayoutParams(-1, Theme.dp(ui, phone ? 40 : 44)));
+        doneBtn.setMinHeight(target);
+        doneBtn.setOnClickListener(v -> managerDialog.dismiss());
+        bottomBar.addView(doneBtn, new LinearLayout.LayoutParams(-1, -2));
 
         // =========================================================================
         // STYLING & LIVE REFRESH
@@ -1584,17 +1529,15 @@ public final class AutomationManagerDialog {
         final Boolean[] styledMapButton = {null};
 
         final Runnable applyVisuals = () -> {
-            root.setBackgroundColor(AutomationDesign.tier0Canvas());
-            topHeader.setBackgroundColor(AutomationDesign.tier0Canvas());
-            bottomBar.setBackgroundColor(AutomationDesign.tier0Canvas());
-            headerRule.setBackgroundColor(AutomationDesign.tier1Stroke());
+
             bottomRule.setBackgroundColor(AutomationDesign.tier1Stroke());
             titleTv.setTextColor(AutomationDesign.textPrimary());
 
-            searchBtn.setTextColor(AutomationDesign.textPrimary());
-            searchBtn.setBackground(SettingsUi.ripple(AutomationDesign.tier2Background(ui)));
+            searchBar.setBackground(SettingsUi.fieldBackground(ui));
+            searchInput.setBackground(null);
+            searchInput.setPadding(Theme.dp(ui, 10), 0, Theme.dp(ui, 8), 0);
             helpBtn.setTextColor(AutomationDesign.textPrimary());
-            helpBtn.setBackground(SettingsUi.ripple(AutomationDesign.tier2Background(ui)));
+            helpBtn.setBackground(SettingsUi.pressable(ui));
 
             picker.setBackground(SettingsUi.ripple(AutomationDesign.tier2Background(ui)));
             picker.setTextColor(AutomationDesign.textPrimary());
@@ -1610,15 +1553,9 @@ public final class AutomationManagerDialog {
 
             rules.applyTheme();
 
-            catchModeRow.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
-                AutomationDesign.tier1Card(), AutomationDesign.tier2Stroke(), 8f)));
             catchModeVal[0].setTextColor(AutomationDesign.teal());
             batchHelp.setTextColor(AutomationDesign.textMuted());
-            catchSpeedRow.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
-                AutomationDesign.tier1Card(), AutomationDesign.tier2Stroke(), 8f)));
             catchSpeedVal[0].setTextColor(AutomationDesign.teal());
-            smartOptionsRow.setBackground(SettingsUi.ripple(AutomationDesign.card(ui,
-                AutomationDesign.tier1Card(), AutomationDesign.tier2Stroke(), 8f)));
             smartOptVal[0].setTextColor(AutomationDesign.textMuted());
 
             catchHeader[0].setTextColor(AutomationDesign.textPrimary());
@@ -1686,7 +1623,7 @@ public final class AutomationManagerDialog {
                     amMapBtn.setTextColor(showAm ? AutomationDesign.teal() : AutomationDesign.textMuted());
                     amMapBtn.setBackground(showAm
                         ? SettingsUi.ripple(AutomationDesign.tealSoftBackground(ui, 8f))
-                        : SettingsUi.ripple(AutomationDesign.tier2Background(ui)));
+                        : SettingsUi.pressable(ui));
                 }
 
                 presets.refresh(picker);
@@ -1757,20 +1694,12 @@ public final class AutomationManagerDialog {
         refreshRef[0] = update;
         editor.setUpdate(update);
 
-        searchBtn.setOnClickListener(v -> {
-            boolean show = searchInput.getVisibility() != View.VISIBLE;
-            searchInput.setVisibility(show ? View.VISIBLE : View.GONE);
-            if (!show) {
-                searchInput.setText("");
-                rules.resetTempFilter();
-            } else {
-                searchInput.requestFocus();
-            }
-        });
         searchInput.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int st, int c, int a) {}
             public void onTextChanged(CharSequence s, int st, int b, int c) {
-                rules.filter(s == null ? "" : s.toString());
+                clearSearch.setVisibility(s == null || s.length() == 0 ? View.GONE : View.VISIBLE);
+                if (s == null || s.toString().trim().isEmpty()) rules.resetTempFilter();
+                else rules.filter(s.toString());
             }
             public void afterTextChanged(Editable s) {}
         });
@@ -1866,15 +1795,18 @@ public final class AutomationManagerDialog {
             public void onStopTrackingTouch(SeekBar seekBar) { if (!refreshing[0]) update.run(); }
         });
 
-        final AlertDialog dialog = new AlertDialog.Builder(ui)
-            .setView(root)
-            .create();
-        dialogRef[0] = dialog;
+        FrameLayout frame = new FrameLayout(ui);
+        int maxWidth = Math.min(config.screenWidthDp, SettingsUi.contentMaxDp(ui));
+        int pageWidth = maxWidth > 0 && maxWidth < config.screenWidthDp ? Theme.dp(ui, maxWidth) : -1;
+        frame.addView(root, new FrameLayout.LayoutParams(pageWidth, -1, Gravity.CENTER_HORIZONTAL));
+        managerDialog.setContentView(frame);
+        root.setFocusableInTouchMode(true);
+        root.requestFocus();
 
         final Handler handler = new Handler(Looper.getMainLooper());
         final Runnable refresh = new Runnable() {
             public void run() {
-                if (dialog.isShowing()) {
+                if (managerDialog.isShowing()) {
                     updateLive.run();
                     editor.refresh();
                     handler.postDelayed(this, 1000);
@@ -1884,40 +1816,26 @@ public final class AutomationManagerDialog {
         final android.view.ViewTreeObserver.OnWindowFocusChangeListener focusChanged = hasFocus -> {
             if (hasFocus) update.run();
         };
-        DialogLifecycle.bind(activity, dialog, () -> {
+        DialogLifecycle.bind(activity, managerDialog, () -> {
             handler.removeCallbacks(refresh);
             root.getViewTreeObserver().removeOnWindowFocusChangeListener(focusChanged);
         });
-        dialog.setOnShowListener(d -> {
+        managerDialog.setOnShowListener(d -> {
             Theme.style(root);
-            Theme.chrome(dialog);
-            if (phone) {
-                // This page already supplies its own gutters inside the dialog.
-                int id = ui.getResources().getIdentifier("customPanel", "id", "android");
-                View panel = id == 0 ? null : dialog.findViewById(id);
-                if (panel != null) panel.setPadding(0, 0, 0, 0);
-            }
             applyVisuals.run();
-            Window w = dialog.getWindow();
-            if (w != null) {
-                w.setBackgroundDrawable(AutomationDesign.card(ui,
-                    AutomationDesign.tier0Canvas(), AutomationDesign.tier1Stroke(), 16f));
-                int maxH = Math.round(ui.getResources().getDisplayMetrics().heightPixels * 0.90f);
-                int maxW = Math.round(ui.getResources().getDisplayMetrics().widthPixels * 0.95f);
-                if (phone) {
-                    android.graphics.Rect visible = new android.graphics.Rect();
-                    activity.getWindow().getDecorView().getWindowVisibleDisplayFrame(visible);
-                    if (!visible.isEmpty()) {
-                        maxW = Math.round(visible.width() * .985f);
-                        maxH = Math.round(visible.height() * .97f);
-                    }
-                }
-                w.setLayout(maxW, maxH);
+            Window window = managerDialog.getWindow();
+            if (window != null) {
+                window.setLayout(-1, -1);
+                window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+                window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                    | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+                Theme.card(managerDialog);
+                SettingsUi.systemBars(window, !Theme.dark());
             }
             update.run();
             root.getViewTreeObserver().addOnWindowFocusChangeListener(focusChanged);
             handler.postDelayed(refresh, 1000);
         });
-        dialog.show();
+        managerDialog.show();
     }
 }

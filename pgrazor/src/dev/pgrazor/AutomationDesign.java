@@ -17,8 +17,7 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 
 /**
- * 3-tier dark-slate &amp; teal visual design system for Automation Manager, with matching Light
- * theme tokens. Pure native Android {@link GradientDrawable} and {@link Canvas} drawing.
+ * Shared Settings surfaces and automation status accents, drawn with native Android views.
  */
 final class AutomationDesign {
     private AutomationDesign() {}
@@ -26,20 +25,20 @@ final class AutomationDesign {
     static boolean dark() { return Theme.dark(); }
 
     // 3-tier elevation palette
-    static int tier0Canvas()       { return dark() ? 0xFF0D1114 : 0xFFEEF2F5; }
-    static int tier1Card()         { return dark() ? 0xFF141A1F : 0xFFFFFFFF; }
-    static int tier1Stroke()       { return dark() ? 0xFF232D35 : 0xFFD5DFE7; }
-    static int tier2Card()         { return dark() ? 0xFF1A2229 : 0xFFF4F7FA; }
-    static int tier2Stroke()       { return dark() ? 0xFF2A3640 : 0xFFCAD5DE; }
+    static int tier0Canvas()       { return Theme.bg(); }
+    static int tier1Card()         { return Theme.surface(); }
+    static int tier1Stroke()       { return Theme.border(); }
+    static int tier2Card()         { return Theme.raised(); }
+    static int tier2Stroke()       { return Theme.border(); }
 
     // Accents & semantic tokens
-    static int teal()              { return dark() ? 0xFF44C8A9 : 0xFF00745C; }
-    static int tealFill()          { return dark() ? 0xFF1D8C73 : 0xFF00745C; }
+    static int teal()              { return Theme.accent(); }
+    static int tealFill()          { return Theme.accentFill(); }
     static int tealSoft()          { return dark() ? 0xFF142D2A : 0xFFE2F4EF; }
     static int tealSoftStroke()    { return dark() ? 0xFF24594E : 0xFFA4D8CB; }
-    static int textPrimary()       { return dark() ? 0xFFF0F4F8 : 0xFF16212C; }
-    static int textMuted()         { return dark() ? 0xFF8B9AA8 : 0xFF566776; }
-    static int textEyebrow()       { return dark() ? 0xFF7A8B99 : 0xFF5B6C7B; }
+    static int textPrimary()       { return Theme.ink(); }
+    static int textMuted()         { return Theme.muted(); }
+    static int textEyebrow()       { return Theme.faint(); }
     static int amber()             { return dark() ? 0xFFE5A93C : 0xFF9A5B00; }
     static int amberSoft()         { return dark() ? 0xFF2A2112 : 0xFFFFF4E0; }
     static int amberStroke()       { return dark() ? 0xFF5E4619 : 0xFFE5C180; }
@@ -60,7 +59,7 @@ final class AutomationDesign {
     }
 
     static GradientDrawable tier1Background(Context c) {
-        return card(c, tier1Card(), tier1Stroke(), 14f);
+        return SettingsUi.shape(c, Theme.surface(), Theme.RADIUS_CARD, Theme.border());
     }
 
     static GradientDrawable tier2Background(Context c) {
@@ -204,11 +203,11 @@ final class AutomationDesign {
         SectionIcon(Context c, int kind) {
             super(c);
             this.kind = kind;
-            setBackground(tealSoftBackground(c, 8f));
+            setBackground(SettingsUi.accentPill(c));
         }
 
         void applyTheme() {
-            setBackground(tealSoftBackground(getContext(), 8f));
+            setBackground(SettingsUi.accentPill(getContext()));
             invalidate();
         }
 
@@ -320,38 +319,39 @@ final class AutomationDesign {
         void onSelected(int index);
     }
 
-    /** Flat clickable row inside a Tier-2 card (label, right value, optional chevron). */
+    /** Flat clickable row inside a settings group, with room for both label and value to wrap. */
     static LinearLayout subRow(Context c, LinearLayout parent, String label,
                                TextView[] outValue, boolean showDropdown, boolean showChevron,
                                View.OnClickListener click) {
         LinearLayout row = new LinearLayout(c);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(dp(c, 42));
-        row.setPadding(dp(c, 10), dp(c, 7), dp(c, 10), dp(c, 7));
+        row.setMinimumHeight(dp(c, SettingsUi.rowMinHeight(c)));
+        row.setPadding(dp(c, 12), dp(c, 9), dp(c, 8), dp(c, 9));
         row.setClickable(click != null);
         row.setFocusable(click != null);
         if (click != null) row.setOnClickListener(click);
-        row.setBackground(SettingsUi.ripple(card(c, tier1Card(), tier2Stroke(), 8f)));
+        if (click != null) row.setBackground(SettingsUi.pressable(c));
 
         TextView title = new TextView(c);
         title.setText(label);
         title.setTextSize(13f);
         title.setTypeface(Theme.medium());
         title.setTextColor(textPrimary());
-        title.setSingleLine(true);
-        title.setEllipsize(TextUtils.TruncateAt.END);
-        row.addView(title, new LinearLayout.LayoutParams(0, -2, 1f));
+        title.setIncludeFontPadding(false);
+        row.addView(title, new LinearLayout.LayoutParams(0, -2, 3f));
 
         TextView value = new TextView(c);
         value.setTextSize(12.5f);
         value.setTypeface(Theme.medium());
         value.setTextColor(teal());
-        value.setSingleLine(true);
-        value.setEllipsize(TextUtils.TruncateAt.END);
+        value.setIncludeFontPadding(false);
+        value.setGravity(Gravity.END);
         value.setPadding(dp(c, 8), 0, dp(c, showDropdown || showChevron ? 6 : 0), 0);
-        row.addView(value, new LinearLayout.LayoutParams(-2, -2));
-        if (outValue != null && outValue.length > 0) outValue[0] = value;
+        if (outValue != null && outValue.length > 0) {
+            row.addView(value, new LinearLayout.LayoutParams(0, -2, 2f));
+            outValue[0] = value;
+        }
 
         if (showDropdown) {
             TextView caret = new TextView(c);
@@ -364,9 +364,7 @@ final class AutomationDesign {
             row.addView(chevron, new LinearLayout.LayoutParams(dp(c, 13), dp(c, 13)));
         }
 
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.topMargin = dp(c, 6);
-        parent.addView(row, lp);
+        parent.addView(row, new LinearLayout.LayoutParams(-1, -2));
         return row;
     }
 

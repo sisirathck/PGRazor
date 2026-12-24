@@ -193,6 +193,7 @@ constexpr int64_t kOpenTimeoutMs=15000,kApproachTimeoutMs=45000,kPrepTimeoutMs=3
 // alone for kSlowGymSkipMs.
 constexpr int64_t kGymTimeMs=900000,kSlowGymSkipMs=1800000,kMaxLockoutWaitMs=300000;
 constexpr int64_t kPrepStuckMs=12000,kRoundSettleMs=2500,kGoneMs=4000,kLeaveTimeoutMs=45000,kSettleMs=2500,kHealWaitMs=30000;
+constexpr int64_t kBattleTransitionTimeoutMs=15000;
 constexpr int64_t kDeployWaitMs=45000,kLongTravelSlackMs=180000,kVgpFinishMs=15000,kCheckMs=3000;
 constexpr int64_t kArriveCloseM=10,kArriveMaxWaitMs=12000,kArriveSettleMs=1000,kDefenderRescanMs=600000;
 constexpr int kMaxStarts=12;
@@ -208,7 +209,7 @@ struct Session {
  bool vgp_closed=false;int64_t arrive_ms=0,close_ms=0;
  Gym target;Kind kind=Kind::Skip;int taps=0,presses=0,surrenders=0;
  // The battle at the current gym: Battle presses, whether a repeat session took it, rounds seen.
- int starts=0,restarts=0,rounds=0,completed_rounds=0,refusals_in_row=0;bool battled=false,repeat_armed=false;uint64_t repeat_sessions=0;
+ int starts=0,restarts=0,rounds=0,completed_rounds=0,refusals_in_row=0;bool battled=false,repeat_armed=false;uint64_t repeat_sessions=0,repeat_actions=0;
  // Confirmed outcomes across all gyms in this activity.
  int activity_completed_rounds=0;
  int64_t battle_ms=0,blocked_ms=0,gym_ms=0,last_surrender=0,stuck_ms=0;
@@ -325,11 +326,16 @@ Root scan_gyms(std::vector<Gym> *out,const std::string *want=nullptr,Gym *found=
  return Root();
 }
 // The gym the game has open (IGymRootController), when one is.
-struct GymScreen {bool active=false,friendly=false,neutral=false;std::string fort;int64_t raid_battle=0,raid_end=0;};
+struct GymScreen {bool active=false,friendly=false,neutral=false,in_range=true;std::string fort;int64_t raid_battle=0,raid_end=0;};
 GymScreen gym_screen(){
  GymScreen r;Root rc=service("Niantic.Holoholo.Gym","IGymRootController");if(!rc)return r;
  r.active=get_bool(rc.get(),"get_IsActive");if(!r.active)return r;
  r.fort=text(call(rc.get(),"get_FortId"));
+ // This is the same game-side range check used before joining an in-person raid.
+ // Keep the current flow on builds where the optional getter is unavailable.
+ if(void *m=fn<void*(*)(void*,const char*,int)>(boot.meta.class_get_method_from_name)(klass(rc.get()),"get_IsPlayerInRange",0)){
+  try{r.in_range=unbox<bool>(invoke(m,rc.get()));}catch(const Failure&){}
+ }
  r.friendly=get_bool(rc.get(),"get_IsFriendly");r.neutral=!r.friendly&&get_bool(rc.get(),"get_IsNeutral");
  if(get_bool(rc.get(),"get_HasRaidInfo")){
   Root raid(call(rc.get(),"get_RaidInfo"));
@@ -518,6 +524,10 @@ void begin_leave(int64_t now,Why why,const std::string &message){
  if(session.repeat_armed&&why!=Why::Defeated){repeat_stop();session.repeat_armed=false;diag("repeat","stopped to leave");}
  session.why=why;session.leave_message=message;enter(Stage::Leave,now);status("leaving",message);
 }
+void leave_failed_gym(int64_t now,const char *message){
+ skip(session.target.fort_id,now+kFailSkipMs);
+ begin_leave(now,Why::Failed,message);
+}
 void raid_took(int64_t now,int64_t raid_end){
  skip(session.target.fort_id,now+raid_skip_ms(raid_end,wall_ms()));
  begin_leave(now,Why::Raid,"Raid boss took the gym; leaving");
@@ -629,13 +639,16 @@ void step_heal(int64_t now){
 void step_open(const Permission &p,int64_t now){
  const GymScreen r=gym_screen();
  if(r.active){
-  if(r.fort!=session.target.fort_id){begin_leave(now,Why::Failed,"Another gym opened; leaving");return;}
+  if(!r.fort.empty()&&r.fort!=session.target.fort_id){leave_failed_gym(now,"Another gym opened");return;}
   if(raid_boss_active(r.raid_battle,r.raid_end,wall_ms())){raid_took(now,r.raid_end);return;}
-  if(approach_screen()){status("opening","At the gym");enter(Stage::Approach,now);return;}
+  if(r.fort==session.target.fort_id&&approach_screen()){
+   if(!r.in_range){leave_failed_gym(now,"Out of gym range; leaving");return;}
+   status("opening","At the gym");enter(Stage::Approach,now);return;
+  }
  }
  note_modal();
  if(now-session.stage_ms>kOpenTimeoutMs){skip(session.target.fort_id,now+kFailSkipMs);begin_leave(now,Why::Failed,"The gym did not open; trying another");return;}
- if(r.active||session.taps>=3||now-session.last_tap<kTapRetryMs||!p.map_ready)return;
+ if(r.active||session.taps>=3||now-session.last_tap<kTapRetryMs||!p.map_ready||!p.coords)return;
  Gym g;Root gym=scan_gyms(nullptr,&session.target.fort_id,&g);
  if(!gym){skip(session.target.fort_id,now+kFailSkipMs);next(now,"That gym is gone; looking again");return;}
  const int64_t wall=wall_ms();
@@ -672,7 +685,10 @@ void step_approach(int64_t now){
   // A dialog after ClickBattle is the game refusing the battle (a fainted team, the gym busy and the like).
   std::string title;
   if(Root modal=open_modal(&title)){
-   if(session.presses==0)return;  // not ours; wait for it to close
+   if(session.presses==0){
+    if(now-session.stage_ms>kApproachTimeoutMs)leave_failed_gym(now,"A dialog blocked the gym; leaving");
+    return;
+   }
    diag("battle-refused",title.empty()?"(untitled dialog)":title);
    press_modal_ok(modal.get());skip(session.target.fort_id,now+kFailSkipMs);
    ++session.refusals_in_row;session.leave_message=title;
@@ -686,11 +702,13 @@ void step_approach(int64_t now){
  if(now-session.last_tap<kTapRetryMs)return;
  if(session.starts>=kMaxStarts){skip(session.target.fort_id,now+kFailSkipMs);begin_leave(now,Why::Failed,"The gym held out; trying another");return;}
  Root gui=approach_screen();if(!gui||!on_top(gui.get()))return;
+ if(!r.in_range){leave_failed_gym(now,"Out of gym range; leaving");return;}
  call(gui.get(),"ClickBattle");++session.presses;session.last_tap=now;status("battle",session.battled?"Next round":"Starting a battle");
 }
 void step_prep(int64_t now){
  const GymScreen r=gym_screen();
- if(r.active&&r.fort==session.target.fort_id&&raid_boss_active(r.raid_battle,r.raid_end,wall_ms())){raid_took(now,r.raid_end);return;}
+ if(r.active&&!r.fort.empty()&&r.fort!=session.target.fort_id){leave_failed_gym(now,"Another gym opened before battle");return;}
+ if(r.active&&raid_boss_active(r.raid_battle,r.raid_end,wall_ms())){raid_took(now,r.raid_end);return;}
  Root gui=prep_screen();
  if(!gui){
   if(approach_screen()){if(now-session.stage_ms>=kGoneMs)enter(Stage::Approach,now);return;}  // the team screen was closed
@@ -713,8 +731,11 @@ void step_prep(int64_t now){
  }
  session.blocked_ms=0;
  if(now-session.last_tap<kTapRetryMs||!on_top(gui.get()))return;
+ if(!r.active||r.fort!=session.target.fort_id)return;
+ if(!r.in_range){leave_failed_gym(now,"Out of gym range; leaving");return;}
  PgrGymRepeatSample s{};
- session.repeat_sessions=repeat_sample(s)?s.sessions:0;
+ const bool rep=repeat_sample(s);
+ session.repeat_sessions=rep?s.sessions:0;session.repeat_actions=rep?s.actions:0;
  // This press arms "Battle until defeated" (its hook takes every press that is not its own).
  call(gui.get(),"Battle");++session.presses;++session.starts;session.last_tap=now;if(!session.gym_ms)session.gym_ms=now;session.battled=true;session.battle_ms=now;
  session.refusals_in_row=0;
@@ -727,6 +748,16 @@ void record_completed_rounds(int count){
  session.completed_rounds+=count;
  session.activity_completed_rounds+=count;
 }
+// A repeat session can stay armed when the game has stopped transitioning. Its state
+// alone is no evidence of a live fight. Run this check before any repeat/map early return.
+bool watch_battle_transition(int64_t now,bool map_visible,bool fighting,bool next_screen,bool blocked,bool repeating){
+ const bool progressing=!blocked&&(map_visible||fighting||(!repeating&&next_screen));
+ if(progressing||now-session.battle_ms<kPrepStuckMs){session.stuck_ms=0;return false;}
+ if(!session.stuck_ms)session.stuck_ms=now;
+ if(now-session.stuck_ms<kBattleTransitionTimeoutMs)return false;
+ leave_failed_gym(now,blocked?"Battle dialog did not clear; leaving":"Battle screen did not advance; leaving");
+ return true;
+}
 void step_battle(const Permission &p,int64_t now){
  const int64_t wall=wall_ms();
  const GymScreen r=gym_screen();
@@ -737,15 +768,41 @@ void step_battle(const Permission &p,int64_t now){
  if(rep&&!session.repeat_armed&&s.sessions>session.repeat_sessions&&now-session.battle_ms<30000){
   session.repeat_armed=true;diag("repeat","Battle until defeated took the battle");
  }
- if(rep&&session.repeat_armed&&repeat_running(s)){
+ const bool repeating=rep&&session.repeat_armed&&repeat_running(s);
+ if(repeating){
+  if(s.actions!=session.repeat_actions){session.repeat_actions=s.actions;session.stuck_ms=0;}
   const int rounds=int(s.rounds);
   if(rounds!=session.rounds||session.message.rfind("Battling",0)!=0){
-   if(rounds>session.rounds){record_completed_rounds(rounds-session.rounds);on_round_won(session.tally);}
+   if(rounds>session.rounds){record_completed_rounds(rounds-session.rounds);on_round_won(session.tally);session.stuck_ms=0;}
    session.rounds=rounds;status("battle",rounds>0?"Battling the gym ("+std::to_string(rounds)+(rounds==1?" round won)":" rounds won)"):"Battling the gym");
   }
-  if(gym_time_up(now)){skip(session.target.fort_id,now+kSlowGymSkipMs);begin_leave(now,Why::Failed,"Gym not falling; trying another");}
-  return;
  }
+ if(gym_time_up(now)){skip(session.target.fort_id,now+kSlowGymSkipMs);begin_leave(now,Why::Failed,"Gym not falling; trying another");return;}
+
+ // A modal or error obscuring the fight is not progress. A visible prep/approach/continue
+ // screen only counts if we can handle it ourselves; otherwise repeat owns that transition.
+ Root prep=prep_screen();
+ Root approach=ours?approach_screen():Root();
+ if(r.active&&!r.fort.empty()&&!ours){leave_failed_gym(now,"Another gym opened while battling");return;}
+ if(approach&&on_top(approach.get())&&!r.in_range){
+  leave_failed_gym(now,"Out of gym range; leaving");return;
+ }
+ if(now-session.battle_ms>=kPrepStuckMs){
+  int32_t modal_state=0;
+  Root modal=open_modal(nullptr,&modal_state);
+  Root pop=modal?Root():popup();
+  const bool between=bool(continue_screen());
+  const bool next_screen=between||(prep&&on_top(prep.get()))||(approach&&on_top(approach.get()));
+  const bool fighting=!next_screen&&!modal&&!pop&&bool(battle_ui());
+  if(watch_battle_transition(now,!r.active&&p.map_ready,fighting,next_screen,bool(modal)||bool(pop),repeating))return;
+  // Close the game's known error/badge popups even when repeat owns the battle.
+  if(pop&&now-session.last_tap>=kActionMs&&on_top(pop.get())){
+   dismiss(pop.get());session.last_tap=now;diag("battle","closed a popup");
+   return;
+  }
+  if(modal||pop)return;
+ }
+ if(repeating)return;
  if(rep&&session.repeat_armed){
   // Its session for this gym ended: why.
   session.repeat_armed=false;session.repeat_sessions=s.sessions;
@@ -759,14 +816,13 @@ void step_battle(const Permission &p,int64_t now){
     on_loss(session.tally);
     if(s.last_end!=pgr_gym_repeat::END_LOSS)++session.completed_rounds;
     if(session.tally.losses_in_row>=kMaxLossesInRow){begin_leave(now,Why::Loss,"Lost "+std::to_string(kMaxLossesInRow)+" rounds in a row; stopping");return;}
-    if(gym_time_up(now)){skip(session.target.fort_id,now+kSlowGymSkipMs);begin_leave(now,Why::Failed,"Gym not falling; trying another");return;}
     status("battle","Lost a round; trying again");enter(Stage::Heal,now);return;
    default:break;  // cleared, or ended some other way: the screens decide
   }
  }
  if(ours&&(r.neutral||r.friendly)){begin_leave(now,Why::Defeated,"Gym defeated; leaving");return;}
- if(prep_screen()){if(now-session.battle_ms>=kPrepStuckMs)enter(Stage::Prep,now);return;}  // Battle did not start it
- if(ours&&approach_screen()){
+ if(prep&&on_top(prep.get())){if(now-session.battle_ms>=kPrepStuckMs)enter(Stage::Prep,now);return;}  // Battle did not start it
+ if(approach&&on_top(approach.get())){
   // A round ended and the gym still has defenders; nobody is repeating: press the next round.
   if(now-session.stage_ms<kRoundSettleMs)return;
   if(session.stop_requested){begin_leave(now,Why::Stop,"Stopping");return;}
@@ -787,18 +843,6 @@ void step_battle(const Permission &p,int64_t now){
   status("opening","Back to the gym");enter(Stage::Open,now);return;
  }
  session.gone_ms=0;
- if(!session.repeat_armed&&now-session.battle_ms>=kPrepStuckMs){
-  if(Root pop=popup()){
-   if(now-session.last_tap>=kActionMs&&on_top(pop.get())){dismiss(pop.get());session.last_tap=now;diag("battle","closed a popup");}
-   session.stuck_ms=0;
-  }else if(battle_ui()||continue_screen()||open_modal(nullptr)){
-   session.stuck_ms=0;
-  }else{
-   if(!session.stuck_ms)session.stuck_ms=now;
-   if(now-session.stuck_ms>=kOpenTimeoutMs){skip(session.target.fort_id,now+kFailSkipMs);begin_leave(now,Why::Failed,"Stuck in gym; leaving");return;}
-  }
- }else session.stuck_ms=0;
- if(gym_time_up(now)){skip(session.target.fort_id,now+kSlowGymSkipMs);begin_leave(now,Why::Failed,"Gym not falling; trying another");}
 }
 // Back to the map from whatever gym screen is open, one press at a time, then on.
 void left(int64_t now){
@@ -815,33 +859,51 @@ void left(int64_t now){
   default:next(now,session.leave_message);return;
  }
 }
+// Wait for a stable map after closing the last owned screen, before movement or handoff.
+bool leave_map_confirmed(int64_t now,bool map_only){
+ if(!map_only){session.gone_ms=0;return false;}
+ if(!session.gone_ms)session.gone_ms=now;
+ return now-session.gone_ms>=kActionMs;
+}
 void step_leave(const Permission &p,int64_t now){
  std::string title;int32_t modal_state=0;Root modal=open_modal(&title,&modal_state);
  Root pop=modal?Root():popup();
  const GymScreen r=gym_screen();
- if(!modal&&!pop&&!r.active&&p.map_ready){left(now);return;}
- if(now-session.stage_ms>kLeaveTimeoutMs){finish("error","Could not leave the gym; check the game",true);return;}
- if(now-session.last_tap<kActionMs||session.presses>=12)return;
+ if(r.active&&!r.fort.empty()&&r.fort!=session.target.fort_id){
+  finish("error","A different gym is open; check the game",true);return;
+ }
+ Root between=continue_screen(),prep=prep_screen(),approach=approach_screen(),raid=raid_approach();
+ if(raid&&!is_gui(klass(raid.get()))&&!get_bool(raid.get(),"get_IsOpen"))raid=Root();
+ Root battle=(r.active||!p.map_ready)?battle_ui():Root();
+ const bool map_only=p.map_ready&&!r.active&&!modal&&!pop&&!between&&!prep&&!approach&&!raid&&!battle;
+ if(leave_map_confirmed(now,map_only)){left(now);return;}
+ if(now-session.stage_ms>kLeaveTimeoutMs){
+  diag("leave",r.active?"Gym stayed open":"Map did not return after the battle");
+  finish("error","Could not leave the gym; check the game",true);return;
+ }
+ if(map_only||(r.active&&r.fort.empty())||now-session.last_tap<kActionMs||session.presses>=12)return;
  auto pressed=[&](const std::string &what){++session.presses;session.last_tap=now;diag("leave",what);};
- // A confirmation the game asks (for example WarningModalDialog to give up a battle) is answered with its OK.
+ // Answer the foreground confirmation only while still in the target gym or after our surrender.
  if(modal){
-  if(modal_state==2&&press_modal_ok(modal.get()))pressed(title.empty()?std::string("pressed OK"):"pressed OK: "+title);
+  if((r.active||session.surrenders>0)&&modal_state==2&&(!is_gui(klass(modal.get()))||on_top(modal.get()))
+      &&press_modal_ok(modal.get()))pressed(title.empty()?std::string("pressed OK"):"pressed OK: "+title);
   return;
  }
- if(pop){if(on_top(pop.get())){dismiss(pop.get());pressed("closed a popup");}return;}
- if(Root ui=continue_screen()){call(ui.get(),"LeaveBattle");pressed("left between defenders");return;}
- if(Root ui=prep_screen()){call(ui.get(),"ExitPressed");pressed("closed the team screen");return;}
- if(Root ui=approach_screen()){if(on_top(ui.get())){call(ui.get(),"OnBackButtonPressed");pressed("closed the gym");}return;}
- if(Root ui=raid_approach()){call(ui.get(),"OnBackButtonPressed");pressed("closed the raid screen");return;}
- // Still fighting: only a raid boss, a stop or a failure quits right away; after 15 s, exit a stuck battle either way.
- if(session.why==Why::Raid||session.why==Why::Stop||session.why==Why::Failed||now-session.stage_ms>15000){
+ if(pop&&on_top(pop.get())){dismiss(pop.get());pressed("closed a popup");return;}
+ if(between&&on_top(between.get())){call(between.get(),"LeaveBattle");pressed("left between defenders");return;}
+ if(prep&&on_top(prep.get())){call(prep.get(),"ExitPressed");pressed("closed the team screen");return;}
+ if(approach&&on_top(approach.get())){call(approach.get(),"OnBackButtonPressed");pressed("closed the gym");return;}
+ if(raid&&(!is_gui(klass(raid.get()))||on_top(raid.get()))){
+  call(raid.get(),"OnBackButtonPressed");pressed("closed the raid screen");return;
+ }
+ // Let a normal battle finish. A requested exit can surrender once the combat controls exist.
+ if(battle&&!pop&&(session.why==Why::Raid||session.why==Why::Stop||session.why==Why::Failed
+                    ||now-session.stage_ms>kBattleTransitionTimeoutMs)){
   if(session.surrenders<2&&(session.last_surrender==0||now-session.last_surrender>=kTapRetryMs)){
-   if(Root ui=battle_ui()){
-    ++session.surrenders;session.last_surrender=now;
-    Root button(call(ui.get(),"get_SurrenderButton"));
-    if(button&&alive(button.get())){call(button.get(),"TrySurrender");pressed("surrendered the battle");}
-    else{call(ui.get(),"PressBackButton");pressed("pressed the battle back button");}
-   }
+   ++session.surrenders;session.last_surrender=now;
+   Root button(call(battle.get(),"get_SurrenderButton"));
+   if(button&&alive(button.get())){call(button.get(),"TrySurrender");pressed("surrendered the battle");}
+   else{call(battle.get(),"PressBackButton");pressed("pressed the battle back button");}
   }
  }
 }
@@ -954,7 +1016,8 @@ bool pgr_auto_gym_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata,bool
   session.stop_requested=true;
   if(!stop_point()&&!stop_leaves())status(session.phase.c_str(),"Stopping after this gym");
  }
- if(!p.coords)return true;
+ // Screen cleanup can run while location is temporarily unavailable.
+ if(!p.coords&&(session.stage==Stage::Scan||session.stage==Stage::Travel)&&!session.stop_requested)return true;
  try{
   if(!ready){auto api=static_cast<const PgrBootApi*>(pgrazor_runtime_bootstrap_api(1));boot.version=1;boot.size=sizeof(boot);require(api&&api->snapshot(&boot)==0,"Runtime unavailable");ready=true;}
   require(md!=nullptr,"shared metadata");
@@ -975,8 +1038,12 @@ bool pgr_auto_gym_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata,bool
   heartbeat(now);
  }catch(const Failure &f){
   diag("diagnostic",std::string(stage_name(session.stage))+": "+f.where);
-  finish("error","Auto Gym stopped: "+f.where);
- }catch(...){finish("error","Auto Gym stopped: native failure");}
+  if(stop_leaves()){
+   skip(session.target.fort_id,now+kFailSkipMs);
+   begin_leave(now,Why::Failed,"Gym screen could not be read; leaving");
+  }
+  else finish("error","Auto Gym stopped: "+f.where,session.stage==Stage::Leave);
+ }catch(...){finish("error","Auto Gym stopped: native failure",stop_leaves()||session.stage==Stage::Leave);}
  return session.active;
 }
 void pgr_auto_gym_stop(uint64_t){if(session.active)finish("stopped","Stopped");}

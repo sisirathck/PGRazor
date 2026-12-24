@@ -48,8 +48,7 @@ final class SmartItemsDialog {
         this.refresh = refresh;
         ScrollView scroll = new ScrollView(ui);
         root = column(ui);
-        int pad = Theme.dp(ui, 16);
-        root.setPadding(pad, 0, pad, pad);
+        root.setPadding(0, 0, 0, Theme.dp(ui, 12));
         scroll.addView(root);
         dialog = new AlertDialog.Builder(ui).setTitle("Item transfer rules").setView(scroll)
             .setNegativeButton("Cancel", null).setNeutralButton("Reset", null)
@@ -57,6 +56,13 @@ final class SmartItemsDialog {
         DialogLifecycle.bind(activity, dialog, () -> root.removeCallbacks(poll));
         dialog.show();
         Theme.chrome(dialog);
+        root.post(() -> {
+            Button save = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            save.setSingleLine(false);
+            save.setMaxLines(2);
+            save.setEllipsize(null);
+            save.setPadding(Theme.dp(ui, 4), 0, Theme.dp(ui, 4), 0);
+        });
         dialog.getButton(-3).setOnClickListener(v -> {
             draft = new SmartItems();
             build();
