@@ -181,7 +181,7 @@ final class SmartItemsDialog {
         });
         root.addView(modes);
         if (!draft.smart) {
-            line(root, "The saved item limits are used while Automation Manager runs.", null);
+            line(root, "The saved item limits are used while automatic item transfer is enabled.", null);
             paint();
             return;
         }

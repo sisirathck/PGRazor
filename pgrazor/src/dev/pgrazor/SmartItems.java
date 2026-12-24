@@ -143,24 +143,30 @@ final class SmartItems {
         Plan result = new Plan();
         result.protectedCount = total;
         int fixed = 0;
+        boolean hasFixed = false;
         for (int i = 0; i < shares.length; i++) {
             if (shares[i] == KEEP) continue;
             result.protectedCount -= counts[i];
-            if (shares[i] < 0) fixed += -shares[i] - 1;
+            if (shares[i] < 0) { fixed += -shares[i] - 1; hasFixed = true; }
         }
         for (Map.Entry<Integer, Integer> entry : extra.entrySet()) {
             int value = entry.getValue();
             if (value == KEEP) continue;
             int count = extraCounts.getOrDefault(entry.getKey(), 0);
             result.protectedCount -= count;
-            if (value < 0) fixed += -value - 1;
+            if (value < 0) { fixed += -value - 1; hasFixed = true; }
         }
         result.available = max - free(max) - result.protectedCount - fixed;
-        if (result.protectedCount < 0 || result.available <= 0) return null;
+        if (result.protectedCount < 0) return null;
+        boolean fixedOnly = result.available <= 0;
+        if (fixedOnly) {
+            if (!hasFixed) return null;
+            result.available = 0;
+        }
         StringBuilder rules = new StringBuilder();
         for (int i = 0; i < shares.length; i++) {
             int value = shares[i];
-            if (value == KEEP) continue;
+            if (value == KEEP || (fixedOnly && value >= 0)) continue;
             int cap = value < 0 ? -value - 1 : (int)((long)result.available * value / 1000);
             result.caps[i] = cap;
             result.discard += Math.max(0, counts[i] - cap);
@@ -169,13 +175,14 @@ final class SmartItems {
         for (Map.Entry<Integer, Integer> entry : extra.entrySet()) {
             int id = entry.getKey();
             int value = entry.getValue();
-            if (value == KEEP) continue;
+            if (value == KEEP || (fixedOnly && value >= 0)) continue;
             int count = extraCounts.getOrDefault(id, 0);
             int cap = value < 0 ? -value - 1 : (int)((long)result.available * value / 1000);
             result.extraCaps.put(id, cap);
             result.discard += Math.max(0, count - cap);
             rules.append(id).append(':').append(cap).append(';');
         }
+        if (rules.length() == 0) return null;
         result.rules = rules.toString();
         return result;
     }

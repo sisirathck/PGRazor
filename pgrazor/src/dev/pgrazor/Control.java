@@ -617,7 +617,7 @@ public final class Control {
 
     static boolean savedItemTransferEnabled(){return itemTransferEnabled;}
     static String savedItemRules(){return itemRules;}
-    static boolean managingItems(){return AutomationManager.active() && inventory.enabled;}
+    static boolean managingItems(){return inventory.enabled;}
 
     static SmartItems.Plan inventoryPlan(SmartItems data) {
         long now = SystemClock.elapsedRealtime();
@@ -632,7 +632,8 @@ public final class Control {
 
     public static boolean itemTransferEnabled(){
         if (!managingItems()) return itemTransferEnabled;
-        return !AutomationManager.breaking() && (!inventory.smart || inventoryPlan(inventory) != null);
+        return (!AutomationManager.active() || !AutomationManager.breaking())
+            && (!inventory.smart || inventoryPlan(inventory) != null);
     }
     public static String itemRules(){
         SmartItems data = inventory;

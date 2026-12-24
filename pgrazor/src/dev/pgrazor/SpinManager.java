@@ -272,7 +272,7 @@ final class SpinManager {
 
     /** A token allows at most one managed request until Java has counted that request. */
     static synchronized int apply(int options) {
-        if (!enabled || (options & 2) == 0 || !AutomationManager.active()) return options;
+        if (!enabled || (options & 2) == 0) return options;
         return options | ((usage().pause.isEmpty() ? token : HOLD_TOKEN) << 16);
     }
 

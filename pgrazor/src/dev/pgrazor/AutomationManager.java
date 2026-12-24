@@ -1375,15 +1375,22 @@ public final class AutomationManager {
         return mask;
     }
 
+    private static boolean anyGlobalBoostEnabled() {
+        for (AutomationManagerPreferences.BoostItem item : AutomationManagerPreferences.BoostItem.values()) {
+            if (prefs.boostEnabled(item)) return true;
+        }
+        return false;
+    }
+
     static boolean boostItemAllowed(AutomationManagerPreferences.BoostItem item, boolean standalone) {
-        if (!active()) return standalone;
-        if (breaking() || usingConsumables()) return false;
+        if (!active() && !anyGlobalBoostEnabled()) return standalone;
+        if (active() && (breaking() || usingConsumables())) return false;
         boolean enabled = prefs.boostEnabled(item);
         if (!enabled) {
             if (item == AutomationManagerPreferences.BoostItem.LUCKY_EGG
                     || item == AutomationManagerPreferences.BoostItem.STAR_PIECE) {
-                int timing = boostTiming(item == AutomationManagerPreferences.BoostItem.LUCKY_EGG);
-                if (timing == 0) return !traveling() && standalone;
+                int timing = active() ? boostTiming(item == AutomationManagerPreferences.BoostItem.LUCKY_EGG) : 0;
+                if (timing == 0) return (!active() || !traveling()) && standalone;
                 enabled = true;
             } else {
                 return false;
@@ -1395,7 +1402,7 @@ public final class AutomationManager {
         }
         int cond = prefs.boostConditions(item);
         // Traveling between activities is disabled by default unless explicitly selected.
-        if (traveling()) {
+        if (active() && traveling()) {
             return (cond & AutomationManagerPreferences.BOOST_COND_TRAVEL) != 0;
         }
         if (cond == 0) return true;
@@ -1420,7 +1427,7 @@ public final class AutomationManager {
         boolean star = boostItemAllowed(AutomationManagerPreferences.BoostItem.STAR_PIECE, standaloneStar);
         boolean inc = boostItemAllowed(AutomationManagerPreferences.BoostItem.INCENSE, false);
         boolean dai = boostItemAllowed(AutomationManagerPreferences.BoostItem.DAILY_INCENSE, false);
-        if (!active()) {
+        if (!active() && !anyGlobalBoostEnabled()) {
             return "B1|" + (egg ? 1 : 0) + "|" + (star ? 1 : 0);
         }
         int eggMin = effectiveReserve(AutomationManagerPreferences.BoostItem.LUCKY_EGG);
