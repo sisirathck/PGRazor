@@ -407,7 +407,7 @@ final class ManagerActivities {
                 sequence.add(child.title());
             }
         }
-        return "×" + set.count + " · " + String.join(" > ", sequence);
+        return AutomationManagerPlan.Step.formatSetRuns(set.count) + " · " + String.join(" > ", sequence);
     }
 
     private void addRowAction(LinearLayout row, String icon, String label, int color, Runnable action) {

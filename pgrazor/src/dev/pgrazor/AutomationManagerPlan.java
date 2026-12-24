@@ -224,6 +224,10 @@ final class AutomationManagerPlan {
                 routeCatchM, routeSpinM, routeSpeed, walkDistanceM, options, timeLimitMinutes, enabled);
         }
 
+        static String formatSetRuns(int count) {
+            return count == 1 ? "Runs once" : "Runs " + count + " times";
+        }
+
         String summary() {
             if (kind == Kind.CONSUMABLES) {
                 List<String> names = new ArrayList<>();
@@ -231,7 +235,7 @@ final class AutomationManagerPlan {
                     if ((consumables & (1 << i)) != 0) names.add(AodBoosts.NAMES[i]);
                 return String.join(" + ", names);
             }
-            if (kind == Kind.SET) return "×" + count + " · " + children.size() + (children.size() == 1 ? " step" : " steps");
+            if (kind == Kind.SET) return formatSetRuns(count) + " · " + children.size() + (children.size() == 1 ? " step" : " steps");
             String limit = timeLimitMinutes == 0 ? "" : " · " + timeLimitMinutes + " min max";
             if (kind == Kind.BREAK) {
                 return count + " min" + (catchM != 0 ? " · Catch" : "") + (spinM != 0 ? " · Spin" : "");
