@@ -868,7 +868,8 @@ public final class AutomationManager {
         if (countedStep >= 0) {
             AutomationManagerPlan.Kind kind = runPlan.get(countedStep).kind;
             if ((kind == AutomationManagerPlan.Kind.GYM && AutoGym.cleanupFailed())
-                    || (kind == AutomationManagerPlan.Kind.RAID && AutoRaid.cleanupFailed())) {
+                    || (kind == AutomationManagerPlan.Kind.RAID && AutoRaid.cleanupFailed())
+                    || (kind == AutomationManagerPlan.Kind.MAX && AutoMax.cleanupFailed())) {
                 skipCurrent(controllerStatus(kind));
                 endPlan("Plan stopped · " + lastResult);
                 return;

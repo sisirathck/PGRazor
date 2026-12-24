@@ -181,7 +181,8 @@ public final class AutomationManagerPlanCyclesTest {
         dashboardHandlesGymHandoff(false, false);
         dashboardHandlesGymHandoff(true, false);
         dashboardHandlesGymHandoff(true, true);
-        dashboardBlocksHandoffWhenRaidScreenStaysOpen();
+        dashboardBlocksHandoffWhenBattleScreenStaysOpen(Kind.RAID);
+        dashboardBlocksHandoffWhenBattleScreenStaysOpen(Kind.MAX);
         dashboardSkipsGymWhenCoinCapCannotBeVerified();
         dashboardMarksSniperInterruptedByUser();
         dashboardResetsOnNextCycle();
@@ -415,30 +416,40 @@ public final class AutomationManagerPlanCyclesTest {
         }
     }
 
-    private static void dashboardBlocksHandoffWhenRaidScreenStaysOpen() {
+    private static void dashboardBlocksHandoffWhenBattleScreenStaysOpen(Kind battle) {
         AutomationManager.setPlanCycles(1);
         AutoRaid.allowStart = true;
+        AutoMax.allowStart = true;
         AutoRocket.allowStart = true;
-        AutomationManager.replaceActivities(List.of(activity(Kind.RAID, 0), activity(Kind.ROCKET, 0)));
-        String failure = "Raid group rejected the join (36); could not return to the map";
+        AutomationManager.replaceActivities(List.of(activity(battle, 0), activity(Kind.ROCKET, 0)));
+        String failure = "Could not return to the map after " + battle.title;
         try {
             AutomationManager.setPresetEnabled(true, null);
-            check(AutoRaid.running(), "Auto Raid starts in the plan");
-            AutoRaid.cleanupFailed = true;
-            AutoRaid.status = failure;
-            AutoRaid.finishStop();
+            if (battle == Kind.RAID) {
+                check(AutoRaid.running(), "Auto Raid starts in the plan");
+                AutoRaid.cleanupFailed = true;
+                AutoRaid.status = failure;
+                AutoRaid.finishStop();
+            } else {
+                check(AutoMax.running(), "Auto Max starts in the plan");
+                AutoMax.cleanupFailed = true;
+                AutoMax.status = failure;
+                AutoMax.stop();
+            }
             AutomationManager.tickPlan(false);
             ActivityDashboard dashboard = AutomationManager.activityDashboard();
             check(!AutomationManager.active()
                 && dashboard.steps.get(0).state == ActivityState.SKIPPED
                 && dashboard.steps.get(0).reason.equals(failure),
-                "A raid error with an open screen stops the plan and explains the incomplete step");
+                "A battle error with an open screen stops the plan and explains the incomplete step");
             check(dashboard.steps.get(1).state == ActivityState.PENDING && !AutoRocket.running(),
-                "Rocket cannot begin behind the raid error");
+                "Rocket cannot begin behind the battle error");
         } finally {
             AutoRaid.reset();
+            AutoMax.reset();
             AutomationManager.stop();
             AutoRaid.allowStart = false;
+            AutoMax.allowStart = false;
             AutoRocket.allowStart = false;
             AutomationManager.setPlanCycles(0);
             AutomationManager.replaceActivities(List.of());

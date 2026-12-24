@@ -115,6 +115,13 @@ def main(argv=None):
             if source.stem == 'gift_batch_test':
                 extra_flags = ['-rdynamic', '-fexceptions']
                 entry['included_source_sha256'] = native_build.sha256(root/'native/gift_batch.cpp')
+            if source.stem == 'auto_max_runtime_test':
+                extra_flags = ['-fexceptions']
+                entry['included_source_sha256'] = native_build.sha256(root/'native/auto_max.cpp')
+                entry['included_contract_sha256'] = {
+                    name: native_build.sha256(root/'native'/name)
+                    for name in ('auto_max_policy.h', 'menu_visibility.h', 'scene_cache.h')
+                }
             if source.stem in ('auto_rocket_policy_test', 'auto_rocket_runtime_test'):
                 names = ['auto_rocket_policy.h']
                 if source.stem == 'auto_rocket_runtime_test':

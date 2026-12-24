@@ -22,7 +22,7 @@ public final class AutoMax {
     private static final Handler MAIN=new Handler(Looper.getMainLooper());
     private static AutoMaxPreferences preferences=new AutoMaxPreferences(), session;
     private static long token=System.currentTimeMillis(), lastEvent, route, travelSerial, motionGeneration;
-    private static boolean running,stopping,traveling;
+    private static boolean running,stopping,traveling,cleanupFailed;
     private static String message="Not running";
     private static int completed;
     public static AutoMaxPreferences preferences(){synchronized(LOCK){return preferences.copy();}}
@@ -31,8 +31,9 @@ public final class AutoMax {
         synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Stop Auto Max before changing its settings.");preferences=copy;}
         Control.saveSettings();
     }
-    public static void read(Properties p){synchronized(LOCK){preferences=new AutoMaxPreferences();preferences.read(p);running=stopping=traveling=false;session=null;token++;route=travelSerial=0;message="Not running";}}
+    public static void read(Properties p){synchronized(LOCK){preferences=new AutoMaxPreferences();preferences.read(p);running=stopping=traveling=cleanupFailed=false;session=null;token++;route=travelSerial=0;message="Not running";}}
     public static void write(Properties p){synchronized(LOCK){preferences.write(p);}}
+    static boolean cleanupFailed(){synchronized(LOCK){return cleanupFailed;}}
     static int dashboardCount(){ synchronized(LOCK){return completed;} }
     public static boolean running(){synchronized(LOCK){return running||stopping;}}
     static boolean traveling(){synchronized(LOCK){return running&&session!=null&&session.walk&&traveling&&route!=0&&Control.engine.activeRouteToken()==route;}}
@@ -49,13 +50,13 @@ public final class AutoMax {
         if(Control.engine.walking||Control.gameRoutesRunning()||Control.automationPlanning())throw new IllegalStateException("Stop the current walk or Route first.");
         AutoMaxPreferences copy=value.copy();copy.validate();
         if(save)configure(copy);
-        synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Already running.");session=copy.copy();token++;completed=0;travelSerial=route=0;motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=traveling=false;message="Looking for Max Battles";}
+        synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Already running.");session=copy.copy();token++;completed=0;travelSerial=route=0;motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=traveling=cleanupFailed=false;message="Looking for Max Battles";}
         Control.event("auto-max-session","Started; "+AutoMaxPreferences.tierSummary(value.tierMask)+(value.bosses.isEmpty()?"":"; bosses "+value.bosses)
             +"; min trainers "+value.minPlayers+(value.station?"; stationing":"")+(value.collect?"; collecting Max Particles":""));
     }
     public static void stop(){synchronized(LOCK){if(!running&&!stopping)return;running=false;stopping=true;traveling=false;message="Stopping after the current battle";stopMovement();}}
     private static void stopMovement(){traveling=false;if(route!=0){Control.engine.stopRoute(route);route=0;}}
-    public static void reset(){synchronized(LOCK){stopMovement();running=stopping=traveling=false;token++;session=null;travelSerial=0;message="Not running";}}
+    public static void reset(){synchronized(LOCK){stopMovement();running=stopping=traveling=cleanupFailed=false;token++;session=null;travelSerial=0;message="Not running";}}
     /** Called by the main movement loop. Manual movement ends the session's travel. */
     public static void tick(boolean manual){synchronized(LOCK){
         if(!running&&!stopping)return;
@@ -91,7 +92,10 @@ public final class AutoMax {
                 }
                 message=event.optString("message",message);
                 completed=Math.min(session.maxBattles,Math.max(completed,event.optInt("completed",completed)));
-                if("done".equals(phase)||"stopped".equals(phase)||"error".equals(phase)){stopMovement();running=stopping=false;return;}
+                if("done".equals(phase)||"stopped".equals(phase)||"error".equals(phase)){
+                    cleanupFailed=event.optBoolean("cleanupFailed");
+                    stopMovement();running=stopping=false;return;
+                }
                 // Never keep walking once a Power Spot is opened, whatever the travel state.
                 if("opening".equals(phase)||"joining".equals(phase)||"lobby".equals(phase)||"battle".equals(phase)||"catching".equals(phase)){
                     traveling=false;

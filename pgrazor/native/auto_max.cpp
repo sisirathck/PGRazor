@@ -1,6 +1,7 @@
 #include "auto_max.h"
 #include "auto_max_policy.h"
 #include "heal.h"
+#include "menu_visibility.h"
 #include "runtime_bootstrap.h"
 #include "runtime_metadata.h"
 #include "runtime_transport.h"
@@ -8,6 +9,8 @@
 #include "shared_metadata.h"
 #include "vgp_controller.h"
 #include "vgp_results.h"
+#include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <dlfcn.h>
@@ -27,7 +30,7 @@
 //   -> the encounter (Auto throw throws; Java turns it on for the session) -> the catch summary, then the
 //   next Power Spot. The reward summary's coin "Exchange" upgrade is never pressed.
 // Everything is resolved by name with reflection; no hooks and no fixed addresses. Managed objects are
-// rooted only within a tick.
+// rooted only within a tick, except a defeat notice while it is being closed.
 namespace {
 using namespace pgr_auto_max;
 using namespace pgr_shared_meta;
@@ -154,16 +157,19 @@ Root button_in(void *component,bool *pgo){
 }
 // Presses the button under a component as a tap on it would: a PgoButton's OnClick, or a Unity
 // Button's Press. False when there is none, or it is disabled.
-bool press_button_in(void *component){
- bool pgo=false;Root b=button_in(component,&pgo);
- if(!b||!unbox<bool>(call(b.get(),"get_isActiveAndEnabled")))return false;
+bool press_button(void *button,bool pgo){
+ if(!button||!unbox<bool>(call(button,"get_isActiveAndEnabled")))return false;
  if(pgo){
-  if(!unbox<bool>(call(b.get(),"get_Interactable")))return false;
-  Root event(call(b.get(),"get_OnClick"));if(!event)return false;
+  if(!unbox<bool>(call(button,"get_Interactable")))return false;
+  Root event(call(button,"get_OnClick"));if(!event)return false;
   call(event.get(),"Invoke");return true;
  }
- if(!unbox<bool>(call(b.get(),"IsInteractable")))return false;
- call(b.get(),"Press");return true;
+ if(!unbox<bool>(call(button,"IsInteractable")))return false;
+ call(button,"Press");return true;
+}
+bool press_button_in(void *component){
+ bool pgo=false;Root button=button_in(component,&pgo);
+ return press_button(button.get(),pgo);
 }
 // "alpha a, active, PgoButton" for the resolve diagnostic.
 std::string describe_group(void *group){
@@ -197,11 +203,11 @@ Permission read_permission(){
 }
 
 // --- Session --------------------------------------------------------------------------------
-enum class Stage {Idle,Scan,Travel,Heal,Open,Station,Lobby,Leave,Battle,Resolve,Encounter,Settle};
+enum class Stage {Idle,Scan,Travel,Heal,Open,Station,Lobby,Leave,Battle,Resolve,Defeat,Encounter,Settle};
 const char *stage_name(Stage s){
  switch(s){case Stage::Scan:return "scan";case Stage::Travel:return "travel";case Stage::Heal:return "heal";case Stage::Open:return "open";
   case Stage::Station:return "station";case Stage::Lobby:return "lobby";case Stage::Leave:return "leave";case Stage::Battle:return "battle";
-  case Stage::Resolve:return "resolve";case Stage::Encounter:return "encounter";case Stage::Settle:return "settle";default:return "idle";}
+  case Stage::Resolve:return "resolve";case Stage::Defeat:return "defeat";case Stage::Encounter:return "encounter";case Stage::Settle:return "settle";default:return "idle";}
 }
 constexpr int64_t kHeartbeatMs=4500,kScanMs=1500,kStepMs=250,kArriveM=30,kTapRetryMs=6000,kOpenTimeoutMs=30000;
 constexpr int64_t kStationTimeoutMs=25000,kLobbyTimeoutMs=300000,kBattleTimeoutMs=600000,kResolveTimeoutMs=120000,kEncounterTimeoutMs=300000;
@@ -232,6 +238,9 @@ struct Session {
  bool mp_done=false;     // the daily Max Particle limit or the MP capacity was reached this session
  std::string last_mp_seen;
  bool resolve_described=false;
+ Root defeat_gui;
+ bool defeat_acknowledged=false;
+ int64_t last_defeat_check=0;
  int64_t station_answer_ms=0;
  int64_t resolve_open_ms=0,summary_ms=0,encounter_closed_ms=0,map_back_ms=0;
  int battles=0,losses_in_row=0;
@@ -261,14 +270,16 @@ void heartbeat(int64_t now){
 }
 std::string battles_text(int n){return std::to_string(n)+(n==1?" Max Battle":" Max Battles");}
 std::string target_text(){return std::string(tier_text(session.target.tier))+" Max Battle";}
-void finish(const char *phase,const std::string &message){
- if(session.command.token){finished_token=std::max(finished_token,session.command.token);status(phase,message);}
+void finish(const char *phase,const std::string &message,bool cleanup_failed=false){
+ if(session.command.token){finished_token=std::max(finished_token,session.command.token);
+  status(phase,message,cleanup_failed?",\"cleanupFailed\":true":"");}
  session=Session{};
 }
 void enter(Stage s,int64_t now){session.stage=s;session.stage_ms=now;session.taps=0;session.presses=0;session.last_tap=0;session.gone_ms=0;}
 void next(int64_t now,const std::string &why){
  if(session.command.max_battles>0&&session.battles>=session.command.max_battles){finish("done","Finished "+battles_text(session.battles));return;}
  if(session.stop_requested){finish("stopped","Stopped after "+battles_text(session.battles));return;}
+ session.defeat_gui=Root();session.defeat_acknowledged=false;session.last_defeat_check=0;
  session.target=Candidate{};session.readied=session.won=session.lost=session.encounter_seen=session.collecting=false;session.station_step=0;
  session.ready_ms=session.resolve_open_ms=session.summary_ms=session.encounter_closed_ms=session.map_back_ms=0;session.resolve_described=false;session.station_answer_ms=0;session.station_attempts=0;session.station_tried.clear();
  session.vgp_closed=false;session.arrive_ms=session.close_ms=session.last_wait_diag=0;
@@ -604,13 +615,147 @@ void step_station(const Permission &p,int64_t now){
  }
  call(gui.get(),"EnterLobby");++session.presses;session.last_tap=now;status("joining","Joining the "+target_text());
 }
+// The full-screen loss notice can be a different GUI from the reward resolver.
+std::string normalized_label(std::string label){
+ for(size_t at=label.find("’");at!=std::string::npos;at=label.find("’",at+1))
+  label.replace(at,std::strlen("’"),"'");
+ std::string out;bool space=false;
+ for(unsigned char c:label){
+  if(std::isspace(c)){space=!out.empty();continue;}
+  if(space)out+=' ';
+  space=false;out+=static_cast<char>(std::tolower(c));
+ }
+ return out;
+}
+Root child_components(void *ui,void *type){
+ static void *get=nullptr;
+ if(!get){
+  void *iter=nullptr;
+  void *component=cls("UnityEngine","Component");
+  auto methods=fn<void*(*)(void*,void**)>(exp("class_get_methods"));
+  auto name=fn<const char*(*)(void*)>(boot.meta.method_get_name);
+  auto count=fn<unsigned(*)(void*)>(boot.meta.method_get_param_count);
+  auto param=fn<void*(*)(void*,unsigned)>(exp("method_get_param"));
+  while(void *m=methods(component,&iter)){
+   if(!std::strcmp(name(m),"GetComponentsInChildren")&&count(m)==2
+      &&typename_of(param(m,0))=="System.Type"&&typename_of(param(m,1))=="System.Boolean"){
+    get=m;break;
+   }
+  }
+  require(get,"Component.GetComponentsInChildren(Type, bool)");
+ }
+ bool inactive=false;void *args[]={type_object(type),&inactive};
+ return Root(invoke(get,ui,args));
+}
+bool has_label(void *ui,const char *expected,bool prefix=false){
+ constexpr const char *types[][2]={{"UnityEngine.UI","Text"},{"TMPro","TMP_Text"}};
+ for(const auto &name:types){
+  void *type=nullptr;
+  try{type=cls(name[0],name[1]);}catch(const Failure&){continue;}
+  Root labels=child_components(ui,type);
+  for(size_t i=0,n=std::min<size_t>(array_length(labels.get()),48);i<n;++i){
+   Root label(element(labels.get(),i));
+   if(!label||!alive(label.get())||!unbox<bool>(call(label.get(),"get_isActiveAndEnabled")))continue;
+   Root value(call(label.get(),"get_text"));
+   const std::string shown_text=normalized_label(text(value.get()));
+   if(prefix?shown_text.rfind(expected,0)==0:shown_text==expected)return true;
+  }
+ }
+ return false;
+}
+bool press_defeat_ok(void *gui){
+ for(int i=0;i<2;++i){
+  const bool pgo=i==0;
+  Root buttons=child_components(gui,pgo?cls("Niantic.Holoholo.UI","PgoButton"):cls("UnityEngine.UI","Button"));
+  Root ok;
+  for(size_t j=0,n=std::min<size_t>(array_length(buttons.get()),24);j<n;++j){
+   Root button(element(buttons.get(),j));
+   if(!button||!alive(button.get())||!unbox<bool>(call(button.get(),"get_isActiveAndEnabled"))
+      ||!has_label(button.get(),"ok"))continue;
+   if(ok)return false;  // Don't guess between two visible OK controls.
+   ok=std::move(button);
+  }
+  if(ok)return press_button(ok.get(),pgo);
+ }
+ return false;
+}
+void record_loss(int64_t now){
+ if(session.lost)return;
+ session.lost=true;++session.battles;++session.losses_in_row;quarantine[session.target.key]=now+kLossSkipMs;
+ status("lost",session.losses_in_row>=kMaxLossesInRow?"Lost again":"Lost; skipping this Power Spot");
+}
+void finish_loss(int64_t now){
+ if(session.losses_in_row>=kMaxLossesInRow){finish("stopped","Stopped after "+std::to_string(kMaxLossesInRow)+" lost Max Battles in a row");return;}
+ next(now,"Lost; trying another");
+}
+bool on_top(void *gui){return unbox<bool>(call(gui,"get_IsTopGui"));}
+Root open_top_gui(){
+ if(void *top=pgr_menu_open_top_gui())return Root(top);
+ if(pgr_menu_map_clear_ms()>=0)return Root();  // Supported observer: wait until the next screen opens.
+ Root guis=find_active(cls("Niantic.Holoholo.NUI","GuiController"));
+ for(size_t i=0,n=std::min<size_t>(array_length(guis.get()),128);i<n;++i){
+  Root gui(element(guis.get(),i));
+  if(gui&&alive(gui.get())&&gui_state(gui.get())==2&&on_top(gui.get()))return gui;
+ }
+ return Root();
+}
+bool observe_defeat(int64_t now){
+ const Stage s=session.stage;
+ if(session.target.key.empty()||session.collecting||session.won
+    ||!(s==Stage::Battle||s==Stage::Resolve||((s==Stage::Lobby||s==Stage::Leave)&&session.readied)))return false;
+ if(session.last_defeat_check&&now-session.last_defeat_check<kActionMs)return false;
+ session.last_defeat_check=now;
+ try{
+  Root top=open_top_gui();
+  // The Power Spot text distinguishes this result from losses in gyms and raids.
+  if(!top||!alive(top.get())
+     ||!has_label(top.get(),"you didn't defeat the power spot boss.",true))return false;
+  session.defeat_gui=std::move(top);
+  session.defeat_acknowledged=false;session.map_back_ms=0;
+  enter(Stage::Defeat,now);
+  record_loss(now);
+  diag("result","Power Spot defeat notice");
+  return true;
+ }catch(const Failure&){return false;}
+}
+void step_defeat(const Permission &p,int64_t now){
+ if(now-session.stage_ms>=kLeaveTimeoutMs){
+  finish("error","Could not close the Max Battle defeat screen and return to the map",true);return;
+ }
+ if(session.defeat_gui){
+  void *gui=session.defeat_gui.get();
+  if(alive(gui)&&!unbox<bool>(call(gui,"get_IsFullyDismissed"))){
+   if(!session.defeat_acknowledged&&now-session.last_tap>=kActionMs&&gui_state(gui)==2&&on_top(gui)){
+    session.last_tap=now;
+    session.defeat_acknowledged=press_defeat_ok(gui);
+   }
+   return;
+  }
+  session.defeat_gui=Root();
+ }
+ if(Root station=station_screen()){
+  session.map_back_ms=0;
+  if(now-session.last_tap>=kTapRetryMs&&on_top(station.get())){
+   call(station.get(),"ReturnToMap");session.last_tap=now;
+  }
+  return;
+ }
+ if(!p.map_ready||battle_screen()||lobby_screen()||resolve_screen()){session.map_back_ms=0;return;}
+ if(!session.map_back_ms)session.map_back_ms=now;
+ if(now-session.map_back_ms>=kSettleMs)finish_loss(now);
+}
+
 void step_lobby(const Permission &p,int64_t now){
  if(battle_screen()){status("battle","Battling the "+target_text());enter(Stage::Battle,now);return;}
  if(resolve_screen()){enter(Stage::Resolve,now);return;}
  note_modal();
  Root gui=lobby_screen();
  if(!gui){
-  if(!p.map_ready&&!station_screen())return;
+  if(!p.map_ready&&!station_screen()){
+   if(now-session.stage_ms>=kLobbyTimeoutMs)
+    finish("error","The Max Battle lobby closed without returning to the map",true);
+   return;
+  }
   if(!session.gone_ms)session.gone_ms=now;
   if(now-session.gone_ms<kGoneMs)return;
   diag("lobby-closed",session.readied?"the lobby closed after Ready without a battle":"the lobby closed before Ready");
@@ -664,6 +809,10 @@ void step_lobby(const Permission &p,int64_t now){
  }
 }
 void step_leave(const Permission &p,int64_t now){
+ if(now-session.stage_ms>=kLeaveTimeoutMs){
+  finish("error","Could not leave the Power Spot screens; check the game",true);return;
+ }
+ if(!session.collecting&&resolve_screen()){enter(Stage::Resolve,now);return;}
  // A confirmation the game asks after Back (for example "leave the lobby?") is answered with its OK.
  std::string title;
  if(Root m=open_modal(&title)){
@@ -674,19 +823,21 @@ void step_leave(const Permission &p,int64_t now){
  }
  if(Root s=station_screen()){if(now-session.last_tap>=kTapRetryMs){call(s.get(),"ReturnToMap");session.last_tap=now;}return;}
  const bool screens=lobby_screen()||battle_screen();
- if(!screens&&p.map_ready){
+ if(screens||!p.map_ready){session.gone_ms=0;return;}
+ if(!session.gone_ms)session.gone_ms=now;
+ if(now-session.gone_ms>=kSettleMs){
   if(session.finish_after_leave){finish("stopped",session.leave_message);return;}
   next(now,session.leave_message);return;
  }
- if(now-session.stage_ms>kLeaveTimeoutMs){finish("error","Stopped: could not leave the Power Spot screens; check the game");}
 }
 void step_battle(int64_t now){
  if(resolve_screen()){enter(Stage::Resolve,now);return;}
  if(encounter_open()){session.won=true;session.losses_in_row=0;status("catching","Catching the Max Battle Pokémon");enter(Stage::Encounter,now);return;}
- if(now-session.stage_ms>kBattleTimeoutMs){finish("error","Stopped: the Max Battle did not finish");return;}
+ if(now-session.stage_ms>kBattleTimeoutMs){finish("error","Stopped: the Max Battle did not finish",true);return;}
 }
 void step_resolve(const Permission &p,int64_t now){
  if(encounter_open()){session.won=true;session.losses_in_row=0;status("catching","Catching the Max Battle Pokémon");enter(Stage::Encounter,now);return;}
+ if(now-session.stage_ms>=kResolveTimeoutMs){finish("error","Stopped: the Max Battle results did not close",true);return;}
  if(session.station_step==3){
   std::string title;
   if(Root m=open_modal(&title)){
@@ -702,10 +853,7 @@ void step_resolve(const Permission &p,int64_t now){
  if(!gui){
   if(Root s=station_screen()){if(now-session.last_tap>=kTapRetryMs){call(s.get(),"ReturnToMap");session.last_tap=now;}return;}
   if(!p.map_ready)return;
-  if(session.lost){
-   if(session.losses_in_row>=kMaxLossesInRow){finish("stopped","Stopped after "+std::to_string(kMaxLossesInRow)+" lost Max Battles in a row");return;}
-   next(now,"Lost; trying another");return;
-  }
+  if(session.lost){finish_loss(now);return;}
   if(!session.map_back_ms)session.map_back_ms=now;
   if(now-session.map_back_ms<kNoEncounterMs)return;  // between the results and the encounter
   if(session.won){
@@ -715,7 +863,6 @@ void step_resolve(const Permission &p,int64_t now){
   quarantine[session.target.key]=now+kSkipMs;next(now,"The Max Battle ended without a result; trying another");return;
  }
  session.map_back_ms=0;
- if(now-session.stage_ms>kResolveTimeoutMs){finish("error","Stopped: the Max Battle results did not close");return;}
  const int32_t state=gui_state(gui.get());
  if(state!=2)return;
  if(!session.resolve_open_ms)session.resolve_open_ms=now;
@@ -728,9 +875,8 @@ void step_resolve(const Permission &p,int64_t now){
  if(now-session.last_tap<kActionMs)return;
  if(result!=victory){
   if(!session.lost){
-   session.lost=true;++session.battles;++session.losses_in_row;quarantine[session.target.key]=now+kLossSkipMs;
+   record_loss(now);
    diag("result","battle status "+std::to_string(result));
-   status("lost",session.losses_in_row>=kMaxLossesInRow?"Lost again":"Lost; skipping this Power Spot");
   }
   if(now-session.resolve_open_ms>=kDefeatCloseMs&&session.presses<3){call(gui.get(),"Close");++session.presses;session.last_tap=now;}
   return;
@@ -830,6 +976,7 @@ void step_encounter(const Permission &p,int64_t now){
 
 void step(const Permission &p,int64_t now){
  if(now-session.last_step<kStepMs)return;session.last_step=now;
+ if(observe_defeat(now))return;
  switch(session.stage){
   case Stage::Scan:step_scan(p,now);break;
   case Stage::Travel:step_travel(p,now);break;
@@ -840,6 +987,7 @@ void step(const Permission &p,int64_t now){
   case Stage::Leave:step_leave(p,now);break;
   case Stage::Battle:step_battle(now);break;
   case Stage::Resolve:step_resolve(p,now);break;
+  case Stage::Defeat:step_defeat(p,now);break;
   case Stage::Encounter:step_encounter(p,now);break;
   case Stage::Settle:if(now-session.stage_ms>=kSettleMs&&p.map_ready)enter(Stage::Scan,now);break;
   default:break;
@@ -1056,14 +1204,14 @@ bool pgr_auto_max_tick(uint64_t tid,const PgrSharedMetadataOutput*){
   session.has_anchor=true;session.anchor_lat=p.lat;session.anchor_lon=p.lon;
   status("scanning","Looking for Max Battles");
  }
- if(p.empty||!p.valid||p.command.token!=session.command.token){finish("stopped","Stopped");return false;}
- if(!p.foreground){finish("stopped","Stopped: the game left the foreground");return false;}
+ if(p.empty||!p.valid||p.command.token!=session.command.token){finish("stopped","Stopped",session.stage==Stage::Defeat);return false;}
+ if(!p.foreground){finish("stopped","Stopped: the game left the foreground",session.stage==Stage::Defeat);return false;}
  session.command.cooldown_ms=p.command.cooldown_ms;
  if(!p.command.running&&!session.stop_requested){
   session.stop_requested=true;
   if(!stop_point())status(session.phase.c_str(),"Stopping after this battle");
  }
- if(!p.coords)return true;
+ if(!p.coords&&(session.stage==Stage::Scan||session.stage==Stage::Travel))return true;
  try{
   if(!ready){auto api=static_cast<const PgrBootApi*>(pgrazor_runtime_bootstrap_api(1));boot.version=1;boot.size=sizeof(boot);require(api&&api->snapshot(&boot)==0,"Runtime unavailable");ready=true;}
   if(session.stop_requested&&stop_point()){finish("stopped","Stopped after "+battles_text(session.battles));return false;}
@@ -1081,8 +1229,8 @@ bool pgr_auto_max_tick(uint64_t tid,const PgrSharedMetadataOutput*){
   heartbeat(now);
  }catch(const Failure &f){
   diag("diagnostic",std::string(stage_name(session.stage))+": "+f.where);
-  finish("error","Auto Max stopped: "+f.where);
- }catch(...){finish("error","Auto Max stopped: native failure");}
+  finish("error","Auto Max stopped: "+f.where,session.stage==Stage::Defeat||session.stage==Stage::Leave||session.stage==Stage::Resolve);
+ }catch(...){finish("error","Auto Max stopped: native failure",session.stage==Stage::Defeat||session.stage==Stage::Leave||session.stage==Stage::Resolve);}
  return session.active;
 }
 void pgr_auto_max_stop(uint64_t){if(session.active)finish("stopped","Stopped");}
