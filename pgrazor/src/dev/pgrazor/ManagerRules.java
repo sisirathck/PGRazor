@@ -21,7 +21,7 @@ final class ManagerRules {
 
     private final SharedPreferences store;
     private final List<Group> groups = new ArrayList<>();
-    final Group global, area, spinManager, speed, controls, items, autoTag, screenOverlays, activities;
+    final Group global, area, spinManager, speed, controls, items, autoTag, screenOverlays, amBar, activities;
     final TextView activitiesAddPill;
     final TextView activitiesCyclesPill;
     private Boolean cyclesAccent;
@@ -51,6 +51,8 @@ final class ManagerRules {
             AutomationDesign.SectionIcon.KIND_LINKS, null, null);
         screenOverlays = new Group(global.content, "screen-overlays", "Screen overlays", null, false,
             AutomationDesign.SectionIcon.KIND_BREAKS, null, null);
+        amBar = new Group(global.content, "am-floating-bar", "AM floating bar", null, false,
+            AutomationDesign.SectionIcon.KIND_LINKS, null, null);
 
         activities = new Group(parent, "activities", "Activities", "Drag to prioritize", true, -1, onAddActivity, onPickCycles);
         activitiesAddPill = activities.headerAction;
@@ -66,12 +68,13 @@ final class ManagerRules {
     void refreshVisibleDetails() {
         items.refreshContent();
         autoTag.refreshContent();
+        amBar.refreshContent();
     }
 
     /** Expands matching Global Settings cards when filtering via search. */
     void filter(String query) {
         String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
-        Group[] sections = {area, spinManager, speed, controls, items, autoTag, screenOverlays};
+        Group[] sections = {area, spinManager, speed, controls, items, autoTag, screenOverlays, amBar};
         if (q.isEmpty()) {
             global.card.setVisibility(View.VISIBLE);
             for (Group g : sections) {
@@ -373,5 +376,14 @@ final class ManagerRules {
         }
         items.update(itemSummary.length() == 0 ? "Bag" : itemSummary.toString(), warn);
         autoTag.update(AutomationManager.autoTagSummaryText(), false);
+        if (!AutomationManager.showActionButton()) {
+            amBar.update(AutomationManager.autoResume() ? "Hidden · Auto-resume" : "Hidden", false, true);
+        } else {
+            int iconCount = AutomationManager.enabledBarIcons().size();
+            String barSummary = "Shown · " + iconCount + (iconCount == 1 ? " icon" : " icons")
+                + " · " + AutomationManager.amBarScale() + "%";
+            if (AutomationManager.autoResume()) barSummary += " · Auto-resume";
+            amBar.update(barSummary, AutomationManager.resumePending(), false);
+        }
     }
 }

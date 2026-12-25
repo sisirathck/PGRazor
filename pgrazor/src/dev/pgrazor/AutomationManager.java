@@ -88,6 +88,7 @@ public final class AutomationManager {
     private static volatile Object dailyOwner;
     private static volatile long walkGeneration;
     private static volatile String lastResult = "";
+    private static long lastAutoResumeAttemptAt;
 
     private static volatile long pausedAt;
     private static final long TARGET_FIRST_WAIT_MS = 5 * 60_000L;
@@ -151,6 +152,10 @@ public final class AutomationManager {
 
     static synchronized void pauseForBackground() {
         if (!active()) return;
+        if (prefs.autoResume()) {
+            prefs.saveResumeSnapshot(prefs.presetActive(), cursor, planCycle);
+            Control.saveSettings();
+        }
         if (!pauseRequested()) togglePause();
         // The game can close native interactions on backgrounding. Keep their
         // completed counts before Control resets the controllers.
@@ -350,6 +355,7 @@ public final class AutomationManager {
     public static void read(Properties p) {
         finishedDashboard = null;
         lastResult = "";
+        lastAutoResumeAttemptAt = 0;
         prefs.read(p);
         autoTag.read(p);
         plan = AutomationManagerPlan.read(p);
@@ -494,9 +500,30 @@ public final class AutomationManager {
         return Control.vgpEnabled() ? Control.vgpStatus() : "Autopilot off";
     }
 
+    static synchronized String liveCycleLabel() {
+        if (!active()) return "";
+        Step step = prefs.activity;
+        if (step == null) return "";
+        int targetCycles = prefs.planCycles();
+        String label = "Cycle " + planCycle + "/" + (targetCycles <= 0 ? "∞" : targetCycles)
+            + " · " + (cursor + 1) + "/" + runPlan.size();
+        if (cursor >= 0 && cursor < activitySets.size()) {
+            SetRun set = activitySets.get(cursor);
+            if (set != null) {
+                label += " · Set " + (set.count - set.remaining + 1) + "/" + set.count;
+            }
+        }
+        return label;
+    }
+
     private static void endPlan(String result) {
         lastResult = result;
-        setActive(false, false, result);
+        setActive(false, false, result, false);
+    }
+
+    private static void endPlanForRecovery(String result) {
+        lastResult = result;
+        setActive(false, false, result, prefs.autoResume());
     }
 
     private static String controllerStatus(AutomationManagerPlan.Kind kind) {
@@ -621,7 +648,7 @@ public final class AutomationManager {
         maintenanceStopping = false;
         prefs.maintenanceActive = false;
         if (Control.engine.walking || AutoGym.maintenanceInterrupted()) {
-            endPlan("Walk interrupted during defender maintenance");
+            endPlanForRecovery("Walk interrupted during defender maintenance");
             return;
         }
         try {
@@ -646,7 +673,7 @@ public final class AutomationManager {
             return;
         }
         if (AutoGym.maintenanceInterrupted()) {
-            endPlan("Walk interrupted during defender maintenance");
+            endPlanForRecovery("Walk interrupted during defender maintenance");
         } else if (expired) {
             maintenanceWalk = null;
             maintenanceStopping = false;
@@ -767,7 +794,7 @@ public final class AutomationManager {
         double startLat = sniperOrigin[0], startLon = sniperOrigin[1];
         sniperOrigin = null;
         if (!Control.canEnable()) {
-            endPlan("Shiny Sniper could not return · location is unavailable");
+            endPlanForRecovery("Shiny Sniper could not return · location is unavailable");
             return;
         }
         Control.event("automation-manager-sniper-return", String.format(java.util.Locale.US,
@@ -871,7 +898,7 @@ public final class AutomationManager {
                     || (kind == AutomationManagerPlan.Kind.RAID && AutoRaid.cleanupFailed())
                     || (kind == AutomationManagerPlan.Kind.MAX && AutoMax.cleanupFailed())) {
                 skipCurrent(controllerStatus(kind));
-                endPlan("Plan stopped · " + lastResult);
+                endPlanForRecovery("Plan stopped · " + lastResult);
                 return;
             }
         }
@@ -926,6 +953,10 @@ public final class AutomationManager {
             activityStarted=activityClock();
             activityAttempts.put(cursor,activityAttempts.getOrDefault(cursor,0)+1);
             prefs.activity = step;
+            if (prefs.autoResume()) {
+                prefs.saveResumeSnapshot(prefs.presetActive(), cursor, planCycle);
+                Control.saveSettings();
+            }
             prefs.dailyRouteActive = false;
             prefs.dailyIncenseActive = false;
             prefs.waitingForActivity = step.kind == AutomationManagerPlan.Kind.ROUTE
@@ -1218,7 +1249,7 @@ public final class AutomationManager {
             } else if (state > 0) nextActivity(null);
         } else if (managerStartedWalk) {
             if (Control.engine.routeGeneration() != walkGeneration) {
-                endPlan("Walk interrupted");
+                endPlanForRecovery("Walk interrupted");
             } else if (walkSpunCount >= spinTarget() || Control.engine.routeDistanceLimitReached()) {
                 Control.stopManagedWalk();
                 finishWalkPass();
@@ -1538,11 +1569,24 @@ public final class AutomationManager {
     static Object sessionToken() { return prefs.sessionToken(); }
 
     public static synchronized void setActive(boolean on) {
-        setActive(on, false, "Plan stopped");
+        setActive(on, false, "Plan stopped", false);
     }
 
     private static void setActive(boolean on, boolean actionPreset, String result) {
+        setActive(on, actionPreset, result, false);
+    }
+
+    private static void setActive(boolean on, boolean actionPreset, String result, boolean preserveResume) {
         if (prefs.active() == on) return;
+        if (!on && preserveResume && prefs.autoResume()) {
+            prefs.saveResumeSnapshot(prefs.presetActive(), cursor, planCycle);
+            Control.saveSettings();
+        } else if (!on) {
+            if (prefs.resumePending()) {
+                prefs.clearResumeSnapshot();
+                Control.saveSettings();
+            }
+        }
         if (on) savedStandaloneWalkSpeedKmh = Control.walkSpeedKmh();
         if (!on && prefs.hasPlan) finishedDashboard = captureActivityDashboard(result);
         if(pausedAt!=0)Control.pauseRouteCommands(false);
@@ -1599,6 +1643,10 @@ public final class AutomationManager {
         }
         prefs.setActive(on, actionPreset);
         if (on) {
+            if (prefs.autoResume()) {
+                prefs.saveResumeSnapshot(actionPreset, cursor, planCycle);
+                Control.saveSettings();
+            }
             if (!actionPreset) prepareRunPlan();
             gymMaintenance = planMaintenance(plan);
             nextMaintenanceCheck = nextMaintenanceVisit = 0;
@@ -1752,6 +1800,109 @@ public final class AutomationManager {
         prefs.setShowActionButton(show);
         Control.saveSettings();
         Control.event("automation-manager-action-button", show ? "ON" : "OFF");
+    }
+
+    public static boolean autoResume() { return prefs.autoResume(); }
+
+    public static synchronized void setAutoResume(boolean on) {
+        prefs.setAutoResume(on);
+        lastAutoResumeAttemptAt = 0;
+        if (on && prefs.active()) {
+            prefs.saveResumeSnapshot(prefs.presetActive(), cursor, planCycle);
+        }
+        Control.saveSettings();
+        Control.event("automation-manager-auto-resume", on ? "ON" : "OFF");
+    }
+
+    public static boolean resumePending() { return prefs.resumePending(); }
+
+    public static boolean amBarExpanded() { return prefs.amBarExpanded(); }
+
+    public static synchronized void setAmBarExpanded(boolean expanded) {
+        prefs.setAmBarExpanded(expanded);
+        Control.saveSettings();
+    }
+
+    public static int amBarScale() { return prefs.amBarScale(); }
+
+    public static synchronized void setAmBarScale(int scale) {
+        prefs.setAmBarScale(scale);
+        Control.saveSettings();
+    }
+
+    public static int amBarAmoledMode() { return prefs.amBarAmoledMode(); }
+
+    public static synchronized void setAmBarAmoledMode(int mode) {
+        prefs.setAmBarAmoledMode(mode);
+        Control.saveSettings();
+    }
+
+    public static List<AutomationManagerPreferences.BarIcon> barIconOrder() {
+        return prefs.barIconOrder();
+    }
+
+    public static List<AutomationManagerPreferences.BarIcon> enabledBarIcons() {
+        return prefs.enabledBarIcons();
+    }
+
+    public static boolean barIconEnabled(AutomationManagerPreferences.BarIcon icon) {
+        return prefs.barIconEnabled(icon);
+    }
+
+    public static synchronized void setBarIconEnabled(AutomationManagerPreferences.BarIcon icon, boolean enabled) {
+        prefs.setBarIconEnabled(icon, enabled);
+        Control.saveSettings();
+    }
+
+    public static synchronized boolean moveBarIcon(int from, int to) {
+        boolean moved = prefs.moveBarIcon(from, to);
+        if (moved) Control.saveSettings();
+        return moved;
+    }
+
+    public static synchronized void resetAmBarDefaults() {
+        prefs.resetAmBarDefaults();
+        Control.saveSettings();
+    }
+
+    public static synchronized void onConnectionLost() {
+        lastAutoResumeAttemptAt = 0;
+        if (!prefs.active()) return;
+        setActive(false, false, "Connection lost · waiting to resume", prefs.autoResume());
+    }
+
+    public static synchronized boolean maybeAutoResume(double[][] poiPoints) {
+        if (!prefs.autoResume() || !prefs.resumePending() || prefs.active()) return false;
+        if (EzDailies.running()) return false;
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (lastAutoResumeAttemptAt != 0 && now - lastAutoResumeAttemptAt < 2500L) return false;
+        lastAutoResumeAttemptAt = now;
+        boolean presetMode = prefs.resumePresetMode();
+        int targetCursor = prefs.resumeCursor();
+        int targetCycle = prefs.resumeCycle();
+        lastResult = "";
+        prepareRunPlan();
+        if (presetMode && runPlan.isEmpty() && !prefs.autoWalkEnabled()) {
+            prefs.clearResumeSnapshot();
+            Control.saveSettings();
+            return false;
+        }
+        setActive(true, presetMode, null, true);
+        planCycle = Math.max(1, targetCycle);
+        cycleMadeProgress = false;
+        if (!runPlan.isEmpty()) {
+            int clamped = Math.max(0, Math.min(runPlan.size() - 1, targetCursor < 0 ? 0 : targetCursor));
+            cursor = clamped - 1;
+            nextActivity(poiPoints);
+        } else if (prefs.autoWalkEnabled()) {
+            awaitingPresetPois = true;
+            autoWalkNote = "Waiting for nearby POIs…";
+            onPresetPois(poiPoints);
+        }
+        syncManagerVgp();
+        Control.event("automation-manager-auto-resume",
+            "RESUMED cycle=" + planCycle + " cursor=" + cursor);
+        return prefs.active();
     }
 
     private static synchronized void applyCurrentWalkSpeed() {

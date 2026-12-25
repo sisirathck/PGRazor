@@ -423,6 +423,260 @@ public final class AutomationManagerDialog {
         };
     }
 
+    private static Runnable buildAmFloatingBarSection(final Activity activity, final Context ui,
+            final LinearLayout container, final Runnable[] refreshRef) {
+        final boolean[] syncing = {false};
+        final Runnable notify = () -> {
+            Control.refreshOverlays();
+            if (refreshRef[0] != null) refreshRef[0].run();
+        };
+
+        final CheckBox showBar = new CheckBox(ui);
+        showBar.setText("Show AM floating bar on screen");
+        showBar.setTextSize(12.5f);
+        showBar.setPadding(Theme.dp(ui, 2), Theme.dp(ui, 4), 0, Theme.dp(ui, 3));
+        container.addView(showBar);
+
+        final CheckBox startExpanded = new CheckBox(ui);
+        startExpanded.setText("Expand bar (show controls & icons)");
+        startExpanded.setTextSize(12.5f);
+        startExpanded.setPadding(Theme.dp(ui, 2), Theme.dp(ui, 2), 0, Theme.dp(ui, 3));
+        container.addView(startExpanded);
+
+        final CheckBox autoResume = new CheckBox(ui);
+        autoResume.setText("Auto-resume previous task");
+        autoResume.setTextSize(12.5f);
+        autoResume.setPadding(Theme.dp(ui, 2), Theme.dp(ui, 2), 0, Theme.dp(ui, 2));
+        container.addView(autoResume);
+
+        final TextView resumeHint = new TextView(ui);
+        resumeHint.setText("Automatically resumes the active AM task after connection loss, unexpected stop, or app restart. Manual Stop clears the saved task.");
+        resumeHint.setTextSize(11f);
+        resumeHint.setPadding(Theme.dp(ui, 8), 0, Theme.dp(ui, 6), Theme.dp(ui, 6));
+        resumeHint.setLineSpacing(Theme.dp(ui, 1.5f), 1.05f);
+        container.addView(resumeHint);
+
+        final TextView[] scaleHeader = sliderHeader(ui, container, "Bar size",
+            AutomationManagerPreferences.AM_BAR_SCALE_MIN + "–" + AutomationManagerPreferences.AM_BAR_SCALE_MAX + "%", 6);
+        final SeekBar scaleSlider = new SeekBar(ui);
+        scaleSlider.setContentDescription("AM floating bar scale");
+        scaleSlider.setMax((AutomationManagerPreferences.AM_BAR_SCALE_MAX
+            - AutomationManagerPreferences.AM_BAR_SCALE_MIN) / AutomationManagerPreferences.AM_BAR_SCALE_STEP);
+        container.addView(scaleSlider);
+
+        final TextView amoledEyebrow = AutomationDesign.eyebrow(ui, "AMOLED quick-button mode");
+        LinearLayout.LayoutParams amoledLblLp = new LinearLayout.LayoutParams(-1, -2);
+        amoledLblLp.topMargin = Theme.dp(ui, 10);
+        amoledLblLp.bottomMargin = Theme.dp(ui, 4);
+        container.addView(amoledEyebrow, amoledLblLp);
+
+        final String[] amoledLabels = {"Minimal", "2D Map", "Ask"};
+        final int[] amoledValues = {
+            AutomationManagerPreferences.AM_BAR_AMOLED_MINIMAL,
+            AutomationManagerPreferences.AM_BAR_AMOLED_MAP,
+            AutomationManagerPreferences.AM_BAR_AMOLED_ASK
+        };
+        int curAmoledIdx = 0;
+        int curAmoledMode = AutomationManager.amBarAmoledMode();
+        for (int i = 0; i < amoledValues.length; i++) if (amoledValues[i] == curAmoledMode) curAmoledIdx = i;
+        final LinearLayout amoledSeg = AutomationDesign.segmentedControl(ui, amoledLabels, curAmoledIdx, idx -> {
+            if (syncing[0]) return;
+            AutomationManager.setAmBarAmoledMode(amoledValues[idx]);
+            notify.run();
+        });
+        container.addView(amoledSeg, new LinearLayout.LayoutParams(-1, -2));
+
+        final TextView iconsEyebrow = AutomationDesign.eyebrow(ui, "Bottom strip icons (show / reorder)");
+        LinearLayout.LayoutParams iconsLblLp = new LinearLayout.LayoutParams(-1, -2);
+        iconsLblLp.topMargin = Theme.dp(ui, 12);
+        iconsLblLp.bottomMargin = Theme.dp(ui, 4);
+        container.addView(iconsEyebrow, iconsLblLp);
+
+        final LinearLayout iconsList = new LinearLayout(ui);
+        iconsList.setOrientation(LinearLayout.VERTICAL);
+        container.addView(iconsList, new LinearLayout.LayoutParams(-1, -2));
+
+        final TextView resetBtn = new TextView(ui);
+        resetBtn.setText("Reset floating bar defaults");
+        resetBtn.setTextSize(12.5f);
+        resetBtn.setTypeface(Theme.medium());
+        resetBtn.setGravity(Gravity.CENTER);
+        resetBtn.setPadding(Theme.dp(ui, 10), Theme.dp(ui, 9), Theme.dp(ui, 10), Theme.dp(ui, 9));
+        resetBtn.setClickable(true);
+        resetBtn.setFocusable(true);
+        LinearLayout.LayoutParams resetLp = new LinearLayout.LayoutParams(-1, -2);
+        resetLp.topMargin = Theme.dp(ui, 8);
+        container.addView(resetBtn, resetLp);
+
+        final String[] lastOrderKey = {""};
+        final Runnable rebuildIcons = new Runnable() {
+            @Override public void run() {
+                List<AutomationManagerPreferences.BarIcon> order = AutomationManager.barIconOrder();
+                iconsList.removeAllViews();
+                for (int i = 0; i < order.size(); i++) {
+                    final int pos = i;
+                    final AutomationManagerPreferences.BarIcon icon = order.get(i);
+                    LinearLayout row = new LinearLayout(ui);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setPadding(Theme.dp(ui, 6), Theme.dp(ui, 4), Theme.dp(ui, 4), Theme.dp(ui, 4));
+                    row.setBackground(AutomationDesign.card(ui, AutomationDesign.tier1Card(), AutomationDesign.tier2Stroke(), 8f));
+                    LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+                    rlp.bottomMargin = Theme.dp(ui, 4);
+
+                    LinearLayout badge = new LinearLayout(ui);
+                    badge.setGravity(Gravity.CENTER);
+                    badge.setBackground(SettingsUi.accentPill(ui));
+                    AmFloatingBar.GlyphView glyph = new AmFloatingBar.GlyphView(ui, AmFloatingBar.GlyphView.glyphForIcon(icon));
+                    glyph.setTint(AutomationDesign.teal());
+                    badge.addView(glyph, new LinearLayout.LayoutParams(Theme.dp(ui, 16), Theme.dp(ui, 16)));
+                    LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(Theme.dp(ui, 28), Theme.dp(ui, 28));
+                    blp.rightMargin = Theme.dp(ui, 8);
+                    row.addView(badge, blp);
+
+                    CheckBox cb = new CheckBox(ui);
+                    cb.setText(icon.label);
+                    cb.setTextSize(12.5f);
+                    cb.setTextColor(AutomationDesign.textPrimary());
+                    cb.setChecked(AutomationManager.barIconEnabled(icon));
+                    cb.setOnCheckedChangeListener((b, checked) -> {
+                        if (syncing[0]) return;
+                        AutomationManager.setBarIconEnabled(icon, checked);
+                        notify.run();
+                    });
+                    row.addView(cb, new LinearLayout.LayoutParams(0, -2, 1f));
+
+                    Button up = new Button(ui);
+                    up.setAllCaps(false);
+                    up.setText("↑");
+                    up.setTextSize(13f);
+                    up.setMinWidth(0);
+                    up.setMinimumWidth(0);
+                    up.setPadding(0, 0, 0, 0);
+                    up.setStateListAnimator(null);
+                    up.setEnabled(pos > 0);
+                    up.setAlpha(pos > 0 ? 1f : 0.35f);
+                    up.setTextColor(AutomationDesign.textPrimary());
+                    up.setBackground(SettingsUi.ripple(AutomationDesign.card(ui, AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 6f)));
+                    up.setOnClickListener(v -> {
+                        if (AutomationManager.moveBarIcon(pos, pos - 1)) {
+                            lastOrderKey[0] = "";
+                            notify.run();
+                        }
+                    });
+                    LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(Theme.dp(ui, 32), Theme.dp(ui, 30));
+                    ulp.rightMargin = Theme.dp(ui, 4);
+                    row.addView(up, ulp);
+
+                    Button down = new Button(ui);
+                    down.setAllCaps(false);
+                    down.setText("↓");
+                    down.setTextSize(13f);
+                    down.setMinWidth(0);
+                    down.setMinimumWidth(0);
+                    down.setPadding(0, 0, 0, 0);
+                    down.setStateListAnimator(null);
+                    down.setEnabled(pos < order.size() - 1);
+                    down.setAlpha(pos < order.size() - 1 ? 1f : 0.35f);
+                    down.setTextColor(AutomationDesign.textPrimary());
+                    down.setBackground(SettingsUi.ripple(AutomationDesign.card(ui, AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 6f)));
+                    down.setOnClickListener(v -> {
+                        if (AutomationManager.moveBarIcon(pos, pos + 1)) {
+                            lastOrderKey[0] = "";
+                            notify.run();
+                        }
+                    });
+                    row.addView(down, new LinearLayout.LayoutParams(Theme.dp(ui, 32), Theme.dp(ui, 30)));
+                    iconsList.addView(row, rlp);
+                }
+            }
+        };
+
+        showBar.setOnCheckedChangeListener((b, checked) -> {
+            if (syncing[0]) return;
+            AutomationManager.setShowActionButton(checked);
+            notify.run();
+        });
+        startExpanded.setOnCheckedChangeListener((b, checked) -> {
+            if (syncing[0]) return;
+            AutomationManager.setAmBarExpanded(checked);
+            notify.run();
+        });
+        autoResume.setOnCheckedChangeListener((b, checked) -> {
+            if (syncing[0]) return;
+            AutomationManager.setAutoResume(checked);
+            notify.run();
+        });
+        scaleSlider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                int scale = AutomationManagerPreferences.AM_BAR_SCALE_MIN
+                    + progress * AutomationManagerPreferences.AM_BAR_SCALE_STEP;
+                ManagerLiveStatus.setText(scaleHeader[1], scale + "%");
+                if (fromUser && !syncing[0]) {
+                    AutomationManager.setAmBarScale(scale);
+                    notify.run();
+                }
+            }
+            public void onStartTrackingTouch(SeekBar bar) {}
+            public void onStopTrackingTouch(SeekBar bar) {}
+        });
+        resetBtn.setOnClickListener(v -> {
+            AutomationManager.resetAmBarDefaults();
+            lastOrderKey[0] = "";
+            notify.run();
+        });
+
+        return () -> {
+            syncing[0] = true;
+            try {
+                showBar.setChecked(AutomationManager.showActionButton());
+                showBar.setTextColor(AutomationDesign.textPrimary());
+                startExpanded.setChecked(AutomationManager.amBarExpanded());
+                startExpanded.setTextColor(AutomationDesign.textPrimary());
+                autoResume.setChecked(AutomationManager.autoResume());
+                autoResume.setTextColor(AutomationDesign.textPrimary());
+                resumeHint.setTextColor(AutomationDesign.textMuted());
+
+                int scale = AutomationManager.amBarScale();
+                int progress = (scale - AutomationManagerPreferences.AM_BAR_SCALE_MIN)
+                    / AutomationManagerPreferences.AM_BAR_SCALE_STEP;
+                if (scaleSlider.getProgress() != progress) scaleSlider.setProgress(progress);
+                scaleHeader[0].setTextColor(AutomationDesign.textPrimary());
+                scaleHeader[1].setTextColor(AutomationDesign.teal());
+                ManagerLiveStatus.setText(scaleHeader[1], scale + "%");
+                AutomationDesign.styleSeekBar(scaleSlider);
+
+                amoledEyebrow.setTextColor(AutomationDesign.textEyebrow());
+                iconsEyebrow.setTextColor(AutomationDesign.textEyebrow());
+                resetBtn.setTextColor(AutomationDesign.teal());
+                resetBtn.setBackground(SettingsUi.ripple(AutomationDesign.tealSoftBackground(ui, 8f)));
+
+                int mode = AutomationManager.amBarAmoledMode();
+                int sel = 0;
+                for (int i = 0; i < amoledValues.length; i++) if (amoledValues[i] == mode) sel = i;
+                amoledSeg.setTag(sel);
+                for (int i = 0; i < amoledSeg.getChildCount(); i++) {
+                    TextView tv = (TextView) amoledSeg.getChildAt(i);
+                    boolean active = i == sel;
+                    tv.setTextColor(active ? AutomationDesign.teal() : AutomationDesign.textMuted());
+                    tv.setTypeface(active ? Theme.medium() : android.graphics.Typeface.DEFAULT);
+                    tv.setBackground(active ? AutomationDesign.card(ui, AutomationDesign.tealSoft(), AutomationDesign.tealSoftStroke(), 6f) : null);
+                }
+
+                StringBuilder key = new StringBuilder();
+                for (AutomationManagerPreferences.BarIcon ic : AutomationManager.barIconOrder()) {
+                    key.append(ic.id).append(AutomationManager.barIconEnabled(ic) ? '+' : '-').append(',');
+                }
+                if (!key.toString().equals(lastOrderKey[0])) {
+                    lastOrderKey[0] = key.toString();
+                    rebuildIcons.run();
+                }
+            } finally {
+                syncing[0] = false;
+            }
+        };
+    }
+
     private static Runnable buildScreenOverlaysSection(final Activity activity, final Context ui,
             final LinearLayout container, final Runnable[] refreshRef, final ManagerRules.Group sectionGroup) {
         final String[] ivModes = {"Off", "Lv · 15/14/12", "Lv · IV", "Lv · IV · 15/14/12", "Lv · IV · 15/14/12 · PvP"};
@@ -1470,6 +1724,11 @@ public final class AutomationManagerDialog {
         LinearLayout overlaysBox = rules.screenOverlays.content;
         rules.screenOverlays.addSearchKeywords("screen overlays display floating button joystick radius am autopilot status keep all transfer moon amoled screenshot native cooldown local time encounter count nearby opacity rewards buddy ep gym slotter feeder catch preview chance berry iv storage egg dark theme scale conceal username positions hide");
         final Runnable refreshScreenOverlays = buildScreenOverlaysSection(activity, ui, overlaysBox, refreshRef, rules.screenOverlays);
+
+        // --- 7. AM floating bar (Tier-2 Card: configurable floating AM bar & auto-resume) ---
+        LinearLayout amBarBox = rules.amBar.content;
+        rules.amBar.addSearchKeywords("am floating bar button widget overlay expand collapse pill scale size amoled minimal 2d map local time preset settings auto resume reconnect disconnect icons");
+        rules.amBar.buildContentOnOpen(() -> buildAmFloatingBarSection(activity, ui, amBarBox, refreshRef));
 
         // =========================================================================
         // D. PLAN PREVIEW AND FIXED DONE BUTTON

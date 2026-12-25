@@ -35,7 +35,7 @@ public final class Pad {
     private GameScreenshot screenshot;
     private boolean launcherMoved;
     private VgpToggle vgpToggle;
-    private AmAction amToggle;
+    private AmFloatingBar amToggle;
     private OverlayDrag amDrag;
     private int appliedUiScale,appliedJoystickRadius;
     private int appliedWindowWidth,appliedWindowHeight;
@@ -245,24 +245,12 @@ public final class Pad {
         panelView.requestApplyInsets();
 
         vgpToggle=new VgpToggle(host);FrameLayout.LayoutParams vgpButtonLayout=new FrameLayout.LayoutParams(dp(54),dp(54),Gravity.TOP|Gravity.LEFT);vgpButtonLayout.leftMargin=dp(12);vgpButtonLayout.topMargin=dp(156);overlays.addView(vgpToggle,vgpButtonLayout);vgpToggle.setOnClickListener(v->{Control.setVgpEnabled(!Control.vgpEnabled());refresh();});vgpToggle.setOnLongClickListener(v->{cycleVgpMode();return true;});
-        amToggle=new AmAction();
+        amToggle=new AmFloatingBar(activity,this::refresh);
         amToggle.setVisibility(View.GONE);
-        FrameLayout.LayoutParams amButtonLayout=new FrameLayout.LayoutParams(dp(244),dp(96),Gravity.TOP|Gravity.LEFT);
+        FrameLayout.LayoutParams amButtonLayout=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.LEFT);
         amButtonLayout.leftMargin=dp(12);amButtonLayout.topMargin=dp(218);overlays.addView(amToggle,amButtonLayout);
-        amToggle.icon.setOnClickListener(v->{
-            if (AutomationManager.active()) {
-                AutomationManager.togglePause();
-            } else {
-                Control.leaseMapPoi();
-                AutomationManager.setPresetEnabled(true, ManagerPois.current().points);
-            }
-            refresh();
-        });
-        amToggle.setOnClickListener(v->AutomationManagerDialog.show(activity));
-        amToggle.copy.setOnClickListener(v->AutomationManagerDialog.show(activity));
         amDrag=OverlayDrag.attach(overlays,amToggle,"automation-manager");
-        amToggle.icon.setOnTouchListener(amDrag);
-        amToggle.copy.setOnTouchListener(amDrag);
+        amToggle.attachDrag(amDrag);
         vgpActivity=text("Autopilot",12,ink());vgpActivity.setPadding(dp(10),dp(6),dp(10),dp(6));vgpActivity.setMaxLines(2);vgpActivity.setEllipsize(android.text.TextUtils.TruncateAt.END);
         FrameLayout.LayoutParams vgpLayout=new FrameLayout.LayoutParams(dp(220),-2,Gravity.TOP|Gravity.LEFT);overlays.addView(vgpActivity,vgpLayout);vgpActivity.setVisibility(View.GONE);
         buddyEmotionStatus=text("EP: waiting",12,ink());buddyEmotionStatus.setPadding(dp(10),dp(6),dp(10),dp(6));buddyEmotionStatus.setMaxLines(3);
@@ -335,7 +323,7 @@ public final class Pad {
             return true;
         });
         screenshotDrag=OverlayDrag.attach(overlays,screenshotButton,"screenshot");
-        handles=new OverlayDrag[]{automationDrag,buddyEmotionDrag,catchChanceDrag,cooldownDrag,encounterDrag,
+        handles=new OverlayDrag[]{amDrag,automationDrag,buddyEmotionDrag,catchChanceDrag,cooldownDrag,encounterDrag,
             gameRoutesDrag,gymFeedDrag,localTimeDrag,nearbyDrag,screenshotDrag,shinyDrag,shundoDrag,transferDrag,vgpDrag};
         stickBanner=text("",24,Color.WHITE);stickBanner.setTypeface(Typeface.DEFAULT_BOLD);stickBanner.setGravity(Gravity.CENTER);stickBanner.setShadowLayer(dp(6),0,dp(2),0xe6000000);stickBanner.setClickable(false);stickBanner.setFocusable(false);stickBanner.setPadding(dp(12),dp(4),dp(12),dp(4));
         FrameLayout.LayoutParams stickBannerLayout=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL);stickBannerLayout.topMargin=dp(64);overlays.addView(stickBanner,stickBannerLayout);stickBanner.setVisibility(View.GONE);
@@ -391,135 +379,6 @@ public final class Pad {
         return running?" Collecting Max Particles at nearby Power Spots.":" Nearby Power Spots on, paused.";
     }
     /** A single draggable control with a stable hit area and live plan and catch status. */
-    private final class AmAction extends LinearLayout {
-        private final TextView title, status, catchStatus;
-        private final View icon;
-        private final LinearLayout copy;
-        private boolean active, paused;
-        private int appearance = -1;
-
-        AmAction() {
-            super(activity);
-            setGravity(Gravity.CENTER_VERTICAL);
-            setPadding(dp(8), dp(5), dp(10), dp(5));
-            setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            setElevation(dp(3));
-            View.AccessibilityDelegate buttonRole = new View.AccessibilityDelegate() {
-                @Override public void onInitializeAccessibilityNodeInfo(View host,
-                        android.view.accessibility.AccessibilityNodeInfo info) {
-                    super.onInitializeAccessibilityNodeInfo(host, info);
-                    info.setClassName(Button.class.getName());
-                }
-            };
-
-            icon = new View(activity) {
-                private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-                private final Path play = new Path();
-                @Override protected void onDraw(Canvas canvas) {
-                    float x = getWidth() / 2f, y = getHeight() / 2f;
-                    paint.setColor(Theme.accentFill());
-                    canvas.drawCircle(x, y, dp(18), paint);
-                    paint.setColor(active && Theme.dark() ? 0xff210806 : Color.WHITE);
-                    float r = dp(6);
-                    if (active && !paused) {
-                        canvas.drawRect(x-r, y-r, x-dp(2), y+r, paint);
-                        canvas.drawRect(x+dp(2), y-r, x+r, y+r, paint);
-                    }
-                    else {
-                        play.reset();
-                        play.moveTo(x-r+dp(1), y-r-dp(1));
-                        play.lineTo(x+r+dp(2), y);
-                        play.lineTo(x-r+dp(1), y+r+dp(1));
-                        play.close();
-                        canvas.drawPath(play, paint);
-                    }
-                }
-            };
-            icon.setAccessibilityDelegate(buttonRole);
-            icon.setFocusable(true);
-            addView(icon, new LinearLayout.LayoutParams(dp(48), dp(48)));
-            copy = new LinearLayout(activity);
-            copy.setOrientation(LinearLayout.VERTICAL);
-            copy.setGravity(Gravity.CENTER_VERTICAL);
-            copy.setAccessibilityDelegate(buttonRole);
-            copy.setFocusable(true);
-            LinearLayout.LayoutParams copyLayout = new LinearLayout.LayoutParams(0, -1, 1);
-            copyLayout.leftMargin = dp(3);
-            addView(copy, copyLayout);
-            title = line(copy, 13, 1);
-            title.setTypeface(Theme.mono(), Typeface.BOLD);
-            status = line(copy, 12, 2);
-            catchStatus = line(copy, 11, 2);
-        }
-
-        private TextView line(LinearLayout parent, int sp, int lines) {
-            TextView view = new TextView(activity);
-            view.setTextSize(sp);
-            view.setIncludeFontPadding(false);
-            view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            view.setMaxLines(lines);
-            view.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            parent.addView(view, new LinearLayout.LayoutParams(-1, -2));
-            return view;
-        }
-
-        void sync(boolean shown) {
-            setVisibility(shown ? View.VISIBLE : View.GONE);
-            if (!shown) return;
-            active = AutomationManager.active();
-            paused = AutomationManager.pauseRequested();
-            int look = (active ? 1 : 0) | (Theme.dark() ? 2 : 0) | (paused ? 4 : 0);
-            if (appearance != look) {
-                appearance = look;
-                GradientDrawable card = rounded(surface(), 16);
-                card.setStroke(dp(1), active ? accent() : Theme.border());
-                setBackground(SettingsUi.ripple(card));
-                title.setTextColor(ink());
-                status.setTextColor(ink());
-                catchStatus.setTextColor(Theme.muted());
-                icon.invalidate();
-            }
-            String action = paused ? "Resume AM" : active ? "Pause AM" : "Start AM";
-            String detail = AutomationManager.liveAction();
-            String catching = active ? catchDetail() : "";
-            setTextIfChanged(title, action);
-            setTextIfChanged(status, detail.isEmpty() ? (active ? "Starting…" : "Ready to start") : detail);
-            setTextIfChanged(catchStatus, catching);
-            catchStatus.setVisibility(catching.isEmpty() ? View.GONE : View.VISIBLE);
-            setDescriptionIfChanged(icon, paused ? "Resume Automation Manager" : active ? "Pause Automation Manager" : "Start Automation Manager");
-            setDescriptionIfChanged(copy, "Open Automation Manager. " + status.getText()
-                + (catching.isEmpty() ? "" : ". " + catching));
-        }
-
-        private String catchDetail() {
-            int catchM = AutomationManager.effectiveAutoAreaCatchRadiusM();
-            int spinM = AutomationManager.effectiveAutoAreaSpinRadiusM();
-            String ranges = (AutomationManager.batchCatchActive() ? "Batch " : "Smart ")
-                + (catchM <= 0 ? "off" : AutomationManager.randomizeCatchAttempt()
-                    ? AutomationManagerPreferences.formatAttemptRadius(catchM) : catchM + " m")
-                + " · Spin "
-                + (spinM <= 0 ? "off" : AutomationManager.randomizeSpinAttempt()
-                    ? AutomationManagerPreferences.formatAttemptRadius(spinM) : spinM + " m");
-            String reason;
-            if (paused) reason = "Plan paused";
-            else if (AutomationManager.cooldownPaused()) reason = "Paused · cooldown";
-            else if (!Control.vgpEnabled()) reason = "Autopilot off";
-            else if (!Control.vgpMapVisible()) reason = "Waiting for map";
-            else if (AutomationManager.autoAreaCatchSuspended()) reason = "Catch paused · Shiny Scanner";
-            else {
-                int lanes = Control.vgpRunningLanes() & 3;
-                String feedback = AutomationManager.batchCatchActive() ? Control.mapCatchLabel() : "";
-                if (!feedback.isEmpty()) reason = feedback;
-                else if (lanes == 0 && (catchM > 0 || spinM > 0)) reason = "Waiting · " + Control.vgpStatus();
-                else if (catchM > 0 && (lanes & 1) == 0) reason = "Catch lane paused";
-                else if (spinM > 0 && (lanes & 2) == 0) reason = "Spin lane paused";
-                else reason = Control.vgpStatus().replace("Nearby Pokemon outside catch range", "Pokémon out of range")
-                    .replace("Watching nearby Pokemon and PokeStops", "Waiting for nearby targets");
-            }
-            return ranges + "\n" + reason;
-        }
-    }
-
     private final class VgpToggle extends View {
         private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint art=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
@@ -670,7 +529,11 @@ public final class Pad {
             view.setY(UiViewportPolicy.resizePosition(y,previousSafe.top,previousSafe.bottom,oldHeight,safe.top,safe.bottom,OverlayDrag.visualHeight(view)));
         }
         placeLauncher(safe);
-        if(handles!=null)for(OverlayDrag drag:handles)drag.fitToBounds(scale);
+        if (handles != null) {
+            for (OverlayDrag drag : handles) {
+                drag.fitToBounds(drag == amDrag ? scale * (AutomationManager.amBarScale() / 100f) : scale);
+            }
+        }
         if(radiusChanged)scheduleJoystickClamp();
         if(encounterBerry!=null)encounterBerry.applyUiScale(scale);
         if(quickMenu!=null)quickMenu.applyScale(scale);
@@ -742,8 +605,12 @@ public final class Pad {
             int wanted=Control.vgpOptionsSetting()&Control.VGP_LANES,running=Control.vgpEnabled()?Control.vgpRunningLanes():0;
             setDescriptionIfChanged(vgpToggle,"Autopilot "+(Control.vgpEnabled()?"on":"off")+" ("+vgpModeLabel(wanted&3)+"); tap to turn "+(Control.vgpEnabled()?"off":"on")+", long press to cycle mode. "+Control.vgpStatus()+powerSpotsDescription());
             int look=(Control.vgpEnabled()?1:0)|(Theme.dark()?2:0)|(wanted<<2)|(running<<6);if(look!=vgpToggleLook){vgpToggleLook=look;vgpToggle.wanted=wanted;vgpToggle.running=running;vgpToggle.invalidate();}}
+        if (AutomationManager.autoResume() && AutomationManager.resumePending()
+                && !AutomationManager.active() && Control.connected()) {
+            AutomationManager.maybeAutoResume(ManagerPois.current().points);
+        }
         if (amToggle != null) amToggle.sync(AutomationManager.showActionButton()
-            && !settings.isVisible() && !(quickMenu != null && quickMenu.isShowing()));
+            && !settings.isVisible() && !(quickMenu != null && quickMenu.isShowing()), amDrag);
         if (AutomationManager.active() && AutomationManager.autoWalkEnabled()) {
             Control.leaseMapPoi();
             ManagerPois snapshot = ManagerPois.current();

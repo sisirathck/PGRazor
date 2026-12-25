@@ -142,11 +142,15 @@ final class ManagerPresets {
     }
 
     void open(Button picker, Runnable update) {
+        openMenu(picker, update);
+    }
+
+    void openMenu(android.view.View anchor, Runnable update) {
         if (AutomationManager.active()) {
-            Toast.makeText(picker.getContext(), "Stop the active session before switching presets.", Toast.LENGTH_SHORT).show();
+            Toast.makeText(anchor.getContext(), "Stop the active session before switching presets.", Toast.LENGTH_SHORT).show();
             return;
         }
-        PopupMenu menu = new PopupMenu(picker.getContext(), picker);
+        PopupMenu menu = new PopupMenu(anchor.getContext(), anchor);
         for (String name : plans.keySet()) {
             String label = name.equals(activeName()) ? "✓  " + name : name;
             menu.getMenu().add(label).setOnMenuItemClickListener(item -> {
@@ -157,7 +161,8 @@ final class ManagerPresets {
                 Control.saveSettings();
                 selected = name;
                 store.edit().putString("selected", name).apply();
-                update.run();
+                Toast.makeText(anchor.getContext(), "Preset: " + name, Toast.LENGTH_SHORT).show();
+                if (update != null) update.run();
                 return true;
             });
         }

@@ -193,6 +193,7 @@ public final class AutomationManagerPlanCyclesTest {
         scheduledConsumablesReleaseRequestsOnSkip();
         scheduledIncenseTimesOutAndKeepsTheSessionMoving();
         randomizedAttemptRadiusRespectsConfiguredMax();
+        amFloatingBarAndAutoResumePreferencesAndLifecycle();
 
         System.out.println("PASS: AM plan cycles and activity dashboard accounting");
     }
@@ -736,5 +737,86 @@ public final class AutomationManagerPlanCyclesTest {
 
         p.setRandomizeRadii(false);
         check(!p.randomizeAttempt(true) && !p.randomizeAttempt(false), "Unchecked toggle disables rolling");
+    }
+
+    private static void amFloatingBarAndAutoResumePreferencesAndLifecycle() {
+        // 1. BarIcon persistence, reorder, toggle, unknown/duplicate handling, scale clamping, defaults
+        AutomationManagerPreferences p = new AutomationManagerPreferences();
+        check(!p.autoResume(), "Auto-resume defaults off");
+        check(p.amBarExpanded(), "AM bar defaults expanded");
+        check(p.amBarScale() == 100, "AM bar defaults 100% scale");
+        check(p.amBarAmoledMode() == AutomationManagerPreferences.AM_BAR_AMOLED_MINIMAL, "AMOLED mode defaults minimal");
+        check(p.enabledBarIcons().size() == AutomationManagerPreferences.BarIcon.values().length,
+            "All core bar icons enabled by default");
+
+        p.setAmBarExpanded(false);
+        p.setAmBarScale(117);
+        check(p.amBarScale() == 115, "Scale snaps to 5% step");
+        p.setAmBarScale(40);
+        check(p.amBarScale() == 80, "Scale clamps min");
+        p.setAmBarScale(250);
+        check(p.amBarScale() == 130, "Scale clamps max");
+        p.setAmBarAmoledMode(AutomationManagerPreferences.AM_BAR_AMOLED_MAP);
+        p.setBarIconEnabled(AutomationManagerPreferences.BarIcon.LOCAL_TIME, false);
+        check(p.moveBarIcon(6, 0), "Move last icon to front succeeds");
+        p.setAutoResume(true);
+
+        Properties saved = new Properties();
+        p.write(saved);
+        AutomationManagerPreferences restored = new AutomationManagerPreferences();
+        restored.read(saved);
+        check(!restored.amBarExpanded() && restored.amBarScale() == 130, "Bar expanded & scale round-trip");
+        check(restored.amBarAmoledMode() == AutomationManagerPreferences.AM_BAR_AMOLED_MAP, "AMOLED mode round-trips");
+        check(restored.autoResume(), "Auto-resume flag round-trips");
+        check(restored.barIconOrder().get(0) == AutomationManagerPreferences.BarIcon.AUTO_RESUME,
+            "Icon reorder round-trips");
+        check(!restored.barIconEnabled(AutomationManagerPreferences.BarIcon.LOCAL_TIME),
+            "Disabled icon stays disabled across reload");
+
+        // Malformed tokens are ignored and missing icons are appended
+        saved.setProperty(AutomationManagerPreferences.KEY_AM_BAR_ICONS_ORDER, "preset,bogus,preset,local_time");
+        saved.setProperty(AutomationManagerPreferences.KEY_AM_BAR_ICONS_ENABLED, "");
+        restored.read(saved);
+        check(restored.barIconOrder().get(0) == AutomationManagerPreferences.BarIcon.PRESET
+            && restored.barIconOrder().size() == AutomationManagerPreferences.BarIcon.values().length,
+            "Order tolerates duplicates and unknown tokens");
+        check(restored.enabledBarIcons().isEmpty(), "Empty enabled list disables all strip icons");
+
+        restored.resetAmBarDefaults();
+        check(restored.amBarExpanded() && restored.amBarScale() == 100
+            && restored.enabledBarIcons().size() == AutomationManagerPreferences.BarIcon.values().length,
+            "Reset restores bar defaults");
+
+        // 2. Auto-resume lifecycle: disconnect saves & resumes at cursor; manual stop & account reset clear
+        AutomationManager.replaceActivities(List.of(activity(Kind.BREAK, 0), activity(Kind.BREAK, 0)));
+        try {
+            AutomationManager.setAutoResume(true);
+            AutomationManager.setPresetEnabled(true, null);
+            AutomationManager.skipActivity();
+            AutomationManager.tickPlan(false);
+            check(AutomationManager.active() && AutomationManager.currentActivity() == 1, "Moved to second activity");
+
+            AutomationManager.onConnectionLost();
+            check(!AutomationManager.active() && AutomationManager.resumePending(),
+                "Connection loss stops runtime while keeping auto-resume snapshot");
+
+            boolean resumed = AutomationManager.maybeAutoResume(null);
+            check(resumed && AutomationManager.active() && AutomationManager.currentActivity() == 1,
+                "Auto-resume restarts at the interrupted second activity");
+
+            AutomationManager.setPresetEnabled(false, null);
+            check(!AutomationManager.active() && !AutomationManager.resumePending(),
+                "Manual stop clears pending auto-resume snapshot");
+            check(!AutomationManager.maybeAutoResume(null), "Will not auto-resume after manual stop");
+
+            // Account switch / explicit resetRuntime clears snapshot too
+            AutomationManager.setPresetEnabled(true, null);
+            AutomationManager.resetRuntime();
+            check(!AutomationManager.resumePending(), "Explicit resetRuntime clears pending auto-resume");
+        } finally {
+            AutomationManager.setAutoResume(false);
+            AutomationManager.stop();
+            AutomationManager.replaceActivities(List.of());
+        }
     }
 }

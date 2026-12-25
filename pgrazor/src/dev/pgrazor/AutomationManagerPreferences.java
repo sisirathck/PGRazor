@@ -47,6 +47,50 @@ public final class AutomationManagerPreferences {
     static final String KEY_PLAN_CYCLES = "automationManagerPlanCycles";
     static final String KEY_SHOW_ACTION_BUTTON = "automationManagerShowActionButton";
     static final String KEY_PAUSE_DURING_COOLDOWN = "automationManagerPauseDuringCooldown";
+    static final String KEY_AUTO_RESUME = "automationManagerAutoResume";
+    static final String KEY_RESUME_PENDING = "automationManagerResumePending";
+    static final String KEY_RESUME_PRESET_MODE = "automationManagerResumePresetMode";
+    static final String KEY_RESUME_CURSOR = "automationManagerResumeCursor";
+    static final String KEY_RESUME_CYCLE = "automationManagerResumeCycle";
+    static final String KEY_AM_BAR_EXPANDED = "automationManagerBarExpanded";
+    static final String KEY_AM_BAR_SCALE = "automationManagerBarScale";
+    static final String KEY_AM_BAR_AMOLED_MODE = "automationManagerBarAmoledMode";
+    static final String KEY_AM_BAR_ICONS_ENABLED = "automationManagerBarIcons";
+    static final String KEY_AM_BAR_ICONS_ORDER = "automationManagerBarIconsOrder";
+
+    public static final int AM_BAR_SCALE_MIN = 80;
+    public static final int AM_BAR_SCALE_MAX = 130;
+    public static final int AM_BAR_SCALE_STEP = 5;
+    public static final int AM_BAR_SCALE_DEFAULT = 100;
+    public static final int AM_BAR_AMOLED_ASK = 0;
+    public static final int AM_BAR_AMOLED_MINIMAL = 1;
+    public static final int AM_BAR_AMOLED_MAP = 2;
+
+    /** Configurable quick-action shortcuts shown in the redesigned AM floating bar. */
+    public enum BarIcon {
+        AM_SETTINGS("am_settings", "AM Settings"),
+        SETTINGS("settings", "Settings"),
+        OVERLAY("overlay", "Screen overlay"),
+        AMOLED("amoled", "AMOLED mode"),
+        LOCAL_TIME("local_time", "Local time"),
+        PRESET("preset", "Change preset"),
+        AUTO_RESUME("auto_resume", "Auto-resume");
+
+        public final String id;
+        public final String label;
+
+        BarIcon(String id, String label) {
+            this.id = id;
+            this.label = label;
+        }
+
+        public static BarIcon fromId(String id) {
+            if (id == null) return null;
+            String clean = id.trim();
+            for (BarIcon icon : values()) if (icon.id.equals(clean)) return icon;
+            return null;
+        }
+    }
 
     volatile AutomationManagerPlan.Step activity;
     volatile boolean hasPlan;
@@ -68,6 +112,17 @@ public final class AutomationManagerPreferences {
     private int planCycles = 0; // 0 = unlimited
     private boolean showActionButton = false;
     private boolean pauseDuringCooldown = true;
+    private boolean autoResume = false;
+    private boolean resumePending = false;
+    private boolean resumePresetMode = false;
+    private int resumeCursor = -1;
+    private int resumeCycle = 1;
+    private boolean amBarExpanded = true;
+    private int amBarScale = AM_BAR_SCALE_DEFAULT;
+    private int amBarAmoledMode = AM_BAR_AMOLED_MINIMAL;
+    private final java.util.List<BarIcon> amBarOrder =
+        new java.util.ArrayList<>(java.util.Arrays.asList(BarIcon.values()));
+    private final java.util.EnumSet<BarIcon> amBarEnabled = java.util.EnumSet.allOf(BarIcon.class);
     private static final String KEY_TRAVEL_CATCH_SPIN = "automationManagerTravelCatchSpin";
     private static final String KEY_TRAVEL_CATCH = "automationManagerTravelCatch";
     private static final String KEY_TRAVEL_SPIN = "automationManagerTravelSpin";
@@ -306,6 +361,12 @@ public final class AutomationManagerPreferences {
             planCycles = 0;
             showActionButton = false;
             pauseDuringCooldown = true;
+            autoResume = false;
+            resumePending = false;
+            resumePresetMode = false;
+            resumeCursor = -1;
+            resumeCycle = 1;
+            resetAmBarDefaults();
             catchAndSpinWhileTraveling = true;
             catchWhileTraveling = true;
             spinWhileTraveling = true;
@@ -349,6 +410,15 @@ public final class AutomationManagerPreferences {
         planCycles = readBounded(p, KEY_PLAN_CYCLES, 0, 999, 0);
         showActionButton = Boolean.parseBoolean(p.getProperty(KEY_SHOW_ACTION_BUTTON, "false"));
         pauseDuringCooldown = Boolean.parseBoolean(p.getProperty(KEY_PAUSE_DURING_COOLDOWN, "true"));
+        autoResume = Boolean.parseBoolean(p.getProperty(KEY_AUTO_RESUME, "false"));
+        resumePending = Boolean.parseBoolean(p.getProperty(KEY_RESUME_PENDING, "false"));
+        resumePresetMode = Boolean.parseBoolean(p.getProperty(KEY_RESUME_PRESET_MODE, "false"));
+        resumeCursor = readBounded(p, KEY_RESUME_CURSOR, -1, 1024, -1);
+        resumeCycle = readBounded(p, KEY_RESUME_CYCLE, 1, 999, 1);
+        amBarExpanded = Boolean.parseBoolean(p.getProperty(KEY_AM_BAR_EXPANDED, "true"));
+        amBarScale = normalizeAmBarScale(readBounded(p, KEY_AM_BAR_SCALE, AM_BAR_SCALE_MIN, AM_BAR_SCALE_MAX, AM_BAR_SCALE_DEFAULT));
+        amBarAmoledMode = readBounded(p, KEY_AM_BAR_AMOLED_MODE, AM_BAR_AMOLED_ASK, AM_BAR_AMOLED_MAP, AM_BAR_AMOLED_MINIMAL);
+        readBarIcons(p.getProperty(KEY_AM_BAR_ICONS_ORDER), p.getProperty(KEY_AM_BAR_ICONS_ENABLED));
         catchAndSpinWhileTraveling = Boolean.parseBoolean(p.getProperty(KEY_TRAVEL_CATCH_SPIN, "true"));
         catchWhileTraveling = Boolean.parseBoolean(p.getProperty(KEY_TRAVEL_CATCH, String.valueOf(catchAndSpinWhileTraveling)));
         spinWhileTraveling = Boolean.parseBoolean(p.getProperty(KEY_TRAVEL_SPIN, String.valueOf(catchAndSpinWhileTraveling)));
@@ -396,6 +466,16 @@ public final class AutomationManagerPreferences {
         p.setProperty(KEY_PLAN_CYCLES, String.valueOf(planCycles));
         p.setProperty(KEY_SHOW_ACTION_BUTTON, String.valueOf(showActionButton));
         p.setProperty(KEY_PAUSE_DURING_COOLDOWN, String.valueOf(pauseDuringCooldown));
+        p.setProperty(KEY_AUTO_RESUME, String.valueOf(autoResume));
+        p.setProperty(KEY_RESUME_PENDING, String.valueOf(resumePending));
+        p.setProperty(KEY_RESUME_PRESET_MODE, String.valueOf(resumePresetMode));
+        p.setProperty(KEY_RESUME_CURSOR, Integer.toString(resumeCursor));
+        p.setProperty(KEY_RESUME_CYCLE, Integer.toString(resumeCycle));
+        p.setProperty(KEY_AM_BAR_EXPANDED, String.valueOf(amBarExpanded));
+        p.setProperty(KEY_AM_BAR_SCALE, Integer.toString(amBarScale));
+        p.setProperty(KEY_AM_BAR_AMOLED_MODE, Integer.toString(amBarAmoledMode));
+        p.setProperty(KEY_AM_BAR_ICONS_ORDER, formatBarIcons(amBarOrder));
+        p.setProperty(KEY_AM_BAR_ICONS_ENABLED, formatBarIcons(enabledBarIconsLocked()));
         p.setProperty(KEY_TRAVEL_CATCH_SPIN, String.valueOf(catchWhileTraveling && spinWhileTraveling));
         p.setProperty(KEY_TRAVEL_CATCH, String.valueOf(catchWhileTraveling));
         p.setProperty(KEY_TRAVEL_SPIN, String.valueOf(spinWhileTraveling));
@@ -483,6 +563,133 @@ public final class AutomationManagerPreferences {
 
     public synchronized void setShowActionButton(boolean show) {
         showActionButton = show;
+    }
+
+    public synchronized boolean autoResume() { return autoResume; }
+    public synchronized void setAutoResume(boolean on) {
+        autoResume = on;
+        if (!on) clearResumeSnapshot();
+    }
+
+    synchronized boolean resumePending() { return resumePending; }
+    synchronized boolean resumePresetMode() { return resumePresetMode; }
+    synchronized int resumeCursor() { return resumeCursor; }
+    synchronized int resumeCycle() { return resumeCycle; }
+
+    synchronized void saveResumeSnapshot(boolean presetMode, int cursor, int cycle) {
+        resumePending = true;
+        resumePresetMode = presetMode;
+        resumeCursor = Math.max(-1, cursor);
+        resumeCycle = Math.max(1, Math.min(999, cycle));
+    }
+
+    synchronized void clearResumeSnapshot() {
+        resumePending = false;
+        resumePresetMode = false;
+        resumeCursor = -1;
+        resumeCycle = 1;
+    }
+
+    public synchronized boolean amBarExpanded() { return amBarExpanded; }
+    public synchronized void setAmBarExpanded(boolean expanded) { amBarExpanded = expanded; }
+
+    public synchronized int amBarScale() { return amBarScale; }
+    public synchronized void setAmBarScale(int scale) { amBarScale = normalizeAmBarScale(scale); }
+
+    public static int normalizeAmBarScale(int scale) {
+        int clamped = Math.max(AM_BAR_SCALE_MIN, Math.min(AM_BAR_SCALE_MAX, scale));
+        int offset = clamped - AM_BAR_SCALE_MIN;
+        int snapped = Math.round((float) offset / AM_BAR_SCALE_STEP) * AM_BAR_SCALE_STEP;
+        return Math.max(AM_BAR_SCALE_MIN, Math.min(AM_BAR_SCALE_MAX, AM_BAR_SCALE_MIN + snapped));
+    }
+
+    public synchronized int amBarAmoledMode() { return amBarAmoledMode; }
+    public synchronized void setAmBarAmoledMode(int mode) {
+        if (mode < AM_BAR_AMOLED_ASK || mode > AM_BAR_AMOLED_MAP) {
+            throw new IllegalArgumentException("Invalid AMOLED bar mode");
+        }
+        amBarAmoledMode = mode;
+    }
+
+    public static String formatAmBarAmoledMode(int mode) {
+        if (mode == AM_BAR_AMOLED_MAP) return "2D Map";
+        if (mode == AM_BAR_AMOLED_ASK) return "Ask";
+        return "Minimal";
+    }
+
+    public synchronized java.util.List<BarIcon> barIconOrder() {
+        return new java.util.ArrayList<>(amBarOrder);
+    }
+
+    public synchronized java.util.List<BarIcon> enabledBarIcons() {
+        return enabledBarIconsLocked();
+    }
+
+    private java.util.List<BarIcon> enabledBarIconsLocked() {
+        java.util.List<BarIcon> out = new java.util.ArrayList<>();
+        for (BarIcon icon : amBarOrder) if (amBarEnabled.contains(icon)) out.add(icon);
+        return out;
+    }
+
+    public synchronized boolean barIconEnabled(BarIcon icon) {
+        return icon != null && amBarEnabled.contains(icon);
+    }
+
+    public synchronized void setBarIconEnabled(BarIcon icon, boolean enabled) {
+        if (icon == null) return;
+        if (enabled) amBarEnabled.add(icon);
+        else amBarEnabled.remove(icon);
+    }
+
+    public synchronized boolean moveBarIcon(int from, int to) {
+        if (from < 0 || from >= amBarOrder.size() || to < 0 || to >= amBarOrder.size() || from == to) return false;
+        BarIcon moved = amBarOrder.remove(from);
+        amBarOrder.add(to, moved);
+        return true;
+    }
+
+    public synchronized void resetAmBarDefaults() {
+        amBarExpanded = true;
+        amBarScale = AM_BAR_SCALE_DEFAULT;
+        amBarAmoledMode = AM_BAR_AMOLED_MINIMAL;
+        amBarOrder.clear();
+        amBarOrder.addAll(java.util.Arrays.asList(BarIcon.values()));
+        amBarEnabled.clear();
+        amBarEnabled.addAll(java.util.Arrays.asList(BarIcon.values()));
+    }
+
+    private void readBarIcons(String rawOrder, String rawEnabled) {
+        amBarOrder.clear();
+        if (rawOrder != null && !rawOrder.trim().isEmpty()) {
+            for (String token : rawOrder.split(",")) {
+                BarIcon icon = BarIcon.fromId(token);
+                if (icon != null && !amBarOrder.contains(icon)) amBarOrder.add(icon);
+            }
+        }
+        for (BarIcon icon : BarIcon.values()) {
+            if (!amBarOrder.contains(icon)) amBarOrder.add(icon);
+        }
+        amBarEnabled.clear();
+        if (rawEnabled == null) {
+            amBarEnabled.addAll(java.util.Arrays.asList(BarIcon.values()));
+        } else if (!rawEnabled.trim().isEmpty()) {
+            for (String token : rawEnabled.split(",")) {
+                BarIcon icon = BarIcon.fromId(token);
+                if (icon != null) amBarEnabled.add(icon);
+            }
+        }
+    }
+
+    static String formatBarIcons(java.util.Collection<BarIcon> icons) {
+        StringBuilder sb = new StringBuilder();
+        if (icons != null) {
+            for (BarIcon icon : icons) {
+                if (icon == null) continue;
+                if (sb.length() > 0) sb.append(',');
+                sb.append(icon.id);
+            }
+        }
+        return sb.toString();
     }
 
     public synchronized int savedWalkSpeedKmh() {

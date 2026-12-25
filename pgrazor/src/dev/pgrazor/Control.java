@@ -1610,7 +1610,7 @@ public final class Control {
         }
     }
     public static void checkLease() {
-        if(!connected() && !leaseExpired) { leaseExpired=true; cameraSampleRequest.set(false); invalidateQuickBallOutcome(); invalidateCameraHeading("Connection lost"); suspendMotion(); saveState(); connection="Adapter heartbeat late - suspended"; event("heartbeat-expired","Runtime suspended; saved enabled preference unchanged"); }
+        if(!connected() && !leaseExpired) { leaseExpired=true; cameraSampleRequest.set(false); invalidateQuickBallOutcome(); invalidateCameraHeading("Connection lost"); if (AutomationManager.autoResume() && !AutomationManager.hasPausedWalk()) AutomationManager.onConnectionLost(); suspendMotion(); saveState(); connection="Adapter heartbeat late - suspended"; event("heartbeat-expired","Runtime suspended; saved enabled preference unchanged"); }
     }
     public static boolean connected() { return !instrumented || android.os.SystemClock.elapsedRealtime() <= leaseDeadline; }
     /** Shared host gate: foreground, with a ready backend whose connection lease is still live. */
@@ -1708,7 +1708,7 @@ public final class Control {
         bagStock=new BagStock(lastBag.total,lastBag.capacity,0);
         catalogAt=0;
         engine.pause(); backendReady = false;
-        AutomationManager.resetRuntime();
+        AutomationManager.onConnectionLost();
         setQuickSummaryReady(false,"Catch summary support disconnected");
         setQuickBallReady(false,"Ball animation support disconnected");
         invalidateCameraHeading("Adapter disconnected");
@@ -1821,6 +1821,7 @@ public final class Control {
         }
         LocationState.capture(engine, desiredEnabled).restoreStationary(engine, canEnable(), foreground);
         event("state-activation", reason + "; desiredEnabled=" + desiredEnabled + "; runtimeEnabled=" + engine.enabled + "; stationary");
+        if (hostLive()) AutomationManager.maybeAutoResume(ManagerPois.current().points);
     }
 
     /** A moving checkpoint is queued at most once per second; explicit controls call saveState directly. */
