@@ -45,6 +45,7 @@ PgrBootBinding boot{};
 bool ready=false,busy=false,tried=false;
 std::atomic<bool> enabled{false},faulted{false};
 std::atomic<bool> egg_inventory_enabled{false};
+std::atomic<bool> automation_enabled{false};
 std::atomic<bool> friend_egg_enabled{false};
 // An imported PTC account is waiting to sign in: tap the game's sign-in screens through to PTC.
 std::atomic<int> login_mode{0};  // 0 off, 1 as a returning player, 2 as a new player
@@ -142,20 +143,20 @@ struct DismissKind{
  const char *button=nullptr;void *action=nullptr;
 };
 void *weekly_buttons=nullptr,*weekly_alpha=nullptr,*weekly_interactable=nullptr;
-DismissKind dismiss_kinds[]={{"Niantic.Holoholo.Map","SpeedModal","speed-warning",false,nullptr},
+DismissKind dismiss_kinds[]={{"Niantic.Holoholo.Map","SpeedModal","speed-warning",false,nullptr,PopupScope::CutscenesOrAutomation},
  {"Niantic.Holoholo.UI","LevelUpV3GuiController","level-up",true,nullptr},
- {"Niantic.Holoholo.UI","BadgeAwardGuiController","medal",false,nullptr},
- {"Niantic.Holoholo.UI","BadgeIncrementGuiController","medal-tier",false,nullptr},
- {"Niantic.Holoholo.GymBadges","GymBadgeAwardGuiController","gym-badge",false,nullptr},
- {"Niantic.Holoholo.BgMode.UI","WeeklyFitnessDialog","weekly-fitness",false,nullptr},
+ {"Niantic.Holoholo.UI","BadgeAwardGuiController","medal",false,nullptr,PopupScope::CutscenesOrAutomation},
+ {"Niantic.Holoholo.UI","BadgeIncrementGuiController","medal-tier",false,nullptr,PopupScope::CutscenesOrAutomation},
+ {"Niantic.Holoholo.GymBadges","GymBadgeAwardGuiController","gym-badge",false,nullptr,PopupScope::CutscenesOrAutomation},
+ {"Niantic.Holoholo.BgMode.UI","WeeklyFitnessDialog","weekly-fitness",false,nullptr,PopupScope::CutscenesOrAutomation},
  // The "Weather Warning" modal shown while the area has a weather alert: read-only advice.
- {"Niantic.Holoholo.UI","WeatherWarningModalDialog","weather-warning",false,nullptr},
+ {"Niantic.Holoholo.UI","WeatherWarningModalDialog","weather-warning",false,nullptr,PopupScope::CutscenesOrAutomation},
  // Only the regional introduction. The stamp minigame and reward screens are interactive.
  {"Niantic.Holoholo.UI","NewStampCollectionGuiController","stamp-rally-intro",false,nullptr,PopupScope::CutscenesOrAutomation},
  // Experiment: the one screen behind every "feature unlocked" card ("New level unlocks" after a
  // level-up, "Trading Unlocked", ...). Closed through the same GuiController.Dismiss as the others.
  // Not yet known: whether every caller treats that as the card having been read.
- {"Niantic.Holoholo.Tutorial","ComposableTutorialGuiController","unlock-card",false,nullptr},
+ {"Niantic.Holoholo.Tutorial","ComposableTutorialGuiController","unlock-card",false,nullptr,PopupScope::CutscenesOrAutomation},
  // Only the unsolicited prompts. The news reader, player profile and group picker belong to the player.
  {"Niantic.Holoholo.UI.News","NewsStartupEntryGuiController","startup-news",false,nullptr,PopupScope::Automation},
  {"","NewChallengeModal","weekly-challenge",false,nullptr,PopupScope::Automation},
@@ -252,6 +253,9 @@ int32_t inventory_default_context=-1;
 uintptr_t pending_inventory=0;uint64_t inventory_settled=0,inventory_clicked_at=0;
 uint64_t inventory_since=0;bool inventory_opened=false;
 const char *inventory_wait="not-sampled";
+constexpr uint64_t kAmInventoryIdleMs=8000;
+uintptr_t am_inventory=0;uint64_t am_inventory_since=0,am_inventory_clicked_at=0;
+int32_t am_inventory_tab=-1;bool am_inventory_given_up=false;
 constexpr uint64_t kPopupWatchMs=15000;
 // The power-up animation on a Pokemon's page. PokemonInfoPanel.cift (obfuscated) handles the server's
 // UpgradePokemonOutProto and starts the panel's own power-up coroutine, which paces each step (model
@@ -723,8 +727,6 @@ void advance_inventory(){
   if(index<0||index>=inventory_value<int32_t>(inventory_child_count,content)){inventory_wait_for("tab-index-invalid",state);return;}
   void *args[]={&index};void *selected=invoke(inventory_child,content,args);
   if(!selected){inventory_wait_for("selected-tab-missing",state);return;}
-  void *child_args[]={selected};void *boxed=invoke(inventory_is_child,page_transform,child_args);
-  if(!boxed||!*static_cast<bool*>(fn<void*(*)(void*)>(boot.runtime.object_unbox)(boxed))){inventory_release("user-left-eggs-tab",state);return;}
   if(!inventory_settled){inventory_settled=now;return;}
   if(now-inventory_settled<250)return;
   inventory_clicked_at=now;
@@ -732,6 +734,59 @@ void advance_inventory(){
   event("{\"phase\":\"skipped\",\"kind\":\"egg-inventory\",\"reason\":\"post-hatch-egg-skip\"}");
  }catch(const Failure &f){inventory_release("managed-call-failed");status("warning",std::string("Egg inventory left for manual close: ")+f.where);}
  catch(...){inventory_release("native-failure");status("warning","Egg inventory left for manual close");}
+}
+void release_am_inventory(){
+ if(am_inventory)fn<void(*)(uintptr_t)>(boot.runtime.gchandle_free)(am_inventory);
+ am_inventory=0;am_inventory_since=am_inventory_clicked_at=0;am_inventory_tab=-1;am_inventory_given_up=false;
+}
+void advance_am_inventory(){
+ if(!automation_enabled.load(std::memory_order_acquire)||!live_tick()||!inventory_class||!inventory_close||!gui_state){
+  if(am_inventory)release_am_inventory();
+  return;
+ }
+ try{
+  void *top=pgr_menu_open_top_gui();
+  void *tracked=am_inventory?fn<void*(*)(uintptr_t)>(boot.runtime.gchandle_get_target)(am_inventory):nullptr;
+  if(top&&tracked&&top==tracked){
+   const int state=int_field(tracked,gui_state);
+   if(state!=2){release_am_inventory();return;}
+   if(am_inventory_given_up)return;
+   const uint64_t now=clock_ms();
+   if(am_inventory_clicked_at){
+    if(now-am_inventory_clicked_at>3000){
+     am_inventory_given_up=true;
+     status("warning","Pokemon inventory stayed open during Automation Manager");
+    }
+    return;
+   }
+   if(!inventory_value<bool>(inventory_active,tracked)||!inventory_value<bool>(inventory_top,tracked)||
+      !inventory_value<bool>(inventory_visible,tracked)||
+      inventory_value<int32_t>(inventory_context,tracked)!=inventory_default_context){
+    am_inventory_since=now;return;
+   }
+   void *tabs=object_field(tracked,inventory_tabs);
+   if(tabs){
+    const float distance=inventory_value<float>(inventory_tab_distance,tabs);
+    const int32_t index=inventory_value<int32_t>(inventory_tab_index,tabs);
+    if(inventory_value<bool>(inventory_tab_dragging,tabs)||!std::isfinite(distance)||std::fabs(distance)>0.01f||
+       index!=am_inventory_tab){
+     am_inventory_tab=index;am_inventory_since=now;return;
+    }
+   }
+   if(now-am_inventory_since<kAmInventoryIdleMs)return;
+   am_inventory_clicked_at=now;
+   invoke(inventory_close,tracked);
+   event("{\"phase\":\"skipped\",\"kind\":\"egg-inventory\",\"reason\":\"am-idle-inventory-close\"}");
+   return;
+  }
+  if(am_inventory)release_am_inventory();
+  if(!top||klass(top)!=inventory_class||int_field(top,gui_state)!=2)return;
+  const uintptr_t h=fn<uintptr_t(*)(void*,int)>(boot.runtime.gchandle_new)(top,0);
+  if(!h)return;
+  am_inventory=h;am_inventory_since=clock_ms();am_inventory_clicked_at=0;am_inventory_given_up=false;
+  void *tabs=object_field(top,inventory_tabs);
+  am_inventory_tab=tabs?inventory_value<int32_t>(inventory_tab_index,tabs):-1;
+ }catch(...){release_am_inventory();}
 }
 bool levelup_screen_ready(void *screen,void *canvas_field,void *visibility_field){
  if(!screen)return false;
@@ -1639,6 +1694,7 @@ void pgr_cutscene_skip_tick(uint64_t tid,const PgrSharedMetadataOutput *,bool gy
  owner.store(tid,std::memory_order_release);last_tick.store(clock_ms(),std::memory_order_release);
  const SkipPolicy policy=configured();const bool on=policy.cutscenes;
  enabled.store(on,std::memory_order_release);egg_inventory_enabled.store(policy.inventory,std::memory_order_release);
+ automation_enabled.store(policy.automation,std::memory_order_release);
  friend_egg_enabled.store(policy.friend_egg,std::memory_order_release);
  login_mode.store(policy.login,std::memory_order_release);
  if(!on)release_pokemon_info();
@@ -1655,7 +1711,8 @@ void pgr_cutscene_skip_tick(uint64_t tid,const PgrSharedMetadataOutput *,bool gy
  if(pending_tap_count){if(on||policy.login)advance_taps();else release_taps();}
  if(pending_friend){if(on||policy.friend_egg)advance_friend();else release_friend();}
  if(pending_xp_award){if(on)advance_xp_award();else release_xp_award();}
- if(pending_inventory)advance_inventory();
+ if(pending_inventory){advance_inventory();if(am_inventory)release_am_inventory();}
+ else advance_am_inventory();
  if(on&&ready&&!faulted.load(std::memory_order_acquire))mark_safety_seen();
  if((!on&&!policy.inventory&&!policy.friend_egg&&!policy.login&&!policy.automation)||tried||faulted.load(std::memory_order_acquire))return;
  tried=true;
@@ -1666,7 +1723,8 @@ void pgr_cutscene_skip_tick(uint64_t tid,const PgrSharedMetadataOutput *,bool gy
  catch(...){faulted.store(true,std::memory_order_release);status("error","Skip cutscenes unavailable: native failure");}
 }
 void pgr_cutscene_skip_stop(uint64_t tid){
- enabled.store(false,std::memory_order_release);egg_inventory_enabled.store(false,std::memory_order_release);last_tick.store(0,std::memory_order_release);
+ enabled.store(false,std::memory_order_release);egg_inventory_enabled.store(false,std::memory_order_release);
+ automation_enabled.store(false,std::memory_order_release);last_tick.store(0,std::memory_order_release);
  // No more ticks: a dialogue already bypassed must not be left waiting for one.
  if(!busy&&tid&&tid==uint64_t(gettid())&&tid==owner.load(std::memory_order_acquire)){
   if(pending_dialog)finish_dialog();
@@ -1678,6 +1736,7 @@ void pgr_cutscene_skip_stop(uint64_t tid){
   if(pending_friend)release_friend();
   if(pending_xp_award)release_xp_award();
   if(pending_inventory)release_inventory();
+ if(am_inventory)release_am_inventory();
   if(pending_raid){
    // Keep roots on restoration failure; the next valid tick retries without advancing the sequence.
    raid_recovering=true;

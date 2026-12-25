@@ -364,11 +364,11 @@ int main(){
  for(auto &kind:dismiss_kinds){
   if(kind.scope!=PopupScope::CutscenesOrAutomation)continue;
   ++rally_kinds;
-  assert(std::string(kind.ns)=="Niantic.Holoholo.UI"&&std::string(kind.name)=="NewStampCollectionGuiController");
-  assert(std::string(kind.event)=="stamp-rally-intro"&&!kind.button&&!kind.step);
+  assert(!kind.button&&!kind.step);
   int rally_class=0;kind.klass=&rally_class;
   for(const char *config:{"K3|1|0|0","K6|0|0|0|0|1","K6|1|0|0|0|1"}){
    wire_gym();
+   kind.klass=&rally_class;
    Obj intro,layer;intro.cls=&rally_class;intro.base=&layer;
    top_prompt=&intro;session_tick("K3|0|0|0");
    hook_gui_open(&intro,nullptr);session_tick("K3|0|0|0");
@@ -379,6 +379,7 @@ int main(){
    top_prompt=nullptr;intro.state=0;session_tick(config);cleared();
   }
   wire_gym();
+  kind.klass=&rally_class;
   Obj intro,layer;intro.cls=&rally_class;intro.base=&layer;intro.state=1;
   session_tick("K3|1|0|0");hook_gui_open(&intro,nullptr);
   assert(pending_popup_count==1&&layer.alpha==0&&!intro.taps);
@@ -387,8 +388,8 @@ int main(){
   top_prompt=nullptr;intro.state=0;session_tick("K3|0|0|0");cleared();
   kind.klass=nullptr;
  }
- assert(rally_kinds==1);
- std::puts("PASS Stamp Rally intro: general Skip cutscenes, automation, late enable, disabled manual play and one dismissal across both paths");
+ assert(rally_kinds==8);
+ std::puts("PASS read-only popups (medals, badges, warnings, unlock cards, Stamp Rally intro): general Skip cutscenes, automation, late enable, disabled manual play and one dismissal across both paths");
  // A startup or lobby prompt may already be open. Only an active automation
  // may dismiss it, even if Skip cutscenes is on when it first opens.
  int prompts=0,weekly_actions=0;
@@ -607,8 +608,20 @@ int main(){
  inv.state=2;settle_inventory();assert(inv.taps==1);release_inventory();cleared();
  wire_inventory();inv.top=false;advance_inventory();inventory_since=clock_ms()-3001;settle_inventory();
  assert(!pending_inventory&&inv.taps==0&&contains("readiness-timeout")&&contains("covered-by-another-gui"));cleared();
- wire_inventory();content.selected=&other;settle_inventory();assert(inv.taps==0); // Pokemon/Tags
- content.selected=&selected;settle_inventory();assert(!pending_inventory&&inv.taps==0);cleared();
+ wire_inventory();content.selected=&other;settle_inventory();assert(inv.taps==1&&contains("post-hatch-egg-skip")); // closes even on Pokemon/Hatched tab
+ release_inventory();cleared();
+ // AM idle-return guard: off leaves manual inventory open; active AM closes after idle window without spamming.
+ wire_inventory(false);top_prompt=&inv;
+ automation_enabled.store(false);advance_am_inventory();am_inventory_since=clock_ms()-kAmInventoryIdleMs-1;advance_am_inventory();
+ assert(!am_inventory&&inv.taps==0);
+ automation_enabled.store(true);advance_am_inventory();assert(am_inventory&&inv.taps==0);
+ am_inventory_since=clock_ms()-kAmInventoryIdleMs-1;tab.dragging=true;advance_am_inventory();assert(inv.taps==0);
+ tab.dragging=false;am_inventory_since=clock_ms()-kAmInventoryIdleMs-1;tab.index=1;advance_am_inventory();assert(inv.taps==0);
+ am_inventory_since=clock_ms()-kAmInventoryIdleMs-1;advance_am_inventory();assert(inv.taps==1&&contains("am-idle-inventory-close"));
+ am_inventory_clicked_at=clock_ms()-3001;advance_am_inventory();assert(am_inventory_given_up&&inv.taps==1);
+ advance_am_inventory();assert(inv.taps==1); // never retries the same stuck controller
+ top_prompt=nullptr;advance_am_inventory();assert(!am_inventory);
+ automation_enabled.store(false);cleared();
  wire_inventory();tab.dragging=true;settle_inventory();assert(!pending_inventory&&inv.taps==0);cleared();
  wire_inventory();tab.distance=0.5f;settle_inventory();assert(inv.taps==0);
  tab.distance=0;inv.context=3;settle_inventory();assert(inv.taps==0); // remote trade
