@@ -41,6 +41,13 @@ public final class ResearchSettings {
     public static String config() { return preferences.config(); }
     static boolean automating() { return preferences.automating(); }
 
+    /** Enables all Research options and ticks all catalog tasks, saves settings, and returns the ticked task count. */
+    static int enableAllAndSave() {
+        int count = preferences.enableAllAndSelectAll();
+        Control.saveSettings();
+        return count;
+    }
+
     /** Native "research" events: the observed catalog, or one request result. */
     public static void publish(String detail) {
         try {

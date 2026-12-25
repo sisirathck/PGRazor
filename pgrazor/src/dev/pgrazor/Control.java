@@ -1883,7 +1883,7 @@ public final class Control {
         }
         saveState();
     }
-    static final int DEFAULT_PROFILE_VERSION = 1;
+    static final int DEFAULT_PROFILE_VERSION = 2;
     private static boolean darkTheme=true, acrylicUi=false, quickMenuIconsOnly=false, joystickVisible=false;
     // Visibility only. Bits are stable menu-entry IDs, independent of feature settings.
     private static volatile int quickMenuHidden;
@@ -2090,7 +2090,8 @@ public final class Control {
             boolean migratedDefaults=false;
             try(FileInputStream in=settingsFile.openRead()) {
                 Properties p=new Properties(); p.load(in);
-                if(boundedSetting(p,"defaultProfileVersion",100)<DEFAULT_PROFILE_VERSION) {
+                int profileVersion=boundedSetting(p,"defaultProfileVersion",100);
+                if(profileVersion<1) {
                     // One-time migration/reset to the new Automation Manager default setup.
                     Properties fresh=new Properties();
                     String savedPlan=p.getProperty(AutomationManagerPlan.KEY);
@@ -2098,6 +2099,11 @@ public final class Control {
                     String savedCatalog=p.getProperty("itemCatalog");
                     if(savedCatalog!=null)fresh.setProperty("itemCatalog",savedCatalog);
                     p=fresh;
+                    migratedDefaults=true;
+                }
+                if(profileVersion<DEFAULT_PROFILE_VERSION) {
+                    // v2: enable "Prioritize catching Pokémon when bag is full" once for existing profiles.
+                    p.setProperty(AutomationManagerPreferences.KEY_PRIO_CATCH_ENABLED,"true");
                     migratedDefaults=true;
                 }
                 SmartCatchSettings.read(p);

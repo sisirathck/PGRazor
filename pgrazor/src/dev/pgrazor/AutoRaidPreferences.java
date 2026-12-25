@@ -24,7 +24,7 @@ public final class AutoRaidPreferences {
 
     public static final int MAX_BOSSES = 200, MIN_BOSS_ID = 1, MAX_BOSS_ID = 2000;
     public static final int MAX_RAIDS_DEFAULT = 5, MAX_RAIDS_MIN = 1, MAX_RAIDS_MAX = 300;
-    public static final int MIN_PLAYERS_DEFAULT = 1, MIN_PLAYERS_MIN = 1, MIN_PLAYERS_MAX = 20;
+    public static final int MIN_PLAYERS_DEFAULT = 10, MIN_PLAYERS_MIN = 1, MIN_PLAYERS_MAX = 20;
     public static final int WAIT_DEFAULT = 60, WAIT_MIN = 15, WAIT_MAX = 120;
 
     /** Allowed distance limits in kilometres; 0 is no limit. */
@@ -34,7 +34,7 @@ public final class AutoRaidPreferences {
     public static final int BERRY_NONE = 0, BERRY_RAZZ = 701, BERRY_GOLDEN_RAZZ = 706;
 
     /** Tier filter bitmask; {@link #TIER_ANY} joins any tier. */
-    public int tierMask = TIER_ANY;
+    public int tierMask = TIER_FIVE_STAR;
     /** Canonical comma-separated National Dex IDs (sorted, unique, 1-2000); empty joins any boss. */
     public String bosses = "";
     /**
@@ -214,7 +214,7 @@ public final class AutoRaidPreferences {
 
     /** Reads every field independently, falling back to its default when the stored value is malformed. */
     public synchronized void read(Properties p) {
-        tierMask = number(p, "TierMask", TIER_ANY, 0, TIER_MASK_ALL);
+        tierMask = number(p, "TierMask", TIER_FIVE_STAR, 0, TIER_MASK_ALL);
         try { bosses = normalizeBosses(p.getProperty("autoRaidBosses", "")); }
         catch (IllegalArgumentException e) { bosses = ""; }
         try { bossLimits = normalizeBossLimits(p.getProperty("autoRaidBossLimits", ""), bosses); }

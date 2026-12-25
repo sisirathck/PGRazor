@@ -149,6 +149,26 @@ public final class ResearchPreferences {
         if (next.size() > MAX_TEMPLATES) throw new IllegalArgumentException("Select at most " + MAX_TEMPLATES + " tasks.");
         selected.addAll(templates);
     }
+    /** Enables every Research option (including auto-delete) and ticks all catalog tasks (up to {@link #MAX_TEMPLATES}). */
+    public synchronized int enableAllAndSelectAll() {
+        claim = true;
+        claimSpecial = true;
+        claimTimed = true;
+        claimOther = true;
+        tasks = true;
+        taskSnapshot = true;
+        taskThrow = true;
+        taskBerry = true;
+        taskEvolve = true;
+        remove = true;
+        catchEncounters = true;
+        selected.clear();
+        for (String template : catalog.keySet()) {
+            if (selected.size() >= MAX_TEMPLATES) break;
+            selected.add(template);
+        }
+        return selected.size();
+    }
     /** Adds or refreshes one observed task. Returns true when the stored catalog changed. */
     public synchronized boolean observe(String template, String task, String reward, String category) {
         if (!validTemplate(template)) return false;

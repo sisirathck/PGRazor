@@ -49,6 +49,7 @@ final class AutomationManagerPlan {
         GYM("auto_gym", "Auto Gym", "Number of gyms", 3, 1000),
         ROUTE("route_map", "Route Map", "Number of Routes", 1, 50),
         GIFTS("gifts", "Send & Open Gifts", "", 1, 1),
+        RESEARCH("research", "Research", "", 1, 1),
         SCANNER("shiny_scanner", "Shiny Scanner", "Duration (minutes)", 10, 240),
         SNIPER("shiny_sniper", "Shiny Sniper", "Duration (minutes)", 10, 240),
         CONSUMABLES("consumables", "Use consumables", "", 1, 1),
@@ -281,6 +282,7 @@ final class AutomationManagerPlan {
                 return count + " min" + (catchM != 0 ? " · Catch" : "") + (spinM != 0 ? " · Spin" : "");
             }
             if (kind == Kind.GIFTS) return "Send and open gifts" + limit;
+            if (kind == Kind.RESEARCH) return "Enable all Research options";
             if (walk()) return count + " nearby stops" + (walkDistanceM > 0 ? " · " + walkDistanceM + " m limit" : "")
                 + " · " + routeCycles + (routeCycles == 1 ? " cycle" : " cycles") + limit;
             if (kind.usesDuration()) return count + " min" + (returnAfterSniper ? " · Return to start" : "");

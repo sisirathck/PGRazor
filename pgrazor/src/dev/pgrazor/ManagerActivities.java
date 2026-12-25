@@ -978,7 +978,8 @@ final class ManagerActivities {
         count.setId(View.generateViewId());
         label.setLabelFor(count.getId());
         count.setContentDescription(step.kind.quantity);
-        if (step.kind != AutomationManagerPlan.Kind.GIFTS) box.addView(count);
+        if (step.kind != AutomationManagerPlan.Kind.GIFTS
+                && step.kind != AutomationManagerPlan.Kind.RESEARCH) box.addView(count);
         if (battle && !inSet && AutomationManager.planCycles() != 1) {
             TextView repeats = new TextView(ui);
             int cycles = AutomationManager.planCycles();
@@ -988,7 +989,8 @@ final class ManagerActivities {
             box.addView(repeats);
         }
 
-        final android.widget.EditText timeLimit = step.kind.usesDuration() ? null : addTimeLimit(box, step);
+        final android.widget.EditText timeLimit = step.kind.usesDuration()
+            || step.kind == AutomationManagerPlan.Kind.RESEARCH ? null : addTimeLimit(box, step);
         CheckBox returnAfterSniper = new CheckBox(ui);
         if (step.kind == AutomationManagerPlan.Kind.SNIPER) {
             returnAfterSniper.setText("Return to starting position");
@@ -1012,6 +1014,12 @@ final class ManagerActivities {
             spinDuringBreak.setChecked(step.spinM != 0);
             box.addView(catchDuringBreak);
             box.addView(spinDuringBreak);
+        } else if (step.kind == AutomationManagerPlan.Kind.RESEARCH) {
+            TextView researchNote = new TextView(ui);
+            researchNote.setText("Checks all Research options (including auto-delete and task categories), saves settings, and advances immediately.");
+            researchNote.setTextSize(12f);
+            researchNote.setTextColor(AutomationDesign.textMuted());
+            box.addView(researchNote);
         } else if (!battle) {
             if (step.kind == AutomationManagerPlan.Kind.ROUTE) {
                 TextView routeNote = new TextView(ui);

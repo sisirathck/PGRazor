@@ -19,8 +19,8 @@ public final class AutoRaidPreferencesTest {
     public static void main(String[] args) {
         // Defaults, and defaults are launchable.
         AutoRaidPreferences p = new AutoRaidPreferences();
-        eq(AutoRaidPreferences.TIER_ANY, p.tierMask); eq("", p.bosses); eq(5, p.maxRaids);
-        eq(false, p.stopOnShiny); eq(1, p.minPlayers); eq(60, p.waitSeconds);
+        eq(AutoRaidPreferences.TIER_FIVE_STAR, p.tierMask); eq("", p.bosses); eq(5, p.maxRaids);
+        eq(false, p.stopOnShiny); eq(10, p.minPlayers); eq(60, p.waitSeconds);
         eq(false, p.walk); eq(true, p.freePass); eq(false, p.premiumPass);
         eq(false, p.razzBerry); eq(false, p.goldenRazzBerry); eq(0, p.maxDistanceKm);
         p.validate();
@@ -113,8 +113,8 @@ public final class AutoRaidPreferencesTest {
         corrupt.setProperty("autoRaidGoldenRazzBerry", "maybe"); // not boolean -> false
         AutoRaidPreferences repaired = new AutoRaidPreferences();
         repaired.read(corrupt);
-        eq(AutoRaidPreferences.TIER_ANY, repaired.tierMask); eq("", repaired.bosses); eq(5, repaired.maxRaids);
-        eq(1, repaired.minPlayers); eq(60, repaired.waitSeconds); eq(false, repaired.stopOnShiny);
+        eq(AutoRaidPreferences.TIER_FIVE_STAR, repaired.tierMask); eq("", repaired.bosses); eq(5, repaired.maxRaids);
+        eq(10, repaired.minPlayers); eq(60, repaired.waitSeconds); eq(false, repaired.stopOnShiny);
         eq(true, repaired.walk); eq(false, repaired.freePass); eq(true, repaired.premiumPass);
         eq(0, repaired.maxDistanceKm);
         eq(true, repaired.razzBerry); eq(false, repaired.goldenRazzBerry);

@@ -703,6 +703,7 @@ public final class AutomationManager {
             case GYM: return AutoGym.status();
             case ROUTE: return Control.gameRoutesStatus();
             case GIFTS: return GiftBatchSettings.status();
+            case RESEARCH: return "Enable all Research options";
             case SCANNER: return ShinyScanner.status();
             case SNIPER: return ShundoSniper.statusText();
             default: return kind.title;
@@ -1177,6 +1178,23 @@ public final class AutomationManager {
                 requestedConsumable = -1;
                 consumableDeadline = android.os.SystemClock.elapsedRealtime() + CONSUMABLE_READY_SECONDS * 1000L;
                 consumableIssues.clear();
+            } else if (step.kind == AutomationManagerPlan.Kind.RESEARCH) {
+                int ticked = ResearchSettings.enableAllAndSave();
+                cycleMadeProgress = true;
+                String detail = "Enabled all Research options (" + ticked
+                    + (ticked == 1 ? " task ticked)" : " tasks ticked)");
+                lastResult = detail;
+                Control.event("automation-manager-research", detail);
+                finishActivityTiming();
+                outcomes.put(cursor, ActivityState.COMPLETED);
+                skipReasons.remove(cursor);
+                activityDeadline = 0;
+                if (runningRetry) {
+                    runningRetry = false;
+                    cursor = resumeAfterRetryCursor;
+                    resumeAfterRetryCursor = -1;
+                }
+                continue;
             } else if (step.kind == AutomationManagerPlan.Kind.BREAK) {
                 if (Control.engine.walking) {
                     activityDeadline = 0;
@@ -2432,8 +2450,19 @@ public final class AutomationManager {
         Control.saveSettings();
     }
 
+    /** True only during Auto-walk, Route Map, or traveling/walking between activities. */
+    static boolean prioritizeCatchScopeActive() {
+        if (!active()) return false;
+        Step step = prefs.activity;
+        if (step != null && (step.kind == AutomationManagerPlan.Kind.WALK
+                || step.kind == AutomationManagerPlan.Kind.ROUTE)) {
+            return true;
+        }
+        return traveling();
+    }
+
     static boolean prioritizeCatchHoldingSpin() {
-        if (!active() || !prefs.prioritizeCatchEnabled()) {
+        if (!prioritizeCatchScopeActive() || !prefs.prioritizeCatchEnabled()) {
             prefs.resetPrioritizeCatchState();
             return false;
         }

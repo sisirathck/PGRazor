@@ -112,13 +112,14 @@ final class ManagerPresets {
 
         Properties raidOpts = new Properties();
         raidOpts.setProperty("autoRaidTierMask", "4"); // AutoRaidPreferences.TIER_FIVE_STAR
+        raidOpts.setProperty("autoRaidMinPlayers", "10");
         raidOpts.setProperty("autoRaidFreePass", "true");
         raidOpts.setProperty("autoRaidPremiumPass", "false");
 
         java.util.List<AutomationManagerPlan.Step> coreLoop = java.util.Arrays.asList(
             AutomationManagerPlan.Step.presetStep("zt-gym", AutomationManagerPlan.Kind.GYM, 2, false, gymOpts),
-            AutomationManagerPlan.Step.presetStep("zt-raid", AutomationManagerPlan.Kind.RAID, 1, false, raidOpts),
-            AutomationManagerPlan.Step.presetStep("zt-max", AutomationManagerPlan.Kind.MAX, 2, false, null),
+            AutomationManagerPlan.Step.presetStep("zt-raid", AutomationManagerPlan.Kind.RAID, 5, false, raidOpts),
+            AutomationManagerPlan.Step.presetStep("zt-max", AutomationManagerPlan.Kind.MAX, 3, false, null),
             AutomationManagerPlan.Step.presetStep("zt-rocket", AutomationManagerPlan.Kind.ROCKET, 3, false, null),
             AutomationManagerPlan.Step.walk("zt-walk-resupply", 50, 1, false),
             AutomationManagerPlan.Step.presetStep("zt-break", AutomationManagerPlan.Kind.BREAK, 15, false, null)
@@ -126,6 +127,7 @@ final class ManagerPresets {
 
         java.util.List<AutomationManagerPlan.Step> steps = java.util.Arrays.asList(
             AutomationManagerPlan.Step.presetStep("zt-gifts", AutomationManagerPlan.Kind.GIFTS, 1, true, null),
+            AutomationManagerPlan.Step.presetStep("zt-research", AutomationManagerPlan.Kind.RESEARCH, 1, true, null),
             AutomationManagerPlan.Step.daily("zt-dailies", dailiesMask, true),
             AutomationManagerPlan.Step.consumables("zt-incense", 1 << AodBoosts.DAILY_INCENSE).withRunOnce(true),
             AutomationManagerPlan.Step.presetStep("zt-route", AutomationManagerPlan.Kind.ROUTE, 1, true, null),

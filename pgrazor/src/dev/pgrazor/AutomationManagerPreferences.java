@@ -147,12 +147,12 @@ public final class AutomationManagerPreferences {
     public static final int BALL_RESERVE_POKE_DEFAULT = 0;
     public static final int BALL_RESERVE_GREAT_DEFAULT = 0;
     public static final int BALL_RESERVE_ULTRA_DEFAULT = 20;
-    private static final String KEY_PRIO_CATCH_ENABLED = "automationManagerPrioritizeCatchWhenBagFull";
+    static final String KEY_PRIO_CATCH_ENABLED = "automationManagerPrioritizeCatchWhenBagFull";
     private static final String KEY_PRIO_CATCH_BAG_PCT = "automationManagerPrioritizeCatchBagPercent";
     private static final String KEY_PRIO_CATCH_RES_POKE = "automationManagerPrioritizeCatchReservePoke";
     private static final String KEY_PRIO_CATCH_RES_GREAT = "automationManagerPrioritizeCatchReserveGreat";
     private static final String KEY_PRIO_CATCH_RES_ULTRA = "automationManagerPrioritizeCatchReserveUltra";
-    private boolean prioritizeCatchEnabled = false;
+    private boolean prioritizeCatchEnabled = true;
     private int prioritizeCatchBagPercent = PRIORITIZE_CATCH_BAG_PCT_DEFAULT;
     private int prioritizeCatchReservePoke = BALL_RESERVE_POKE_DEFAULT;
     private int prioritizeCatchReserveGreat = BALL_RESERVE_GREAT_DEFAULT;
@@ -398,7 +398,7 @@ public final class AutomationManagerPreferences {
             catchWhileTraveling = true;
             spinWhileTraveling = true;
             dailyIncenseContinueWalk = true;
-            prioritizeCatchEnabled = false;
+            prioritizeCatchEnabled = true;
             prioritizeCatchBagPercent = PRIORITIZE_CATCH_BAG_PCT_DEFAULT;
             prioritizeCatchReservePoke = BALL_RESERVE_POKE_DEFAULT;
             prioritizeCatchReserveGreat = BALL_RESERVE_GREAT_DEFAULT;
@@ -458,7 +458,7 @@ public final class AutomationManagerPreferences {
         catchWhileTraveling = Boolean.parseBoolean(p.getProperty(KEY_TRAVEL_CATCH, String.valueOf(catchAndSpinWhileTraveling)));
         spinWhileTraveling = Boolean.parseBoolean(p.getProperty(KEY_TRAVEL_SPIN, String.valueOf(catchAndSpinWhileTraveling)));
         dailyIncenseContinueWalk = Boolean.parseBoolean(p.getProperty(KEY_DAILY_INCENSE_CONTINUE_WALK, "true"));
-        prioritizeCatchEnabled = Boolean.parseBoolean(p.getProperty(KEY_PRIO_CATCH_ENABLED, "false"));
+        prioritizeCatchEnabled = Boolean.parseBoolean(p.getProperty(KEY_PRIO_CATCH_ENABLED, "true"));
         prioritizeCatchBagPercent = readBounded(p, KEY_PRIO_CATCH_BAG_PCT,
             PRIORITIZE_CATCH_BAG_PCT_MIN, PRIORITIZE_CATCH_BAG_PCT_MAX, PRIORITIZE_CATCH_BAG_PCT_DEFAULT);
         prioritizeCatchReservePoke = readBounded(p, KEY_PRIO_CATCH_RES_POKE, 0, BALL_RESERVE_MAX, BALL_RESERVE_POKE_DEFAULT);

@@ -823,12 +823,25 @@ public final class AutomationManagerPlanCyclesTest {
 
     private static void prioritizeCatchWhenBagFullAndReserves() {
         AutomationManagerPreferences p = new AutomationManagerPreferences();
-        check(!p.prioritizeCatchEnabled(), "Prioritize catch defaults off");
+        check(p.prioritizeCatchEnabled(), "Prioritize catch defaults on");
         check(p.prioritizeCatchBagPercent() == 80, "Default bag threshold is 80%");
         check(p.prioritizeCatchReservePoke() == 0
             && p.prioritizeCatchReserveGreat() == 0
             && p.prioritizeCatchReserveUltra() == 20,
             "Default ball reserves are 0 / 0 / 20");
+
+        // ResearchPreferences enableAllAndSelectAll ticks every box + all catalog tasks.
+        ResearchPreferences rp = new ResearchPreferences();
+        rp.observe("FIELD_ITEM_1", "Catch 5", "Poké Ball", ResearchPreferences.ITEM);
+        rp.observe("FIELD_EVENT_2", "Power up 3", "Stardust", ResearchPreferences.EVENT);
+        int ticked = rp.enableAllAndSelectAll();
+        check(ticked == 2 && rp.selectedCount() == 2, "Research enableAllAndSelectAll ticks catalog tasks");
+        check(rp.claim() && rp.claimSpecial() && rp.claimTimed() && rp.claimOther()
+            && rp.tasks() && rp.taskSnapshot() && rp.taskThrow() && rp.taskBerry() && rp.taskEvolve()
+            && rp.remove() && rp.catchEncounters(),
+            "Research enableAllAndSelectAll turns on all checkboxes");
+        check(AutomationStepRegistry.get("research") != null, "Research registered in Add picker");
+        check(Step.create(Kind.RESEARCH).summary().equals("Enable all Research options"), "Research step summary");
 
         // Persistence & clamping
         p.setPrioritizeCatchEnabled(true);
