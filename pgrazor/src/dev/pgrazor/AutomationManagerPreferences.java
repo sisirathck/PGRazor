@@ -131,6 +131,24 @@ public final class AutomationManagerPreferences {
     private boolean spinWhileTraveling = true;
     private static final String KEY_DAILY_INCENSE_CONTINUE_WALK = "automationManagerDailyIncenseContinueWalk";
     private boolean dailyIncenseContinueWalk = true;
+    public static final int PRIORITIZE_CATCH_BAG_PCT_MIN = 10;
+    public static final int PRIORITIZE_CATCH_BAG_PCT_MAX = 100;
+    public static final int PRIORITIZE_CATCH_BAG_PCT_DEFAULT = 80;
+    public static final int BALL_RESERVE_MAX = 9999;
+    public static final int BALL_RESERVE_POKE_DEFAULT = 0;
+    public static final int BALL_RESERVE_GREAT_DEFAULT = 0;
+    public static final int BALL_RESERVE_ULTRA_DEFAULT = 20;
+    private static final String KEY_PRIO_CATCH_ENABLED = "automationManagerPrioritizeCatchWhenBagFull";
+    private static final String KEY_PRIO_CATCH_BAG_PCT = "automationManagerPrioritizeCatchBagPercent";
+    private static final String KEY_PRIO_CATCH_RES_POKE = "automationManagerPrioritizeCatchReservePoke";
+    private static final String KEY_PRIO_CATCH_RES_GREAT = "automationManagerPrioritizeCatchReserveGreat";
+    private static final String KEY_PRIO_CATCH_RES_ULTRA = "automationManagerPrioritizeCatchReserveUltra";
+    private boolean prioritizeCatchEnabled = false;
+    private int prioritizeCatchBagPercent = PRIORITIZE_CATCH_BAG_PCT_DEFAULT;
+    private int prioritizeCatchReservePoke = BALL_RESERVE_POKE_DEFAULT;
+    private int prioritizeCatchReserveGreat = BALL_RESERVE_GREAT_DEFAULT;
+    private int prioritizeCatchReserveUltra = BALL_RESERVE_ULTRA_DEFAULT;
+    private boolean prioritizeCatchActive = false;
     private boolean batchCatch = true;
     private boolean actionPreset;
     private int smartCatchSpeed = -1;
@@ -371,6 +389,12 @@ public final class AutomationManagerPreferences {
             catchWhileTraveling = true;
             spinWhileTraveling = true;
             dailyIncenseContinueWalk = true;
+            prioritizeCatchEnabled = false;
+            prioritizeCatchBagPercent = PRIORITIZE_CATCH_BAG_PCT_DEFAULT;
+            prioritizeCatchReservePoke = BALL_RESERVE_POKE_DEFAULT;
+            prioritizeCatchReserveGreat = BALL_RESERVE_GREAT_DEFAULT;
+            prioritizeCatchReserveUltra = BALL_RESERVE_ULTRA_DEFAULT;
+            prioritizeCatchActive = false;
             batchCatch = true;
             smartCatchSpeed = -1;
             return;
@@ -423,6 +447,13 @@ public final class AutomationManagerPreferences {
         catchWhileTraveling = Boolean.parseBoolean(p.getProperty(KEY_TRAVEL_CATCH, String.valueOf(catchAndSpinWhileTraveling)));
         spinWhileTraveling = Boolean.parseBoolean(p.getProperty(KEY_TRAVEL_SPIN, String.valueOf(catchAndSpinWhileTraveling)));
         dailyIncenseContinueWalk = Boolean.parseBoolean(p.getProperty(KEY_DAILY_INCENSE_CONTINUE_WALK, "true"));
+        prioritizeCatchEnabled = Boolean.parseBoolean(p.getProperty(KEY_PRIO_CATCH_ENABLED, "false"));
+        prioritizeCatchBagPercent = readBounded(p, KEY_PRIO_CATCH_BAG_PCT,
+            PRIORITIZE_CATCH_BAG_PCT_MIN, PRIORITIZE_CATCH_BAG_PCT_MAX, PRIORITIZE_CATCH_BAG_PCT_DEFAULT);
+        prioritizeCatchReservePoke = readBounded(p, KEY_PRIO_CATCH_RES_POKE, 0, BALL_RESERVE_MAX, BALL_RESERVE_POKE_DEFAULT);
+        prioritizeCatchReserveGreat = readBounded(p, KEY_PRIO_CATCH_RES_GREAT, 0, BALL_RESERVE_MAX, BALL_RESERVE_GREAT_DEFAULT);
+        prioritizeCatchReserveUltra = readBounded(p, KEY_PRIO_CATCH_RES_ULTRA, 0, BALL_RESERVE_MAX, BALL_RESERVE_ULTRA_DEFAULT);
+        prioritizeCatchActive = false;
         batchCatch = Boolean.parseBoolean(p.getProperty("automationManagerBatchCatch", "true"));
         smartCatchSpeed = readBounded(p, "automationManagerSmartCatchSpeed", 0, 4, -1);
     }
@@ -480,6 +511,11 @@ public final class AutomationManagerPreferences {
         p.setProperty(KEY_TRAVEL_CATCH, String.valueOf(catchWhileTraveling));
         p.setProperty(KEY_TRAVEL_SPIN, String.valueOf(spinWhileTraveling));
         p.setProperty(KEY_DAILY_INCENSE_CONTINUE_WALK, String.valueOf(dailyIncenseContinueWalk));
+        p.setProperty(KEY_PRIO_CATCH_ENABLED, String.valueOf(prioritizeCatchEnabled));
+        p.setProperty(KEY_PRIO_CATCH_BAG_PCT, String.valueOf(prioritizeCatchBagPercent));
+        p.setProperty(KEY_PRIO_CATCH_RES_POKE, String.valueOf(prioritizeCatchReservePoke));
+        p.setProperty(KEY_PRIO_CATCH_RES_GREAT, String.valueOf(prioritizeCatchReserveGreat));
+        p.setProperty(KEY_PRIO_CATCH_RES_ULTRA, String.valueOf(prioritizeCatchReserveUltra));
         p.setProperty("automationManagerBatchCatch", String.valueOf(batchCatch));
         if (smartCatchSpeed >= 0) p.setProperty("automationManagerSmartCatchSpeed", String.valueOf(smartCatchSpeed));
         else p.remove("automationManagerSmartCatchSpeed");
@@ -487,6 +523,57 @@ public final class AutomationManagerPreferences {
 
     public synchronized boolean dailyIncenseContinueWalk() { return dailyIncenseContinueWalk; }
     public synchronized void setDailyIncenseContinueWalk(boolean on) { dailyIncenseContinueWalk = on; }
+
+    public synchronized boolean prioritizeCatchEnabled() { return prioritizeCatchEnabled; }
+    public synchronized void setPrioritizeCatchEnabled(boolean enabled) {
+        prioritizeCatchEnabled = enabled;
+        if (!enabled) prioritizeCatchActive = false;
+    }
+    public synchronized int prioritizeCatchBagPercent() { return prioritizeCatchBagPercent; }
+    public synchronized void setPrioritizeCatchBagPercent(int percent) {
+        prioritizeCatchBagPercent = Math.max(PRIORITIZE_CATCH_BAG_PCT_MIN, Math.min(PRIORITIZE_CATCH_BAG_PCT_MAX, percent));
+    }
+    public synchronized int prioritizeCatchReservePoke() { return prioritizeCatchReservePoke; }
+    public synchronized void setPrioritizeCatchReservePoke(int reserve) {
+        prioritizeCatchReservePoke = Math.max(0, Math.min(BALL_RESERVE_MAX, reserve));
+    }
+    public synchronized int prioritizeCatchReserveGreat() { return prioritizeCatchReserveGreat; }
+    public synchronized void setPrioritizeCatchReserveGreat(int reserve) {
+        prioritizeCatchReserveGreat = Math.max(0, Math.min(BALL_RESERVE_MAX, reserve));
+    }
+    public synchronized int prioritizeCatchReserveUltra() { return prioritizeCatchReserveUltra; }
+    public synchronized void setPrioritizeCatchReserveUltra(int reserve) {
+        prioritizeCatchReserveUltra = Math.max(0, Math.min(BALL_RESERVE_MAX, reserve));
+    }
+    public synchronized boolean isPrioritizeCatchActive() { return prioritizeCatchEnabled && prioritizeCatchActive; }
+    public synchronized void resetPrioritizeCatchState() { prioritizeCatchActive = false; }
+
+    /**
+     * Hysteresis latch for catch-only mode when item bag reaches the configured fullness threshold.
+     * Enters catch-only once bag occupancy >= threshold% and at least one ball type is above reserve.
+     * Stays in catch-only until all three ball types drop to or below their reserve limits.
+     */
+    public synchronized boolean updatePrioritizeCatch(int bagUsed, int bagMax, boolean ballsKnown,
+                                                      int pokeBalls, int greatBalls, int ultraBalls) {
+        if (!prioritizeCatchEnabled) {
+            prioritizeCatchActive = false;
+            return false;
+        }
+        boolean atReserve = ballsKnown
+            && pokeBalls <= prioritizeCatchReservePoke
+            && greatBalls <= prioritizeCatchReserveGreat
+            && ultraBalls <= prioritizeCatchReserveUltra;
+        boolean overThreshold = bagUsed >= 0 && bagMax > 0
+            && (bagUsed * 100L) >= ((long) bagMax * prioritizeCatchBagPercent);
+        if (!prioritizeCatchActive) {
+            if (overThreshold && ballsKnown && !atReserve) {
+                prioritizeCatchActive = true;
+            }
+        } else if (atReserve) {
+            prioritizeCatchActive = false;
+        }
+        return prioritizeCatchActive;
+    }
 
     public synchronized int savedAutoAreaCatchRadiusM() {
         return savedAutoAreaCatchRadiusM;

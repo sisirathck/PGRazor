@@ -1954,7 +1954,7 @@ public final class AutomationManagerDialog {
 
         // --- 1. Catch & spin (Tier-2 Card) ---
         LinearLayout lanes = rules.area.content;
-        rules.area.addSearchKeywords("catch spin batch smart autopilot area radius speed randomize");
+        rules.area.addSearchKeywords("catch spin batch smart autopilot area radius speed randomize bag full reserve poke great ultra prioritize");
 
         final String[] catchModes = {"Batch Catch", "Smart Catch"};
         final TextView[] catchModeVal = new TextView[1];
@@ -2038,6 +2038,65 @@ public final class AutomationManagerDialog {
         randomize.setTextSize(12.5f);
         randomize.setPadding(Theme.dp(ui, 2), Theme.dp(ui, 6), 0, Theme.dp(ui, 2));
         lanes.addView(randomize);
+
+        final CheckBox prioritizeCatch = new CheckBox(ui);
+        prioritizeCatch.setText("Prioritize catching Pokémon when bag is full");
+        prioritizeCatch.setTextSize(12.5f);
+        prioritizeCatch.setPadding(Theme.dp(ui, 2), Theme.dp(ui, 8), 0, Theme.dp(ui, 2));
+        lanes.addView(prioritizeCatch);
+
+        final LinearLayout prioritizeCatchPanel = new LinearLayout(ui);
+        prioritizeCatchPanel.setOrientation(LinearLayout.VERTICAL);
+        prioritizeCatchPanel.setPadding(Theme.dp(ui, 10), Theme.dp(ui, 2), Theme.dp(ui, 2), Theme.dp(ui, 4));
+        lanes.addView(prioritizeCatchPanel);
+
+        final TextView[] bagThresholdHeader = sliderHeader(ui, prioritizeCatchPanel, "Bag full threshold",
+            AutomationManagerPreferences.PRIORITIZE_CATCH_BAG_PCT_MIN + "–" + AutomationManagerPreferences.PRIORITIZE_CATCH_BAG_PCT_MAX + "%", 2);
+        final SeekBar bagThresholdSlider = new SeekBar(ui);
+        bagThresholdSlider.setContentDescription("Item bag fullness threshold percentage");
+        bagThresholdSlider.setMax(AutomationManagerPreferences.PRIORITIZE_CATCH_BAG_PCT_MAX - AutomationManagerPreferences.PRIORITIZE_CATCH_BAG_PCT_MIN);
+        prioritizeCatchPanel.addView(bagThresholdSlider);
+
+        final TextView[] pokeReserveVal = new TextView[1];
+        final TextView[] greatReserveVal = new TextView[1];
+        final TextView[] ultraReserveVal = new TextView[1];
+        final java.util.function.BiConsumer<String, Integer> editBallReserve = (label, which) -> {
+            int current = which == 0 ? AutomationManager.prioritizeCatchReservePoke()
+                : which == 1 ? AutomationManager.prioritizeCatchReserveGreat()
+                : AutomationManager.prioritizeCatchReserveUltra();
+            final EditText input = new EditText(ui);
+            input.setSingleLine(true);
+            input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+            input.setHint("0–" + AutomationManagerPreferences.BALL_RESERVE_MAX);
+            input.setText(Integer.toString(current));
+            input.setSelection(input.getText().length());
+            new AlertDialog.Builder(ui)
+                .setTitle(label + " reserve limit")
+                .setMessage("Resume spinning PokéStops once all ball types drop to or below their reserve limits.")
+                .setView(input)
+                .setPositiveButton("Save", (d, w) -> {
+                    int val = current;
+                    try {
+                        val = Integer.parseInt(input.getText().toString().trim());
+                    } catch (NumberFormatException ignored) {}
+                    if (which == 0) AutomationManager.setPrioritizeCatchReservePoke(val);
+                    else if (which == 1) AutomationManager.setPrioritizeCatchReserveGreat(val);
+                    else AutomationManager.setPrioritizeCatchReserveUltra(val);
+                    if (refreshRef[0] != null) refreshRef[0].run();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+        };
+        AutomationDesign.subRow(ui, prioritizeCatchPanel, "Poké Ball reserve", pokeReserveVal, true, false,
+            v -> editBallReserve.accept("Poké Ball", 0));
+        AutomationDesign.subRow(ui, prioritizeCatchPanel, "Great Ball reserve", greatReserveVal, true, false,
+            v -> editBallReserve.accept("Great Ball", 1));
+        AutomationDesign.subRow(ui, prioritizeCatchPanel, "Ultra Ball reserve", ultraReserveVal, true, false,
+            v -> editBallReserve.accept("Ultra Ball", 2));
+
+        final TextView prioritizeCatchStatus = SettingsUi.text(ui, "", 12, AutomationDesign.textMuted());
+        prioritizeCatchStatus.setPadding(Theme.dp(ui, 2), Theme.dp(ui, 4), Theme.dp(ui, 2), Theme.dp(ui, 2));
+        prioritizeCatchPanel.addView(prioritizeCatchStatus);
 
         // --- 2. Walk speed (Tier-2 Card) ---
         LinearLayout walking = rules.speed.content;
@@ -2207,11 +2266,19 @@ public final class AutomationManagerDialog {
             rangeHeader[1].setTextColor(AutomationDesign.teal());
             intervalHeader[0].setTextColor(AutomationDesign.textPrimary());
             intervalHeader[1].setTextColor(AutomationDesign.teal());
+            bagThresholdHeader[0].setTextColor(AutomationDesign.textPrimary());
+            bagThresholdHeader[1].setTextColor(AutomationDesign.teal());
+            if (bagThresholdHeader[2] != null) bagThresholdHeader[2].setTextColor(AutomationDesign.textMuted());
+            pokeReserveVal[0].setTextColor(AutomationDesign.teal());
+            greatReserveVal[0].setTextColor(AutomationDesign.teal());
+            ultraReserveVal[0].setTextColor(AutomationDesign.teal());
+            prioritizeCatchStatus.setTextColor(AutomationDesign.textMuted());
 
             AutomationDesign.styleSeekBar(radiusSlider);
             AutomationDesign.styleSeekBar(spinRadiusSlider);
             AutomationDesign.styleSeekBar(speedSlider);
             AutomationDesign.styleSeekBar(speedIntervalSlider);
+            AutomationDesign.styleSeekBar(bagThresholdSlider);
 
             previewRow.setBackground(SettingsUi.ripple(AutomationDesign.tier1Background(ui)));
             previewTitle.setTextColor(AutomationDesign.textPrimary());
@@ -2307,6 +2374,18 @@ public final class AutomationManagerDialog {
                 if (spinRadiusSlider.getProgress() != savedSpin) spinRadiusSlider.setProgress(savedSpin);
                 ManagerLiveStatus.setText(spinHeader[1], AutomationManagerPreferences.formatAutoAreaSpin(savedSpin));
                 ManagerLiveStatus.setText(randomize, randomizeRadiusLabel(savedCatch, savedSpin));
+
+                boolean prioOn = AutomationManager.prioritizeCatchEnabled();
+                prioritizeCatch.setChecked(prioOn);
+                prioritizeCatchPanel.setVisibility(prioOn ? View.VISIBLE : View.GONE);
+                int bagPct = AutomationManager.prioritizeCatchBagPercent();
+                int bagPctProg = bagPct - AutomationManagerPreferences.PRIORITIZE_CATCH_BAG_PCT_MIN;
+                if (bagThresholdSlider.getProgress() != bagPctProg) bagThresholdSlider.setProgress(bagPctProg);
+                ManagerLiveStatus.setText(bagThresholdHeader[1], bagPct + "%");
+                ManagerLiveStatus.setText(pokeReserveVal[0], Integer.toString(AutomationManager.prioritizeCatchReservePoke()));
+                ManagerLiveStatus.setText(greatReserveVal[0], Integer.toString(AutomationManager.prioritizeCatchReserveGreat()));
+                ManagerLiveStatus.setText(ultraReserveVal[0], Integer.toString(AutomationManager.prioritizeCatchReserveUltra()));
+                ManagerLiveStatus.setText(prioritizeCatchStatus, AutomationManager.prioritizeCatchStatus());
 
                 int savedSpeed = AutomationManager.savedWalkSpeedKmh();
                 if (speedSlider.getProgress() != savedSpeed) speedSlider.setProgress(savedSpeed);
@@ -2420,6 +2499,20 @@ public final class AutomationManagerDialog {
             if (refreshing[0]) return;
             AutomationManager.setRandomizeRadii(checked);
             update.run();
+        });
+        prioritizeCatch.setOnCheckedChangeListener((v, checked) -> {
+            if (refreshing[0]) return;
+            AutomationManager.setPrioritizeCatchEnabled(checked);
+            update.run();
+        });
+        bagThresholdSlider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                int pct = progress + AutomationManagerPreferences.PRIORITIZE_CATCH_BAG_PCT_MIN;
+                bagThresholdHeader[1].setText(pct + "%");
+                if (fromUser && !refreshing[0]) AutomationManager.setPrioritizeCatchBagPercent(pct);
+            }
+            public void onStartTrackingTouch(SeekBar seekBar) {}
+            public void onStopTrackingTouch(SeekBar seekBar) { if (!refreshing[0]) update.run(); }
         });
         randomizeSpeed.setOnCheckedChangeListener((v, checked) -> {
             if (refreshing[0]) return;

@@ -93,6 +93,7 @@ public final class AutomationManager {
     private static long lastAutoResumeAttemptAt;
 
     private static volatile long pausedAt;
+    private static volatile boolean pausedByBackground;
     private static final long TARGET_FIRST_WAIT_MS = 5 * 60_000L;
     private static final long TARGET_RETRY_WAIT_MS = 2 * 60_000L + 30_000L;
     private static final long RAID_EMPTY_WAIT_MS = 60_000L;
@@ -161,7 +162,10 @@ public final class AutomationManager {
             prefs.saveResumeSnapshot(prefs.presetActive(), cursor, planCycle);
             Control.saveSettings();
         }
-        if (!pauseRequested()) togglePause();
+        if (!pauseRequested()) {
+            togglePause();
+            pausedByBackground = true;
+        }
         // The game can close native interactions on backgrounding. Keep their
         // completed counts before Control resets the controllers.
         if (countedStep >= 0) {
@@ -191,6 +195,7 @@ public final class AutomationManager {
             return;
         }
         if (hasPausedWalk() && !Control.engine.enabled) return;
+        pausedByBackground = false;
         long elapsed=now-pausedAt;
         if(activityDeadline!=0)activityDeadline+=elapsed;
         if(gymReadDeadline!=0)gymReadDeadline+=elapsed;
@@ -206,6 +211,13 @@ public final class AutomationManager {
         if(timedActivity>=0)activityStarted+=elapsed;
         pausedAt=0;
         syncManagerVgp();
+    }
+
+    /** Automatically resume a background-initiated pause once the location adapter is ready again. */
+    static synchronized void resumeFromBackground() {
+        if (!pausedByBackground || !pauseRequested()) return;
+        if (hasPausedWalk() && !Control.engine.enabled) return;
+        togglePause();
     }
 
     static synchronized boolean canSkip(){
@@ -1648,6 +1660,8 @@ public final class AutomationManager {
         if (!on && prefs.hasPlan) finishedDashboard = captureActivityDashboard(result);
         if(pausedAt!=0)Control.pauseRouteCommands(false);
         pausedAt=0;
+        pausedByBackground=false;
+        prefs.resetPrioritizeCatchState();
         skipping=false;
         draining=null;
         if(on){
@@ -2241,8 +2255,86 @@ public final class AutomationManager {
      * Resolved Auto Area Spin radius (0..80 m) inside manager scope, or
      * {@link AutomationManagerPreferences#UNMANAGED_RADIUS_M} (-1) when inactive.
      */
+    public static boolean prioritizeCatchEnabled() { return prefs.prioritizeCatchEnabled(); }
+    public static synchronized void setPrioritizeCatchEnabled(boolean enabled) {
+        prefs.setPrioritizeCatchEnabled(enabled);
+        Control.saveSettings();
+        syncManagerVgp();
+        Control.event("automation-manager-bag-catch", enabled ? "enabled threshold=" + prefs.prioritizeCatchBagPercent() + "%" : "disabled");
+    }
+    public static int prioritizeCatchBagPercent() { return prefs.prioritizeCatchBagPercent(); }
+    public static synchronized void setPrioritizeCatchBagPercent(int percent) {
+        prefs.setPrioritizeCatchBagPercent(percent);
+        Control.saveSettings();
+    }
+    public static int prioritizeCatchReservePoke() { return prefs.prioritizeCatchReservePoke(); }
+    public static synchronized void setPrioritizeCatchReservePoke(int reserve) {
+        prefs.setPrioritizeCatchReservePoke(reserve);
+        Control.saveSettings();
+    }
+    public static int prioritizeCatchReserveGreat() { return prefs.prioritizeCatchReserveGreat(); }
+    public static synchronized void setPrioritizeCatchReserveGreat(int reserve) {
+        prefs.setPrioritizeCatchReserveGreat(reserve);
+        Control.saveSettings();
+    }
+    public static int prioritizeCatchReserveUltra() { return prefs.prioritizeCatchReserveUltra(); }
+    public static synchronized void setPrioritizeCatchReserveUltra(int reserve) {
+        prefs.setPrioritizeCatchReserveUltra(reserve);
+        Control.saveSettings();
+    }
+
+    static boolean prioritizeCatchHoldingSpin() {
+        if (!active() || !prefs.prioritizeCatchEnabled()) {
+            prefs.resetPrioritizeCatchState();
+            return false;
+        }
+        int used = Control.itemBagOccupiedCount();
+        int max = Control.itemBagMax();
+        java.util.Map<Integer, Integer> counts = Control.itemCounts();
+        boolean ballsKnown = counts != null && !counts.isEmpty();
+        int poke = ballsKnown ? counts.getOrDefault(SmartItems.ID_POKE_BALL, 0) : 0;
+        int great = ballsKnown ? counts.getOrDefault(SmartItems.ID_GREAT_BALL, 0) : 0;
+        int ultra = ballsKnown ? counts.getOrDefault(SmartItems.ID_ULTRA_BALL, 0) : 0;
+        boolean wasActive = prefs.isPrioritizeCatchActive();
+        boolean nowActive = prefs.updatePrioritizeCatch(used, max, ballsKnown, poke, great, ultra);
+        if (wasActive != nowActive) {
+            int pct = (used >= 0 && max > 0) ? (int) Math.min(100L, (used * 100L) / max) : -1;
+            Control.event("automation-manager-bag-catch", nowActive
+                ? "ON bag=" + pct + "% balls=" + poke + "/" + great + "/" + ultra
+                : "OFF (resume spin) bag=" + pct + "% balls=" + poke + "/" + great + "/" + ultra);
+        }
+        return nowActive;
+    }
+
+    /** Human-readable status for the catch-only-when-bag-full option in the AM dialog. */
+    static String prioritizeCatchStatus() {
+        if (!prefs.prioritizeCatchEnabled()) return "";
+        int used = Control.itemBagOccupiedCount();
+        int max = Control.itemBagMax();
+        java.util.Map<Integer, Integer> counts = Control.itemCounts();
+        boolean ballsKnown = counts != null && !counts.isEmpty();
+        int poke = ballsKnown ? counts.getOrDefault(SmartItems.ID_POKE_BALL, 0) : -1;
+        int great = ballsKnown ? counts.getOrDefault(SmartItems.ID_GREAT_BALL, 0) : -1;
+        int ultra = ballsKnown ? counts.getOrDefault(SmartItems.ID_ULTRA_BALL, 0) : -1;
+        int pct = (used >= 0 && max > 0) ? (int) Math.min(100L, (used * 100L) / max) : -1;
+        String res = prefs.prioritizeCatchReservePoke() + "/" + prefs.prioritizeCatchReserveGreat() + "/" + prefs.prioritizeCatchReserveUltra();
+        if (active() && prioritizeCatchHoldingSpin()) {
+            return "Catch-only active · waiting for balls ≤ " + res
+                + (ballsKnown ? " (now " + poke + "/" + great + "/" + ultra + ")" : "");
+        }
+        if (pct < 0) return "Waiting for bag occupancy data (threshold " + prefs.prioritizeCatchBagPercent() + "%)";
+        if (!ballsKnown) return "Bag " + pct + "% · waiting for ball counts";
+        if (poke <= prefs.prioritizeCatchReservePoke()
+            && great <= prefs.prioritizeCatchReserveGreat()
+            && ultra <= prefs.prioritizeCatchReserveUltra()) {
+            return "Ball reserve reached (" + poke + "/" + great + "/" + ultra + " ≤ " + res + ") · spinning allowed";
+        }
+        return "Bag " + pct + "% (threshold " + prefs.prioritizeCatchBagPercent() + "%) · balls " + poke + "/" + great + "/" + ultra;
+    }
+
     public static int effectiveAutoAreaSpinRadiusM() {
         if (cooldownPaused()) return 0;
+        if (prioritizeCatchHoldingSpin()) return 0;
         return prefs.resolveAutoAreaSpinRadiusM(traveling());
     }
 
@@ -2284,6 +2376,7 @@ public final class AutomationManager {
     public static boolean spinLaneHeld() {
         boolean walking = traveling();
         return pauseRequested() || cooldownPaused()
+            || prioritizeCatchHoldingSpin()
             || (walking && (!prefs.spinWhileTraveling() || Control.engine.speedKmh <= 0))
             || prefs.isSpinLaneHeld(walking);
     }
@@ -2334,8 +2427,10 @@ public final class AutomationManager {
         }
         int effSpin = effectiveAutoAreaSpinRadiusM();
         Integer ovSpin = runtimeAutoAreaSpinOverrideM();
-        String spinState = "Spin: " + AutomationManagerPreferences.formatAutoAreaSpin(effSpin)
-            + (ovSpin != null ? " (temp)" : "");
+        String spinState = prefs.isPrioritizeCatchActive()
+            ? "Spin paused (bag full, prioritizing catch)"
+            : "Spin: " + AutomationManagerPreferences.formatAutoAreaSpin(effSpin)
+                + (ovSpin != null ? " (temp)" : "");
         return "Active · " + catchState + " · " + spinState + " · " + speedState;
     }
 }

@@ -194,6 +194,7 @@ public final class AutomationManagerPlanCyclesTest {
         scheduledIncenseTimesOutAndKeepsTheSessionMoving();
         randomizedAttemptRadiusRespectsConfiguredMax();
         amFloatingBarAndAutoResumePreferencesAndLifecycle();
+        prioritizeCatchWhenBagFullAndReserves();
 
         System.out.println("PASS: AM plan cycles and activity dashboard accounting");
     }
@@ -818,5 +819,51 @@ public final class AutomationManagerPlanCyclesTest {
             AutomationManager.stop();
             AutomationManager.replaceActivities(List.of());
         }
+    }
+
+    private static void prioritizeCatchWhenBagFullAndReserves() {
+        AutomationManagerPreferences p = new AutomationManagerPreferences();
+        check(!p.prioritizeCatchEnabled(), "Prioritize catch defaults off");
+        check(p.prioritizeCatchBagPercent() == 80, "Default bag threshold is 80%");
+        check(p.prioritizeCatchReservePoke() == 0
+            && p.prioritizeCatchReserveGreat() == 0
+            && p.prioritizeCatchReserveUltra() == 20,
+            "Default ball reserves are 0 / 0 / 20");
+
+        // Persistence & clamping
+        p.setPrioritizeCatchEnabled(true);
+        p.setPrioritizeCatchBagPercent(150);
+        p.setPrioritizeCatchReservePoke(5);
+        p.setPrioritizeCatchReserveGreat(10);
+        p.setPrioritizeCatchReserveUltra(35);
+        java.util.Properties props = new java.util.Properties();
+        p.write(props);
+        AutomationManagerPreferences restored = new AutomationManagerPreferences();
+        restored.read(props);
+        check(restored.prioritizeCatchEnabled()
+            && restored.prioritizeCatchBagPercent() == 100
+            && restored.prioritizeCatchReservePoke() == 5
+            && restored.prioritizeCatchReserveGreat() == 10
+            && restored.prioritizeCatchReserveUltra() == 35,
+            "Prioritize catch settings persist and clamp");
+
+        // Hysteresis cycle: 80% threshold, reserves 0 / 0 / 20
+        AutomationManagerPreferences h = new AutomationManagerPreferences();
+        h.setPrioritizeCatchEnabled(true);
+        h.setPrioritizeCatchBagPercent(80);
+        h.setPrioritizeCatchReservePoke(0);
+        h.setPrioritizeCatchReserveGreat(0);
+        h.setPrioritizeCatchReserveUltra(20);
+
+        check(!h.updatePrioritizeCatch(790, 1000, true, 50, 50, 50), "Below threshold keeps spinning");
+        check(!h.updatePrioritizeCatch(850, 1000, false, 50, 50, 50), "Unknown ball counts do not trigger");
+        check(!h.updatePrioritizeCatch(850, 1000, true, 0, 0, 20), "At reserve limits does not pause spinning");
+        check(h.updatePrioritizeCatch(800, 1000, true, 10, 0, 20), "Hitting threshold with balls above reserve pauses spinning");
+        check(h.updatePrioritizeCatch(600, 1000, true, 1, 0, 15), "Stays catch-only while any ball exceeds its reserve");
+        check(!h.updatePrioritizeCatch(600, 1000, true, 0, 0, 20), "Dropping all balls to reserve resumes spinning");
+        check(!h.updatePrioritizeCatch(799, 1000, true, 100, 50, 50), "Spinning continues until bag reaches threshold again");
+        check(h.updatePrioritizeCatch(810, 1000, true, 100, 50, 50), "Second cycle pauses spinning at threshold");
+        h.setPrioritizeCatchEnabled(false);
+        check(!h.isPrioritizeCatchActive(), "Disabling option immediately clears active latch");
     }
 }

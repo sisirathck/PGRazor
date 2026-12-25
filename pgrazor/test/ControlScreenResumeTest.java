@@ -85,6 +85,27 @@ public final class ControlScreenResumeTest {
         check(AutomationManager.liveAction().contains("Pass 1/3"), "The active route pass survives");
         AutomationManager.stop();
         check(!AutomationManager.active() && !Control.engine.walking, "Stop still ends the plan and route");
+
+        // Transient pause/resume with a live lease auto-resumes the walk so paused=true cannot get stuck.
+        Control.renewLease();
+        Handler.drain();
+        AutomationManager.setPresetEnabled(true, new double[][]{{0.001, 0}, {0.002, 0}});
+        double beforeTransient = Control.engine.latitude;
+        lifecycle.onActivityPaused(game);
+        check(AutomationManager.pauseRequested(), "Brief pause sets paused state");
+        lifecycle.onActivityResumed(game);
+        check(!AutomationManager.pauseRequested() && Control.engine.enabled, "Return with a live lease auto-resumes managed walk");
+        Control.stepMotion(1, false);
+        check(Control.engine.latitude != beforeTransient, "Auto-resumed walk continues moving");
+
+        // Manual pause must stay paused across background/foreground transitions.
+        AutomationManager.togglePause();
+        check(AutomationManager.pauseRequested(), "Manual pause engages");
+        lifecycle.onActivityPaused(game);
+        lifecycle.onActivityResumed(game);
+        check(AutomationManager.pauseRequested(), "Manual pause stays paused after returning with a live lease");
+        AutomationManager.stop();
+
         Control.walkTo(0.005, 0);
         lifecycle.onActivityPaused(game);
         check(!Control.engine.walking, "A standalone walk still stops on minimize");

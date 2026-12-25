@@ -1814,6 +1814,13 @@ public final class Control {
         if (!registered) return;
         if (AutomationManager.hasPausedWalk()) {
             engine.enabled = foreground && canEnable();
+            if ("foreground".equals(reason) && engine.enabled) {
+                AutomationManager.resumeFromBackground();
+                if (!AutomationManager.pauseRequested()) {
+                    event("state-activation", reason + "; managed walk resumed");
+                    return;
+                }
+            }
             event("state-activation", reason + "; managed walk paused");
             return;
         }
