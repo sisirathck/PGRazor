@@ -7,7 +7,7 @@ public final class MotionEngine {
     public static final int MAX_SPEED_KMH = 100;
     private static final double EARTH_RADIUS_METERS = 6371008.8;
     private static final double SAME_POINT_RADIANS = 1e-14;
-    public volatile double latitude = 37.7749, longitude = -122.4194;
+    public volatile double latitude = 35.693840, longitude = 139.703549;
     public volatile double speedKmh = 5.0, bearing;
     public volatile boolean enabled;
     public volatile boolean walking;
