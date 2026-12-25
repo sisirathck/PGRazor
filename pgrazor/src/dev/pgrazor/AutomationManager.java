@@ -88,6 +88,8 @@ public final class AutomationManager {
     private static volatile Object dailyOwner;
     private static volatile long walkGeneration;
     private static volatile String lastResult = "";
+    private static boolean endedWithCleanupFailure;
+    private static Properties multiAccountRestoreBackup;
     private static long lastAutoResumeAttemptAt;
 
     private static volatile long pausedAt;
@@ -517,13 +519,39 @@ public final class AutomationManager {
     }
 
     private static void endPlan(String result) {
+        endedWithCleanupFailure = false;
         lastResult = result;
         setActive(false, false, result, false);
     }
 
     private static void endPlanForRecovery(String result) {
+        endedWithCleanupFailure = true;
         lastResult = result;
         setActive(false, false, result, prefs.autoResume());
+    }
+
+    static synchronized String lastResult() { return lastResult; }
+    static synchronized boolean endedWithCleanupFailure() { return endedWithCleanupFailure; }
+
+    /**
+     * Runs a frozen Automation Manager snapshot (used by Multi-Account) without overwriting the
+     * target account's own saved AM settings or activities.
+     */
+    static synchronized boolean startManagedSnapshot(Properties snapshot, double[][] poiPoints) {
+        if (prefs.active() || snapshot == null) return false;
+        Properties backup = new Properties();
+        write(backup);
+        multiAccountRestoreBackup = backup;
+        endedWithCleanupFailure = false;
+        read(snapshot);
+        setPresetEnabled(true, poiPoints);
+        if (!prefs.active()) {
+            Properties restore = multiAccountRestoreBackup;
+            multiAccountRestoreBackup = null;
+            read(restore);
+            return false;
+        }
+        return true;
     }
 
     private static String controllerStatus(AutomationManagerPlan.Kind kind) {
@@ -1691,6 +1719,11 @@ public final class AutomationManager {
             if (savedStandaloneWalkSpeedKmh != null) {
                 Control.applyManagedWalkSpeedKmh(savedStandaloneWalkSpeedKmh);
                 savedStandaloneWalkSpeedKmh = null;
+            }
+            if (multiAccountRestoreBackup != null) {
+                Properties restore = multiAccountRestoreBackup;
+                multiAccountRestoreBackup = null;
+                read(restore);
             }
         }
         Control.event("automation-manager", on

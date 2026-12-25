@@ -423,6 +423,274 @@ public final class AutomationManagerDialog {
         };
     }
 
+    private static Runnable buildMultiAccountSection(final Activity activity, final Context ui,
+            final LinearLayout container, final Runnable[] refreshRef, final ManagerRules.Group sectionGroup) {
+        final boolean[] syncing = {false};
+
+        final LinearLayout syncWarning = AutomationDesign.amberBanner(ui,
+            "Sync location is off. Tap to open Accounts and enable Sync location before running Multi-Account.");
+        syncWarning.setClickable(true);
+        syncWarning.setFocusable(true);
+        syncWarning.setOnClickListener(v -> AccountsDialog.show(activity));
+        LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(-1, -2);
+        swLp.bottomMargin = Theme.dp(ui, 8);
+        container.addView(syncWarning, swLp);
+
+        final TextView orderEyebrow = AutomationDesign.eyebrow(ui, "Participating accounts (execution order)");
+        LinearLayout.LayoutParams oeLp = new LinearLayout.LayoutParams(-1, -2);
+        oeLp.topMargin = Theme.dp(ui, 2);
+        oeLp.bottomMargin = Theme.dp(ui, 4);
+        container.addView(orderEyebrow, oeLp);
+
+        final TextView orderHint = new TextView(ui);
+        orderHint.setText("Runs the full Activities queue on each checked account in order, then switches back to the first profile.");
+        orderHint.setTextSize(11.5f);
+        orderHint.setPadding(Theme.dp(ui, 2), 0, Theme.dp(ui, 2), Theme.dp(ui, 6));
+        container.addView(orderHint);
+
+        final LinearLayout accountList = new LinearLayout(ui);
+        accountList.setOrientation(LinearLayout.VERTICAL);
+        container.addView(accountList, new LinearLayout.LayoutParams(-1, -2));
+
+        final TextView cooldownEyebrow = AutomationDesign.eyebrow(ui, "On cooldown");
+        LinearLayout.LayoutParams ceLp = new LinearLayout.LayoutParams(-1, -2);
+        ceLp.topMargin = Theme.dp(ui, 10);
+        ceLp.bottomMargin = Theme.dp(ui, 4);
+        container.addView(cooldownEyebrow, ceLp);
+
+        final String[] cooldownLabels = {"Wait", "Skip"};
+        int curCd = AutomationManagerMultiAccount.cooldownMode() == AutomationManagerMultiAccount.COOLDOWN_SKIP ? 1 : 0;
+        final LinearLayout cooldownSeg = AutomationDesign.segmentedControl(ui, cooldownLabels, curCd, idx -> {
+            if (syncing[0] || AutomationManagerMultiAccount.running()) return;
+            AutomationManagerMultiAccount.setCooldownMode(idx == 1
+                ? AutomationManagerMultiAccount.COOLDOWN_SKIP
+                : AutomationManagerMultiAccount.COOLDOWN_WAIT);
+            if (refreshRef[0] != null) refreshRef[0].run();
+        });
+        container.addView(cooldownSeg, new LinearLayout.LayoutParams(-1, -2));
+
+        final CheckBox requireFinite = new CheckBox(ui);
+        requireFinite.setText("Require finite plan cycles (≥ 1)");
+        requireFinite.setTextSize(12.5f);
+        requireFinite.setPadding(Theme.dp(ui, 2), Theme.dp(ui, 8), 0, Theme.dp(ui, 2));
+        container.addView(requireFinite);
+
+        final TextView finiteHint = new TextView(ui);
+        finiteHint.setText("When checked, Start is blocked while Plan cycles is ∞. When unchecked, ∞ runs as 1 full cycle per account.");
+        finiteHint.setTextSize(11f);
+        finiteHint.setPadding(Theme.dp(ui, 8), 0, Theme.dp(ui, 4), Theme.dp(ui, 6));
+        container.addView(finiteHint);
+
+        requireFinite.setOnCheckedChangeListener((b, checked) -> {
+            if (syncing[0]) return;
+            AutomationManagerMultiAccount.setRequireFiniteCycles(checked);
+            if (refreshRef[0] != null) refreshRef[0].run();
+        });
+
+        final TextView statusTv = new TextView(ui);
+        statusTv.setTextSize(11.5f);
+        statusTv.setPadding(Theme.dp(ui, 8), Theme.dp(ui, 6), Theme.dp(ui, 8), Theme.dp(ui, 6));
+        statusTv.setBackground(AutomationDesign.card(ui, AutomationDesign.tier1Card(), AutomationDesign.tier2Stroke(), 8f));
+        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(-1, -2);
+        stLp.topMargin = Theme.dp(ui, 6);
+        container.addView(statusTv, stLp);
+
+        final Button stopBtn = new Button(ui);
+        stopBtn.setAllCaps(false);
+        stopBtn.setText("Stop Multi-Account run");
+        stopBtn.setTextSize(12.5f);
+        stopBtn.setTypeface(Theme.medium());
+        stopBtn.setStateListAnimator(null);
+        stopBtn.setElevation(0);
+        stopBtn.setTextColor(Color.WHITE);
+        stopBtn.setBackground(SettingsUi.ripple(AutomationDesign.primaryButtonBackground(ui, true)));
+        stopBtn.setOnClickListener(v -> {
+            AutomationManagerMultiAccount.stop();
+            if (refreshRef[0] != null) refreshRef[0].run();
+        });
+        LinearLayout.LayoutParams stopLp = new LinearLayout.LayoutParams(-1, Theme.dp(ui, 38));
+        stopLp.topMargin = Theme.dp(ui, 6);
+        container.addView(stopBtn, stopLp);
+
+        final TextView[] logVal = new TextView[1];
+        AutomationDesign.subRow(ui, container, "View switch log", logVal, false, true, v -> {
+            List<String> lines = AutomationManagerMultiAccount.debugLog();
+            String body = lines.isEmpty() ? "No switch lifecycle events recorded yet." : TextUtils.join("\n", lines);
+            AlertDialog dlg = new AlertDialog.Builder(ui)
+                .setTitle("Multi-Account switch log")
+                .setMessage(body)
+                .setNeutralButton("Clear", (d, w) -> {
+                    AutomationManagerMultiAccount.clearDebugLog();
+                    if (refreshRef[0] != null) refreshRef[0].run();
+                })
+                .setNegativeButton("Copy", (d, w) -> {
+                    android.content.ClipboardManager cm =
+                        (android.content.ClipboardManager) ui.getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("PGRazor Multi-Account Log", body));
+                    android.widget.Toast.makeText(ui, "Copied switch log.", android.widget.Toast.LENGTH_SHORT).show();
+                })
+                .setPositiveButton("Close", null)
+                .create();
+            DialogLifecycle.bind(activity, dlg, () -> {});
+            dlg.show();
+            Theme.chrome(dlg);
+        });
+
+        final String[] lastKey = {""};
+        final Runnable rebuildList = () -> {
+            accountList.removeAllViews();
+            boolean locked = AutomationManagerMultiAccount.running() || AutomationManager.active();
+            List<String> selected = AutomationManagerMultiAccount.selectedIds();
+            List<AccountProfileStore.Profile> profiles = AutomationManagerMultiAccount.orderedProfiles();
+            String cur = AccountSwitcher.current();
+            if (profiles.isEmpty()) {
+                TextView empty = new TextView(ui);
+                empty.setText("No saved accounts available. Open Accounts to add profiles.");
+                empty.setTextSize(12f);
+                empty.setTextColor(AutomationDesign.textMuted());
+                empty.setPadding(Theme.dp(ui, 4), Theme.dp(ui, 6), Theme.dp(ui, 4), Theme.dp(ui, 6));
+                accountList.addView(empty);
+                return;
+            }
+            for (AccountProfileStore.Profile p : profiles) {
+                final int selPos = selected.indexOf(p.id);
+                final boolean checked = selPos >= 0;
+                final boolean usable = p.id.equals(cur) || AccountSwitcher.usable(p.id);
+                String name = p.trainer != null && !p.trainer.isEmpty() ? p.trainer : p.label;
+                if (p.id.equals(cur)) name += " (current)";
+                if (checked && selPos == 0) name += " · 1st / return";
+                else if (!usable) name += " · sign in once first";
+
+                LinearLayout row = new LinearLayout(ui);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(Theme.dp(ui, 6), Theme.dp(ui, 4), Theme.dp(ui, 4), Theme.dp(ui, 4));
+                row.setBackground(AutomationDesign.card(ui,
+                    checked ? AutomationDesign.tealSoft() : AutomationDesign.tier1Card(),
+                    checked ? AutomationDesign.tealSoftStroke() : AutomationDesign.tier2Stroke(), 8f));
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+                rlp.bottomMargin = Theme.dp(ui, 4);
+
+                CheckBox cb = new CheckBox(ui);
+                cb.setText(name);
+                cb.setTextSize(12.5f);
+                cb.setTextColor(usable ? AutomationDesign.textPrimary() : AutomationDesign.textMuted());
+                cb.setChecked(checked);
+                cb.setEnabled(!locked && (usable || checked));
+                cb.setOnCheckedChangeListener((b, isChecked) -> {
+                    if (syncing[0]) return;
+                    AutomationManagerMultiAccount.toggleSelected(p.id, isChecked);
+                    lastKey[0] = "";
+                    if (refreshRef[0] != null) refreshRef[0].run();
+                });
+                row.addView(cb, new LinearLayout.LayoutParams(0, -2, 1f));
+
+                if (checked) {
+                    Button up = new Button(ui);
+                    up.setAllCaps(false);
+                    up.setText("↑");
+                    up.setTextSize(13f);
+                    up.setMinWidth(0);
+                    up.setMinimumWidth(0);
+                    up.setPadding(0, 0, 0, 0);
+                    up.setStateListAnimator(null);
+                    up.setEnabled(!locked && selPos > 0);
+                    up.setAlpha(up.isEnabled() ? 1f : 0.35f);
+                    up.setTextColor(AutomationDesign.textPrimary());
+                    up.setBackground(SettingsUi.ripple(AutomationDesign.card(ui, AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 6f)));
+                    up.setOnClickListener(v -> {
+                        if (AutomationManagerMultiAccount.moveSelected(selPos, selPos - 1)) {
+                            lastKey[0] = "";
+                            if (refreshRef[0] != null) refreshRef[0].run();
+                        }
+                    });
+                    LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(Theme.dp(ui, 32), Theme.dp(ui, 30));
+                    ulp.rightMargin = Theme.dp(ui, 4);
+                    row.addView(up, ulp);
+
+                    Button down = new Button(ui);
+                    down.setAllCaps(false);
+                    down.setText("↓");
+                    down.setTextSize(13f);
+                    down.setMinWidth(0);
+                    down.setMinimumWidth(0);
+                    down.setPadding(0, 0, 0, 0);
+                    down.setStateListAnimator(null);
+                    down.setEnabled(!locked && selPos < selected.size() - 1);
+                    down.setAlpha(down.isEnabled() ? 1f : 0.35f);
+                    down.setTextColor(AutomationDesign.textPrimary());
+                    down.setBackground(SettingsUi.ripple(AutomationDesign.card(ui, AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke(), 6f)));
+                    down.setOnClickListener(v -> {
+                        if (AutomationManagerMultiAccount.moveSelected(selPos, selPos + 1)) {
+                            lastKey[0] = "";
+                            if (refreshRef[0] != null) refreshRef[0].run();
+                        }
+                    });
+                    row.addView(down, new LinearLayout.LayoutParams(Theme.dp(ui, 32), Theme.dp(ui, 30)));
+                }
+                accountList.addView(row, rlp);
+            }
+        };
+
+        return () -> {
+            syncing[0] = true;
+            try {
+                boolean multiOn = AutomationManagerMultiAccount.enabled();
+                boolean multiRunning = AutomationManagerMultiAccount.running();
+                if (sectionGroup.headerToggle != null) {
+                    if (sectionGroup.headerToggle.isChecked() != multiOn) sectionGroup.headerToggle.setChecked(multiOn);
+                    sectionGroup.headerToggle.setEnabled(!multiRunning);
+                }
+                syncWarning.setVisibility(AccountProfiles.globalLocation() ? View.GONE : View.VISIBLE);
+                orderEyebrow.setTextColor(AutomationDesign.textEyebrow());
+                orderHint.setTextColor(AutomationDesign.textMuted());
+                cooldownEyebrow.setTextColor(AutomationDesign.textEyebrow());
+                requireFinite.setChecked(AutomationManagerMultiAccount.requireFiniteCycles());
+                requireFinite.setEnabled(!multiRunning);
+                requireFinite.setTextColor(AutomationDesign.textPrimary());
+                finiteHint.setTextColor(AutomationDesign.textMuted());
+
+                int cdSel = AutomationManagerMultiAccount.cooldownMode() == AutomationManagerMultiAccount.COOLDOWN_SKIP ? 1 : 0;
+                cooldownSeg.setTag(cdSel);
+                for (int i = 0; i < cooldownSeg.getChildCount(); i++) {
+                    TextView tv = (TextView) cooldownSeg.getChildAt(i);
+                    boolean active = i == cdSel;
+                    tv.setTextColor(active ? AutomationDesign.teal() : AutomationDesign.textMuted());
+                    tv.setTypeface(active ? Theme.medium() : android.graphics.Typeface.DEFAULT);
+                    tv.setBackground(active ? AutomationDesign.card(ui, AutomationDesign.tealSoft(), AutomationDesign.tealSoftStroke(), 6f) : null);
+                }
+
+                String statusText = AutomationManagerMultiAccount.status();
+                statusTv.setVisibility(statusText.isEmpty() ? View.GONE : View.VISIBLE);
+                statusTv.setText(statusText);
+                statusTv.setTextColor(multiRunning ? AutomationDesign.teal() : AutomationDesign.textMuted());
+                stopBtn.setVisibility(multiRunning ? View.VISIBLE : View.GONE);
+
+                int logCount = AutomationManagerMultiAccount.debugLog().size();
+                logVal[0].setText(logCount == 0 ? "Empty" : logCount + " events");
+                logVal[0].setTextColor(logCount == 0 ? AutomationDesign.textMuted() : AutomationDesign.teal());
+
+                sectionGroup.update(AutomationManagerMultiAccount.summaryLine(),
+                    !AccountProfiles.globalLocation() && multiOn,
+                    !multiOn && !multiRunning);
+
+                StringBuilder key = new StringBuilder();
+                key.append(multiRunning).append('|').append(AutomationManager.active()).append('|')
+                    .append(AccountSwitcher.current()).append('|');
+                for (AccountProfileStore.Profile p : AutomationManagerMultiAccount.orderedProfiles()) {
+                    key.append(p.id).append(':').append(p.trainer).append(':').append(p.bound()).append(',');
+                }
+                key.append('|').append(TextUtils.join(",", AutomationManagerMultiAccount.selectedIds()));
+                if (!key.toString().equals(lastKey[0])) {
+                    lastKey[0] = key.toString();
+                    rebuildList.run();
+                }
+            } finally {
+                syncing[0] = false;
+            }
+        };
+    }
+
     private static Runnable buildAmFloatingBarSection(final Activity activity, final Context ui,
             final LinearLayout container, final Runnable[] refreshRef) {
         final boolean[] syncing = {false};
@@ -1528,6 +1796,9 @@ public final class AutomationManagerDialog {
         final ManagerActivities editor = new ManagerActivities(activity, rules.activities.content, phone);
         editorRef[0] = editor;
 
+        rules.multiAccount.addSearchKeywords("multi account profile switch order cooldown return first");
+        rules.multiAccount.buildContentOnOpen(() -> buildMultiAccountSection(activity, ui, rules.multiAccount.content, refreshRef, rules.multiAccount));
+
         rules.spinManager.addSearchKeywords("pokestop spin limit cap rolling 24 hours 7 days weekly remaining manual usage enable disable toggle pause");
         final TextView[] spinCap = {null};
         AutomationDesign.subRow(ui, rules.spinManager.content, "Rolling 24-hour limit", spinCap, true, false,
@@ -1852,6 +2123,16 @@ public final class AutomationManagerDialog {
                 if (rules.spinManager.headerToggle != null && rules.spinManager.headerToggle.isChecked() != spins.enabled) {
                     rules.spinManager.headerToggle.setChecked(spins.enabled);
                 }
+                if (rules.multiAccount.headerToggle != null) {
+                    boolean maOn = AutomationManagerMultiAccount.enabled();
+                    if (rules.multiAccount.headerToggle.isChecked() != maOn) {
+                        rules.multiAccount.headerToggle.setChecked(maOn);
+                    }
+                    rules.multiAccount.headerToggle.setEnabled(!AutomationManagerMultiAccount.running());
+                }
+                rules.multiAccount.update(AutomationManagerMultiAccount.summaryLine(),
+                    !AccountProfiles.globalLocation() && AutomationManagerMultiAccount.enabled(),
+                    !AutomationManagerMultiAccount.enabled() && !AutomationManagerMultiAccount.running());
                 ManagerLiveStatus.setText(spinCap[0], String.format(java.util.Locale.US, "%,d", spins.dailyLimit));
                 ManagerLiveStatus.setText(manualSpins[0], String.format(java.util.Locale.US, "%,d", SpinManager.manualCount()));
                 ManagerLiveStatus.setText(spinWeeklyCap[0], String.format(java.util.Locale.US, "%,d", spins.weeklyLimit));
@@ -1975,10 +2256,31 @@ public final class AutomationManagerDialog {
         skipPlan.setOnClickListener(v -> { AutomationManager.skipActivity(); update.run(); });
         enabled.setOnClickListener(v -> {
             if (refreshing[0]) return;
+            if (AutomationManagerMultiAccount.running()) {
+                AutomationManagerMultiAccount.stop();
+                update.run();
+                return;
+            }
             boolean checked = !AutomationManager.active();
+            if (checked && AutomationManagerMultiAccount.enabled()) {
+                try {
+                    AutomationManagerMultiAccount.start();
+                } catch (IllegalStateException error) {
+                    android.widget.Toast.makeText(ui, error.getMessage(), android.widget.Toast.LENGTH_LONG).show();
+                }
+                update.run();
+                return;
+            }
             AutomationManager.setPresetEnabled(checked, checked ? ManagerPois.current().points : null);
             update.run();
         });
+        if (rules.multiAccount.headerToggle != null) {
+            rules.multiAccount.headerToggle.setOnCheckedChangeListener((v, checked) -> {
+                if (refreshing[0] || AutomationManagerMultiAccount.running()) return;
+                AutomationManagerMultiAccount.setEnabled(checked);
+                update.run();
+            });
+        }
         if (rules.spinManager.headerToggle != null) {
             rules.spinManager.headerToggle.setOnCheckedChangeListener((v, checked) -> {
                 if (refreshing[0]) return;

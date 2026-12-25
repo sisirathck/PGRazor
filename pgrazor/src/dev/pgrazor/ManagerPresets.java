@@ -35,6 +35,12 @@ final class ManagerPresets {
     static final String PRESET_SPIN = "Spin Priority";
     static final String PRESET_CUSTOM = "Custom Sequence";
 
+    static final String PREFS_PREFIX = "am-presets";
+
+    static String prefsName(String profileId) {
+        return AccountProfileStore.DEFAULT_ID.equals(profileId) ? PREFS_PREFIX : PREFS_PREFIX + "-" + profileId;
+    }
+
     private final SharedPreferences store;
     private final LinkedHashMap<String, Properties> plans = new LinkedHashMap<>();
     private final Set<String> builtIn = new TreeSet<>();
@@ -42,8 +48,11 @@ final class ManagerPresets {
     private String selected;
 
     ManagerPresets(Context context) {
-        String id = AccountProfiles.currentId();
-        store = context.getSharedPreferences("default".equals(id) ? "am-presets" : "am-presets-" + id, Context.MODE_PRIVATE);
+        this(context.getSharedPreferences(prefsName(AccountProfiles.currentId()), Context.MODE_PRIVATE));
+    }
+
+    ManagerPresets(SharedPreferences store) {
+        this.store = store;
         selected = store.getString("selected", PRESET_BALANCED);
         if ("Balanced".equals(selected)) selected = PRESET_BALANCED;
 
@@ -86,6 +95,44 @@ final class ManagerPresets {
 
     boolean isBuiltIn(String name) {
         return name != null && builtIn.contains(name);
+    }
+
+    String selectedName() {
+        return selected;
+    }
+
+    /** True whenever the selected preset is an existing custom preset (even after edits). */
+    boolean canModifySelected() {
+        return !isBuiltIn(selected) && plans.containsKey(selected);
+    }
+
+    /** Overwrites the currently selected custom preset with {@code current()}. */
+    boolean replaceSelected() {
+        return replacePreset(selected, current());
+    }
+
+    boolean replacePreset(String name, Properties settings) {
+        if (name == null || isBuiltIn(name) || !plans.containsKey(name) || settings == null) return false;
+        try {
+            Properties copy = copyOf(settings);
+            String encoded = encodePresetJson(name, copy).toString();
+            plans.put(name, copy);
+            selected = name;
+            store.edit().putString("plan/" + name, encoded).putString("selected", name).apply();
+            return true;
+        } catch (JSONException e) {
+            return false;
+        }
+    }
+
+    /** Deletes the currently selected custom preset (even if live settings were edited). */
+    boolean deleteSelectedPreset() {
+        if (!canModifySelected()) return false;
+        String target = selected;
+        plans.remove(target);
+        selected = PRESET_BALANCED;
+        store.edit().remove("plan/" + target).putString("selected", selected).apply();
+        return true;
     }
 
     String activeName() {
@@ -172,14 +219,20 @@ final class ManagerPresets {
     void openOverflow(android.view.View anchor, Activity activity, Context ui, Runnable update) {
         PopupMenu menu = new PopupMenu(anchor.getContext(), anchor);
         boolean locked = AutomationManager.active();
-        String current = activeName();
-        boolean canModifySelected = !isBuiltIn(selected) && plans.containsKey(selected) && !PRESET_CUSTOM.equals(current);
+        boolean canModify = canModifySelected();
 
         menu.getMenu().add("Save named copy…").setOnMenuItemClickListener(item -> {
             saveAs(activity, ui, update);
             return true;
         });
-        menu.getMenu().add("Rename preset…").setEnabled(canModifySelected && !locked).setOnMenuItemClickListener(item -> {
+        String replaceLabel = canModify
+            ? "Replace / Update \"" + selected + "\"…"
+            : "Replace / Update selected…";
+        menu.getMenu().add(replaceLabel).setEnabled(canModify && !locked).setOnMenuItemClickListener(item -> {
+            confirmReplaceSelected(activity, ui, update);
+            return true;
+        });
+        menu.getMenu().add("Rename preset…").setEnabled(canModify && !locked).setOnMenuItemClickListener(item -> {
             renameSelected(activity, ui, update);
             return true;
         });
@@ -195,7 +248,7 @@ final class ManagerPresets {
             update.run();
             return true;
         });
-        menu.getMenu().add("Delete custom copy").setEnabled(canModifySelected && !locked).setOnMenuItemClickListener(item -> {
+        menu.getMenu().add("Delete custom copy").setEnabled(canModify && !locked).setOnMenuItemClickListener(item -> {
             deleteSelected(activity, ui, update);
             return true;
         });
@@ -211,7 +264,35 @@ final class ManagerPresets {
             exportAllJson(ui);
             return true;
         });
+        menu.getMenu().add("Universal Backup…").setOnMenuItemClickListener(item -> {
+            if (PgAssets.rooted()) new SettingsBackup(activity, true).show();
+            else activity.startActivity(new android.content.Intent(activity, LogActivity.class)
+                .putExtra("universalBackup", true));
+            return true;
+        });
         menu.show();
+    }
+
+    private void confirmReplaceSelected(Activity activity, Context ui, Runnable update) {
+        if (!canModifySelected()) return;
+        final String target = selected;
+        AlertDialog dialog = new AlertDialog.Builder(ui)
+            .setTitle("Replace preset")
+            .setMessage("Overwrite custom preset \"" + target + "\" with your current settings and activities?")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Replace", (d, w) -> {
+                if (AutomationManager.active()) return;
+                if (replaceSelected()) {
+                    Toast.makeText(ui, "Updated preset: " + target, Toast.LENGTH_SHORT).show();
+                } else {
+                    Toast.makeText(ui, "Could not update preset.", Toast.LENGTH_SHORT).show();
+                }
+                if (update != null) update.run();
+            })
+            .create();
+        DialogLifecycle.bind(activity, dialog, () -> {});
+        dialog.show();
+        Theme.chrome(dialog);
     }
 
     void saveAs(Activity activity, Context ui, Runnable update) {
@@ -302,16 +383,17 @@ final class ManagerPresets {
     }
 
     private void deleteSelected(Activity activity, Context ui, Runnable update) {
+        if (!canModifySelected()) return;
         final String target = selected;
         AlertDialog dialog = new AlertDialog.Builder(ui)
             .setTitle("Delete preset")
-            .setMessage("Delete custom preset \"" + target + "\" from this device?")
+            .setMessage("Delete custom preset \"" + target + "\" from this device? Your current live settings will stay unchanged.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Delete", (d, w) -> {
-                plans.remove(target);
-                selected = PRESET_BALANCED;
-                store.edit().remove("plan/" + target).putString("selected", selected).apply();
-                update.run();
+                if (deleteSelectedPreset()) {
+                    Toast.makeText(ui, "Deleted preset: " + target, Toast.LENGTH_SHORT).show();
+                }
+                if (update != null) update.run();
             })
             .create();
         DialogLifecycle.bind(activity, dialog, () -> {});

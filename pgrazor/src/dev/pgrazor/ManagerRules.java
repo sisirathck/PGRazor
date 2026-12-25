@@ -21,7 +21,7 @@ final class ManagerRules {
 
     private final SharedPreferences store;
     private final List<Group> groups = new ArrayList<>();
-    final Group global, area, spinManager, speed, controls, items, autoTag, screenOverlays, amBar, activities;
+    final Group global, area, spinManager, speed, controls, items, autoTag, screenOverlays, amBar, activities, multiAccount;
     final TextView activitiesAddPill;
     final TextView activitiesCyclesPill;
     private Boolean cyclesAccent;
@@ -57,6 +57,9 @@ final class ManagerRules {
         activities = new Group(parent, "activities", "Activities", "Drag to prioritize", true, -1, onAddActivity, onPickCycles);
         activitiesAddPill = activities.headerAction;
         activitiesCyclesPill = activities.headerCycles;
+
+        multiAccount = new Group(parent, "multi-account", "Multi-Account", "Run plan across ordered profiles", true, -1, null, null);
+        multiAccount.addHeaderToggle("Enable Multi-Account");
     }
 
     /** Re-applies the settings palette after a theme change. */
@@ -69,6 +72,7 @@ final class ManagerRules {
         items.refreshContent();
         autoTag.refreshContent();
         amBar.refreshContent();
+        multiAccount.refreshContent();
     }
 
     /** Expands matching Global Settings cards when filtering via search. */

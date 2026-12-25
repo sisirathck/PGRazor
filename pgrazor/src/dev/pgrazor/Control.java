@@ -55,7 +55,7 @@ public final class Control {
         AutoMax.reset();
         AutoGym.reset();
         StampRally.reset();
-        GiftBatchSettings.reset();Friends.reset();Trade.reset();AccountSwitcher.reset();
+        GiftBatchSettings.reset();Friends.reset();Trade.reset();AccountSwitcher.reset();AutomationManagerMultiAccount.reset();
         EzDailies.reset();
         gameRoutes.stop("Account switch"); gameRoutesPlanning=false; gameRoutes.setPlanning(false); autoWalkPlanning=false;
         vgp.suspend();
@@ -1791,7 +1791,7 @@ public final class Control {
         AutoMax.reset();
         AutoGym.reset();
         StampRally.reset();
-        GiftBatchSettings.reset();Friends.reset();Trade.reset();AccountSwitcher.reset();
+        GiftBatchSettings.reset();Friends.reset();Trade.reset();AccountSwitcher.reset();AutomationManagerMultiAccount.reset();
         EzDailies.reset();
         aodCatchCommand = ""; aodCatchStatus = ""; aodDetails = null;
         autoWalkPlanning = AutomationManager.awaitingPresetPois();
@@ -1952,6 +1952,7 @@ public final class Control {
         AodArchive.tick();
         EzDailies.tick(joystickHeld);
         MultiAccount.tick();
+        AutomationManagerMultiAccount.tick();
         PtcImport.tick();
         LiveShare.tick();
         engine.setIdleWalkingAllowed(!AutomationManager.breaking()&&!AutomationManager.waitingAfterSniper()&&!managedRouteDiscovery&&hostLive()&&desiredEnabled&&!joystickHeld&&!OneShotAutomation.idleBlocked()&&!MultiAccount.running(MultiAccount.Kind.RAID)&&!AutoRaid.running()&&!AutoRocket.running()&&!AutoMax.running()&&!AutoGym.running()&&!StampRally.running()
@@ -1985,7 +1986,7 @@ public final class Control {
         AutoMax.reset();
         AutoGym.reset();
         StampRally.reset();
-        GiftBatchSettings.reset();Friends.reset();Trade.reset();AccountSwitcher.reset();
+        GiftBatchSettings.reset();Friends.reset();Trade.reset();AccountSwitcher.reset();AutomationManagerMultiAccount.reset();
         EzDailies.reset();
         BatchEvolutionSettings.reset();
         synchronized(stateLock) {

@@ -155,6 +155,52 @@ public final class AccountProfileStore {
         }
     }
 
+    /**
+     * Imports non-secret profile metadata (for Universal Backup restore on a fresh install or
+     * overwrite). Never alters the currently running {@link #selected()} profile ID or any
+     * identity hashes/bindings — newly added entries stay unbound until the user signs in once.
+     */
+    public synchronized int importMetadata(List<Profile> incoming, boolean nextGlobal,
+                                           boolean nextGlobalLocation, String nextMain) throws IOException {
+        if (incoming == null) return 0;
+        LinkedHashMap<String, Profile> next = copyProfiles();
+        int addedOrUpdated = 0;
+        for (Profile entry : incoming) {
+            if (entry == null || !isValidId(entry.id)) continue;
+            if (entry.label == null || entry.label.trim().isEmpty()) continue;
+            String cleanLabel = entry.label.trim();
+            if (cleanLabel.length() > 200) cleanLabel = cleanLabel.substring(0, 200);
+            String cleanTrainer = entry.trainer == null ? "" : entry.trainer.trim();
+            if (cleanTrainer.length() > MAX_TRAINER) cleanTrainer = cleanTrainer.substring(0, MAX_TRAINER);
+            int cleanLevel = Math.max(0, Math.min(MAX_LEVEL, entry.level));
+            long cleanLastUsed = Math.max(0L, entry.lastUsed);
+            Profile existing = next.get(entry.id);
+            if (existing != null) {
+                next.put(entry.id, new Profile(existing.id, cleanLabel, existing.identityHash,
+                    Math.max(existing.lastUsed, cleanLastUsed),
+                    cleanTrainer.isEmpty() ? existing.trainer : cleanTrainer,
+                    cleanLevel > 0 ? cleanLevel : existing.level));
+                addedOrUpdated++;
+            } else if (next.size() < MAX_PROFILES) {
+                next.put(entry.id, new Profile(entry.id, cleanLabel, null, cleanLastUsed, cleanTrainer, cleanLevel));
+                addedOrUpdated++;
+            }
+        }
+        String resolvedMain = nextMain != null && next.containsKey(nextMain) ? nextMain
+            : next.containsKey(mainId) ? mainId : selected;
+        persist(next, selected, pending, nextGlobal, nextGlobalLocation, resolvedMain);
+        commit(next, selected, pending);
+        globalSettings = nextGlobal;
+        globalLocation = nextGlobalLocation;
+        mainId = resolvedMain;
+        return addedOrUpdated;
+    }
+
+    /** Creates a profile entry with an explicit valid ID (used by tests and backup helpers). */
+    public static Profile metadataProfile(String id, String label, String trainer, int level, long lastUsed) {
+        return new Profile(id, label, null, lastUsed, trainer, level);
+    }
+
     /** All profiles in the user's order. Returned objects are copies. */
     public synchronized List<Profile> list() {
         List<Profile> out = new ArrayList<>(profiles.size());
