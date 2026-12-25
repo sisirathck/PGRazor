@@ -615,12 +615,23 @@ public final class Control {
     static final class BagStock {
         final int total, capacity;
         final long sampledAt;
+        final int poke, great, ultra;
+        final long ballsSampledAt;
         BagStock(int total,int capacity,long sampledAt){
+            this(total,capacity,sampledAt,-1,-1,-1,0);
+        }
+        BagStock(int total,int capacity,long sampledAt,int poke,int great,int ultra,long ballsSampledAt){
             this.total=total;
             this.capacity=capacity;
             this.sampledAt=sampledAt;
+            this.poke=poke;
+            this.great=great;
+            this.ultra=ultra;
+            this.ballsSampledAt=ballsSampledAt;
         }
         long ageSeconds(){return inventorySampleAge(sampledAt);}
+        long ballsAgeSeconds(){return inventorySampleAge(ballsSampledAt);}
+        int ballCount(int index){return index==0?poke:index==1?great:index==2?ultra:-1;}
     }
     private static final BagStock UNKNOWN_BAG=new BagStock(-1,-1,0);
     private static volatile BagStock bagStock=UNKNOWN_BAG;
@@ -2691,7 +2702,20 @@ public final class Control {
             try{
                 org.json.JSONObject o=new org.json.JSONObject(detail);
                 int t=o.optInt("total",-1),m=o.optInt("max",-1);
-                if(t>=0&&m>0)bagStock=new BagStock(t,m,SystemClock.elapsedRealtime());
+                if(t>=0&&m>0){
+                    long now=SystemClock.elapsedRealtime();
+                    BagStock prev=bagStock;
+                    boolean hasBalls=o.has("poke")&&o.has("great")&&o.has("ultra");
+                    int poke=hasBalls?o.optInt("poke",-1):prev.poke;
+                    int great=hasBalls?o.optInt("great",-1):prev.great;
+                    int ultra=hasBalls?o.optInt("ultra",-1):prev.ultra;
+                    boolean validBalls=hasBalls&&poke>=0&&great>=0&&ultra>=0;
+                    bagStock=new BagStock(t,m,now,
+                        validBalls?poke:prev.poke,
+                        validBalls?great:prev.great,
+                        validBalls?ultra:prev.ultra,
+                        validBalls?now:prev.ballsSampledAt);
+                }
             }catch(Exception ignored){}
         }
         if("auto-boost".equals(kind)&&detail.startsWith("{")){

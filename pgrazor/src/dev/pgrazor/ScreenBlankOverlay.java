@@ -1314,11 +1314,16 @@ final class ScreenBlankOverlay {
         boolean known=total>=0&&capacity>0;
         textIfChanged(freeSpace,known?String.valueOf(Math.max(0,capacity-total)):"—");
         long age=bag.ageSeconds();
-        String stale=age<0?" · Last known":age<STOCK_STALE_SECONDS?"":" · "+age+"s ago";
+        String stale=age<0?" · Last known":age<STOCK_STALE_SECONDS?"":" · "+formatElapsed(age*1000L)+" ago";
         textIfChanged(bagValue,known?total+" / "+capacity+stale:"Refreshing…");
+        long ballsAge=bag.ballsAgeSeconds();
+        boolean ballsFresh=ballsAge>=0&&ballsAge<STOCK_STALE_SECONDS;
         long catalogAge=Control.dashboardCatalogAge();
         boolean catalogFresh=catalogAge>=0&&catalogAge<STOCK_STALE_SECONDS;
-        for(int i=0;i<3;i++)textIfChanged(ballValues[i],catalogFresh?String.valueOf(Control.berryCount(i+1)):"—");
+        for(int i=0;i<3;i++){
+            int live=ballsFresh?bag.ballCount(i):-1;
+            textIfChanged(ballValues[i],live>=0?String.valueOf(live):catalogFresh?String.valueOf(Control.berryCount(i+1)):"—");
+        }
     }
 
     private TextView statRow(LinearLayout parent, String label, int valueColor, boolean boldLabel, int topMarginDp) {

@@ -311,8 +311,18 @@ public final class ControlItemCatalogTest {
             "A fresh catalog does not make old bag totals fresh");
         Control.event("item-bag", "{\"total\":0,\"max\":625}");
         check(Control.bagStock().total == 0 && Control.bagStock().ageSeconds() == 0, "An empty bag is a valid fresh sample");
+        Control.event("item-bag", "{\"total\":300,\"max\":625,\"poke\":40,\"great\":20,\"ultra\":10}");
+        bag = Control.bagStock();
+        check(bag.ballCount(0) == 40 && bag.ballCount(1) == 20 && bag.ballCount(2) == 10 && bag.ballsAgeSeconds() == 0,
+            "Direct item-bag ball counts update without catalog filter delegates");
+        android.os.SystemClock.now += 13000;
+        Control.renewLease();
+        Control.event("item-bag", "{\"total\":301,\"max\":625}");
+        bag = Control.bagStock();
+        check(bag.total == 301 && bag.ageSeconds() == 0 && bag.ballsAgeSeconds() == 13,
+            "A total-only item-bag update does not falsely refresh stale ball counts");
         Control.event("item-bag", "{\"total\":42}");
-        check(Control.bagStock().total == 0 && Control.bagStock().capacity == 625, "Partial readings preserve the last complete bag");
+        check(Control.bagStock().total == 301 && Control.bagStock().capacity == 625, "Partial readings preserve the last complete bag");
         Control.requestItemCatalog();
         flag("foreground", false);
         check(Control.itemCatalogMode() == 0, "Background cannot request a catalog");

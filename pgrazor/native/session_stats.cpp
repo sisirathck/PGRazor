@@ -70,8 +70,8 @@ void event(const char *kind, const std::string &json){
  PgrRuntimeTransportString strings[]={{kind,uint32_t(std::strlen(kind))},{json.c_str(),uint32_t(json.size())}};tr->emit(19,nullptr,0,strings,2);
 }
 Root player,iap;  // cached game services
-int32_t item_count(void *getter, void *self) {
- void *box = invoke(getter, self);
+int32_t item_count(void *getter, void *self, void **args = nullptr) {
+ void *box = invoke(getter, self, args);
  require(box && klass(box) == md->opt_classes[OC_INT], "Item bag count type");
  void *value = fn<void*(*)(void*)>(boot.runtime.object_unbox)(box);
  require(value, "Item bag count value");
@@ -79,9 +79,23 @@ int32_t item_count(void *getter, void *self) {
  std::memcpy(&count, value, sizeof(count));
  return count;
 }
+int32_t read_ball_count(Root &bag, int32_t item_id) {
+ void *getter = h(H_IT_QUANTITY_M);
+ if (!getter) return -1;
+ try {
+  void *self = bag.get();
+  if (!self || klass(self) != md->opt_classes[OC_IBAG]) return -1;
+  void *args[] = {&item_id};
+  int32_t count = item_count(getter, self, args);
+  return count >= 0 ? count : -1;
+ } catch (...) {
+  return -1;
+ }
+}
 void sample_item_bag() {
  constexpr uint64_t kRetryMs = 1000, kRefreshMs = 5000;
- static uint64_t next = 0;
+ static uint64_t next = 0, sent_at = 0;
+ static int32_t last_total = -1, last_max = -1, last_poke = -1, last_great = -1, last_ultra = -1;
  const uint64_t now = clock_ms();
  if (now < next) return;
  next = now + kRetryMs;
@@ -92,7 +106,7 @@ void sample_item_bag() {
  if (klass(player.get()) != md->opt_classes[OC_VGP_PLAYER]) return;
 
  // Reuse the live inventory service and exact game getters used by VGP discovery.
- // The dashboard requests a catalog even when both catch and spin are idle.
+ // Reading total/max and Poké/Great/Ultra Balls directly requires no bag-list filter delegates.
  const auto *items = static_cast<const pgrazor_items_api_v1*>(pgrazor_items_api(PGRAZOR_ITEMS_API_VERSION));
  if (!items) return;
  Root service;
@@ -105,10 +119,23 @@ void sample_item_bag() {
  const int32_t total = item_count(h(H_VGP_M_TOTAL_ITEMS), bag.get());
  const int32_t max = item_count(h(H_VGP_M_MAX_ITEMS), player.get());
  if (total < 0 || max <= 0) return;
- char json[64];
- std::snprintf(json, sizeof(json), "{\"total\":%d,\"max\":%d}", total, max);
+ const int32_t poke = read_ball_count(bag, 1);
+ const int32_t great = read_ball_count(bag, 2);
+ const int32_t ultra = read_ball_count(bag, 3);
+ const bool changed = total != last_total || max != last_max
+     || poke != last_poke || great != last_great || ultra != last_ultra;
+ if (!changed && sent_at != 0 && now - sent_at < kRefreshMs) return;
+ last_total = total; last_max = max;
+ last_poke = poke; last_great = great; last_ultra = ultra;
+ sent_at = now;
+ char json[128];
+ if (poke >= 0 && great >= 0 && ultra >= 0) {
+  std::snprintf(json, sizeof(json), "{\"total\":%d,\"max\":%d,\"poke\":%d,\"great\":%d,\"ultra\":%d}",
+      total, max, poke, great, ultra);
+ } else {
+  std::snprintf(json, sizeof(json), "{\"total\":%d,\"max\":%d}", total, max);
+ }
  event("item-bag", json);
- next = now + kRefreshMs;
 }
 void step(){
  if(!ready){auto api=static_cast<const PgrBootApi*>(pgrazor_runtime_bootstrap_api(1));boot.version=1;boot.size=sizeof(boot);require(md&&api&&api->snapshot(&boot)==0,"Runtime unavailable");ready=true;}
