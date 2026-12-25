@@ -358,6 +358,16 @@ public final class AutomationManager {
                 state = finished ? ActivityState.STOPPED : pausedAt != 0 ? ActivityState.PAUSED : ActivityState.RUNNING;
             }
             int current = i == countedStep ? stepCount : 0;
+            int total = totals.getOrDefault(i, 0) + current;
+            int target = finished || i != countedStep ? 0 : step.count;
+            if (!finished && i == timedActivity && managerStartedWalk && step.walk()) {
+                MotionEngine.RouteProgress p = Control.engine.routeProgress();
+                if (p.total > 0) {
+                    current = Math.min(p.visited, p.total);
+                    target = p.total;
+                    total = 0;
+                }
+            }
             long elapsed = activityTimes.getOrDefault(i, 0L) + (i == timedActivity ? now - activityStarted : 0);
             String reason = skipReasons.getOrDefault(i, "");
             SetRun set = activitySets.get(i);
@@ -367,8 +377,8 @@ public final class AutomationManager {
             }
             String prefix = step.title() + " · ";
             if (reason.startsWith(prefix)) reason = reason.substring(prefix.length());
-            rows.add(new DashboardStep(step.title(), state, reason, totals.getOrDefault(i, 0) + current,
-                current, finished || i != countedStep ? 0 : step.count, activityAttempts.getOrDefault(i, 0), elapsed));
+            rows.add(new DashboardStep(step.title(), state, reason, total,
+                current, target, activityAttempts.getOrDefault(i, 0), elapsed));
             if (!finished && i > nextCursor && (set == null || set.remaining > 0)
                     && step.kind == AutomationManagerPlan.Kind.BREAK && "—".equals(nextBreak))
                 nextBreak = step.durationMinutes() + " min · activity " + (i + 1);
@@ -646,8 +656,12 @@ public final class AutomationManager {
         if (dailyOwner != null) return prefix + "EZ Button · " + EzDailies.status();
         if (awaitingPresetPois) return prefix + "Looking for nearby stops";
         if (managerStartedWalk) {
+            MotionEngine.RouteProgress p = Control.engine.routeProgress();
+            String stops = p.total > 0 ? " · Stop " + Math.min(p.visited, p.total) + "/" + p.total : "";
+            String spinNote = prioritizeCatchActive() ? " (bag full)" : "";
             return prefix + (pauseRequested() || effectiveWalkSpeedKmh() == 0 ? "Walk paused" : "Walking")
-                + " · " + walkSpunCount + "/" + spinTarget() + " spun"
+                + stops
+                + " · " + walkSpunCount + "/" + spinTarget() + " spun" + spinNote
                 + (step == null ? "" : " · Pass " + walkPasses + "/" + step.routeCycles)
                 + " · " + effectiveWalkSpeedKmh() + " km/h";
         }

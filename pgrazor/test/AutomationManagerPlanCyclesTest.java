@@ -1119,6 +1119,23 @@ public final class AutomationManagerPlanCyclesTest {
                     check(Control.boostGateHolding(), "Boosts still inactive during bag-full walk");
                     check(AutomationManager.spinLaneHeld() && AutomationManager.prioritizeCatchActive(),
                         "Bag 90% with balls > reserve holds spin lane");
+                    Control.engine.walkRoute(new double[][]{{35.69, 139.70}, {35.691, 139.701}, {35.692, 139.702}}, false);
+                    java.lang.reflect.Field walkStartedField = AutomationManager.class.getDeclaredField("managerStartedWalk");
+                    walkStartedField.setAccessible(true);
+                    walkStartedField.setBoolean(null, true);
+                    java.lang.reflect.Field awaitingField = AutomationManager.class.getDeclaredField("awaitingPresetPois");
+                    awaitingField.setAccessible(true);
+                    awaitingField.setBoolean(null, false);
+                    MotionEngine.RouteProgress walkProgress = Control.engine.routeProgress();
+                    String walkDetail = AutomationManager.liveActivityDetail();
+                    check(walkDetail.contains("(bag full)"),
+                        "Bag-full walk shows (bag full) next to spun count: " + walkDetail);
+                    check(walkDetail.contains("Stop " + Math.min(walkProgress.visited, walkProgress.total) + "/" + walkProgress.total),
+                        "Walk detail shows Stop X/Y: " + walkDetail);
+                    AutomationManager.DashboardStep walkRow = AutomationManager.activityDashboard().steps.get(0);
+                    check(walkRow.current == Math.min(walkProgress.visited, walkProgress.total) && walkRow.target == walkProgress.total,
+                        "Walk dashboard row shows current/total stops: " + walkRow.current + "/" + walkRow.target);
+                    Control.engine.stop();
                     check(!AutomationManager.catchLaneHeld() && AutomationManager.effectiveAutoAreaCatchRadiusM() == 30,
                         "Bag 90% with missing boosts keeps regular catch lane active (no deadlock)");
                     check(AutomationManager.needsBallCatalog() && Control.itemCatalogMode() == 2,
