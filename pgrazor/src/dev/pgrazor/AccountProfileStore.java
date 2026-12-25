@@ -71,8 +71,9 @@ public final class AccountProfileStore {
     private static final String KEY_SELECTED = "selected";
     private static final String KEY_PENDING = "pending";
     private static final String KEY_IDS = "ids";
-    // Optional (older indexes have none of these): whether every account uses the main account's settings or location.
+    // Optional (older indexes have none of these): whether every account uses the main account's settings, AM settings, or location.
     private static final String KEY_GLOBAL = "globalSettings";
+    private static final String KEY_GLOBAL_AM = "globalAm";
     private static final String KEY_GLOBAL_LOCATION = "globalLocation";
     private static final String KEY_MAIN = "main";
     private static final String PREFIX = "profile.";
@@ -91,6 +92,7 @@ public final class AccountProfileStore {
     private String selected = DEFAULT_ID;
     private String pending = "";
     private boolean globalSettings = false;
+    private boolean globalAm = false;
     private boolean globalLocation = false;
     private String mainId = DEFAULT_ID;
 
@@ -218,6 +220,11 @@ public final class AccountProfileStore {
         return globalSettings;
     }
 
+    /** Whether every account shares the main account's Automation Manager settings, queue, and presets (off by default). */
+    public synchronized boolean globalAm() {
+        return globalAm;
+    }
+
     /** Whether every account shares the main account's spoofed location (off by default). */
     public synchronized boolean globalLocation() {
         return globalLocation;
@@ -236,6 +243,23 @@ public final class AccountProfileStore {
     public synchronized String settingsOwner(String profileId) {
         requireKnownId(profileId);
         return globalSettings ? mainId : profileId;
+    }
+
+    /**
+     * The profile whose Automation Manager settings and custom presets {@code profileId} uses:
+     * the main account while either global settings or AM sync is on, otherwise the profile itself.
+     */
+    public synchronized String amOwner(String profileId) {
+        requireKnownId(profileId);
+        return (globalSettings || globalAm) ? mainId : profileId;
+    }
+
+    /** Turns AM-only sync on or off using the given main account, preserving global settings and sync location. */
+    public synchronized void setGlobalAm(boolean on, String main) throws IOException {
+        requireKnownId(main);
+        persist(profiles, selected, pending, globalSettings, on, globalLocation, main);
+        globalAm = on;
+        mainId = main;
     }
 
     /**
@@ -537,16 +561,22 @@ public final class AccountProfileStore {
      */
     private void persist(LinkedHashMap<String, Profile> next, String nextSelected, String nextPending)
             throws IOException {
-        persist(next, nextSelected, nextPending, globalSettings, globalLocation, mainId);
+        persist(next, nextSelected, nextPending, globalSettings, globalAm, globalLocation, mainId);
     }
 
     private void persist(LinkedHashMap<String, Profile> next, String nextSelected, String nextPending,
                          boolean nextGlobal, boolean nextGlobalLocation, String nextMain) throws IOException {
+        persist(next, nextSelected, nextPending, nextGlobal, globalAm, nextGlobalLocation, nextMain);
+    }
+
+    private void persist(LinkedHashMap<String, Profile> next, String nextSelected, String nextPending,
+                         boolean nextGlobal, boolean nextGlobalAm, boolean nextGlobalLocation, String nextMain) throws IOException {
         Properties props = new Properties();
         props.setProperty(KEY_VERSION, INDEX_VERSION);
         props.setProperty(KEY_SELECTED, nextSelected);
         props.setProperty(KEY_PENDING, nextPending);
         props.setProperty(KEY_GLOBAL, Boolean.toString(nextGlobal));
+        props.setProperty(KEY_GLOBAL_AM, Boolean.toString(nextGlobalAm));
         props.setProperty(KEY_GLOBAL_LOCATION, Boolean.toString(nextGlobalLocation));
         props.setProperty(KEY_MAIN, nextMain);
         StringBuilder ids = new StringBuilder();
@@ -656,6 +686,7 @@ public final class AccountProfileStore {
         String main = props.getProperty(KEY_MAIN);
         this.mainId = main != null && loaded.containsKey(main) ? main : loaded.containsKey(DEFAULT_ID) ? DEFAULT_ID : sel;
         this.globalSettings = "true".equals(props.getProperty(KEY_GLOBAL));
+        this.globalAm = "true".equals(props.getProperty(KEY_GLOBAL_AM));
         this.globalLocation = "true".equals(props.getProperty(KEY_GLOBAL_LOCATION));
     }
 }

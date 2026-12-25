@@ -104,6 +104,8 @@ public class SharedPreferences {
 public class Activity extends android.content.Context {
  public boolean finishing, destroyed;
  public boolean isFinishing(){return finishing;} public boolean isDestroyed(){return destroyed;}
+ public void runOnUiThread(Runnable r){r.run();}
+ public void onBackPressed(){}
 }''',
     'android/app/Application.java': '''package android.app;
 public class Application extends android.content.Context {
@@ -211,6 +213,10 @@ public class AccountProfiles {
  static String currentId(){return profile;}
  static AccountProfileStore store(){return null;}
  static boolean globalLocation(){return true;}
+ static boolean globalSettings(){return false;}
+ static boolean globalAm(){return false;}
+ static String amOwnerId(){return profile;}
+ static java.io.File amSettingsFile(android.app.Application app){return new java.io.File(app.getFilesDir(),"pgrazor-am-settings-v1.properties");}
  static boolean canSwitch(){return true;}
  private static final java.util.Map<String,android.content.SharedPreferences> stores=new java.util.HashMap<>();
  static android.content.SharedPreferences preferences(android.content.Context app,String scope){

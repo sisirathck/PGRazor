@@ -88,6 +88,7 @@ final class AccountProfiles {
     static final String LOCATION_FILE="pgrazor-location-state-v1.txt";
     /** The saved GPX routes folder: the main account's while global settings are on. */
     static final String GPX_FOLDER="pgrazor-gpx-routes-v1";
+    static final String AM_SETTINGS_FILE="pgrazor-am-settings-v1.properties";
     /** This account's own copy of a file, whoever file() gives it to. */
     static File ownFile(Context context,String name){
         if(store==null)return new File(context.getFilesDir(),name);
@@ -105,8 +106,29 @@ final class AccountProfiles {
         catch(IOException error){throw new IllegalStateException("Cannot open account storage",error);}
     }
     static boolean globalSettings(){return store!=null&&store.globalSettings();}
+    static boolean globalAm(){return store!=null&&store.globalAm();}
     static boolean globalLocation(){return store!=null&&store.globalLocation();}
     static String mainId(){return store==null?AccountProfileStore.DEFAULT_ID:store.mainId();}
+    static String amOwnerId(){return store==null?AccountProfileStore.DEFAULT_ID:store.amOwner(startupId);}
+    static File amSettingsFile(Context context){
+        if(store==null)return new File(context.getFilesDir(),AM_SETTINGS_FILE);
+        try{return store.dataFile(store.amOwner(startupId),AM_SETTINGS_FILE);}
+        catch(IOException error){throw new IllegalStateException("Cannot open shared AM settings storage",error);}
+    }
+    static void setGlobalAm(boolean on,Runnable saved){
+        if(store==null){if(saved!=null)saved.run();return;}
+        final String mainId=store.mainId();
+        io.execute(()->{
+            try{
+                store.setGlobalAm(on,mainId);
+                if(on)Control.saveAmSettingsNow();
+                diag("account-settings",on?"AM sync on (main="+mainId+")":"AM sync off");
+                main.post(()->{if(saved!=null)saved.run();});
+            }catch(Exception error){
+                main.post(()->{message="Could not save the AM sync choice";diag("account-settings","AM sync save failed");});
+            }
+        });
+    }
     /** Whether turning global settings on/off or choosing main would change this session's settings file. */
     static boolean settingsOwnerChanges(boolean on,String mainProfile){
         if(store==null)return false;

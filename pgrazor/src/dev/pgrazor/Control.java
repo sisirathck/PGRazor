@@ -2093,6 +2093,20 @@ public final class Control {
                     migratedDefaults=true;
                 }
                 SmartCatchSettings.read(p);
+                if (AccountProfiles.globalAm() && !AccountProfiles.globalSettings()) {
+                    try {
+                        java.io.File sharedAm = AccountProfiles.amSettingsFile(app);
+                        if (sharedAm.isFile()) {
+                            Properties amProps = new Properties();
+                            try (FileInputStream amIn = new FileInputStream(sharedAm)) {
+                                amProps.load(amIn);
+                            }
+                            for (String k : amProps.stringPropertyNames()) {
+                                p.setProperty(k, amProps.getProperty(k));
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                }
                 AutomationManager.read(p);
                 GymAutomationSettings.read(p);
                 AutoRaid.read(p);
@@ -2293,6 +2307,29 @@ public final class Control {
             if(settingsFile==null)return;
             settingsWriter.submit(settingsSnapshot());
         }
+        if (AccountProfiles.globalAm() && !AccountProfiles.globalSettings()) {
+            saveAmSettingsNow();
+        }
+    }
+    static void saveAmSettingsNow() {
+        Application app = hostApplication;
+        if (app == null) return;
+        final Properties amProps = new Properties();
+        synchronized (stateLock) {
+            AutomationManager.write(amProps);
+        }
+        try {
+            android.util.AtomicFile target = new android.util.AtomicFile(AccountProfiles.amSettingsFile(app));
+            java.io.FileOutputStream out = null;
+            try {
+                out = target.startWrite();
+                amProps.store(out, "pgrazor shared automation manager settings v1");
+                target.finishWrite(out);
+                out = null;
+            } finally {
+                if (out != null) target.failWrite(out);
+            }
+        } catch (Throwable ignored) {}
     }
     /** Snapshot of every persisted preference; must be built while holding stateLock. */
     private static Properties settingsSnapshot() {

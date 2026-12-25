@@ -38,16 +38,37 @@ public final class ManagerPresetsTest {
         assertEq("MyGrind", presets.selectedName(), "selected is MyGrind");
         assertTrue(presets.canModifySelected(), "custom preset can be modified");
 
-        // Edit live settings so activeName() becomes "Custom Sequence".
+        // Edit live settings so activeName() becomes "Custom Sequence", while displayName() keeps "MyGrind •".
         AutomationManager.setAutoAreaCatchRadiusM(42);
         assertEq(ManagerPresets.PRESET_CUSTOM, presets.activeName(), "edited preset reports Custom Sequence");
+        assertTrue(presets.isDirty(), "edited preset reports dirty");
+        assertEq("MyGrind •", presets.displayName(), "displayName keeps selected preset with dirty dot");
 
-        // Replace / Update MUST still be enabled and overwrite cleanly even in "Custom Sequence" state.
+        // Overwrite detection matches custom presets case-insensitively and protects built-ins.
+        assertEq("MyGrind", presets.overwriteTarget("mygrind"), "overwriteTarget matches custom preset");
+        assertEq(null, presets.overwriteTarget(ManagerPresets.PRESET_BALANCED), "built-in not overwritable");
+        assertTrue(presets.isBuiltInConflict(ManagerPresets.PRESET_BALANCED), "built-in conflict detected");
+
+        // Revert changes restores the saved snapshot cleanly.
+        assertTrue(presets.revertSelected(), "revertSelected succeeds when dirty");
+        assertFalse(presets.isDirty(), "no longer dirty after revert");
+        assertEq("MyGrind", presets.displayName(), "displayName drops dot after revert");
+        assertEq(25, AutomationManager.autoAreaCatchRadiusM(), "catch radius reverted to 25");
+
+        // Edit again and verify Replace / Update still works cleanly in dirty state.
+        AutomationManager.setAutoAreaCatchRadiusM(42);
         assertTrue(presets.canModifySelected(), "canModifySelected stays true when edited");
         assertTrue(presets.replaceSelected(), "replaceSelected succeeds after edits");
         assertEq("MyGrind", presets.activeName(), "activeName matches MyGrind immediately after replace");
+        assertFalse(presets.isDirty(), "no longer dirty after replace");
         String stored = prefs.getString("plan/MyGrind", "");
         assertTrue(stored.contains("\"automationManagerAutoAreaCatchM\":\"42\""), "persisted updated catch radius");
+
+        // Anti-thrashing defer gate check (pure Java helper in AutomationManager).
+        assertTrue(AutomationManager.isDeferredRetryBlocked(false, true, 90_000L, 60_000L), "blocks retry after skip-no-move");
+        assertTrue(AutomationManager.isDeferredRetryBlocked(false, false, 30_000L, 60_000L), "blocks retry when elapsed < 60s");
+        assertFalse(AutomationManager.isDeferredRetryBlocked(false, false, 60_000L, 60_000L), "allows retry when elapsed >= 60s and moved");
+        assertFalse(AutomationManager.isDeferredRetryBlocked(true, true, 0L, 60_000L), "allows retry at end of set");
 
         // Edit again so activeName() is "Custom Sequence", then verify Delete still works cleanly.
         AutomationManager.setAutoAreaCatchRadiusM(18);

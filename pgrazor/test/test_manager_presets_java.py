@@ -41,7 +41,7 @@ public class SharedPreferences {
     "android/widget/PopupMenu.java": "package android.widget; public class PopupMenu { public interface OnMenuItemClickListener { boolean onMenuItemClick(Item item); } public PopupMenu(android.content.Context c,android.view.View v){} public Menu getMenu(){return new Menu();} public void show(){} public static class Menu { public Item add(CharSequence s){return new Item();} } public static class Item { public Item setEnabled(boolean b){return this;} public Item setOnMenuItemClickListener(OnMenuItemClickListener l){return this;} } }",
     "android/widget/Toast.java": "package android.widget; public class Toast { public static final int LENGTH_SHORT=0; public static Toast makeText(android.content.Context c,CharSequence t,int d){return new Toast();} public void show(){} }",
     "dev/pgrazor/AccountProfileStore.java": "package dev.pgrazor; public final class AccountProfileStore { public static final String DEFAULT_ID=\"default\"; }",
-    "dev/pgrazor/AccountProfiles.java": "package dev.pgrazor; final class AccountProfiles { static String currentId(){return \"default\";} }",
+    "dev/pgrazor/AccountProfiles.java": "package dev.pgrazor; final class AccountProfiles { static String currentId(){return \"default\";} static String amOwnerId(){return \"default\";} }",
     "dev/pgrazor/DialogLifecycle.java": "package dev.pgrazor; final class DialogLifecycle { static void bind(android.app.Activity a,android.app.AlertDialog d,Runnable r){} }",
     "dev/pgrazor/Theme.java": "package dev.pgrazor; final class Theme { static void chrome(android.app.AlertDialog d){} }",
     "dev/pgrazor/PgAssets.java": "package dev.pgrazor; final class PgAssets { static boolean rooted(){return false;} }",
@@ -54,6 +54,8 @@ public final class AutomationManager {
  static boolean active;
  static boolean active(){return active;}
  static void setAutoAreaCatchRadiusM(int m){prefs.setAutoAreaCatchRadiusM(m);}
+ static int autoAreaCatchRadiusM(){return prefs.savedAutoAreaCatchRadiusM();}
+ static boolean isDeferredRetryBlocked(boolean atEndOfSet, boolean skippedNoMove, long elapsedSinceDeferMs, long minWaitMs){return !atEndOfSet && (skippedNoMove || elapsedSinceDeferMs < minWaitMs);}
  static void read(Properties p){prefs.read(p);}
  static void write(Properties p){prefs.write(p);}
 }""",

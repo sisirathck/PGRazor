@@ -96,7 +96,10 @@ public final class AutomationManager {
     private static final long TARGET_FIRST_WAIT_MS = 5 * 60_000L;
     private static final long TARGET_RETRY_WAIT_MS = 2 * 60_000L + 30_000L;
     private static final long RAID_EMPTY_WAIT_MS = 60_000L;
+    static final long DEFER_MIN_WAIT_MS = 60_000L;
     private static int pendingRetryIndex = -1, deferredFromCursor = -1, resumeAfterRetryCursor = -1;
+    private static long deferredAtElapsed;
+    private static boolean lastStepSkippedNoMove;
     private static boolean runningRetry;
     private static final java.util.Set<Integer> retriedSteps = new java.util.HashSet<>();
     private static long idleTargetSince, raidEmptySince;
@@ -431,12 +434,27 @@ public final class AutomationManager {
         return index;
     }
 
+    static boolean isDeferredRetryBlocked(boolean atEndOfSet, boolean skippedNoMove, long elapsedSinceDeferMs, long minWaitMs) {
+        if (atEndOfSet) return false;
+        return skippedNoMove || elapsedSinceDeferMs < minWaitMs;
+    }
+
     private static boolean retryReady() {
         if (pendingRetryIndex < 0 || pendingRetryIndex >= runPlan.size()) return false;
-        if (cursor != deferredFromCursor) return true;
-        // Finish a retry inside its set before moving to the next pass or activity.
-        SetRun set = activitySets.get(cursor);
-        return set != null && cursor == set.end;
+        if (cursor == deferredFromCursor) {
+            // Finish a retry inside its set before moving to the next pass or activity.
+            SetRun set = activitySets.get(cursor);
+            return set != null && cursor == set.end;
+        }
+        SetRun set = cursor >= 0 && cursor < activitySets.size() ? activitySets.get(cursor) : null;
+        boolean atEndOfSetOrCycle = (set != null && cursor == set.end)
+            || nextRunnable(cursor + 1) >= runPlan.size();
+        long elapsed = deferredAtElapsed > 0L ? activityClock() - deferredAtElapsed : DEFER_MIN_WAIT_MS;
+        return !isDeferredRetryBlocked(atEndOfSetOrCycle, lastStepSkippedNoMove, elapsed, DEFER_MIN_WAIT_MS);
+    }
+
+    static boolean isSniperReturnPending() {
+        return sniperFinishing || waitingAfterSniper;
     }
 
     static synchronized String nextActivityTitle() {
@@ -543,6 +561,8 @@ public final class AutomationManager {
         write(backup);
         multiAccountRestoreBackup = backup;
         endedWithCleanupFailure = false;
+        deferredAtElapsed = 0L;
+        lastStepSkippedNoMove = false;
         read(snapshot);
         setPresetEnabled(true, poiPoints);
         if (!prefs.active()) {
@@ -930,6 +950,8 @@ public final class AutomationManager {
                 return;
             }
         }
+        long completedStepElapsed = timedActivity >= 0 ? Math.max(0L, activityClock() - activityStarted) : 0L;
+        boolean prevWasDeferred = cursor >= 0 && cursor < runPlan.size() && outcomes.get(cursor) == ActivityState.DEFERRED;
         finishActivityTiming();
         if(countedStep>=0){
             totals.put(countedStep,totals.getOrDefault(countedStep,0)+dashboardCount());
@@ -941,6 +963,10 @@ public final class AutomationManager {
                 outcomes.put(cursor, ActivityState.COMPLETED);
                 skipReasons.remove(cursor);
             }
+        }
+        if (!prevWasDeferred && cursor >= 0 && cursor < runPlan.size()) {
+            boolean wasSkipped = skipping || outcomes.get(cursor) == ActivityState.SKIPPED;
+            lastStepSkippedNoMove = wasSkipped && completedStepElapsed < DEFER_MIN_WAIT_MS;
         }
         if(runningRetry){
             runningRetry=false;
@@ -969,6 +995,8 @@ public final class AutomationManager {
                 cursor = pendingRetryIndex;
                 pendingRetryIndex = -1;
                 deferredFromCursor = -1;
+                deferredAtElapsed = 0L;
+                lastStepSkippedNoMove = false;
                 retriedSteps.add(cursor);
                 runningRetry = true;
                 outcomes.remove(cursor);
@@ -1248,6 +1276,7 @@ public final class AutomationManager {
                             outcomes.put(cursor, ActivityState.DEFERRED);
                             pendingRetryIndex = cursor;
                             deferredFromCursor = cursor;
+                            deferredAtElapsed = activityClock();
                         } else {
                             skipCurrent("retried, " + label + " · gave up for this cycle");
                             if (cursor >= 0 && cursor < runPlan.size()) outcomes.put(cursor, ActivityState.GAVE_UP);

@@ -487,6 +487,67 @@ public final class AutomationManagerDialog {
             if (refreshRef[0] != null) refreshRef[0].run();
         });
 
+        final CheckBox syncAm = new CheckBox(ui);
+        syncAm.setText("Sync AM settings for all accounts");
+        syncAm.setTextSize(12.5f);
+        syncAm.setPadding(Theme.dp(ui, 2), Theme.dp(ui, 4), 0, Theme.dp(ui, 2));
+        container.addView(syncAm);
+
+        final TextView syncAmHint = new TextView(ui);
+        syncAmHint.setText("Shares AM settings, Activities queue, and custom presets from the main account even when full Global settings is off.");
+        syncAmHint.setTextSize(11f);
+        syncAmHint.setPadding(Theme.dp(ui, 8), 0, Theme.dp(ui, 4), Theme.dp(ui, 6));
+        container.addView(syncAmHint);
+
+        syncAm.setOnCheckedChangeListener((b, checked) -> {
+            if (syncing[0]) return;
+            AccountProfiles.setGlobalAm(checked, () -> {
+                if (refreshRef[0] != null) refreshRef[0].run();
+            });
+        });
+
+        final TextView rotEyebrow = AutomationDesign.eyebrow(ui, "Rotation cycles");
+        LinearLayout.LayoutParams rotLp = new LinearLayout.LayoutParams(-1, -2);
+        rotLp.topMargin = Theme.dp(ui, 8);
+        rotLp.bottomMargin = Theme.dp(ui, 4);
+        container.addView(rotEyebrow, rotLp);
+        final int[] rotValues = {1, 2, 3, 0};
+        final String[] rotLabels = {"1", "2", "3", "∞"};
+        final LinearLayout rotSeg = AutomationDesign.segmentedControl(ui, rotLabels, 0, idx -> {
+            if (syncing[0] || AutomationManagerMultiAccount.running()) return;
+            AutomationManagerMultiAccount.setRotationCycles(rotValues[idx]);
+            if (refreshRef[0] != null) refreshRef[0].run();
+        });
+        container.addView(rotSeg, new LinearLayout.LayoutParams(-1, -2));
+
+        final TextView wdEyebrow = AutomationDesign.eyebrow(ui, "Watchdog per account");
+        LinearLayout.LayoutParams wdLp = new LinearLayout.LayoutParams(-1, -2);
+        wdLp.topMargin = Theme.dp(ui, 8);
+        wdLp.bottomMargin = Theme.dp(ui, 4);
+        container.addView(wdEyebrow, wdLp);
+        final int[] wdValues = {0, 30, 45, 60, 90};
+        final String[] wdLabels = {"Off", "30m", "45m", "60m", "90m"};
+        final LinearLayout wdSeg = AutomationDesign.segmentedControl(ui, wdLabels, 3, idx -> {
+            if (syncing[0] || AutomationManagerMultiAccount.running()) return;
+            AutomationManagerMultiAccount.setMaxMinutesPerAccount(wdValues[idx]);
+            if (refreshRef[0] != null) refreshRef[0].run();
+        });
+        container.addView(wdSeg, new LinearLayout.LayoutParams(-1, -2));
+
+        final TextView cbEyebrow = AutomationDesign.eyebrow(ui, "Circuit breaker (consecutive failures)");
+        LinearLayout.LayoutParams cbLp = new LinearLayout.LayoutParams(-1, -2);
+        cbLp.topMargin = Theme.dp(ui, 8);
+        cbLp.bottomMargin = Theme.dp(ui, 4);
+        container.addView(cbEyebrow, cbLp);
+        final int[] cbValues = {0, 2, 3, 5};
+        final String[] cbLabels = {"Off", "2", "3", "5"};
+        final LinearLayout cbSeg = AutomationDesign.segmentedControl(ui, cbLabels, 2, idx -> {
+            if (syncing[0] || AutomationManagerMultiAccount.running()) return;
+            AutomationManagerMultiAccount.setMaxConsecutiveFailures(cbValues[idx]);
+            if (refreshRef[0] != null) refreshRef[0].run();
+        });
+        container.addView(cbSeg, new LinearLayout.LayoutParams(-1, -2));
+
         final TextView statusTv = new TextView(ui);
         statusTv.setTextSize(11.5f);
         statusTv.setPadding(Theme.dp(ui, 8), Theme.dp(ui, 6), Theme.dp(ui, 8), Theme.dp(ui, 6));
@@ -649,6 +710,51 @@ public final class AutomationManagerDialog {
                 requireFinite.setEnabled(!multiRunning);
                 requireFinite.setTextColor(AutomationDesign.textPrimary());
                 finiteHint.setTextColor(AutomationDesign.textMuted());
+
+                boolean amSynced = AccountProfiles.globalSettings() || AccountProfiles.globalAm();
+                syncAm.setChecked(amSynced);
+                syncAm.setEnabled(!multiRunning && !AccountProfiles.globalSettings());
+                syncAm.setTextColor(AutomationDesign.textPrimary());
+                syncAmHint.setText(AccountProfiles.globalSettings()
+                    ? "Full Global settings is on, so all accounts already share AM settings and presets."
+                    : "Shares AM settings, Activities queue, and custom presets from the main account even when full Global settings is off.");
+                syncAmHint.setTextColor(AutomationDesign.textMuted());
+
+                rotEyebrow.setTextColor(AutomationDesign.textEyebrow());
+                int curRot = AutomationManagerMultiAccount.rotationCycles();
+                int rotSel = 0;
+                for (int i = 0; i < rotValues.length; i++) if (rotValues[i] == curRot) rotSel = i;
+                for (int i = 0; i < rotSeg.getChildCount(); i++) {
+                    TextView tv = (TextView) rotSeg.getChildAt(i);
+                    boolean active = i == rotSel;
+                    tv.setTextColor(active ? AutomationDesign.teal() : AutomationDesign.textMuted());
+                    tv.setTypeface(active ? Theme.medium() : android.graphics.Typeface.DEFAULT);
+                    tv.setBackground(active ? AutomationDesign.card(ui, AutomationDesign.tealSoft(), AutomationDesign.tealSoftStroke(), 6f) : null);
+                }
+
+                wdEyebrow.setTextColor(AutomationDesign.textEyebrow());
+                int curWd = AutomationManagerMultiAccount.maxMinutesPerAccount();
+                int wdSel = 3;
+                for (int i = 0; i < wdValues.length; i++) if (wdValues[i] == curWd) wdSel = i;
+                for (int i = 0; i < wdSeg.getChildCount(); i++) {
+                    TextView tv = (TextView) wdSeg.getChildAt(i);
+                    boolean active = i == wdSel;
+                    tv.setTextColor(active ? AutomationDesign.teal() : AutomationDesign.textMuted());
+                    tv.setTypeface(active ? Theme.medium() : android.graphics.Typeface.DEFAULT);
+                    tv.setBackground(active ? AutomationDesign.card(ui, AutomationDesign.tealSoft(), AutomationDesign.tealSoftStroke(), 6f) : null);
+                }
+
+                cbEyebrow.setTextColor(AutomationDesign.textEyebrow());
+                int curCb = AutomationManagerMultiAccount.maxConsecutiveFailures();
+                int cbSel = 2;
+                for (int i = 0; i < cbValues.length; i++) if (cbValues[i] == curCb) cbSel = i;
+                for (int i = 0; i < cbSeg.getChildCount(); i++) {
+                    TextView tv = (TextView) cbSeg.getChildAt(i);
+                    boolean active = i == cbSel;
+                    tv.setTextColor(active ? AutomationDesign.teal() : AutomationDesign.textMuted());
+                    tv.setTypeface(active ? Theme.medium() : android.graphics.Typeface.DEFAULT);
+                    tv.setBackground(active ? AutomationDesign.card(ui, AutomationDesign.tealSoft(), AutomationDesign.tealSoftStroke(), 6f) : null);
+                }
 
                 int cdSel = AutomationManagerMultiAccount.cooldownMode() == AutomationManagerMultiAccount.COOLDOWN_SKIP ? 1 : 0;
                 cooldownSeg.setTag(cdSel);

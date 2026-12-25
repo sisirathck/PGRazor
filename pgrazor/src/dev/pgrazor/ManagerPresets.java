@@ -48,7 +48,7 @@ final class ManagerPresets {
     private String selected;
 
     ManagerPresets(Context context) {
-        this(context.getSharedPreferences(prefsName(AccountProfiles.currentId()), Context.MODE_PRIVATE));
+        this(context.getSharedPreferences(prefsName(AccountProfiles.amOwnerId()), Context.MODE_PRIVATE));
     }
 
     ManagerPresets(SharedPreferences store) {
@@ -141,9 +141,56 @@ final class ManagerPresets {
         return saved != null && settings.equals(saved) ? selected : PRESET_CUSTOM;
     }
 
+    /** True when live AM settings differ from the currently selected preset snapshot. */
+    boolean isDirty() {
+        return !PRESET_CUSTOM.equals(selected) && PRESET_CUSTOM.equals(activeName());
+    }
+
+    /** Keeps the selected preset name visible with a dirty dot instead of dropping to "Custom Sequence". */
+    String displayName() {
+        if (plans.containsKey(selected)) {
+            return isDirty() ? selected + " •" : selected;
+        }
+        return PRESET_CUSTOM;
+    }
+
+    /** Restores live AM settings back to the currently selected preset snapshot. */
+    boolean revertSelected() {
+        Properties saved = plans.get(selected);
+        if (saved == null) return false;
+        synchronized (AutomationManager.class) {
+            if (AutomationManager.active()) return false;
+            AutomationManager.read(copyOf(saved));
+        }
+        Control.saveSettings();
+        return true;
+    }
+
+    /** Returns the matching existing custom preset name (case-insensitive) for overwrite confirmation, or null. */
+    String overwriteTarget(String name) {
+        if (name == null) return null;
+        String trimmed = name.trim();
+        if (trimmed.isEmpty() || trimmed.equalsIgnoreCase(PRESET_CUSTOM)) return null;
+        for (String existing : plans.keySet()) {
+            if (existing.equalsIgnoreCase(trimmed)) {
+                return isBuiltIn(existing) ? null : existing;
+            }
+        }
+        return null;
+    }
+
+    boolean isBuiltInConflict(String name) {
+        if (name == null) return false;
+        String trimmed = name.trim();
+        for (String existing : builtIn) {
+            if (existing.equalsIgnoreCase(trimmed)) return true;
+        }
+        return false;
+    }
+
     void refresh(Button picker) {
         picker.setEnabled(!AutomationManager.active());
-        String label = activeName() + "   ▾";
+        String label = displayName() + "   ▾";
         if (!TextUtils.equals(picker.getText(), label)) picker.setText(label);
     }
 
@@ -220,9 +267,17 @@ final class ManagerPresets {
         PopupMenu menu = new PopupMenu(anchor.getContext(), anchor);
         boolean locked = AutomationManager.active();
         boolean canModify = canModifySelected();
+        boolean dirty = isDirty();
 
         menu.getMenu().add("Save named copy…").setOnMenuItemClickListener(item -> {
             saveAs(activity, ui, update);
+            return true;
+        });
+        menu.getMenu().add("Revert changes").setEnabled(dirty && !locked).setOnMenuItemClickListener(item -> {
+            if (revertSelected()) {
+                Toast.makeText(ui, "Reverted to \"" + selected + "\".", Toast.LENGTH_SHORT).show();
+            }
+            if (update != null) update.run();
             return true;
         });
         String replaceLabel = canModify
@@ -316,11 +371,30 @@ final class ManagerPresets {
                 input.setError("Choose a preset name");
                 return;
             }
-            for (String existing : plans.keySet()) {
-                if (existing.equalsIgnoreCase(name)) {
-                    input.setError("That name is already in use");
-                    return;
-                }
+            if (isBuiltInConflict(name)) {
+                input.setError("Built-in preset names are protected");
+                return;
+            }
+            String existingCustom = overwriteTarget(name);
+            if (existingCustom != null) {
+                AlertDialog confirm = new AlertDialog.Builder(ui)
+                    .setTitle("Overwrite preset?")
+                    .setMessage("Custom preset \"" + existingCustom + "\" already exists. Overwrite it with your current settings and activities?")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Overwrite", (d, w) -> {
+                        if (replacePreset(existingCustom, current())) {
+                            Toast.makeText(ui, "Overwrote preset: " + existingCustom, Toast.LENGTH_SHORT).show();
+                            dialog.dismiss();
+                            if (update != null) update.run();
+                        } else {
+                            Toast.makeText(ui, "Could not overwrite preset.", Toast.LENGTH_SHORT).show();
+                        }
+                    })
+                    .create();
+                DialogLifecycle.bind(activity, confirm, () -> {});
+                confirm.show();
+                Theme.chrome(confirm);
+                return;
             }
             Properties settings = current();
             try {
