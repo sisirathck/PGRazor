@@ -309,6 +309,7 @@ public final class NativeRuntimeTransport {
         nativeHealthStarted=true;lastNativeHealthNanos=now;
         try {
             String report=runtimeHealth.sample(now/1_000_000L,snapshotBuffer.get(OFF_BOOLS)!=0,exchange.health());
+            Control.observeNativeHealth(runtimeHealth.state(),runtimeHealth.pulseAgeMs());
             if(report!=null)eventAction.invoke(null,"native-runtime-health",report);
         }catch(Throwable failure){
             // Optional observation cannot revoke gameplay. Log once if the diagnostic seam is unavailable.

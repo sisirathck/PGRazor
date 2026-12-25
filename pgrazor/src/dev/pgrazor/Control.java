@@ -1742,7 +1742,18 @@ public final class Control {
         try { pad = new Pad(activity); event("panel-ready", activity.getClass().getName()); }
         catch (RuntimeException error) { suspendForBackground(); event("panel-error", error.toString()); }
     }
+    private static volatile String nativeHealthState = "";
+    private static volatile long nativePulseAgeMs = -1;
+    static void observeNativeHealth(String state, long pulseAgeMs) {
+        nativeHealthState = state == null ? "" : state;
+        nativePulseAgeMs = pulseAgeMs;
+    }
+    static String nativeHealthState() { return nativeHealthState; }
+    static long nativePulseAgeMs() { return nativePulseAgeMs; }
+
     public static void disconnect() {
+        nativeHealthState = "";
+        nativePulseAgeMs = -1;
         BagStock lastBag=bagStock;
         bagStock=new BagStock(lastBag.total,lastBag.capacity,0);
         catalogAt=0;

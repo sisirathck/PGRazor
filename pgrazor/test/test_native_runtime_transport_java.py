@@ -53,7 +53,7 @@ def control_shell():
     specs.append(('concealUsernameConfig', '', 'String'))
     specs.append(('bulkTransferConfig', '', 'String'))
     specs.append(('autoTagConfig', '', 'String'))
-    methods = ['static Object autoAreaCatchSession(){return null;}']
+    methods = ['static Object autoAreaCatchSession(){return null;}', 'static void observeNativeHealth(String s,long a){}']
     for name, params, expected_result in specs:
         actual = re.search(r'public static\s+(?:synchronized\s+)?([\w\[\]]+)\s+' + name + r'\(([^)]*)\)', source)
         assert actual, name

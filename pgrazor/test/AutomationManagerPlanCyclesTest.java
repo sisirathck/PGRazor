@@ -1148,6 +1148,28 @@ public final class AutomationManagerPlanCyclesTest {
             AutomationManager.setPresetEnabled(true, null);
             check(!AutomationManager.active() && AutomationManager.lastResult().contains("instant activities only"),
                 "Repeating instant Research step exits cleanly instead of infinite recursion");
+
+            // Frozen Unity thread / faulted native runtime must stop AM before starting another activity.
+            check(AutomationManager.nativeRuntimeFreezeReason("", -1) == null, "Unknown native health does not stop AM");
+            check(AutomationManager.nativeRuntimeFreezeReason("progressing", 5000) == null, "Progressing runtime continues");
+            check(AutomationManager.nativeRuntimeFreezeReason("background", 60000) == null, "Background state does not stop AM");
+            check(AutomationManager.nativeRuntimeFreezeReason("no-pulse-progress", 19999) == null, "Short stall waits for 20 s threshold");
+            check(AutomationManager.nativeRuntimeFreezeReason("no-pulse-progress", 20000).contains("Unity thread frozen 20s"),
+                "20 s no-pulse-progress reports Unity thread frozen");
+            check(AutomationManager.nativeRuntimeFreezeReason("faulted", 0).contains("faulted"),
+                "Faulted native runtime reports fault immediately");
+            try {
+                Control.observeNativeHealth("no-pulse-progress", 25000);
+                AutomationManager.setPlanCycles(1);
+                AutomationManager.replaceActivities(List.of(Step.walk("freeze-walk", 30, 1, false), activity(Kind.GYM, 0)));
+                AutomationManager.setPresetEnabled(true, null);
+                AutomationManager.tickPlan(false);
+                check(!AutomationManager.active() && AutomationManager.endedWithCleanupFailure()
+                        && AutomationManager.lastResult().contains("Unity thread frozen 25s"),
+                    "Frozen Unity thread stops AM cleanly instead of launching Auto Gym");
+            } finally {
+                Control.observeNativeHealth("", -1);
+            }
         } finally {
             ResearchSettings.read(new Properties());
             Control.activityBoosts.reset();

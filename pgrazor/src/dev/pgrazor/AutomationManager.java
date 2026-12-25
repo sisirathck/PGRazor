@@ -1100,6 +1100,15 @@ public final class AutomationManager {
         nextActivity(null);
     }
 
+    static final long NATIVE_STALL_STOP_MS = 20_000L;
+
+    static String nativeRuntimeFreezeReason(String state, long pulseAgeMs) {
+        if ("faulted".equals(state)) return "Game native runtime faulted; restart the game";
+        if ("no-pulse-progress".equals(state) && pulseAgeMs >= NATIVE_STALL_STOP_MS)
+            return "Game stopped responding (Unity thread frozen " + (pulseAgeMs / 1000L) + "s); restart the game";
+        return null;
+    }
+
     private static void nextActivity(double[][] points) {
         // A controller can stop before its screen closes. Do not start another activity on that screen.
         if (countedStep >= 0) {
@@ -1111,6 +1120,11 @@ public final class AutomationManager {
                 endPlanForRecovery("Plan stopped · " + lastResult);
                 return;
             }
+        }
+        String freeze = nativeRuntimeFreezeReason(Control.nativeHealthState(), Control.nativePulseAgeMs());
+        if (freeze != null) {
+            endPlanForRecovery("Plan stopped · " + freeze);
+            return;
         }
         long completedStepElapsed = timedActivity >= 0 ? Math.max(0L, activityClock() - activityStarted) : 0L;
         boolean prevWasDeferred = cursor >= 0 && cursor < runPlan.size() && outcomes.get(cursor) == ActivityState.DEFERRED;
@@ -1353,7 +1367,13 @@ public final class AutomationManager {
         if (pauseRequested()) {
             syncManagerVgp();
             return;
-        } else if (incenseBirdPending()) {
+        }
+        String freeze = nativeRuntimeFreezeReason(Control.nativeHealthState(), Control.nativePulseAgeMs());
+        if (freeze != null) {
+            endPlanForRecovery("Plan stopped · " + freeze);
+            return;
+        }
+        if (incenseBirdPending()) {
             syncManagerVgp();
             return;
         } else if (teamCheck != null) {

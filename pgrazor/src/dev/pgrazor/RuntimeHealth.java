@@ -2,9 +2,12 @@ package dev.pgrazor;
 
 /** Read-only scheduler progress classification. No hook repair or gameplay decisions. */
 final class RuntimeHealth {
-    private long lastPulses=-1, lastGeneration=-1, progressAt, reportedAt;
+    private long lastPulses=-1, lastGeneration=-1, progressAt, reportedAt, lastAgeMs=-1;
     private boolean wasForeground, observedProgress;
     private String lastState="";
+
+    String state() { return lastState; }
+    long pulseAgeMs() { return lastAgeMs; }
 
     // Native snapshot: installed, stopping, fault, pulses, generation, ownerTid, readyMask.
     String sample(long nowMs, boolean foreground, long[] nativeState) {
@@ -15,6 +18,7 @@ final class RuntimeHealth {
         else if(pulses!=lastPulses){progressAt=nowMs;observedProgress=true;}
         lastPulses=pulses;lastGeneration=generation;wasForeground=foreground;
         long age=Math.max(0,nowMs-progressAt);
+        lastAgeMs=age;
         String state=nativeState[2]!=0?"faulted":nativeState[1]!=0?"stopped":nativeState[0]==0?"not-installed"
             :!foreground?"background":age>=15000?"no-pulse-progress":observedProgress?"progressing":"observing";
         if(state.equals(lastState)&&nowMs-reportedAt<60000)return null;
