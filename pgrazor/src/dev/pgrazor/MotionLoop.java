@@ -90,8 +90,9 @@ final class MotionLoop implements Runnable {
         Control.checkpoint(now);
         if (enabled && now - lastPositionCheck >= 5000) {
             lastPositionCheck = now;
-            String where = String.format(Locale.US, "lat=%.7f lon=%.7f speed=%.3f walking=%s idleWalking=%s",
-                lat, lon, engine.metersPerSecond(), engine.walking, engine.idleWalkingActive());
+            String where = String.format(Locale.US, "lat=%.7f lon=%.7f speed=%.3f walking=%s idleWalking=%s paused=%s bird=%s rem=%.1f",
+                lat, lon, engine.metersPerSecond(), engine.walking, engine.idleWalkingActive(),
+                Control.managerPaused(), OneShotAutomation.birdPausesWalk(), engine.routeDistanceRemaining());
             if (!where.equals(lastPosition) || now - lastLog >= 60000) {
                 lastLog = now;
                 lastPosition = where;

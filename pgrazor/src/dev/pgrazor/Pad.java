@@ -934,7 +934,6 @@ public final class Pad {
         motion.close();
         closed = true;if(stopRouteDialog!=null)stopRouteDialog.dismiss();
         stick.release(true);
-        Control.suspendForBackground();  // leaving the game ends any walk, as before
         handler.removeCallbacks(tick);
         if (Build.VERSION.SDK_INT >= 31) {
             try {

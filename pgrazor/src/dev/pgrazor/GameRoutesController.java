@@ -123,7 +123,7 @@ final class GameRoutesController {
 
     boolean walkingToStart() {
         synchronized (lock) {
-            return running && phase == Phase.WALK_TO_START && freshSnapshot()
+            return running && phase == Phase.WALK_TO_START && fresh(currentAt)
                 && ownedToken != 0 && engine.activeRouteToken() == ownedToken;
         }
     }
