@@ -14,6 +14,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 STUBS = {
+    "dev/pgrazor/AutoWalkDynamic.java": "package dev.pgrazor; final class AutoWalkDynamic { static void tick(boolean held){} }",
     "dev/pgrazor/LiveShare.java": "package dev.pgrazor; final class LiveShare { static void tick(){} static void recordCatchJson(String json){} static void recordEncounterJson(String json){} static void recordRaidLobby(String json){} static void noteThrow(String encounterClass){} }",
     "dev/pgrazor/AutoRaid.java": "package dev.pgrazor; public class AutoRaid { static boolean allowStart,active,asyncStop,traveling,cleanupFailed; static boolean cleanupFailed(){return cleanupFailed;} static String status; static int dashboardCount(){return 0;} public static String status(){return status;} public static void stop(){if(!asyncStop)active=false;} static void finishStop(){active=false;} public static AutoRaidPreferences preferences(){return new AutoRaidPreferences();} static void start(AutoRaidPreferences value, boolean save){cleanupFailed=false;if(allowStart)active=true;} public static void travel(long s,long t,double a,double b){} public static void reset(){active=false;asyncStop=false;traveling=false;cleanupFailed=false;} public static void read(java.util.Properties p){} public static void write(java.util.Properties p){} public static String config(){return null;} public static void tick(boolean b){} public static boolean running(){return active;} static boolean traveling(){return traveling;} public static void publish(String s){} }",
     "dev/pgrazor/AutoRocket.java": "package dev.pgrazor; public class AutoRocket { static boolean allowStart,traveling; private static boolean active; static int dashboardCount(){return 0;} public static String status(){return null;} public static void stop(){active=false;traveling=false;} public static AutoRocketPreferences preferences(){return new AutoRocketPreferences();} static void start(AutoRocketPreferences value, boolean save){active=allowStart;} public static void travel(long s,long t,double a,double b){} public static void reset(){stop();} public static void read(java.util.Properties p){} public static void write(java.util.Properties p){} public static String config(){return null;} public static void tick(boolean b){} public static boolean running(){return active;} static boolean traveling(){return traveling;} public static boolean pausesVgp(){return false;} public static void publish(String s){} }",
@@ -65,7 +66,7 @@ public class AutoGym {
 }
 ''',
     "dev/pgrazor/AutoMax.java": "package dev.pgrazor; public class AutoMax { static boolean allowStart,active,traveling,cleanupFailed; static boolean cleanupFailed(){return cleanupFailed;} static int dashboardCount(){return 0;} static String status=\"Not running\"; public static String status(){return status;} public static void stop(){active=false;traveling=false;} public static AutoMaxPreferences preferences(){return new AutoMaxPreferences();} static void start(AutoMaxPreferences value, boolean save){if(AutoRaid.running())throw new IllegalStateException(\"Stop the current automation before starting Auto Max.\");cleanupFailed=false;if(allowStart)active=true;} public static final int BATTLE_OPTIONS=112; public static void travel(long s,long t,double a,double b){} public static void reset(){active=false;traveling=false;cleanupFailed=false;status=\"Not running\";} public static void read(java.util.Properties p){} public static void write(java.util.Properties p){} public static String config(){return null;} public static void tick(boolean b){} public static boolean running(){return active;} static boolean traveling(){return traveling;} public static boolean pausesVgp(){return false;} public static void publish(String s){} }",
-    "dev/pgrazor/EzDailies.java": "package dev.pgrazor; public class EzDailies { static int pendingMask=511,state,started; static long pendingDelayMs; static int pending(int mask){android.os.SystemClock.now+=pendingDelayMs; return pendingMask & mask;} static boolean incensePendingToday(){return (pendingMask&256)!=0;} static void markIncenseUsedToday(String r){} static void startManaged(int mask,Object o){started=mask;state=0;} static int managedState(Object o){return state;} static String status(){return \"Stub\";} static String managedFailureSummary(){return \"Stub failure\";} static void stopManaged(Object o){state=-1;} public static boolean routeActive; public static void reset(){} public static void accountChanged(){} public static void read(java.util.Properties p){} public static void write(java.util.Properties p){} public static String config(){return null;} public static void tick(boolean b){} public static boolean running(){return false;} public static boolean trainingRunning(){return false;} public static boolean routeRunning(){return routeActive;} public static void publish(String s){} }",
+    "dev/pgrazor/EzDailies.java": "package dev.pgrazor; public class EzDailies { static int pendingMask=511,state,started; static long pendingDelayMs; static int pending(int mask){android.os.SystemClock.now+=pendingDelayMs; return pendingMask & mask;} static boolean incensePendingToday(){return (pendingMask&256)!=0;} static void markIncenseUsedToday(String r){} static void startManaged(int mask,Object o){started=mask;state=0;} static int managedState(Object o){return state;} static String status(){return \"Stub\";} static String managedFailureSummary(){return \"Stub failure\";} static void stopManaged(Object o){state=-1;} public static boolean passActive(){return false;} public static boolean routeActive; public static void reset(){} public static void accountChanged(){} public static void read(java.util.Properties p){} public static void write(java.util.Properties p){} public static String config(){return null;} public static void tick(boolean b){} public static boolean running(){return false;} public static boolean trainingRunning(){return false;} public static boolean routeRunning(){return routeActive;} public static void publish(String s){} }",
     "dev/pgrazor/StampRally.java": "package dev.pgrazor; public class StampRally { public static void travel(long s,long t,double a,double b){} public static void reset(){} public static String config(){return null;} public static void tick(boolean manual){} public static boolean running(){return false;} public static boolean pausesVgp(){return false;} public static boolean catchesRewards(){return false;} public static boolean runsFromRewards(){return false;} public static void publish(String detail){} }",
     "dev/pgrazor/Friends.java": "package dev.pgrazor; public class Friends {public static void reset(){} public static String config(){return null;} public static void publish(String s){} public static boolean running(){return false;} static int knownFriendCount(){return -1;}}",
     "dev/pgrazor/GiftBatchSettings.java": "package dev.pgrazor; public class GiftBatchSettings { public static String status(){return null;} static void startManaged(boolean full,boolean pin){} public static void stop(){} public static boolean pinDefault; public static void reset(){} public static void read(java.util.Properties p){} public static void write(java.util.Properties p){} public static boolean pinPostcardsDefault(){return pinDefault;} public static String config(){return null;} public static void publish(String s){} public static boolean running(){return false;}}",
@@ -158,7 +159,7 @@ public class Toast {
  public void show(){shown=true;} public void cancel(){cancelled=true;}
 }''',
     'android/os/SystemClock.java': '''package android.os;
-public class SystemClock {public static long now=1000; public static long elapsedRealtime(){return now;}}''',
+public class SystemClock {public static volatile long now=1000; public static long elapsedRealtime(){return now;}}''',
     'android/os/StrictMode.java': '''package android.os;
 public class StrictMode {
  public static class ThreadPolicy {}
@@ -263,7 +264,8 @@ public class Pad {public final android.app.Activity activity; public Pad(android
     'dev/pgrazor/TrainerTeam.java': 'package dev.pgrazor; class TrainerTeam { enum Mode { ASK("Ask each time"), RANDOM("Random"), RED("Valor"), BLUE("Mystic"), YELLOW("Instinct"), SKIP("Skip unassigned accounts"); final String label; Mode(String l){label=l;} static Mode read(String s){return read(s,ASK);} static Mode read(String s,Mode f){if(s!=null){for(Mode m:values())if(m.name().equals(s))return m;}return f;} boolean team(){return this==RED||this==BLUE||this==YELLOW;} boolean autoJoin(){return team()||this==RANDOM;} } enum State { CHECK, CHOOSE, JOIN, READY, SKIP, STOP } State state=State.READY; String message=""; static TrainerTeam pending(){return null;} static TrainerTeam begin(MultiAccount.Kind k,Mode m,Runnable r){return new TrainerTeam();} static void reset(){} static String config(){return null;} static void publish(String s){} static String cachedTeam(String a){return "";} void poll(){} void release(){} }',
     'dev/pgrazor/OneShotAutomation.java': '''package dev.pgrazor;
 public final class OneShotAutomation {
- public static boolean birdPausesWalk(){return false;}
+ public static boolean birdHold;
+ public static boolean birdPausesWalk(){return birdHold;}
  public static void birdGameError(){}
  public static void reset(){} public static boolean enabled(){return false;} public static boolean incenseRunning(){return false;}
  public static String config(){return "1|0|0|0|0|0|0|0";}
@@ -425,8 +427,8 @@ class ControlJavaTests(unittest.TestCase):
                 source.write_text(text, encoding='utf-8')
                 sources.append(source)
             sources.extend(ROOT / 'src/dev/pgrazor' / name for name in (
-                'Control.java', 'SpinManager.java', 'RocketLineups.java', 'RaidLineup.java',
-                'MapCatchStatus.java', 'MotionEngine.java', 'LocationState.java', 'GameRoutesController.java', 'ManagerPois.java',
+                'Control.java', 'SpinManager.java', 'RocketLineups.java', 'RaidLineup.java', 'AutoRaidPreferences.java',
+                'MapCatchStatus.java', 'MotionEngine.java', 'MotionLoop.java', 'LocationState.java', 'GameRoutesController.java', 'ManagerPois.java',
                 'CameraHeadingState.java', 'CameraSteering.java', 'JoystickVisibilityState.java',
                 'BerryPriority.java', 'MapTapSequence.java', 'CooldownState.java',
                 'VgpController.java', 'CatchOutcomeController.java', 'OverlayLayerState.java', 'SettingsWriter.java', 'SmartCatchPreferences.java', 'AutoWalkPlanner.java', 'AutomationManagerPlan.java', 'AutomationStepRegistry.java', 'AutomationManagerPreferences.java', 'AutoTagPreferences.java', 'AutomationManager.java', 'SmartItems.java', 'VgpTriggerPreferences.java', 'SessionStatsHistory.java', 'GymAutomationPreferences.java', 'BuddyEmotionPreferences.java', 'ResearchPreferences.java',
@@ -440,6 +442,7 @@ class ControlJavaTests(unittest.TestCase):
             sources.append(ROOT / 'test/ControlMapTapTest.java')
             sources.append(ROOT / 'test/ControlScreenResumeTest.java')
             sources.append(ROOT / 'test/SpinManagerTest.java')
+            sources.append(ROOT / 'test/MotionLoopTest.java')
             classes = work / 'classes'
             sdk = Path(os.environ.get('ANDROID_HOME', str(Path(os.environ['LOCALAPPDATA']) / 'Android/Sdk')))
             json_sources = sorted((sdk / 'sources').glob('android-*/org/json'), reverse=True)
@@ -503,6 +506,8 @@ class ControlJavaTests(unittest.TestCase):
                                     capture_output=True, text=True, timeout=15)
             self.assertEqual(tested.returncode, 0, tested.stdout + tested.stderr)
             tested = subprocess.run([str(runtime), '-cp', str(classes), 'dev.pgrazor.ControlIdleWalkingTest'], capture_output=True, text=True, timeout=15)
+            self.assertEqual(tested.returncode, 0, tested.stdout + tested.stderr)
+            tested = subprocess.run([str(runtime), '-cp', str(classes), 'dev.pgrazor.MotionLoopTest'], capture_output=True, text=True, timeout=15)
             self.assertEqual(tested.returncode, 0, tested.stdout + tested.stderr)
             tested = subprocess.run([str(runtime), '-cp', str(classes), 'dev.pgrazor.ControlJoystickVisibilityTest'], capture_output=True, text=True, timeout=15)
             self.assertEqual(tested.returncode, 0, tested.stdout + tested.stderr)

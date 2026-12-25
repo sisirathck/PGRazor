@@ -191,7 +191,15 @@ public final class Control {
         gameRoutesReadiness=reason==null||reason.isEmpty()?"Waiting for Route support":reason;
         gameRoutes.setReady(value);
     }
-    public static void setGameRoutesSnapshot(String value) { gameRoutes.acceptSnapshot(value); }
+    private static long nextRouteWarning;
+    public static void setGameRoutesSnapshot(String value) {
+        if (gameRoutes.acceptSnapshot(value)) return;
+        long now = SystemClock.elapsedRealtime();
+        if (now >= nextRouteWarning) {
+            nextRouteWarning = now + 5000;
+            event("game-routes", "Rejected update: " + gameRoutes.snapshotProblem() + ", chars=" + (value==null?0:value.length()));
+        }
+    }
     public static void gameRoutesAction(String value) { gameRoutes.acceptAction(value); }
     public static void startGameRoutes(int count) {
         if(!hostLive()||!canEnable())throw new IllegalArgumentException("Location adapter is not ready");
@@ -1670,6 +1678,9 @@ public final class Control {
     public static boolean connected() { return !instrumented || android.os.SystemClock.elapsedRealtime() <= leaseDeadline; }
     /** Shared host gate: foreground, with a ready backend whose connection lease is still live. */
     private static boolean hostLive() { return foreground && backendReady && connected() && AccountProfiles.allowed(); }
+    static boolean motionAllowed() {
+        return foreground && canEnable() && (preview || AccountProfiles.allowed());
+    }
     public static synchronized void begin(Application app) {
         if (registered) return;
         registered = true;
@@ -1708,6 +1719,7 @@ public final class Control {
                 // The mini window pauses the game's activity but keeps it on screen and running: PGRazor stays on.
                 if (PipMode.keeps(activity)) return;
                 if (pad != null && pad.activity == activity) {
+                    foreground = false; // Stop the independent movement clock before saving any windows.
                     try {
                         Pad.Screen screen=pad.saveScreen();
                         if(screen!=null) screens.put(activity,screen);
@@ -1804,8 +1816,10 @@ public final class Control {
     }
     public static void teleport(double latitude, double longitude) {
         gameRoutes.stop("Destination changed");
-        engine.position(latitude, longitude); engine.stop();
-        engine.enabled = foreground && canEnable();
+        synchronized (engine) {
+            engine.position(latitude, longitude); engine.stop();
+            engine.enabled = foreground && canEnable();
+        }
         saveState();
     }
     public static void walkTo(double latitude, double longitude) {
@@ -1822,10 +1836,23 @@ public final class Control {
         if (!foreground || !canEnable()) engine.pause();
         saveState();
     }
-    public static void startAutoWalk(double[][] waypoints,boolean loop) {
-        if(!foreground||!canEnable())throw new IllegalArgumentException("Location adapter is not ready");
+    // Only an explicit Auto Walk may keep advancing without fresh UI decisions. A replacement
+    // walk, joystick input, teleport or cancellation changes the engine generation.
+    private static long autoWalkToken;
+    static boolean ownsAutoWalk() {
+        synchronized (engine) { return autoWalkToken != 0 && autoWalkToken == engine.activeRouteToken(); }
+    }
+    static void startAutoWalkLeg(double[][] waypoints,boolean loop) {
+        if(!motionAllowed())throw new IllegalArgumentException("Location adapter is not ready");
         gameRoutes.stop("Autowalk started");
-        engine.walkRoute(waypoints,loop);saveState();
+        synchronized (engine) {
+            engine.walkRoute(waypoints,loop);
+            autoWalkToken=engine.activeRouteToken();
+        }
+        saveState();
+    }
+    public static void startAutoWalk(double[][] waypoints,boolean loop) {
+        startAutoWalkLeg(waypoints,loop);
         event("autowalk-started","stops="+waypoints.length+" loop="+loop+" speed="+engine.speedKmh);
     }
     public static double cycleWalkSpeed() {
@@ -2015,14 +2042,15 @@ public final class Control {
     public static void setIdleWalking(boolean value){
         idleWalking=value;engine.setIdleWalking(value);saveSettings();
     }
-    /** Idle motion shares the same location integrator and never owns an active route. */
-    public static void stepMotion(double seconds,boolean joystickHeld){
+    /** UI-facing decisions stay on the main thread. Only MotionLoop advances the position. */
+    static void tickAutomations(boolean joystickHeld){
         if (joystickHeld && AutomationManager.active()) AutomationManager.releaseTemporaryOverrides();
         OneShotAutomation.tick(joystickHeld);
         AutoRaid.tick(joystickHeld);
         AutoRocket.tick(joystickHeld);
         AutoMax.tick(joystickHeld);
         AutoGym.tick(joystickHeld);
+        AutoWalkDynamic.tick(joystickHeld);
         StampRally.tick(joystickHeld);
         AutomationManager.tickPlan(joystickHeld);
         AodArchive.tick();
@@ -2032,8 +2060,12 @@ public final class Control {
         PtcImport.tick();
         LiveShare.tick();
         engine.setIdleWalkingAllowed(!AutomationManager.breaking()&&!AutomationManager.waitingAfterSniper()&&!managedRouteDiscovery&&hostLive()&&desiredEnabled&&!joystickHeld&&!OneShotAutomation.idleBlocked()&&!MultiAccount.running(MultiAccount.Kind.RAID)&&!AutoRaid.running()&&!AutoRocket.running()&&!AutoMax.running()&&!AutoGym.running()&&!StampRally.running()
-            &&!autoWalkPlanning&&!gameRoutesPlanning&&!gameRoutes.running()
+            &&!autoWalkPlanning&&!gameRoutesPlanning&&!gameRoutes.running()&&!EzDailies.passActive()
             &&!cameraSamplePending()&&!interactionDiagnosticRunning());
+    }
+    /** Compatibility wrapper for tests and callers expecting a combined tick + motion step. */
+    public static void stepMotion(double seconds,boolean joystickHeld){
+        tickAutomations(joystickHeld);
         if(!managerPaused()&&!OneShotAutomation.birdPausesWalk())engine.step(seconds);
     }
     public static boolean joystickVisible(){return joystickVisible;}
