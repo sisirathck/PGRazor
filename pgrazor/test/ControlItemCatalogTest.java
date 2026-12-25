@@ -1,79 +1,322 @@
 package dev.pgrazor;
+
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Properties;
+
 public final class ControlItemCatalogTest {
-    static void check(boolean value,String message){if(!value)throw new AssertionError(message);}
-    static void flag(String name,boolean value)throws Exception{java.lang.reflect.Field f=Control.class.getDeclaredField(name);f.setAccessible(true);f.setBoolean(null,value);}
-    public static void main(String[] args)throws Exception{
+    private static final int UNKNOWN_RAID_PASS_ID = 9999;
+
+    static void check(boolean value, String message) {
+        if (!value) throw new AssertionError(message);
+    }
+
+    static void flag(String name, boolean value) throws Exception {
+        java.lang.reflect.Field f = Control.class.getDeclaredField(name);
+        f.setAccessible(true);
+        f.setBoolean(null, value);
+    }
+
+    private static void testBoostReservesAndFreeBuffer() {
         SmartItems data = new SmartItems();
-        check(data.boostPercent[0] == 30 && data.boostMinimum[0] == 10, "Boost reserve defaults to 3% and 10 items");
-        check(data.boostReserve(0, 375) == 12 && data.boostReserve(0, 200) == 10,
-            "Boost reserve uses the greater of percentage and minimum");
-        check(!data.enabled && data.free(350) == 30, "Small bags retain minimum space");
-        check(data.free(2000) == 60 && data.free(2001) == 61, "Reserve scales and rounds up");
-        int[] counts = new int[SmartItems.IDS.length];
-        counts[0] = 300;
-        SmartItems.Plan plan = data.plan(1000, 470, counts);
-        check(plan.available == 800 && plan.caps[0] == 280 && plan.discard == 20, "Protected stock excluded");
-        check(data.plan(2000, 470, counts).caps[0] == 619, "Upgrade increases keep cap");
-        check(data.plan(0, 470, counts) == null && data.plan(350, 640, counts) == null, "Unsafe budgets pause");
-        for (int[] preset : SmartItems.SHARES) {
-            data.shares = preset.clone();
-            check(data.allocated() == 1000, "Preset allocates exactly 100%");
-        }
-        data.shares[0] = SmartItems.KEEP;
-        data.shares[1] = -26;
-        data.setRule(1301, -11);
-        data.setRule(1102, -3);
-        data.setRule(1302, 50); // ignored: non-core items only accept Fixed count or Keep all
-        data.enabled = true;
-        data.linked[0] = true;
-        SmartItems restored = data.copy();
-        java.util.Map<Integer, Integer> extraCounts = new java.util.HashMap<>();
-        extraCounts.put(1301, 20);
-        extraCounts.put(1102, 5);
-        plan = restored.plan(1000, 470, counts, extraCounts);
-        check(restored.enabled && restored.linked[0] && restored.ruleFor(1301) == -11 && restored.ruleFor(1102) == -3,
-            "Profile retains boost link, fixed space, and extra item caps");
-        check(plan.rules.startsWith("2:25;") && plan.rules.contains("1301:10;") && plan.rules.contains("1102:2;"),
-            "Extra items included in plan rules");
-        check(restored.ruleFor(1302) == SmartItems.KEEP, "Non-core percentage shares ignored; default Keep all");
-        data.setRule(1301, SmartItems.KEEP);
-        data.setRule(1102, SmartItems.KEEP);
-        data.linked[0] = false;
-        restored = data.copy();
-        plan = restored.plan(1000, 470, counts);
-        check(plan.available == 475 && plan.discard == 0, "Keep all omits items from recycling");
-        Control.configureQuickSummary(true);Control.setQuickSummaryReady(true,"Ready");
-        flag("foreground",true);Control.connect();Control.setItemReady(true,"Ready");
-        check(Control.itemAccessAllowed(),"Shared item readiness remains available with auto-discard off");
-        check(!Control.itemTransferEnabled()&&Control.itemCatalogMode()==0,"Idle disabled transfer requests no bag scan");
-        Control.requestItemCatalog();check(Control.itemCatalogMode()==2,"Opening inventory settings explicitly requests catalog");
-        android.os.SystemClock.now+=5001;Control.renewLease();check(Control.itemCatalogMode()==0,"Closed settings demand expires");
-        Control.requestBerryCatalog();check(Control.itemCatalogMode()==1,"Buddy controls request only berry quantities");
-        android.os.SystemClock.now+=5001;Control.renewLease();check(Control.itemCatalogMode()==0,"Berry UI demand expires");
-        Control.setBerryReady(true);Control.setRaidPremiumCatch(true);Control.setAutoBerry(0);
+        check(data.boostPercent[0] == 30 && data.boostMinimum[0] == 10,
+            "Boost reserve defaults to 3.0% (30 tenths) and 10 items");
+        check(data.boostReserve(0, 1000) == 30 && data.boostReserve(0, 375) == 12 && data.boostReserve(0, 200) == 10,
+            "Boost reserve uses tenths of a percent (30 = 3.0%, not 30%) and minimum floor");
+        check(SmartItems.boostReserve(1000, 0, 5) == 5,
+            "Zero boost percentage honors minimum floor");
+        check(!data.enabled && data.smart, "Smart Item Transfer is default smart logic and starts disabled");
+        check(data.free(350) == 15, "Starter bag clamps free slots to minFree (15)");
+        check(data.free(2000) == 60 && data.free(2001) == 61, "Mid-size bag scales and rounds up");
+        check(data.free(13250) == 75, "Large coin-upgraded bag clamps free slots to maxFree (75)");
+    }
+
+    private static void test500BagNormalFillDeletesNothing() {
+        Map<Integer, Integer> live = new HashMap<>();
+        live.put(SmartItems.ID_LUCKY_EGG, 10);
+        live.put(SmartItems.ID_STAR_PIECE, 10);
+        live.put(UNKNOWN_RAID_PASS_ID, 15);
+        live.put(SmartItems.ID_POKE_BALL, 200);
+        live.put(SmartItems.ID_GREAT_BALL, 50);
+        live.put(SmartItems.ID_ULTRA_BALL, 40);
+        live.put(SmartItems.ID_MAX_POTION, 30);
+        live.put(SmartItems.ID_MAX_REVIVE, 25);
+        live.put(SmartItems.ID_POTION, 20);
+        live.put(SmartItems.ID_NANAB_BERRY, 10);
+
+        SmartItems.Plan plan = SmartItems.plan(
+            500, 410,
+            SmartItems.DEFAULT_TARGET_PERCENT,
+            SmartItems.DEFAULT_MIN_FREE,
+            SmartItems.DEFAULT_MAX_FREE,
+            SmartItems.Preset.BALANCED,
+            live, Collections.<Integer, Integer>emptyMap());
+
+        check(!plan.paused && !plan.fixedOnlyMode, "Normal fill runs cleanly");
+        check(plan.freeSlots == 15 && plan.protectedCount == 35 && plan.budget == 450 && plan.managedTotal == 375,
+            "Budget breakdown matches protected + managed counts");
+        check(plan.discardEstimate == 0 && plan.rulesString.isEmpty() && plan.emittedCaps.isEmpty(),
+            "Under budget emits zero discard rules");
+        check(plan.keepCaps.get(SmartItems.ID_POKE_BALL) == 275,
+            "UI preview keepCaps includes headroom for unbounded sinks");
+    }
+
+    private static void test540Of500EvictsFillerAndRedundantMedicineFirst() {
+        Map<Integer, Integer> live = new HashMap<>();
+        live.put(SmartItems.ID_LUCKY_EGG, 20);
+        live.put(UNKNOWN_RAID_PASS_ID, 15);
+        live.put(SmartItems.ID_MAX_POTION, 30);
+        live.put(SmartItems.ID_MAX_REVIVE, 30);
+        live.put(SmartItems.ID_ULTRA_BALL, 80);
+        live.put(SmartItems.ID_POKE_BALL, 250);
+        live.put(SmartItems.ID_GREAT_BALL, 40);
+        live.put(SmartItems.ID_HYPER_POTION, 25);
+        live.put(SmartItems.ID_REVIVE, 20);
+        live.put(SmartItems.ID_POTION, 20);
+        live.put(SmartItems.ID_NANAB_BERRY, 10);
+
+        SmartItems.Plan plan = SmartItems.plan(
+            500, 540,
+            SmartItems.DEFAULT_TARGET_PERCENT,
+            SmartItems.DEFAULT_MIN_FREE,
+            SmartItems.DEFAULT_MAX_FREE,
+            SmartItems.Preset.BALANCED,
+            live, Collections.<Integer, Integer>emptyMap());
+
+        check(!plan.paused && !plan.fixedOnlyMode && plan.discardEstimate == 55,
+            "Reward burst discards exact 55 excess items");
+        check(Integer.valueOf(0).equals(plan.emittedCaps.get(SmartItems.ID_NANAB_BERRY)), "Nanab trimmed first");
+        check(Integer.valueOf(0).equals(plan.emittedCaps.get(SmartItems.ID_POTION)), "Potion trimmed second");
+        check(Integer.valueOf(0).equals(plan.emittedCaps.get(SmartItems.ID_REVIVE)), "Redundant Revive trimmed third");
+        check(Integer.valueOf(20).equals(plan.emittedCaps.get(SmartItems.ID_HYPER_POTION)), "Redundant Hyper Potion trimmed by 5");
+        check(!plan.emittedCaps.containsKey(SmartItems.ID_MAX_POTION)
+            && !plan.emittedCaps.containsKey(SmartItems.ID_MAX_REVIVE)
+            && !plan.emittedCaps.containsKey(SmartItems.ID_ULTRA_BALL)
+            && !plan.emittedCaps.containsKey(SmartItems.ID_POKE_BALL)
+            && !plan.emittedCaps.containsKey(SmartItems.ID_GREAT_BALL),
+            "High-priority items untouched in emittedCaps");
+        check(plan.keepCaps.containsKey(SmartItems.ID_ULTRA_BALL)
+            && plan.keepCaps.get(SmartItems.ID_ULTRA_BALL) == 80,
+            "Full preview keepCaps still exposes untouched items");
+        check(plan.rulesString.contains("703:0;") && plan.rulesString.contains("101:0;")
+            && plan.rulesString.contains("201:0;") && plan.rulesString.contains("103:20;"),
+            "Rules string contains expected trims");
+    }
+
+    private static void testFixedOnlyAndPauseGuards() {
+        Map<Integer, Integer> live = new HashMap<>();
+        live.put(SmartItems.ID_LUCKY_EGG, 200);
+        live.put(SmartItems.ID_STAR_PIECE, 250);
+        live.put(SmartItems.ID_POKE_BALL, 60);
+        live.put(SmartItems.ID_NANAB_BERRY, 10);
+
+        Map<Integer, Integer> userRules = new HashMap<>();
+        userRules.put(SmartItems.ID_POKE_BALL, SmartItems.encodeFixedCount(40));
+
+        SmartItems.Plan fixedOnly = SmartItems.plan(
+            500, 520,
+            SmartItems.DEFAULT_TARGET_PERCENT,
+            SmartItems.DEFAULT_MIN_FREE,
+            SmartItems.DEFAULT_MAX_FREE,
+            SmartItems.Preset.BALANCED,
+            live, userRules);
+
+        check(!fixedOnly.paused && fixedOnly.fixedOnlyMode && fixedOnly.budget == 0
+            && fixedOnly.discardEstimate == 20 && "1:40;".equals(fixedOnly.rulesString)
+            && fixedOnly.emittedCaps.size() == 1
+            && Integer.valueOf(40).equals(fixedOnly.emittedCaps.get(SmartItems.ID_POKE_BALL))
+            && !fixedOnly.emittedCaps.containsKey(SmartItems.ID_NANAB_BERRY),
+            "Fixed-only fallback enforces only fixed caps when budget <= 0");
+
+        Map<Integer, Integer> fullProtected = new HashMap<>();
+        fullProtected.put(SmartItems.ID_LUCKY_EGG, 490);
+        fullProtected.put(SmartItems.ID_NANAB_BERRY, 10);
+        SmartItems.Plan noBudget = SmartItems.plan(
+            500, 500, 97, 15, 75, SmartItems.Preset.BALANCED, fullProtected, Collections.<Integer, Integer>emptyMap());
+        check(noBudget.paused && noBudget.rulesString.isEmpty() && noBudget.pauseReason != null,
+            "No budget and no fixed rules pauses safely");
+
+        Map<Integer, Integer> desync = new HashMap<>();
+        desync.put(SmartItems.ID_POKE_BALL, 200);
+        desync.put(SmartItems.ID_GREAT_BALL, 100);
+        SmartItems.Plan badSnap = SmartItems.plan(
+            500, 250, 97, 15, 75, SmartItems.Preset.BALANCED, desync, Collections.<Integer, Integer>emptyMap());
+        check(badSnap.paused && badSnap.rulesString.isEmpty() && badSnap.emittedCaps.isEmpty()
+            && badSnap.pauseReason.contains("protected < 0"),
+            "Desynced snapshot pauses safely");
+    }
+
+    private static void testLargeBagAndRareCandyProtection() {
+        Map<Integer, Integer> live = new HashMap<>();
+        live.put(SmartItems.ID_LUCKY_EGG, 100);
+        live.put(SmartItems.ID_SINNOH_STONE, 40);
+        live.put(SmartItems.ID_ULTRA_BALL, 8000);
+        live.put(SmartItems.ID_POKE_BALL, 5060);
+
+        SmartItems.Plan large = SmartItems.plan(
+            13250, 13200, 97, 15, 75, SmartItems.Preset.BALANCED, live, Collections.<Integer, Integer>emptyMap());
+        check(!large.paused && large.freeSlots == 75 && large.discardEstimate == 25
+            && "1106:15;".equals(large.rulesString)
+            && Integer.valueOf(15).equals(large.emittedCaps.get(SmartItems.ID_SINNOH_STONE))
+            && !large.emittedCaps.containsKey(SmartItems.ID_ULTRA_BALL)
+            && !large.emittedCaps.containsKey(SmartItems.ID_POKE_BALL),
+            "Coin-upgraded 13,250 bag clamps free buffer and evolution stones");
+
+        // Rare Candy must survive even Pass 3 emergency overflow.
+        Map<Integer, Integer> candyOverflow = new HashMap<>();
+        candyOverflow.put(SmartItems.ID_RARE_CANDY, 100);
+        candyOverflow.put(SmartItems.ID_MAX_REVIVE, 260);
+        SmartItems.Plan candyPlan = SmartItems.plan(
+            350, 360, 97, 15, 75, SmartItems.Preset.BALANCED, candyOverflow, Collections.<Integer, Integer>emptyMap());
+        check(!candyPlan.paused && !candyPlan.emittedCaps.containsKey(SmartItems.ID_RARE_CANDY)
+            && candyPlan.emittedCaps.containsKey(SmartItems.ID_MAX_REVIVE),
+            "Rare Candy is protected by default even during Pass 3 emergency overflow");
+    }
+
+    private static void testHysteresisDeadband() {
+        SmartItems items = new SmartItems();
+        Map<Integer, Integer> live = new HashMap<>();
+        // budget = 500 - 15 = 485 -> Max Potion reserve = floor(485 * 60 / 1000) = 29, deadband = max(3, 7) = 7 -> release < 22
+        // FAST_TM (prio 55, softCap 7) sits just above HYPER_POTION (prio 50, softCap 29).
+        live.put(SmartItems.ID_MAX_POTION, 29);
+        live.put(SmartItems.ID_HYPER_POTION, 30);
+        live.put(SmartItems.ID_FAST_TM, 20);
+        live.put(SmartItems.ID_ULTRA_BALL, 420); // total 499 > 485, excess 14
+
+        SmartItems.Plan first = items.plan(500, 499, live);
+        check(Integer.valueOf(16).equals(first.emittedCaps.get(SmartItems.ID_HYPER_POTION))
+            && !first.emittedCaps.containsKey(SmartItems.ID_FAST_TM),
+            "At Max Potion reserve (29), Hyper Potion is substituted and absorbs all 14 excess");
+
+        // Drop Max Potion from 29 -> 25 (still within deadband >= 22): must remain substituted.
+        live.put(SmartItems.ID_MAX_POTION, 25);
+        live.put(SmartItems.ID_ULTRA_BALL, 424);
+        SmartItems.Plan withinBand = items.plan(500, 499, live);
+        check(Integer.valueOf(16).equals(withinBand.emittedCaps.get(SmartItems.ID_HYPER_POTION))
+            && !withinBand.emittedCaps.containsKey(SmartItems.ID_FAST_TM),
+            "Inside deadband, Hyper Potion stays substituted without flip-flopping");
+
+        // Drop Max Potion below deadband (21 < 22): substitution clears, Hyper Potion protects its soft cap (29)
+        // and FAST_TM absorbs the remaining 13 excess (20 -> 7).
+        live.put(SmartItems.ID_MAX_POTION, 21);
+        live.put(SmartItems.ID_ULTRA_BALL, 428);
+        SmartItems.Plan released = items.plan(500, 499, live);
+        check(Integer.valueOf(29).equals(released.emittedCaps.get(SmartItems.ID_HYPER_POTION))
+            && Integer.valueOf(7).equals(released.emittedCaps.get(SmartItems.ID_FAST_TM)),
+            "Below deadband, Hyper Potion keeps its soft cap (29) and Fast TM trims (20 -> 7)");
+    }
+
+    private static void testPersistenceAndLegacyMigration() {
+        Properties legacy = new Properties();
+        legacy.setProperty("amItemsVersion", "2");
+        legacy.setProperty("amItemsEnabled", "true");
+        legacy.setProperty("amItemsSmart", "true");
+        legacy.setProperty("amItemsTarget", "95");
+        legacy.setProperty("amItemsMinimum", "30");
+        legacy.setProperty("amItem1", "350");       // Legacy Smart % -> dropped -> RULE_AUTO
+        legacy.setProperty("amItem1301", "50");     // Legacy share on Rare Candy -> dropped -> RULE_KEEP_ALL
+        legacy.setProperty("amItem2", "-26");       // Fixed count 25 -> preserved
+        legacy.setProperty("amItem1102", "1001");   // Keep all -> preserved
+        legacy.setProperty("amBoostLinked0", "true");
+        legacy.setProperty("amBoostShare0", "45");
+        legacy.setProperty("amBoostMinimum0", "25");
+
+        SmartItems migrated = SmartItems.read(legacy);
+        check(migrated.enabled && migrated.smart && migrated.target == 95
+            && migrated.minimum == 30 && migrated.maxFree == 75
+            && migrated.preset == SmartItems.Preset.BALANCED,
+            "Legacy preferences migrate cleanly");
+        check(migrated.ruleFor(SmartItems.ID_POKE_BALL) == SmartItems.RULE_AUTO,
+            "Legacy Smart % on core item maps to RULE_AUTO");
+        check(migrated.ruleFor(SmartItems.ID_RARE_CANDY) == SmartItems.RULE_KEEP_ALL,
+            "Legacy value on Rare Candy preserves default protection");
+        check(migrated.ruleFor(SmartItems.ID_GREAT_BALL) == SmartItems.encodeFixedCount(25),
+            "Legacy fixed count rule preserved");
+        check(migrated.ruleFor(SmartItems.ID_KINGS_ROCK) == SmartItems.RULE_KEEP_ALL,
+            "Legacy Keep All rule preserved");
+        check(migrated.linked[0] && migrated.boostPercent[0] == 45 && migrated.boostMinimum[0] == 25,
+            "Existing amBoostMinimum0 key preserved");
+
+        migrated.setPreset(SmartItems.Preset.RAID_FOCUSED);
+        migrated.maxFree = 60;
+        Properties out = new Properties();
+        migrated.write(out);
+        check("3".equals(out.getProperty("amItemsVersion"))
+            && "25".equals(out.getProperty("amBoostMinimum0"))
+            && !out.containsKey("amItem1") && !out.containsKey("amItem1301"),
+            "Write uses schema v3 and amBoostMinimum* key, omitting default overrides");
+
+        SmartItems roundtrip = SmartItems.read(out);
+        check(roundtrip.preset == SmartItems.Preset.RAID_FOCUSED && roundtrip.maxFree == 60
+            && roundtrip.boostMinimum[0] == 25 && roundtrip.ruleFor(SmartItems.ID_GREAT_BALL) == -26,
+            "Roundtrip preserves preset, maxFree, boost minimum, and fixed cap");
+
+        // Rare Candy and non-auto items ignore RULE_AUTO override.
+        roundtrip.setRule(SmartItems.ID_RARE_CANDY, SmartItems.RULE_AUTO);
+        check(roundtrip.ruleFor(SmartItems.ID_RARE_CANDY) == SmartItems.RULE_KEEP_ALL,
+            "Protected catalog items ignore RULE_AUTO");
+    }
+
+    public static void main(String[] args) throws Exception {
+        testBoostReservesAndFreeBuffer();
+        test500BagNormalFillDeletesNothing();
+        test540Of500EvictsFillerAndRedundantMedicineFirst();
+        testFixedOnlyAndPauseGuards();
+        testLargeBagAndRareCandyProtection();
+        testHysteresisDeadband();
+        testPersistenceAndLegacyMigration();
+
+        Control.configureQuickSummary(true);
+        Control.setQuickSummaryReady(true, "Ready");
+        flag("foreground", true);
+        Control.connect();
+        Control.setItemReady(true, "Ready");
+        check(Control.itemAccessAllowed(), "Shared item readiness remains available with auto-discard off");
+        check(!Control.itemTransferEnabled() && Control.itemCatalogMode() == 0, "Idle disabled transfer requests no bag scan");
+        Control.requestItemCatalog();
+        check(Control.itemCatalogMode() == 2, "Opening inventory settings explicitly requests catalog");
+        android.os.SystemClock.now += 5001;
+        Control.renewLease();
+        check(Control.itemCatalogMode() == 0, "Closed settings demand expires");
+        Control.requestBerryCatalog();
+        check(Control.itemCatalogMode() == 1, "Buddy controls request only berry quantities");
+        android.os.SystemClock.now += 5001;
+        Control.renewLease();
+        check(Control.itemCatalogMode() == 0, "Berry UI demand expires");
+        Control.setBerryReady(true);
+        Control.setRaidPremiumCatch(true);
+        Control.setAutoBerry(0);
         Control.setEncounterBerryEnabled(false);
-        check(!Control.berriesAllowed(),"Raid premium catch respects the berry master switch");
+        check(!Control.berriesAllowed(), "Raid premium catch respects the berry master switch");
         Control.setEncounterBerryEnabled(true);
-        check(Control.berriesAllowed()&&Control.autoBerry()==0&&Control.effectiveBerryPriority().isEmpty(),
-                "Premium raids can use berries without changing the empty regular priority");
-        Control.setBerryReady(false);check(!Control.berriesAllowed(),"Inventory readiness still required");
-        Control.setRaidPremiumCatch(false);Control.setEncounterBerry(true,false);
-        check(Control.itemCatalogMode()==1,"Visible catch overlay requests only berry quantities");
-        Control.setEncounterBerry(false,false);check(Control.itemCatalogMode()==0,"Leaving encounter stops berry sampling");
-        Control.event("item-bag","{\"total\":327,\"max\":625}");
-        Control.BagStock bag=Control.bagStock();
-        check(bag.total==327&&bag.capacity==625&&bag.ageSeconds()==0&&Control.dashboardCatalogAge()==-1,
-                "An exact bag reading is fresh before any catalog arrives");
-        android.os.SystemClock.now+=13000;Control.renewLease();
+        check(Control.berriesAllowed() && Control.autoBerry() == 0 && Control.effectiveBerryPriority().isEmpty(),
+            "Premium raids can use berries without changing the empty regular priority");
+        Control.setBerryReady(false);
+        check(!Control.berriesAllowed(), "Inventory readiness still required");
+        Control.setRaidPremiumCatch(false);
+        Control.setEncounterBerry(true, false);
+        check(Control.itemCatalogMode() == 1, "Visible catch overlay requests only berry quantities");
+        Control.setEncounterBerry(false, false);
+        check(Control.itemCatalogMode() == 0, "Leaving encounter stops berry sampling");
+        Control.event("item-bag", "{\"total\":327,\"max\":625}");
+        Control.BagStock bag = Control.bagStock();
+        check(bag.total == 327 && bag.capacity == 625 && bag.ageSeconds() == 0 && Control.dashboardCatalogAge() == -1,
+            "An exact bag reading is fresh before any catalog arrives");
+        android.os.SystemClock.now += 13000;
+        Control.renewLease();
         Control.setItemCatalog("1|Poké Ball|30");
-        check(bag.ageSeconds()==13&&Control.dashboardCatalogAge()==0,
-                "A fresh catalog does not make old bag totals fresh");
-        Control.event("item-bag","{\"total\":0,\"max\":625}");
-        check(Control.bagStock().total==0&&Control.bagStock().ageSeconds()==0,"An empty bag is a valid fresh sample");
-        Control.event("item-bag","{\"total\":42}");
-        check(Control.bagStock().total==0&&Control.bagStock().capacity==625,"Partial readings preserve the last complete bag");
-        Control.requestItemCatalog();flag("foreground",false);check(Control.itemCatalogMode()==0,"Background cannot request a catalog");
-        flag("foreground",true);check(Control.itemAccessAllowed(),"Shared availability was not tied to auto-discard");
-        System.out.println("PASS: Control demand-driven inventory and berry sampling");
+        check(bag.ageSeconds() == 13 && Control.dashboardCatalogAge() == 0,
+            "A fresh catalog does not make old bag totals fresh");
+        Control.event("item-bag", "{\"total\":0,\"max\":625}");
+        check(Control.bagStock().total == 0 && Control.bagStock().ageSeconds() == 0, "An empty bag is a valid fresh sample");
+        Control.event("item-bag", "{\"total\":42}");
+        check(Control.bagStock().total == 0 && Control.bagStock().capacity == 625, "Partial readings preserve the last complete bag");
+        Control.requestItemCatalog();
+        flag("foreground", false);
+        check(Control.itemCatalogMode() == 0, "Background cannot request a catalog");
+        flag("foreground", true);
+        check(Control.itemAccessAllowed(), "Shared availability was not tied to auto-discard");
+        System.out.println("PASS: SmartItems Clamped Priority Overflow and Control inventory sampling");
     }
 }

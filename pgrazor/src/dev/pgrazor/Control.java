@@ -567,6 +567,7 @@ public final class Control {
     private static volatile CatalogCounts catalogCounts=new CatalogCounts("");
     // Read by the 50 ms transport through autoBerry(); the catalog is parsed once per change, not per call.
     public static int berryCount(int id){String c=itemCatalog;CatalogCounts counted=catalogCounts;if(counted.catalog!=c)catalogCounts=counted=new CatalogCounts(c);Integer n=counted.counts.get(id);return n==null?0:n;}
+    static java.util.Map<Integer,Integer> itemCounts(){String c=itemCatalog;CatalogCounts counted=catalogCounts;if(counted.catalog!=c)catalogCounts=counted=new CatalogCounts(c);return counted.counts;}
     private static volatile int battleOptions;
     private static volatile boolean battlesReady;
     private static volatile String battleStatus="Waiting for battle support";
@@ -631,23 +632,21 @@ public final class Control {
         long now = SystemClock.elapsedRealtime();
         BagStock bag=bagStock;
         if (bag.sampledAt == 0 || catalogAt == 0 || now - bag.sampledAt > 15000 || now - catalogAt > 15000) return null;
-        int[] counts = new int[SmartItems.IDS.length];
-        for (int i = 0; i < counts.length; i++) counts[i] = berryCount(SmartItems.IDS[i]);
-        java.util.Map<Integer, Integer> extraCounts = new java.util.HashMap<>();
-        for (Integer id : data.extra.keySet()) extraCounts.put(id, berryCount(id));
-        return data.plan(bag.capacity, bag.total, counts, extraCounts);
+        return data.plan(bag.capacity, bag.total, itemCounts());
     }
 
     public static boolean itemTransferEnabled(){
         if (!managingItems()) return itemTransferEnabled;
-        return (!AutomationManager.active() || !AutomationManager.breaking())
-            && (!inventory.smart || inventoryPlan(inventory) != null);
+        if (AutomationManager.active() && AutomationManager.breaking()) return false;
+        if (!inventory.smart) return true;
+        SmartItems.Plan plan = inventoryPlan(inventory);
+        return plan != null && !plan.paused;
     }
     public static String itemRules(){
         SmartItems data = inventory;
         if (!managingItems() || !data.smart) return itemRules;
         SmartItems.Plan plan = inventoryPlan(data);
-        return plan == null ? "" : plan.rules;
+        return plan == null || plan.paused ? "" : plan.rulesString;
     }
     public static String itemLimits(){return itemLimits;}
     public static String itemCatalog(){return itemCatalog;}

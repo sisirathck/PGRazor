@@ -16,7 +16,6 @@ import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -34,7 +33,7 @@ final class SmartItemsDialog {
     private final boolean[] expanded = new boolean[SmartItems.GROUP_NAMES.length];
     private final List<SmartItems.ItemDef> items = new ArrayList<>();
     private final List<TextView> itemLabels = new ArrayList<>();
-    private TextView summary, target, minimum, preset;
+    private TextView summary, target, minimum, maximum, preset;
     private ProgressBar bar;
     private int builtItemCount = -1;
 
@@ -93,13 +92,13 @@ final class SmartItemsDialog {
                     int id = Integer.parseInt(parts[0].trim());
                     String name = parts[1].trim();
                     if (id > 0 && !merged.containsKey(id))
-                        merged.put(id, new SmartItems.ItemDef(id, name.isEmpty() ? "Item " + id : name, SmartItems.GROUP_OTHER));
+                        merged.put(id, new SmartItems.ItemDef(id, name.isEmpty() ? "Item " + id : name, SmartItems.GROUP_OTHER, true));
                 } catch (NumberFormatException ignored) {}
             }
         }
-        for (Integer id : draft.extra.keySet()) {
+        for (Integer id : draft.rules.keySet()) {
             if (id > 0 && !merged.containsKey(id))
-                merged.put(id, new SmartItems.ItemDef(id, "Item " + id, SmartItems.GROUP_OTHER));
+                merged.put(id, new SmartItems.ItemDef(id, "Item " + id, SmartItems.GROUP_OTHER, true));
         }
         return new ArrayList<>(merged.values());
     }
@@ -198,11 +197,16 @@ final class SmartItemsDialog {
         });
         minimum = line(root, "", v -> number(activity, ui, "Minimum free slots", draft.minimum, false, 9999, n -> {
             draft.minimum = n;
+            if (draft.maxFree < n) draft.maxFree = n;
             paint();
         }));
-        preset = line(root, "", v -> choose("Preset", SmartItems.PRESETS, n -> {
-            draft.shares = SmartItems.SHARES[n].clone();
-            build();
+        maximum = line(root, "", v -> number(activity, ui, "Maximum free slots", draft.maxFree, false, 9999, n -> {
+            draft.maxFree = Math.max(draft.minimum, n);
+            paint();
+        }));
+        preset = line(root, "", v -> choose("Priority preset", SmartItems.Preset.labels(), n -> {
+            draft.setPreset(SmartItems.Preset.values()[n]);
+            paint();
         }));
         List<SmartItems.ItemDef> allItems = collectItems();
         builtItemCount = allItems.size();
@@ -226,13 +230,6 @@ final class SmartItemsDialog {
                 items.add(def);
                 TextView row = line(section, "", v -> edit(def));
                 itemLabels.add(row);
-                int rule = draft.ruleFor(def.id);
-                if (rule >= 0 && rule != SmartItems.KEEP) {
-                    slider(section, 1000, rule, n -> {
-                        draft.setRule(def.id, n);
-                        paint();
-                    });
-                }
             }
         }
         line(root, "Boost reserves · % of total bag", null);
@@ -242,14 +239,14 @@ final class SmartItemsDialog {
             line(root, item.label + "   " + percent(draft.boostPercent[i]) + " · minimum "
                     + draft.boostMinimum[i] + "  ›",
                 v -> number(activity, ui, item.label + " reserve (%)", draft.boostPercent[i], true, 1000, n -> {
-                    number(activity, ui, item.label + " minimum reserve", draft.boostMinimum[i], false, 100000, minimum -> {
+                    number(activity, ui, item.label + " minimum reserve", draft.boostMinimum[i], false, 100000, minVal -> {
                         draft.boostPercent[i] = n;
-                        draft.boostMinimum[i] = minimum;
+                        draft.boostMinimum[i] = minVal;
                         build();
                     });
                 }));
         }
-        line(root, "New items default to Keep all. Select Smart in each boost’s reserve settings to use surplus.", null);
+        line(root, "Rare Candy, boosts, lures & unknown items default to Keep all. Select Smart in each boost’s reserve settings to use surplus.", null);
         paint();
     }
 
@@ -260,80 +257,105 @@ final class SmartItemsDialog {
         bar.setMax(Math.max(1, max));
         bar.setProgress(Math.max(0, used));
         String bag = max > 0 ? used + " / " + max : "Waiting for bag capacity";
-        int allocated = draft.allocated();
         Button save = dialog.getButton(-1);
-        save.setEnabled(allocated <= 1000 && original == Control.inventory);
+        save.setEnabled(original == Control.inventory);
         if (!draft.smart) {
             summary.setText(bag);
             return;
         }
         SmartItems.Plan plan = Control.inventoryPlan(draft);
+        SmartItems.Preset activePreset = draft.preset != null ? draft.preset : SmartItems.Preset.BALANCED;
         target.setText("Target occupancy   " + draft.target + "%");
         minimum.setText("Minimum free slots   " + draft.minimum + "  ›");
-        String name = "Custom";
-        for (int i = 0; i < SmartItems.SHARES.length; i++)
-            if (Arrays.equals(draft.shares, SmartItems.SHARES[i]) && draft.extra.isEmpty())
-                name = SmartItems.PRESETS[i];
-        preset.setText("Preset   " + name + "  ▾");
-        String detail = allocated > 1000 ? "Reduce shares to 100% or less"
-            : plan == null ? "Paused · needs current bag data and space after protected items and fixed caps"
-            : plan.protectedCount + " protected · " + plan.available + " to allocate · "
-                + draft.free(max) + " reserved\n" + plan.discard + " above limits";
-        summary.setText(bag + "   ·   " + percent(allocated) + " allocated\n" + detail);
-        int[] groupSums = new int[SmartItems.GROUP_NAMES.length];
+        maximum.setText("Maximum free slots   " + draft.maxFree + "  ›");
+        preset.setText("Preset   " + activePreset.label + "  ▾");
+
+        String detail;
+        if (plan == null) {
+            detail = "Waiting for fresh bag and item data";
+        } else if (plan.paused) {
+            detail = "Paused · " + plan.pauseReason;
+        } else if (plan.fixedOnlyMode) {
+            detail = "Fixed-only · " + plan.protectedCount + " protected · " + plan.fixedReserved
+                + " fixed · " + plan.freeSlots + " reserved\n" + plan.discardEstimate + " above fixed limits";
+        } else {
+            detail = plan.protectedCount + " protected · " + plan.budget + " budget · "
+                + plan.freeSlots + " reserved"
+                + (plan.fixedReserved > 0 ? " · " + plan.fixedReserved + " fixed" : "")
+                + "\n" + (plan.discardEstimate > 0 ? plan.discardEstimate + " to trim" : "0 to trim");
+        }
+        summary.setText(bag + "   ·   " + activePreset.label + "\n" + detail);
+
         int[] groupCounts = new int[SmartItems.GROUP_NAMES.length];
+        int[] groupTrims = new int[SmartItems.GROUP_NAMES.length];
         for (int idx = 0; idx < items.size(); idx++) {
             SmartItems.ItemDef def = items.get(idx);
-            int n = draft.ruleFor(def.id);
-            String rule = "Keep all";
-            if (n < 0) rule = "Fixed · " + (-n - 1);
-            else if (n != SmartItems.KEEP) {
-                groupSums[def.group] += n;
-                rule = percent(n) + (plan == null ? "" : " · keep " + plan.capFor(def.id));
+            int ruleVal = draft.ruleFor(def.id);
+            boolean trimming = plan != null && !plan.paused && plan.emittedCaps.containsKey(def.id);
+            Integer previewCap = (plan != null && !plan.paused) ? plan.keepCaps.get(def.id) : null;
+            String rule;
+            if (ruleVal == SmartItems.RULE_KEEP_ALL) {
+                rule = "Keep all";
+            } else if (SmartItems.isFixedRule(ruleVal)) {
+                int fixedCap = SmartItems.decodeFixedCount(ruleVal);
+                rule = trimming ? "Fixed · " + fixedCap + " (trim)" : "Fixed · " + fixedCap;
+            } else if (trimming) {
+                rule = "Auto · trim → " + plan.emittedCaps.get(def.id);
+            } else if (previewCap != null) {
+                rule = "Auto · keep " + previewCap;
+            } else {
+                rule = "Auto";
             }
             groupCounts[def.group]++;
+            if (trimming) groupTrims[def.group]++;
             int count = Control.berryCount(def.id);
             String qty = count > 0 ? " ×" + count : "";
-            itemLabels.get(idx).setText(def.name + qty + "   " + rule + "  ›");
+            TextView row = itemLabels.get(idx);
+            row.setText(def.name + qty + "   " + rule + "  ›");
+            row.setTextColor(trimming ? AutomationDesign.amber() : AutomationDesign.teal());
         }
         for (int g = 0; g < groups.length; g++) {
             if (groups[g] == null) continue;
-            String right = groupSums[g] > 0 ? percent(groupSums[g]) : groupCounts[g] + " items";
+            String right = groupTrims[g] > 0
+                ? groupTrims[g] + " trimming"
+                : groupCounts[g] + " items";
             groups[g].setText((expanded[g] ? "▾  " : "▸  ") + SmartItems.GROUP_NAMES[g] + "   " + right);
         }
     }
 
     private void edit(SmartItems.ItemDef def) {
-        int core = SmartItems.coreIndex(def.id);
-        if (core < 0) {
-            choose(def.name, new String[]{"Fixed count","Keep all"}, mode -> {
+        if (!SmartItems.canAutoManage(def.id)) {
+            choose(def.name, new String[]{"Fixed count", "Keep all"}, mode -> {
                 if (mode == 1) {
-                    draft.setRule(def.id, SmartItems.KEEP);
-                    build();
+                    draft.setRule(def.id, SmartItems.RULE_KEEP_ALL);
+                    paint();
                     return;
                 }
                 int value = draft.ruleFor(def.id);
-                int initial = value < 0 ? -value - 1 : Control.berryCount(def.id);
-                number(activity, ui, "Keep count", initial, false, 10000, n -> {
-                    draft.setRule(def.id, -n - 1);
-                    build();
+                int initial = SmartItems.isFixedRule(value) ? SmartItems.decodeFixedCount(value) : Control.berryCount(def.id);
+                number(activity, ui, "Keep count", initial, false, SmartItems.MAX_FIXED_COUNT, n -> {
+                    draft.setRule(def.id, SmartItems.encodeFixedCount(n));
+                    paint();
                 });
             });
             return;
         }
-        choose(def.name, new String[]{"Smart %","Fixed count","Keep all"}, mode -> {
+        choose(def.name, new String[]{"Auto (priority overflow)", "Fixed count", "Keep all"}, mode -> {
+            if (mode == 0) {
+                draft.setRule(def.id, SmartItems.RULE_AUTO);
+                paint();
+                return;
+            }
             if (mode == 2) {
-                draft.setRule(def.id, SmartItems.KEEP);
-                build();
+                draft.setRule(def.id, SmartItems.RULE_KEEP_ALL);
+                paint();
                 return;
             }
             int value = draft.ruleFor(def.id);
-            boolean share = mode == 0;
-            int initial = share ? (value >= 0 && value <= 1000 ? value : SmartItems.SHARES[0][core])
-                : (value < 0 ? -value - 1 : Control.berryCount(def.id));
-            number(activity, ui, share ? "Share (%)" : "Keep count", initial, share, share ? 1000 : 10000, n -> {
-                draft.setRule(def.id, share ? n : -n - 1);
-                build();
+            int initial = SmartItems.isFixedRule(value) ? SmartItems.decodeFixedCount(value) : Control.berryCount(def.id);
+            number(activity, ui, "Keep count", initial, false, SmartItems.MAX_FIXED_COUNT, n -> {
+                draft.setRule(def.id, SmartItems.encodeFixedCount(n));
+                paint();
             });
         });
     }
@@ -387,9 +409,9 @@ final class SmartItemsDialog {
                     SmartItems next = data.copy();
                     number(activity, ui, item.label + " reserve (%)", next.boostPercent[index], true, 1000, share -> {
                         next.boostPercent[index] = share;
-                        number(activity, ui, item.label + " minimum reserve", next.boostMinimum[index], false, 100000, minimum -> {
+                        number(activity, ui, item.label + " minimum reserve", next.boostMinimum[index], false, 100000, minVal -> {
                             if (data != Control.inventory) return;
-                            next.boostMinimum[index] = minimum;
+                            next.boostMinimum[index] = minVal;
                             next.linked[index] = true;
                             Control.inventory = next;
                             Control.saveSettings();
