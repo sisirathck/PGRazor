@@ -25,18 +25,138 @@ public final class SettingsBackupRules {
             require(id>=0&&id<QUICK_MENU_ENTRIES&&!seen[id],"Invalid quick menu order");seen[id]=true;
         }
     }
+    public static final String FORMAT_SETTINGS = "PGRazor settings";
+    public static final String FORMAT_UNIVERSAL = "PGRazor universal";
+    public static final int VERSION_SETTINGS = 1;
+    public static final int VERSION_UNIVERSAL = 2;
+    public static final String SECTION_AM_PRESETS = "amPresets";
+    public static final String SECTION_AM_LAYOUT = "amLayout";
+    public static final String SECTION_SPIN_MANAGER = "spinManager";
+    public static final String SECTION_AM_MULTI_ACCOUNT = "amMultiAccount";
+    public static final String SECTION_ACCOUNTS = "accounts";
+    private static final int MAX_UNIVERSAL_SETTING_LEN = 128 * 1024;
+    private static final Set<String> VOLATILE_AM_KEYS = new HashSet<>(Arrays.asList(
+        "automationManagerResumePending",
+        "automationManagerResumePresetMode",
+        "automationManagerResumeCursor",
+        "automationManagerResumeCycle"
+    ));
+    private static final Set<String> FORBIDDEN_ACCOUNT_KEYS = new HashSet<>(Arrays.asList(
+        "identityHash", "password", "token", "refreshToken", "email", "secret", "session", "cookie"
+    ));
+
+    public static boolean isUniversal(JSONObject root) {
+        return root != null
+            && FORMAT_UNIVERSAL.equals(root.optString("format"))
+            && root.optInt("version", 0) == VERSION_UNIVERSAL;
+    }
+
+    public static boolean isUniversalSettingKey(String key) {
+        if (key == null || key.isEmpty() || key.length() > 96) return false;
+        if (ALLOWED.contains(key)) return true;
+        if ("defaultProfileVersion".equals(key)) return true;
+        if (key.startsWith("automationManager")) {
+            return !VOLATILE_AM_KEYS.contains(key) && key.matches("[A-Za-z0-9._-]+");
+        }
+        return (key.startsWith("amItems") || key.startsWith("amBoostMinimum"))
+            && key.matches("[A-Za-z0-9._-]+");
+    }
+
     public static void validate(JSONObject root)throws JSONException{
-        require("PGRazor settings".equals(root.optString("format")),"Unsupported settings backup");
-        require(number(root.get("version"),1,1,"backup version")==1,"Unsupported settings backup");
+        String format=root.optString("format");
+        boolean universal=FORMAT_UNIVERSAL.equals(format);
+        require(FORMAT_SETTINGS.equals(format)||universal,"Unsupported settings backup");
+        int expectedVersion=universal?VERSION_UNIVERSAL:VERSION_SETTINGS;
+        require(number(root.get("version"),expectedVersion,expectedVersion,"backup version")==expectedVersion,"Unsupported settings backup");
         double speed=number(root.get("speedKmh"),0,MotionEngine.MAX_SPEED_KMH,"speed");require(MotionEngine.validSpeed(speed),"Invalid speed");
         JSONObject settings=root.getJSONObject("settings");
-        for(String key:keys(settings))setting(key,settings.get(key));
+        for(String key:keys(settings)){
+            if(universal&&!ALLOWED.contains(key)){
+                require(isUniversalSettingKey(key),"Unknown setting: "+key);
+                Object raw=settings.get(key);
+                require(raw instanceof String && ((String)raw).length()<=MAX_UNIVERSAL_SETTING_LEN,"Invalid setting: "+key);
+            }else{
+                setting(key,settings.get(key));
+            }
+        }
         JSONObject preferences=root.getJSONObject("preferences");
         for(String scope:keys(preferences)){JSONObject group=preferences.getJSONObject(scope);
             require(Arrays.asList("pgrazor-map","pgrazor-overlays","pgrazor-saved-places-v1","pgrazor-livefeed","gym-itinerary-v1").contains(scope),"Unknown settings group");
             for(String key:keys(group))preference(scope,key,group.get(key));
         }
         routes(root);
+        if(universal) validateUniversalSections(root);
+    }
+
+    private static void validateUniversalSections(JSONObject root)throws JSONException{
+        if(root.has(SECTION_AM_PRESETS)){
+            require(root.get(SECTION_AM_PRESETS) instanceof JSONObject,"Invalid AM presets");
+            JSONObject amPresets=root.getJSONObject(SECTION_AM_PRESETS);
+            if(amPresets.has("selected")) require(amPresets.get("selected") instanceof String,"Invalid selected preset");
+            if(amPresets.has("presets")){
+                require(amPresets.get("presets") instanceof JSONObject,"Invalid AM presets map");
+                JSONObject map=amPresets.getJSONObject("presets");
+                require(map.length()<=100,"Too many AM presets");
+                for(String name:keys(map)){
+                    require(!name.trim().isEmpty()&&name.length()<=64,"Invalid AM preset name");
+                    Object val=map.get(name);
+                    require(val instanceof JSONObject || val instanceof String,"Invalid AM preset entry");
+                }
+            }
+        }
+        if(root.has(SECTION_AM_LAYOUT)){
+            require(root.get(SECTION_AM_LAYOUT) instanceof JSONObject,"Invalid AM layout");
+            JSONObject layout=root.getJSONObject(SECTION_AM_LAYOUT);
+            for(String key:keys(layout)){
+                require(key.matches("[A-Za-z0-9._/-]{1,80}"),"Invalid AM layout key");
+                bool(layout.get(key),"AM layout "+key);
+            }
+        }
+        if(root.has(SECTION_SPIN_MANAGER)){
+            require(root.get(SECTION_SPIN_MANAGER) instanceof JSONObject,"Invalid Spin Manager config");
+            JSONObject sm=root.getJSONObject(SECTION_SPIN_MANAGER);
+            if(sm.has("enabled")) bool(sm.get("enabled"),"spinManager.enabled");
+            if(sm.has("dailyLimit")) integer(sm.get("dailyLimit"),10_000,"spinManager.dailyLimit");
+            if(sm.has("weeklyLimit")) integer(sm.get("weeklyLimit"),50_000,"spinManager.weeklyLimit");
+        }
+        if(root.has(SECTION_AM_MULTI_ACCOUNT)){
+            require(root.get(SECTION_AM_MULTI_ACCOUNT) instanceof JSONObject,"Invalid AM Multi-Account config");
+            JSONObject ma=root.getJSONObject(SECTION_AM_MULTI_ACCOUNT);
+            if(ma.has("enabled")) bool(ma.get("enabled"),"amMultiAccount.enabled");
+            if(ma.has("requireFiniteCycles")) bool(ma.get("requireFiniteCycles"),"amMultiAccount.requireFiniteCycles");
+            if(ma.has("cooldownMode")) integer(ma.get("cooldownMode"),1,"amMultiAccount.cooldownMode");
+            if(ma.has("selectedIds")){
+                require(ma.get("selectedIds") instanceof JSONArray,"Invalid amMultiAccount.selectedIds");
+                JSONArray arr=ma.getJSONArray("selectedIds");
+                require(arr.length()<=64,"Too many selected accounts");
+                for(int i=0;i<arr.length();i++){
+                    require(arr.get(i) instanceof String && !arr.getString(i).trim().isEmpty(),"Invalid selected account id");
+                }
+            }
+        }
+        if(root.has(SECTION_ACCOUNTS)){
+            require(root.get(SECTION_ACCOUNTS) instanceof JSONObject,"Invalid accounts section");
+            JSONObject accounts=root.getJSONObject(SECTION_ACCOUNTS);
+            for(String key:keys(accounts)) require(!FORBIDDEN_ACCOUNT_KEYS.contains(key),"Credential field not allowed in backup");
+            if(accounts.has("globalSettings")) bool(accounts.get("globalSettings"),"accounts.globalSettings");
+            if(accounts.has("globalLocation")) bool(accounts.get("globalLocation"),"accounts.globalLocation");
+            if(accounts.has("mainId")) require(accounts.get("mainId") instanceof String,"Invalid accounts.mainId");
+            if(accounts.has("profiles")){
+                require(accounts.get("profiles") instanceof JSONArray,"Invalid accounts.profiles");
+                JSONArray arr=accounts.getJSONArray("profiles");
+                require(arr.length()<=64,"Too many account profiles");
+                for(int i=0;i<arr.length();i++){
+                    require(arr.get(i) instanceof JSONObject,"Invalid profile entry");
+                    JSONObject p=arr.getJSONObject(i);
+                    for(String pk:keys(p)) require(!FORBIDDEN_ACCOUNT_KEYS.contains(pk),"Credential field not allowed in backup");
+                    require(p.opt("id") instanceof String && !p.getString("id").trim().isEmpty(),"Invalid profile id");
+                    require(p.opt("label") instanceof String && !p.getString("label").trim().isEmpty(),"Invalid profile label");
+                    if(p.has("trainer")) require(p.get("trainer") instanceof String,"Invalid profile trainer");
+                    if(p.has("level")) integer(p.get("level"),100,"profile.level");
+                    if(p.has("lastUsed")) number(p.get("lastUsed"),0,Long.MAX_VALUE,"profile.lastUsed");
+                }
+            }
+        }
     }
     /** Saved GPX routes sit beside the settings groups, where versions that do not know them ignore them. */
     static final String ROUTES="gpxRoutes";
@@ -89,8 +209,18 @@ public final class SettingsBackupRules {
      */
     public static List<String> removeInvalid(JSONObject root)throws JSONException{
         List<String> removed=new ArrayList<>();
+        boolean universal=isUniversal(root);
         JSONObject settings=root.getJSONObject("settings"),preferences=root.getJSONObject("preferences");
-        for(String key:keys(settings))try{setting(key,settings.get(key));}catch(JSONException|RuntimeException bad){settings.remove(key);removed.add(key);}
+        for(String key:keys(settings)){
+            if(universal&&!ALLOWED.contains(key)){
+                Object raw=settings.opt(key);
+                if(!isUniversalSettingKey(key)||!(raw instanceof String)||((String)raw).length()>MAX_UNIVERSAL_SETTING_LEN){
+                    settings.remove(key);removed.add(key);
+                }
+            }else{
+                try{setting(key,settings.get(key));}catch(JSONException|RuntimeException bad){settings.remove(key);removed.add(key);}
+            }
+        }
         for(String scope:keys(preferences)){JSONObject group=preferences.getJSONObject(scope);
             for(String key:keys(group))try{preference(scope,key,group.get(key));}catch(JSONException|RuntimeException bad){group.remove(key);removed.add(key);}
         }

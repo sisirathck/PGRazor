@@ -42,17 +42,18 @@ final class ManagerLiveStatus {
     }
 
     void refresh(AutomationEvaluator.State state, Decision decision) {
-        boolean running = state.active;
-        String action = state.liveAction;
+        boolean multiRunning = AutomationManagerMultiAccount.running();
+        boolean running = state.active || multiRunning;
+        String action = multiRunning ? AutomationManagerMultiAccount.status() : state.liveAction;
         String label = action.isEmpty() && !running ? decision.action : action;
-        String buttonText = running ? "■   Stop plan" : "▶   Start plan";
+        String buttonText = multiRunning ? "■   Stop Multi-Account" : (running ? "■   Stop plan" : "▶   Start plan");
         if (!TextUtils.equals(startStop.getText(), buttonText)) {
             startStop.setText(buttonText);
             applyTheme(running);
         }
-        pause.setVisibility(running ? View.VISIBLE : View.GONE);
+        pause.setVisibility(state.active ? View.VISIBLE : View.GONE);
         setText(pause, AutomationManager.pauseRequested() ? "Resume" : "Pause");
-        skip.setVisibility(running ? View.VISIBLE : View.GONE);
+        skip.setVisibility(state.active ? View.VISIBLE : View.GONE);
         skip.setEnabled(AutomationManager.canSkip());
         skip.setAlpha(skip.isEnabled() ? 1f : .45f);
 

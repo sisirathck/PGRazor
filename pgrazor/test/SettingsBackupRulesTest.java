@@ -430,6 +430,62 @@ public class SettingsBackupRulesTest {
             v.getJSONObject("preferences").getJSONObject("pgrazor-overlays").put(key+".fx",0.4).put(key+".fy",0.6);
         SettingsBackupRules.validate(v);
         v=valid();v.getJSONObject("preferences").getJSONObject("pgrazor-overlays").put("shiny.fx",1.5);rejects(v);
+        // Universal Backup v2 validation, credential exclusion, and v1 backward compatibility.
+        JSONObject universal=new JSONObject()
+            .put("format",SettingsBackupRules.FORMAT_UNIVERSAL)
+            .put("version",SettingsBackupRules.VERSION_UNIVERSAL)
+            .put("exportedAt",1234567890L)
+            .put("speedKmh",10.0)
+            .put("settings",new JSONObject()
+                .put("autoDismiss","true")
+                .put("defaultProfileVersion","1")
+                .put("automationManagerAutoAreaCatchM","34")
+                .put("automationManagerActivities","0,150,0,-1,-1,-1,abc,0,0,0,auto_walk,0,1")
+                .put("automationManagerAutoTagEnabled","true")
+                .put("automationManagerAutoTagName.Shiny","★")
+                .put("amItemsEnabled","true")
+                .put("amBoostMinimum0","10"))
+            .put("preferences",new JSONObject().put("pgrazor-overlays",new JSONObject().put("vgp.fx",0.5)))
+            .put(SettingsBackupRules.SECTION_AM_PRESETS,new JSONObject()
+                .put("selected","MyPreset")
+                .put("presets",new JSONObject().put("MyPreset",new JSONObject().put("schemaVersion",1).put("name","MyPreset").put("settings",new JSONObject()))))
+            .put(SettingsBackupRules.SECTION_AM_LAYOUT,new JSONObject().put("activities",true).put("multi-account",false))
+            .put(SettingsBackupRules.SECTION_SPIN_MANAGER,new JSONObject().put("enabled",true).put("dailyLimit",1200).put("weeklyLimit",7000))
+            .put(SettingsBackupRules.SECTION_AM_MULTI_ACCOUNT,new JSONObject().put("enabled",true).put("cooldownMode",1).put("requireFiniteCycles",true).put("selectedIds",new JSONArray().put("default").put("11111111-1111-1111-1111-111111111111")))
+            .put(SettingsBackupRules.SECTION_ACCOUNTS,new JSONObject()
+                .put("globalSettings",true)
+                .put("globalLocation",true)
+                .put("mainId","default")
+                .put("profiles",new JSONArray()
+                    .put(new JSONObject().put("id","default").put("label","Main").put("trainer","Ash").put("level",50).put("lastUsed",100L))));
+        SettingsBackupRules.validate(universal);
+        if(!SettingsBackupRules.isUniversal(universal))throw new AssertionError("isUniversal should be true for v2");
+        if(SettingsBackupRules.isUniversal(valid()))throw new AssertionError("isUniversal should be false for v1");
+        if(!SettingsBackupRules.removeInvalid(universal).isEmpty())throw new AssertionError("removeInvalid dropped valid v2 fields");
+        // Volatile AM resume keys must be rejected/excluded from Universal Backup.
+        JSONObject badResume=new JSONObject(universal.toString());
+        badResume.getJSONObject("settings").put("automationManagerResumePending","true");
+        rejects(badResume);
+        // Unknown non-AM keys must still be rejected.
+        JSONObject badUnknown=new JSONObject(universal.toString());
+        badUnknown.getJSONObject("settings").put("secretToken","xyz");
+        rejects(badUnknown);
+        // Credential fields inside accounts must be rejected.
+        for(String forbidden:new String[]{"identityHash","password","token","refreshToken","email","secret"}){
+            JSONObject badAcct=new JSONObject(universal.toString());
+            badAcct.getJSONObject(SettingsBackupRules.SECTION_ACCOUNTS).getJSONArray("profiles").getJSONObject(0).put(forbidden,"leak");
+            rejects(badAcct);
+        }
+        // Invalid Spin Manager limits and Multi-Account cooldownMode rejected.
+        JSONObject badSpin=new JSONObject(universal.toString());
+        badSpin.getJSONObject(SettingsBackupRules.SECTION_SPIN_MANAGER).put("dailyLimit",10001);
+        rejects(badSpin);
+        JSONObject badMa=new JSONObject(universal.toString());
+        badMa.getJSONObject(SettingsBackupRules.SECTION_AM_MULTI_ACCOUNT).put("cooldownMode",2);
+        rejects(badMa);
+        // Version mismatch rejected.
+        JSONObject badVer=new JSONObject(universal.toString()).put("version",1);
+        rejects(badVer);
         System.out.println("PASS settings backup: valid settings/favorites, schema, credential and VGP exclusion, bounds, IV display booleans, transfer keep list/Keep All/overlay validation, evolve-before-transfer enable/mode/stages/species validation, Always Hit/research automation, every overlay position and preference types");
     }
 }

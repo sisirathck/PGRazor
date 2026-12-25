@@ -209,6 +209,9 @@ public class AccountProfiles {
  static boolean confirmed=true;
  static boolean verified(){return confirmed;}
  static String currentId(){return profile;}
+ static AccountProfileStore store(){return null;}
+ static boolean globalLocation(){return true;}
+ static boolean canSwitch(){return true;}
  private static final java.util.Map<String,android.content.SharedPreferences> stores=new java.util.HashMap<>();
  static android.content.SharedPreferences preferences(android.content.Context app,String scope){
   return stores.computeIfAbsent(profile+"/"+scope,k->new android.content.SharedPreferences());
@@ -238,7 +241,8 @@ public class Pad {public final android.app.Activity activity; public Pad(android
     'dev/pgrazor/LogActivity.java': 'package dev.pgrazor; public class LogActivity extends android.app.Activity {}',
     'dev/pgrazor/BatchEvolutionSettings.java': 'package dev.pgrazor; public final class BatchEvolutionSettings { public static String config(){return "1|0|0|Evolve";} public static boolean enabled(){return false;} public static void reset(){} public static void publish(String s){} }',
     'dev/pgrazor/PokemonDumpSettings.java': 'package dev.pgrazor; public final class PokemonDumpSettings { public static String config(){return "";} public static void reset(){} public static void publish(String s){} }',
-    'dev/pgrazor/AccountSwitcher.java': 'package dev.pgrazor; final class AccountSwitcher { static void reset(){} }',
+    'dev/pgrazor/AccountSwitcher.java': 'package dev.pgrazor; final class AccountSwitcher { static String current(){return AccountProfiles.currentId();} static AccountProfileStore.Profile profile(String id){return null;} static boolean usable(String id){return false;} static boolean ready(){return false;} static boolean pending(String who){return false;} static boolean request(String who,String id){return false;} static void tick(){} static void cancel(String who){} static android.content.SharedPreferences runStore(String name){return null;} static void reset(){} }',
+    'dev/pgrazor/AccountRestartActivity.java': 'package dev.pgrazor; public final class AccountRestartActivity { public static boolean launch(android.app.Activity a,boolean s){return false;} }',
     'dev/pgrazor/PipMode.java': 'package dev.pgrazor; final class PipMode { static boolean keeps(android.app.Activity activity){return false;} }',
     'dev/pgrazor/MultiAccount.java': 'package dev.pgrazor; public final class MultiAccount { public enum Kind { RAID } static boolean paused,busy; public static boolean running(Kind k){return paused||busy;} static boolean raidPaused(){return paused;} public static void tick(){} public static boolean running(){return busy||paused;} }',
     'dev/pgrazor/PtcImport.java': 'package dev.pgrazor; public final class PtcImport { public static void tick(){} public static int signInMode(){return 0;} public static void signInMessage(){} public static void signedInWithoutTrainer(boolean now){} public static String setupName(){return \"\";} public static boolean settingUp(){return false;} public static void setupEvent(String d){} public static void caught(){} }',
@@ -412,11 +416,12 @@ class ControlJavaTests(unittest.TestCase):
                 'BerryPriority.java', 'MapTapSequence.java', 'CooldownState.java',
                 'VgpController.java', 'CatchOutcomeController.java', 'OverlayLayerState.java', 'SettingsWriter.java', 'SmartCatchPreferences.java', 'AutoWalkPlanner.java', 'AutomationManagerPlan.java', 'AutomationStepRegistry.java', 'AutomationManagerPreferences.java', 'AutoTagPreferences.java', 'AutomationManager.java', 'SmartItems.java', 'VgpTriggerPreferences.java', 'SessionStatsHistory.java', 'GymAutomationPreferences.java', 'BuddyEmotionPreferences.java', 'ResearchPreferences.java',
                 'AutoRaidPreferences.java', 'AutoRocketPreferences.java', 'AutoGymPreferences.java', 'AutoMaxPreferences.java', 'PokemonLevel.java', 'AodCatches.java', 'AodArchive.java', 'AodBoosts.java', 'BattleFeed.java', 'DefenderGoal.java',
+                'AccountProfileStore.java', 'AutomationManagerMultiAccount.java',
                 'NearbyController.java', 'NearbyData.java', 'NearbyMerger.java', 'NearbyItem.java', 'NearbyCombiner.java', 'PokemonTypes.java'))
             sources.extend([ROOT / 'test/ControlWildEventTest.java', ROOT / 'test/ControlEggInventoryTest.java', ROOT / 'test/ControlAdventureSyncTest.java', ROOT / 'test/ControlLogRetentionTest.java', ROOT / 'test/ControlQuickSummaryTest.java',ROOT / 'test/ControlQuickBallTest.java',
                             ROOT / 'test/ControlQuickBallOutcomeTest.java',ROOT / 'test/ControlSettingsTest.java',
                             ROOT / 'test/VgpControllerTest.java',ROOT / 'test/CooldownTest.java',ROOT / 'test/ControlCooldownTest.java',
-                            ROOT / 'test/ControlSettingsReloadTest.java',ROOT / 'test/ControlItemCatalogTest.java',ROOT / 'test/AutomationManagerPlanCyclesTest.java',ROOT / 'test/DefenderGoalTest.java',ROOT / 'test/AodBoostsTest.java',ROOT / 'test/AodCatchesTest.java',ROOT / 'test/ControlIdleWalkingTest.java',ROOT / 'test/ControlJoystickVisibilityTest.java',ROOT / 'test/ControlHiddenOverlayTest.java'])
+                            ROOT / 'test/ControlSettingsReloadTest.java',ROOT / 'test/ControlItemCatalogTest.java',ROOT / 'test/AutomationManagerPlanCyclesTest.java',ROOT / 'test/AutomationManagerMultiAccountTest.java',ROOT / 'test/DefenderGoalTest.java',ROOT / 'test/AodBoostsTest.java',ROOT / 'test/AodCatchesTest.java',ROOT / 'test/ControlIdleWalkingTest.java',ROOT / 'test/ControlJoystickVisibilityTest.java',ROOT / 'test/ControlHiddenOverlayTest.java'])
             sources.append(ROOT / 'test/ControlMapTapTest.java')
             sources.append(ROOT / 'test/ControlScreenResumeTest.java')
             sources.append(ROOT / 'test/SpinManagerTest.java')
@@ -477,6 +482,9 @@ class ControlJavaTests(unittest.TestCase):
                                     capture_output=True, text=True, timeout=15)
             self.assertEqual(tested.returncode, 0, tested.stdout + tested.stderr)
             tested = subprocess.run([str(runtime), '-cp', str(classes), 'dev.pgrazor.AutomationManagerPlanCyclesTest'],
+                                    capture_output=True, text=True, timeout=15)
+            self.assertEqual(tested.returncode, 0, tested.stdout + tested.stderr)
+            tested = subprocess.run([str(runtime), '-cp', str(classes), 'dev.pgrazor.AutomationManagerMultiAccountTest'],
                                     capture_output=True, text=True, timeout=15)
             self.assertEqual(tested.returncode, 0, tested.stdout + tested.stderr)
             tested = subprocess.run([str(runtime), '-cp', str(classes), 'dev.pgrazor.ControlIdleWalkingTest'], capture_output=True, text=True, timeout=15)

@@ -1198,6 +1198,10 @@ final class SettingsPanel {
             if(PgAssets.rooted())new SettingsBackup(activity).show();
             else activity.startActivity(new Intent(activity,LogActivity.class).putExtra("settingsBackup",true));
         });
+        launch(data, "Universal Backup (JSON v2)", () -> {
+            if(PgAssets.rooted())new SettingsBackup(activity,true).show();
+            else activity.startActivity(new Intent(activity,LogActivity.class).putExtra("universalBackup",true));
+        });
         launch(data, "Run log / export", () -> LogActivity.open(activity));
         LinearLayout live = group(page, "Live map");
         caption(live, "Shares your spoofed position and catches on the PGRazor live map.");
