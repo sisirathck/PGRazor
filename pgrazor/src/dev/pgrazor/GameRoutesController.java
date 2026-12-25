@@ -182,6 +182,17 @@ final class GameRoutesController {
         }
     }
 
+    /** Re-queues discover while waiting for an initial/fresh snapshot after an earlier error (e.g. awaiting-service). */
+    void retryDiscover(long minGapMs) {
+        synchronized (lock) {
+            if (running || !planning || freshSnapshot() || !pending.isEmpty()) return;
+            long now = monotonic.getAsLong();
+            if (discoverAt != 0 && now - discoverAt < minGapMs) return;
+            queue("discover", null, null);
+            discoverAt = now;
+        }
+    }
+
     /** Latest native snapshot. A malformed payload is ignored and the previous snapshot is kept. */
     boolean acceptSnapshot(String json) {
         synchronized (lock) {

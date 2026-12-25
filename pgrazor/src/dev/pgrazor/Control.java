@@ -175,6 +175,7 @@ public final class Control {
         managedRouteDiscovery = open;
         gameRoutes.setPlanning(open || gameRoutesPlanning);
     }
+    static void retryManagedRouteDiscovery() { gameRoutes.retryDiscover(4_000L); }
     static boolean gameRoutesHaveFreshSnapshot() { return gameRoutes.hasFreshSnapshot(); }
     public static boolean gameRoutesReady() { return gameRoutes.ready(); }
     public static boolean gameRoutesRunning() { return gameRoutes.running(); }

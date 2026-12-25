@@ -157,6 +157,21 @@ public final class GameRoutesTest {
         clock[0] += GameRoutesController.REDISCOVER_MS;
         c.start(1); check(c.command().contains("\"discover\""), "Asks for nearby Routes again while none is near");
         while (!c.command().isEmpty()) c.acceptAction("{\"seq\":" + new org.json.JSONObject(c.command()).optInt("seq") + ",\"status\":\"submitted\"}");
+        // Re-sends discover after an immediate awaiting-service error once the retry gap elapses.
+        GameRoutesController retry = new GameRoutesController(engine, () -> clock[0], () -> clock[1]);
+        retry.setPlanning(true);
+        JSONObject d1 = new JSONObject(retry.command());
+        check("discover".equals(d1.optString("action")), "Initial discover queued");
+        retry.retryDiscover(4_000L);
+        check(retry.command().equals(d1.toString()), "Does not duplicate while discover is pending");
+        retry.acceptAction("{\"seq\":" + d1.getInt("seq") + ",\"status\":\"error\",\"reason\":\"awaiting-service\"}");
+        check(retry.command().isEmpty(), "Error clears pending discover");
+        retry.retryDiscover(4_000L);
+        check(retry.command().isEmpty(), "Waits for retry gap before re-queuing");
+        clock[0] += 4_000L;
+        retry.retryDiscover(4_000L);
+        check(retry.command().contains("\"discover\""), "Re-queues discover after gap when no fresh snapshot");
+
         // The fresh list arrives; a near Route is picked even though the far one would be shorter overall.
         c.acceptSnapshot("{\"routes\":[{\"id\":\"F\",\"reversible\":true,\"cooldownFinishMs\":0,\"points\":[[0.04,0.0],[0.0401,0.0]]}," +
             "{\"id\":\"N\",\"reversible\":false,\"distanceMeters\":5000,\"cooldownFinishMs\":0,\"points\":[[0.001,0.0],[0.02,0.0]]}],\"current\":null}");

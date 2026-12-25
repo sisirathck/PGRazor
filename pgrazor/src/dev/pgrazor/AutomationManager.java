@@ -1501,8 +1501,10 @@ public final class AutomationManager {
                 }
             } else if (android.os.SystemClock.elapsedRealtime() >= routeStartDeadline) {
                 clearRouteDiscovery();
-                skipCurrent("no fresh route list");
+                skipCurrent(!Control.gameRoutesReady() ? "Route service not ready yet" : "no fresh route list");
                 nextActivity(null);
+            } else {
+                Control.retryManagedRouteDiscovery();
             }
         } else if (ownedController != null) {
             if (!controllerRunning(ownedController)) {
