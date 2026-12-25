@@ -21,7 +21,7 @@ public final class AutoGym {
     private static final Handler MAIN=new Handler(Looper.getMainLooper());
     private static AutoGymPreferences preferences=new AutoGymPreferences(), session;
     private static long token=System.currentTimeMillis(), lastEvent, route, travelSerial, motionGeneration;
-    private static boolean running,stopping,cleanupFailed,battlePhase,traveling;
+    private static boolean running,stopping,cleanupFailed,endedInError,battlePhase,traveling;
     private static String message="Not running";
     private static int defeated,deployed,completedRounds,activityCompletedRounds=-1;
     private static long nextGoalCheck;
@@ -85,12 +85,13 @@ public final class AutoGym {
         synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Stop Auto Gym before changing its settings.");preferences=copy;}
         Control.saveSettings();
     }
-    public static void read(Properties p){goal.clear();synchronized(LOCK){preferences=new AutoGymPreferences();preferences.read(p);running=stopping=cleanupFailed=traveling=false;session=null;token++;route=travelSerial=0;message="Not running";}}
+    public static void read(Properties p){goal.clear();synchronized(LOCK){preferences=new AutoGymPreferences();preferences.read(p);running=stopping=cleanupFailed=endedInError=traveling=false;session=null;token++;route=travelSerial=0;message="Not running";}}
     public static void write(Properties p){synchronized(LOCK){preferences.write(p);}}
     static int dashboardCount(){ synchronized(LOCK){return Math.max(defeated,deployed);} }
     public static boolean running(){synchronized(LOCK){return running||stopping;}}
     static boolean traveling(){synchronized(LOCK){return running&&session!=null&&session.walk&&traveling&&route!=0&&Control.engine.activeRouteToken()==route;}}
     static boolean cleanupFailed(){synchronized(LOCK){return cleanupFailed;}}
+    static boolean endedInError(){synchronized(LOCK){return endedInError;}}
     /** Placing defenders for the session; Gym automation's own switches still apply otherwise. */
     public static boolean deploys(){synchronized(LOCK){return (running||stopping)&&session!=null&&session.deploy;}}
     public static boolean feeds(){synchronized(LOCK){return running&&session!=null&&session.feed;}}
@@ -151,13 +152,13 @@ public final class AutoGym {
         if (copy.maintainFiveDefenders) copy.deploy = true;
         int count = copy.maintainFiveDefenders ? Math.max(0, defenderDisplay().count) : 0;
         if(save)configure(copy);
-        synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Already running.");selectedGym=id;session=copy.copy();token++;defeated=deployed=completedRounds=0;activityCompletedRounds=-1;nextGoalCheck=0;initialDefenders=count;maintenanceVisit=maintenance;travelSerial=route=0;motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=cleanupFailed=battlePhase=traveling=false;message="Looking for gyms";}
+        synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Already running.");selectedGym=id;session=copy.copy();token++;defeated=deployed=completedRounds=0;activityCompletedRounds=-1;nextGoalCheck=0;initialDefenders=count;maintenanceVisit=maintenance;travelSerial=route=0;motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=cleanupFailed=endedInError=battlePhase=traveling=false;message="Looking for gyms";}
         Control.event("auto-gym-session","Started; within "+AutoGymPreferences.radiusSummary(value.radiusM)+(value.walk?"; walking":"; teleporting")
             +(value.deploy?"; placing defenders":"")+(value.maxGyms>0?"; up to "+value.maxGyms+" gyms":""));
     }
     public static void stop(){synchronized(LOCK){if(!running&&!stopping)return;running=false;stopping=true;traveling=false;message="Stopping after the current gym";stopMovement();}}
     private static void stopMovement(){traveling=false;if(route!=0){Control.engine.stopRoute(route);route=0;}}
-    public static void reset(){goal.clear();synchronized(LOCK){stopMovement();running=stopping=cleanupFailed=traveling=false;token++;session=null;travelSerial=0;message="Not running";}}
+    public static void reset(){goal.clear();synchronized(LOCK){stopMovement();running=stopping=cleanupFailed=endedInError=traveling=false;token++;session=null;travelSerial=0;message="Not running";}}
     /** Called by the main movement loop. Manual movement ends the session's travel. */
     public static void tick(boolean manual){
         AutoGymPreferences current;
@@ -184,6 +185,7 @@ public final class AutoGym {
             stopMovement();
             running=stopping=false;
             cleanupFailed=true;
+            endedInError=true;
             token++;
             message="Stopped: Auto Gym stopped responding; check the game before restarting.";
         }
@@ -227,6 +229,7 @@ public final class AutoGym {
                     observedTeam=event.optString("team","");
                     stopMovement();
                     cleanupFailed=event.optBoolean("cleanupFailed");
+                    endedInError="error".equals(phase);
                     running=stopping=false;
                 } else {
                     // Never keep walking once a gym is opened, whatever the travel state.

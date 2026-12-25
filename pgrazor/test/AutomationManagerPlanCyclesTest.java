@@ -1197,6 +1197,18 @@ public final class AutomationManagerPlanCyclesTest {
             } finally {
                 Control.observeNativeHealth("", -1);
             }
+
+            // Non-cleanup-failed Auto Gym error (e.g. UNSET team) must be marked SKIPPED, not COMPLETED.
+            AutomationManager.setPlanCycles(1);
+            AutomationManager.replaceActivities(List.of(activity(Kind.GYM, 0), activity(Kind.BREAK, 0)));
+            AutomationManager.setPresetEnabled(true, null);
+            check(AutoGym.running() && AutomationManager.currentActivity() == 0, "Auto Gym started");
+            AutoGym.finish("Choose a team before Gym battles", false, true);
+            AutomationManager.tickPlan(false);
+            AutomationManager.DashboardStep gymRow = AutomationManager.activityDashboard().steps.get(0);
+            check(gymRow.state == ActivityState.SKIPPED && gymRow.reason.contains("Choose a team"),
+                "Auto Gym error exit marked SKIPPED with reason: " + gymRow.state + " / " + gymRow.reason);
+            AutomationManager.stop();
         } finally {
             ResearchSettings.read(new Properties());
             Control.activityBoosts.reset();

@@ -787,12 +787,13 @@ public final class AutomationManager {
             return true;
         }
         String cached = TrainerTeam.cachedTeam(AccountProfiles.currentId());
-        if (!"UNSET".equals(cached)) return true;
+        if ("RED".equals(cached) || "BLUE".equals(cached) || "YELLOW".equals(cached)) return true;
         TrainerTeam.Mode mode = prefs.autoTeamMode();
-        if (mode == TrainerTeam.Mode.SKIP) {
+        if (mode == TrainerTeam.Mode.SKIP && "UNSET".equals(cached)) {
             skipCurrent("TEAM_UNSET: Skipped (no team)");
             return false;
         }
+        if (!"UNSET".equals(cached) && !AccountSwitcher.ready()) return true;
         MultiAccount.Kind kind = step.kind == AutomationManagerPlan.Kind.GYM
             ? MultiAccount.Kind.GYM : MultiAccount.Kind.RAID;
         try {
@@ -1533,6 +1534,9 @@ public final class AutomationManager {
                         lastResult = "Waiting for routes to continue Daily Adventure Incense";
                     }
                 } else {
+                    if (ownedController == AutomationManagerPlan.Kind.GYM && AutoGym.endedInError()) {
+                        skipCurrent(lastResult);
+                    }
                     ownedController = null;
                     nextActivity(null);
                 }

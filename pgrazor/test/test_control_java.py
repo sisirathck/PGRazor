@@ -19,20 +19,25 @@ STUBS = {
     "dev/pgrazor/AutoRocket.java": "package dev.pgrazor; public class AutoRocket { static boolean allowStart,traveling; private static boolean active; static int dashboardCount(){return 0;} public static String status(){return null;} public static void stop(){active=false;traveling=false;} public static AutoRocketPreferences preferences(){return new AutoRocketPreferences();} static void start(AutoRocketPreferences value, boolean save){active=allowStart;} public static void travel(long s,long t,double a,double b){} public static void reset(){stop();} public static void read(java.util.Properties p){} public static void write(java.util.Properties p){} public static String config(){return null;} public static void tick(boolean b){} public static boolean running(){return active;} static boolean traveling(){return traveling;} public static boolean pausesVgp(){return false;} public static void publish(String s){} }",
     "dev/pgrazor/AutoGym.java": '''package dev.pgrazor;
 public class AutoGym {
-    private static boolean active, cleanupFailed, traveling;
+    private static boolean active, cleanupFailed, endedInError, traveling;
     static boolean todayReady=true;
     private static String status;
     static int dashboardCount(){return 0;}
     public static String status(){return status;}
     public static void stop(){} // The terminal event releases the controller.
     static void finish(String result, boolean failedCleanup){
+        finish(result, failedCleanup, failedCleanup);
+    }
+    static void finish(String result, boolean failedCleanup, boolean error){
         status = result;
         cleanupFailed = failedCleanup;
+        endedInError = error;
         active = false;
     }
     public static AutoGymPreferences preferences(){return new AutoGymPreferences();}
     static void start(AutoGymPreferences value, boolean save){
         cleanupFailed = false;
+        endedInError = false;
         active = true;
     }
     static void startWithoutToday(AutoGymPreferences value){start(value, false);}
@@ -46,6 +51,7 @@ public class AutoGym {
     public static boolean running(){return active;}
     static boolean traveling(){return traveling;}
     static boolean cleanupFailed(){return cleanupFailed;}
+    static boolean endedInError(){return endedInError;}
     public static boolean deploys(){return false;}
     public static boolean feeds(){return false;}
     public static boolean pausesVgp(){return false;}
