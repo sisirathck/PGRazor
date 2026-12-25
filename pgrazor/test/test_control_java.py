@@ -300,7 +300,8 @@ public final class ResearchSettings {
  private static final ResearchPreferences prefs=new ResearchPreferences();
  static boolean automating(){return prefs.automating();}
  static int enableAllAndSave(){int n=prefs.enableAllAndSelectAll();Control.saveSettings();return n;}
- public static String config(){return prefs.config();}
+ public static String config(){return prefs.config(true);}
+ public static String config(boolean allowClaimAndCatch){return prefs.config(allowClaimAndCatch);}
  public static void publish(String detail){}
  public static void read(java.util.Properties p){prefs.read(p);}
  public static void write(java.util.Properties p){prefs.write(p);}

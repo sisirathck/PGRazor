@@ -38,7 +38,8 @@ public final class ResearchSettings {
 
     public static void read(Properties p) { preferences.read(p); }
     public static void write(Properties p) { preferences.write(p); }
-    public static String config() { return preferences.config(); }
+    public static String config() { return preferences.config(true); }
+    public static String config(boolean allowClaimAndCatch) { return preferences.config(allowClaimAndCatch); }
     static boolean automating() { return preferences.automating(); }
 
     /** Enables all Research options and ticks all catalog tasks, saves settings, and returns the ticked task count. */
@@ -75,10 +76,13 @@ public final class ResearchSettings {
     }
 
     static String status() {
+        String gate = Control.boostGateHolding()
+            ? "\nClaims & encounter catches paused: " + Control.boostGateShortReason()
+            : "";
         synchronized (LOCK) {
             String counts = "This session: claimed " + claimed + ", removed " + removed + ", caught " + caught
                 + (snapshots > 0 ? ", snapshots " + snapshots : "");
-            return message.isEmpty() ? counts : counts + "\nLast: " + message;
+            return (message.isEmpty() ? counts : counts + "\nLast: " + message) + gate;
         }
     }
 

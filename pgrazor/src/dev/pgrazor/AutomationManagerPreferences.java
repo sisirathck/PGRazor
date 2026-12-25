@@ -158,6 +158,8 @@ public final class AutomationManagerPreferences {
     private int prioritizeCatchReserveGreat = BALL_RESERVE_GREAT_DEFAULT;
     private int prioritizeCatchReserveUltra = BALL_RESERVE_ULTRA_DEFAULT;
     private boolean prioritizeCatchActive = false;
+    static final String KEY_REQUIRE_BOOSTS_FOR_CATCH_AND_CLAIM = "automationManagerRequireBoostsForCatchAndClaim";
+    private boolean requireBoostsForCatchAndClaim = true;
     private boolean batchCatch = true;
     private boolean actionPreset;
     private int smartCatchSpeed = -1;
@@ -404,6 +406,7 @@ public final class AutomationManagerPreferences {
             prioritizeCatchReserveGreat = BALL_RESERVE_GREAT_DEFAULT;
             prioritizeCatchReserveUltra = BALL_RESERVE_ULTRA_DEFAULT;
             prioritizeCatchActive = false;
+            requireBoostsForCatchAndClaim = true;
             batchCatch = true;
             smartCatchSpeed = -1;
             return;
@@ -465,6 +468,7 @@ public final class AutomationManagerPreferences {
         prioritizeCatchReserveGreat = readBounded(p, KEY_PRIO_CATCH_RES_GREAT, 0, BALL_RESERVE_MAX, BALL_RESERVE_GREAT_DEFAULT);
         prioritizeCatchReserveUltra = readBounded(p, KEY_PRIO_CATCH_RES_ULTRA, 0, BALL_RESERVE_MAX, BALL_RESERVE_ULTRA_DEFAULT);
         prioritizeCatchActive = false;
+        requireBoostsForCatchAndClaim = Boolean.parseBoolean(p.getProperty(KEY_REQUIRE_BOOSTS_FOR_CATCH_AND_CLAIM, "true"));
         batchCatch = Boolean.parseBoolean(p.getProperty("automationManagerBatchCatch", "true"));
         smartCatchSpeed = readBounded(p, "automationManagerSmartCatchSpeed", 0, 4, -1);
     }
@@ -529,6 +533,7 @@ public final class AutomationManagerPreferences {
         p.setProperty(KEY_PRIO_CATCH_RES_POKE, String.valueOf(prioritizeCatchReservePoke));
         p.setProperty(KEY_PRIO_CATCH_RES_GREAT, String.valueOf(prioritizeCatchReserveGreat));
         p.setProperty(KEY_PRIO_CATCH_RES_ULTRA, String.valueOf(prioritizeCatchReserveUltra));
+        p.setProperty(KEY_REQUIRE_BOOSTS_FOR_CATCH_AND_CLAIM, String.valueOf(requireBoostsForCatchAndClaim));
         p.setProperty("automationManagerBatchCatch", String.valueOf(batchCatch));
         if (smartCatchSpeed >= 0) p.setProperty("automationManagerSmartCatchSpeed", String.valueOf(smartCatchSpeed));
         else p.remove("automationManagerSmartCatchSpeed");
@@ -560,6 +565,11 @@ public final class AutomationManagerPreferences {
     }
     public synchronized boolean isPrioritizeCatchActive() { return prioritizeCatchEnabled && prioritizeCatchActive; }
     public synchronized void resetPrioritizeCatchState() { prioritizeCatchActive = false; }
+
+    public synchronized boolean requireBoostsForCatchAndClaim() { return requireBoostsForCatchAndClaim; }
+    public synchronized void setRequireBoostsForCatchAndClaim(boolean enabled) {
+        requireBoostsForCatchAndClaim = enabled;
+    }
 
     /**
      * Hysteresis latch for catch-only mode when item bag reaches the configured fullness threshold.

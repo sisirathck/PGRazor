@@ -2006,7 +2006,7 @@ public final class AutomationManagerDialog {
 
         // --- 1. Catch & spin (Tier-2 Card) ---
         LinearLayout lanes = rules.area.content;
-        rules.area.addSearchKeywords("catch spin batch smart autopilot area radius speed randomize bag full reserve poke great ultra prioritize");
+        rules.area.addSearchKeywords("catch spin batch smart autopilot go plus area radius speed randomize bag full reserve poke great ultra prioritize lucky egg star piece boost auto claim research gate");
 
         final String[] catchModes = {"Batch Catch", "Smart Catch"};
         final TextView[] catchModeVal = new TextView[1];
@@ -2149,6 +2149,16 @@ public final class AutomationManagerDialog {
         final TextView prioritizeCatchStatus = SettingsUi.text(ui, "", 12, AutomationDesign.textMuted());
         prioritizeCatchStatus.setPadding(Theme.dp(ui, 2), Theme.dp(ui, 4), Theme.dp(ui, 2), Theme.dp(ui, 2));
         prioritizeCatchPanel.addView(prioritizeCatchStatus);
+
+        final CheckBox requireBoostsForCatchClaim = new CheckBox(ui);
+        requireBoostsForCatchClaim.setText("Only auto-claim & auto-catch with Star Piece + Lucky Egg");
+        requireBoostsForCatchClaim.setTextSize(12.5f);
+        requireBoostsForCatchClaim.setPadding(Theme.dp(ui, 2), Theme.dp(ui, 8), 0, Theme.dp(ui, 2));
+        lanes.addView(requireBoostsForCatchClaim);
+
+        final TextView requireBoostsStatus = SettingsUi.text(ui, "", 12, AutomationDesign.textMuted());
+        requireBoostsStatus.setPadding(Theme.dp(ui, 28), Theme.dp(ui, 2), Theme.dp(ui, 2), Theme.dp(ui, 4));
+        lanes.addView(requireBoostsStatus);
 
         // --- 2. Walk speed (Tier-2 Card) ---
         LinearLayout walking = rules.speed.content;
@@ -2325,6 +2335,7 @@ public final class AutomationManagerDialog {
             greatReserveVal[0].setTextColor(AutomationDesign.teal());
             ultraReserveVal[0].setTextColor(AutomationDesign.teal());
             prioritizeCatchStatus.setTextColor(AutomationDesign.textMuted());
+            requireBoostsStatus.setTextColor(AutomationDesign.textMuted());
 
             AutomationDesign.styleSeekBar(radiusSlider);
             AutomationDesign.styleSeekBar(spinRadiusSlider);
@@ -2438,6 +2449,9 @@ public final class AutomationManagerDialog {
                 ManagerLiveStatus.setText(greatReserveVal[0], Integer.toString(AutomationManager.prioritizeCatchReserveGreat()));
                 ManagerLiveStatus.setText(ultraReserveVal[0], Integer.toString(AutomationManager.prioritizeCatchReserveUltra()));
                 ManagerLiveStatus.setText(prioritizeCatchStatus, AutomationManager.prioritizeCatchStatus());
+                boolean boostGateOn = AutomationManager.requireBoostsForCatchAndClaim();
+                requireBoostsForCatchClaim.setChecked(boostGateOn);
+                ManagerLiveStatus.setText(requireBoostsStatus, Control.boostGateStatus());
 
                 int savedSpeed = AutomationManager.savedWalkSpeedKmh();
                 if (speedSlider.getProgress() != savedSpeed) speedSlider.setProgress(savedSpeed);
@@ -2555,6 +2569,11 @@ public final class AutomationManagerDialog {
         prioritizeCatch.setOnCheckedChangeListener((v, checked) -> {
             if (refreshing[0]) return;
             AutomationManager.setPrioritizeCatchEnabled(checked);
+            update.run();
+        });
+        requireBoostsForCatchClaim.setOnCheckedChangeListener((v, checked) -> {
+            if (refreshing[0]) return;
+            AutomationManager.setRequireBoostsForCatchAndClaim(checked);
             update.run();
         });
         bagThresholdSlider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {

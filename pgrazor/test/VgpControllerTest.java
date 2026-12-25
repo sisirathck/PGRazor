@@ -18,6 +18,8 @@ public final class VgpControllerTest {
     public static void main(String[] args) throws Exception {
         // Overlay off: the feature cannot be active regardless of an enable request.
         check(!Control.vgpOverlay() && !Control.vgpEnabled(),"Default overlay/active off");
+        check(AutomationManager.requireBoostsForCatchAndClaim(),"Boost gate defaults on");
+        AutomationManager.setRequireBoostsForCatchAndClaim(false);
         check(!Control.vgpStatusOverlay(),"VGP status overlay defaults off");
         Control.setVgpStatusOverlay(true);
         check(Control.vgpStatusOverlay(),"VGP status overlay re-enabled");
@@ -161,6 +163,7 @@ public final class VgpControllerTest {
         Control.setVgpStopOnCooldown(true); Cooldown.remaining=5000;
         check(!Control.vgpAllowed() && !Control.vgpEnabled(),"Cooldown revokes permission and active state");
 
+        AutomationManager.setRequireBoostsForCatchAndClaim(true);
         System.out.println("PASS: real Control VGP enable, cooldown refusal/trip, no auto-resume, background off, overlay off, marker bounds");
     }
 }

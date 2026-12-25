@@ -100,8 +100,18 @@ public final class ResearchPreferences {
      * + 4 berries + 8 evolutions (only while the master switch is on); selected templates are sent only while removal is on.
      */
     public synchronized String config() {
-        return "R3|" + (remove ? 1 : 0) + "|" + (claim ? 1 : 0) + "|" + (catchEncounters ? 1 : 0) + "|"
-            + ((claimSpecial ? 1 : 0) + (claimTimed ? 2 : 0) + (claimOther ? 4 : 0)) + "|" + (tasks ? (taskSnapshot ? 1 : 0) + (taskThrow ? 2 : 0) + (taskBerry ? 4 : 0) + (taskEvolve ? 8 : 0) : 0) + "|"
+        return config(true);
+    }
+    /**
+     * When {@code allowClaimAndCatch} is false, field/story reward claims and waiting encounter
+     * auto-catches are held while auto-delete and task-completion settings remain unchanged.
+     */
+    public synchronized String config(boolean allowClaimAndCatch) {
+        boolean activeClaim = allowClaimAndCatch && claim;
+        boolean activeCatch = allowClaimAndCatch && catchEncounters;
+        int story = allowClaimAndCatch ? ((claimSpecial ? 1 : 0) + (claimTimed ? 2 : 0) + (claimOther ? 4 : 0)) : 0;
+        return "R3|" + (remove ? 1 : 0) + "|" + (activeClaim ? 1 : 0) + "|" + (activeCatch ? 1 : 0) + "|"
+            + story + "|" + (tasks ? (taskSnapshot ? 1 : 0) + (taskThrow ? 2 : 0) + (taskBerry ? 4 : 0) + (taskEvolve ? 8 : 0) : 0) + "|"
             + (remove ? String.join(",", selected) : "");
     }
     synchronized boolean automating() {

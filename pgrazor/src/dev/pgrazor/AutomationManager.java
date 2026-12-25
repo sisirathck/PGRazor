@@ -2408,7 +2408,7 @@ public final class AutomationManager {
      * {@link AutomationManagerPreferences#UNMANAGED_RADIUS_M} (-1) when inactive.
      */
     public static int effectiveAutoAreaCatchRadiusM() {
-        if (cooldownPaused()) return 0;
+        if (cooldownPaused() || Control.boostGateHolding()) return 0;
         return prefs.resolveAutoAreaCatchRadiusM(ShinyScanner.managed(), traveling());
     }
 
@@ -2423,6 +2423,13 @@ public final class AutomationManager {
      * {@link AutomationManagerPreferences#UNMANAGED_RADIUS_M} (-1) when inactive.
      */
     public static boolean prioritizeCatchEnabled() { return prefs.prioritizeCatchEnabled(); }
+    public static boolean requireBoostsForCatchAndClaim() { return prefs.requireBoostsForCatchAndClaim(); }
+    public static synchronized void setRequireBoostsForCatchAndClaim(boolean enabled) {
+        prefs.setRequireBoostsForCatchAndClaim(enabled);
+        Control.saveSettings();
+        syncManagerVgp();
+        Control.event("automation-manager-boost-gate", enabled ? "enabled" : "disabled");
+    }
     public static synchronized void setPrioritizeCatchEnabled(boolean enabled) {
         prefs.setPrioritizeCatchEnabled(enabled);
         Control.saveSettings();
@@ -2546,6 +2553,7 @@ public final class AutomationManager {
     public static boolean catchLaneHeld() {
         boolean walking = traveling();
         return pauseRequested() || cooldownPaused()
+            || Control.boostGateHolding()
             || (walking && (!prefs.catchWhileTraveling() || Control.engine.speedKmh <= 0))
             || prefs.isCatchLaneHeld(ShinyScanner.managed(), walking);
     }
@@ -2570,6 +2578,13 @@ public final class AutomationManager {
             return step == null || prefs.waitingForActivity
                 ? "Paused until activity allows Catch & Spin"
                 : "Paused during " + step.title();
+        }
+        if (Control.boostGateHolding()) {
+            String reason = Control.boostGateShortReason();
+            int otherLanes = wantedOptions & Control.VGP_LANES & ~1;
+            if (otherLanes == 2) return spinLaneHeld() ? "Paused: " + reason + "; Auto Area Spin is Off" : "Spinning only: " + reason;
+            if (otherLanes != 0) return "Catching paused: " + reason;
+            return "Paused: " + reason;
         }
         String reason = autoAreaCatchSuspended()
             ? "Auto Area Catch suspended while Shiny Scanner is on"
@@ -2597,6 +2612,8 @@ public final class AutomationManager {
         String catchState;
         if (autoAreaCatchSuspended()) {
             catchState = "Catch suspended while Shiny Scanner is on (saved: " + catchSaved + ")";
+        } else if (Control.boostGateHolding()) {
+            catchState = "Catch paused (" + Control.boostGateShortReason() + ")";
         } else {
             int effCatch = effectiveAutoAreaCatchRadiusM();
             Integer ovCatch = runtimeAutoAreaCatchOverrideM();

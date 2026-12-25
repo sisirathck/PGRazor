@@ -54,6 +54,7 @@ public final class AutomationManagerPlanCyclesTest {
         preferences.write(managerSettings);
         restored.read(managerSettings);
         check(restored.planCycles() == 0, "Unlimited (0) plan cycle count persists");
+        AutomationManager.setRequireBoostsForCatchAndClaim(false);
         ShinyScanner.scanning = true;
         AutomationManager.setAutoAreaCatchRadiusM(30);
         AutomationManager.setActive(true);
@@ -195,6 +196,7 @@ public final class AutomationManagerPlanCyclesTest {
         randomizedAttemptRadiusRespectsConfiguredMax();
         amFloatingBarAndAutoResumePreferencesAndLifecycle();
         prioritizeCatchWhenBagFullAndReserves();
+        requireBoostsForCatchAndClaimGating();
 
         System.out.println("PASS: AM plan cycles and activity dashboard accounting");
     }
@@ -966,5 +968,92 @@ public final class AutomationManagerPlanCyclesTest {
         check(savedTags.getProperty("automationManagerAutoTagName.Tradable") == null
             && savedTags.getProperty("automationManagerAutoTagName.Special Trade") == null,
             "Legacy trade alias keys removed after write");
+    }
+
+    private static void requireBoostsForCatchAndClaimGating() {
+        AutomationManagerPreferences p = new AutomationManagerPreferences();
+        check(p.requireBoostsForCatchAndClaim(), "Boost gate defaults on");
+        p.setRequireBoostsForCatchAndClaim(false);
+        Properties saved = new Properties();
+        p.write(saved);
+        AutomationManagerPreferences restored = new AutomationManagerPreferences();
+        restored.read(saved);
+        check(!restored.requireBoostsForCatchAndClaim(), "Boost gate false persists");
+        p.setRequireBoostsForCatchAndClaim(true);
+        p.write(saved);
+        restored.read(saved);
+        check(restored.requireBoostsForCatchAndClaim(), "Boost gate true persists");
+
+        ResearchPreferences research = new ResearchPreferences();
+        Properties rp = new Properties();
+        rp.setProperty("researchClaim", "true");
+        rp.setProperty("researchCatch", "true");
+        rp.setProperty("researchClaimSpecial", "true");
+        rp.setProperty("researchClaimTimed", "true");
+        rp.setProperty("researchClaimOther", "true");
+        rp.setProperty("researchRemove", "true");
+        rp.setProperty("researchSelected", "TASK_A");
+        rp.setProperty("researchTasks", "true");
+        rp.setProperty("researchTaskSnapshot", "true");
+        research.read(rp);
+        check("R3|1|1|1|7|1|TASK_A".equals(research.config(true)), "Ungated research config preserves all flags");
+        check("R3|1|0|0|0|1|TASK_A".equals(research.config(false)),
+            "Gated research config pauses claims/story/encounters while keeping delete & tasks");
+
+        long now = SystemClock.now;
+        try {
+            Control.activityBoosts.reset();
+            Control.aodBoosts.reset();
+            ResearchSettings.read(rp);
+            AutomationManager.setAutoAreaCatchRadiusM(30);
+            AutomationManager.setAutoAreaSpinRadiusM(40);
+            AutomationManager.setActive(true);
+            AutomationManager.setRequireBoostsForCatchAndClaim(true);
+
+            check(Control.autoBoostConfig().startsWith("B5|0|0|"),
+                "Boost gate keeps active buffs polled even outside AM consumables / AMOLED");
+            check(Control.boostGateHolding(), "No boosts active holds gate");
+            check(AutomationManager.catchLaneHeld(), "No boosts holds Autopilot catch lane");
+            check(!AutomationManager.spinLaneHeld(), "No boosts keeps PokéStop spin lane open");
+            check(AutomationManager.effectiveAutoAreaCatchRadiusM() == 0, "No boosts zeroes effective catch radius");
+            check("R3|1|0|0|0|1|TASK_A".equals(Control.researchConfig()), "No boosts gates Control.researchConfig()");
+            check("Spinning only: waiting for Lucky Egg & Star Piece".equals(AutomationManager.catchHeldStatus(3)),
+                "Held status explains spinning-only waiting for both boosts: " + AutomationManager.catchHeldStatus(3));
+            check("Paused: waiting for Lucky Egg & Star Piece".equals(AutomationManager.catchHeldStatus(1)),
+                "Held status explains catch-only paused: " + AutomationManager.catchHeldStatus(1));
+            check("Catching paused: waiting for Lucky Egg & Star Piece".equals(AutomationManager.catchHeldStatus(9)),
+                "Held status explains catching paused with Power Spots: " + AutomationManager.catchHeldStatus(9));
+
+            // Lucky Egg only still holds.
+            Control.activityBoosts.accept("1|600|1|0|0|0|0|0|0|1", now);
+            check(Control.boostGateHolding() && "waiting for Star Piece".equals(Control.boostGateShortReason()),
+                "Lucky Egg only still waits for Star Piece");
+            // Star Piece only still holds (two polls clear AodBoosts single-poll missing debounce).
+            Control.activityBoosts.accept("1|0|1|600|0|0|0|0|0|1", now + 1000);
+            Control.activityBoosts.accept("1|0|1|600|0|0|0|0|0|1", now + 2000);
+            check(Control.boostGateHolding() && "waiting for Lucky Egg".equals(Control.boostGateShortReason()),
+                "Star Piece only still waits for Lucky Egg");
+            // Both active releases catch lane and research claims.
+            Control.activityBoosts.accept("1|600|1|600|0|0|0|0|0|1", now + 3000);
+            check(!Control.boostGateHolding(), "Both boosts active releases gate");
+            check(!AutomationManager.catchLaneHeld(), "Both boosts releases catch lane");
+            check(AutomationManager.effectiveAutoAreaCatchRadiusM() == 30, "Both boosts restores catch radius");
+            check("R3|1|1|1|7|1|TASK_A".equals(Control.researchConfig()), "Both boosts releases Control.researchConfig()");
+
+            // Disabling gate releases even with no boosts active.
+            Control.activityBoosts.reset();
+            check(Control.boostGateHolding(), "Resetting boosts re-engages gate");
+            AutomationManager.setRequireBoostsForCatchAndClaim(false);
+            check(!Control.boostGateHolding() && !AutomationManager.catchLaneHeld(),
+                "Turning gate off releases catch lane immediately");
+            check("R3|1|1|1|7|1|TASK_A".equals(Control.researchConfig()),
+                "Turning gate off releases research config immediately");
+        } finally {
+            ResearchSettings.read(new Properties());
+            Control.activityBoosts.reset();
+            Control.aodBoosts.reset();
+            AutomationManager.setActive(false);
+            AutomationManager.setRequireBoostsForCatchAndClaim(true);
+        }
     }
 }

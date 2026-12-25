@@ -500,7 +500,7 @@ public final class Control {
         return AutomationManager.incenseGuardConfig();}
     public static String batchEvolutionConfig(){return BatchEvolutionSettings.config();}
     public static String pokemonDumpConfig(){return PokemonDumpSettings.config();}
-    public static String researchConfig(){return ResearchSettings.config();}
+    public static String researchConfig(){return ResearchSettings.config(!boostGateHolding());}
     public static String shundoConfig(){return ShundoSniper.config();}
     public static String shinyScanConfig(){return ShinyScanner.config();}
     /** Where the found shiny is on the screen (0..1 each way), from the native scanner ten times a second. */
@@ -1035,7 +1035,41 @@ public final class Control {
     static void requestBoostInventory(){boostInventoryUntil=SystemClock.elapsedRealtime()+5000;}
     private static boolean observeActivityBoosts(long now){
         return now<boostInventoryUntil||AutomationManager.usingConsumables()
+            ||AutomationManager.requireBoostsForCatchAndClaim()
             ||activityBoosts.observingRequest(now)||activityBoosts.remainingMs(AodBoosts.DAILY_INCENSE,now)!=0;
+    }
+    static boolean bothXpAndDustBoostsActive(){
+        return bothXpAndDustBoostsActive(SystemClock.elapsedRealtime());
+    }
+    static boolean bothXpAndDustBoostsActive(long now){
+        return isBoostActive(0,now)&&isBoostActive(1,now);
+    }
+    private static boolean isBoostActive(int index,long now){
+        return activityBoosts.remainingMs(index,now)!=0
+            ||(screenBlankActive()&&aodBoosts.remainingMs(index,now)!=0);
+    }
+    static boolean boostGateHolding(){
+        return AutomationManager.requireBoostsForCatchAndClaim()&&!bothXpAndDustBoostsActive();
+    }
+    static String boostGateShortReason(){
+        return boostGateShortReason(SystemClock.elapsedRealtime());
+    }
+    static String boostGateShortReason(long now){
+        boolean egg=isBoostActive(0,now);
+        boolean star=isBoostActive(1,now);
+        if(!egg&&!star)return "waiting for Lucky Egg & Star Piece";
+        if(!egg)return "waiting for Lucky Egg";
+        if(!star)return "waiting for Star Piece";
+        return "";
+    }
+    static String boostGateStatus(){
+        if(!AutomationManager.requireBoostsForCatchAndClaim())
+            return "Gate off — auto-claim & auto-catch run anytime.";
+        long now=SystemClock.elapsedRealtime();
+        String reason=boostGateShortReason(now);
+        return reason.isEmpty()
+            ? "Active — Lucky Egg & Star Piece running (real 2× XP, 1.5× Stardust)."
+            : "Holding — " + reason + ". PokéStop spinning & walking continue.";
     }
     // Conceal username (off by default): replaces the active account's trainer name in game UI text
     // with "PGRazor" or a custom 1..24 alphanumeric name. Slot 30, "U2|enabled|name".
@@ -1885,7 +1919,7 @@ public final class Control {
         }
         saveState();
     }
-    static final int DEFAULT_PROFILE_VERSION = 2;
+    static final int DEFAULT_PROFILE_VERSION = 3;
     private static boolean darkTheme=true, acrylicUi=false, quickMenuIconsOnly=false, joystickVisible=false;
     // Visibility only. Bits are stable menu-entry IDs, independent of feature settings.
     private static volatile int quickMenuHidden;
@@ -2104,9 +2138,14 @@ public final class Control {
                     p=fresh;
                     migratedDefaults=true;
                 }
-                if(profileVersion<DEFAULT_PROFILE_VERSION) {
+                if(profileVersion<2) {
                     // v2: enable "Prioritize catching Pokémon when bag is full" once for existing profiles.
                     p.setProperty(AutomationManagerPreferences.KEY_PRIO_CATCH_ENABLED,"true");
+                    migratedDefaults=true;
+                }
+                if(profileVersion<DEFAULT_PROFILE_VERSION) {
+                    // v3: enable boost-gated auto-claim & auto-catch once for existing profiles.
+                    p.setProperty(AutomationManagerPreferences.KEY_REQUIRE_BOOSTS_FOR_CATCH_AND_CLAIM,"true");
                     migratedDefaults=true;
                 }
                 SmartCatchSettings.read(p);
