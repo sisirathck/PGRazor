@@ -460,6 +460,23 @@ int main(){
   assert(!pending_popup_count&&prompt.taps==1);kind.klass=nullptr;cleared();
  }
  assert(prompts==7&&weekly_actions==2);enabled.store(true);
+ // An already-open LevelUpV3GuiController is picked up by check_open_prompt when cutscenes are enabled (e.g. entering AMOLED).
+ {
+  setup();advance_raid(false);cleared();
+  int lv_idx=-1;for(int i=0;i<kDismissKinds;++i)if(std::string(dismiss_kinds[i].event)=="level-up")lv_idx=i;
+  assert(lv_idx>=0&&dismiss_kinds[lv_idx].step);
+  int lv_class=0;dismiss_kinds[lv_idx].klass=&lv_class;
+  boot.runtime.object_get_class=reinterpret_cast<void*>(fixture_class);
+  gui_dismiss=&ids[GUI_DISMISS];levelup_top=&egg_ids[E_TOP];
+  Obj lv,lv_canvas;lv.cls=&lv_class;lv.base=&lv_canvas;lv.state=2;lv.top=true;
+  top_prompt=&lv;
+  next_prompt_check=0;SkipPolicy off{};check_open_prompt(off,clock_ms(),false);assert(pending_popup_count==0);
+  next_prompt_check=0;SkipPolicy am_only{};am_only.automation=true;check_open_prompt(am_only,clock_ms(),false);assert(pending_popup_count==0);
+  next_prompt_check=0;SkipPolicy on{};on.cutscenes=true;on.automation=true;check_open_prompt(on,clock_ms(),false);
+  assert(pending_popup_count==1&&pending_popups[0].kind==lv_idx);
+  top_prompt=nullptr;lv.state=0;pending_popups[0].opened=true;advance_popups();
+  assert(pending_popup_count==0);dismiss_kinds[lv_idx].klass=nullptr;levelup_top=nullptr;cleared();
+ }
  std::puts("PASS automation prompts: news, weekly invitation and progress, gym/raid-only weekly claim and friend skip, readiness, no repeated claim, incense recap and raid courtesy, manual screens preserved");
  // Either setting enables hatch cleanup, never a blanket inventory dismiss.
  assert(parse_policy("K1|1",4).cutscenes&&parse_policy("K1|1",4).inventory);

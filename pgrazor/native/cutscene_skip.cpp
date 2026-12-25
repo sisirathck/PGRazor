@@ -1038,8 +1038,10 @@ void check_open_prompt(const SkipPolicy &policy,uint64_t now,bool gym_or_raid){
   void *type=klass(gui);
   for(int i=0;i<kDismissKinds;++i){
    const auto &kind=dismiss_kinds[i];
-   if(kind.scope==PopupScope::Cutscenes||!kind.klass||kind.klass!=type)continue;
-   if(!policy.automation&&kind.scope!=PopupScope::CutscenesOrAutomation)return;
+   if(!kind.klass||kind.klass!=type)continue;
+   if(kind.scope==PopupScope::Cutscenes&&!policy.cutscenes)return;
+   if(kind.step&&!levelup_top)return;
+   if(!policy.automation&&kind.scope!=PopupScope::Cutscenes&&kind.scope!=PopupScope::CutscenesOrAutomation)return;
    if(kind.scope==PopupScope::GymOrRaid&&!gym_or_raid)return;
    for(int j=0;j<pending_popup_count;++j)
     if(pending_popups[j].kind==i&&fn<void*(*)(uintptr_t)>(boot.runtime.gchandle_get_target)(pending_popups[j].handle)==gui)return;

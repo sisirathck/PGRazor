@@ -25,6 +25,15 @@ public final class ControlEggInventoryTest {
         java.util.Properties p=new java.util.Properties();
         p.setProperty("researchClaimSpecial","true");ResearchSettings.read(p);prompts(true);
         ResearchSettings.read(new java.util.Properties());prompts(false);
+        // Both AMOLED dashboard modes (1 = matte black / pure-black battery, 2 = map) force cutscenes + prompts on.
+        set("foreground",true);
+        for(int mode:new int[]{1,2}){
+            Control.setPowerMode(mode);
+            String value=Control.cutsceneSkipConfig();
+            if(!value.equals("K6|1|0|0|0|1"))throw new AssertionError("mode="+mode+" got "+value);
+        }
+        Control.setPowerMode(0);
+        prompts(false);
         System.out.println("PASS egg policy transport: all three raw setting flags preserved, no map-ready dependency");
     }
     private static void prompts(boolean on){

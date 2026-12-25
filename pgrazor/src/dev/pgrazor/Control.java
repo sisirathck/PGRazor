@@ -1278,7 +1278,8 @@ public final class Control {
      */
     public static String cutsceneSkipConfig(){
         boolean battle = AutoRocket.running() || AutoRaid.running() || AutoMax.running();
-        String base=(skipCutscenes||battle?1:0)+"|"+(autoIncubate?1:0)+"|"+(friendLevelUpLuckyEgg?1:0);
+        boolean amoled = screenBlankActive();
+        String base=(skipCutscenes||battle||amoled?1:0)+"|"+(autoIncubate?1:0)+"|"+(friendLevelUpLuckyEgg?1:0);
         // K5 keeps the onboarding name in its existing slot. K6 enables automation prompt
         // dismissals and preserves the sign-in mode and all three independent settings.
         int signIn=PtcImport.signInMode();String setup=PtcImport.setupName();
@@ -1286,7 +1287,7 @@ public final class Control {
             String referral=PtcImport.referralCode();
             return "K5|"+base+"|"+signIn+"|"+setup+(referral.isEmpty()?"":"|"+referral);
         }
-        if(signIn>0||automationPrompts(battle))return "K6|"+base+"|"+signIn+"|1";
+        if(signIn>0||amoled||automationPrompts(battle))return "K6|"+base+"|"+signIn+"|1";
         return "K3|"+base;}
     private static volatile boolean routeGiftExchange=true;
     public static boolean routeGiftExchange(){return routeGiftExchange;}
