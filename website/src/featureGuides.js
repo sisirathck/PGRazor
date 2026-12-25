@@ -544,15 +544,15 @@ export const featureGuides = [
     title: 'Egg incubation',
     category: 'Automation',
     summary:
-      'Auto-incubate using only the unlimited incubator, by shortest or longest distance.',
+      'Auto-incubate using Timed, Unlimited, limited, and Super incubators, by shortest or longest distance.',
     where: 'Settings > Buddy, Eggs & Friends > Eggs > Auto incubate.',
     steps: [
       'Open Settings > Buddy, Eggs & Friends and, under Eggs, turn on Auto incubate.',
       'Tap Priority to switch between shortest and longest distance.',
-      'Stay on the game map; it starts another egg after the unlimited incubator becomes free.',
+      'Stay on the game map; it starts another egg whenever an eligible incubator becomes free.',
     ],
     notes: [
-      'It uses only the unlimited incubator. Limited-use, Super, and timed incubators are not used.',
+      'Uses free incubators in order: active Timed, Unlimited, standard (3-use), then Super.',
       'After a hatch, the Eggs page the game would open is skipped. An Eggs page you open yourself stays open.',
       'Walking and hatching eggs do not start a cooldown.',
     ],

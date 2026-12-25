@@ -227,7 +227,7 @@ final class SettingsSearch {
         put(DESCRIPTIONS, "Auto Max attack", "Use Max attacks automatically in Dynamax battles.");
         put(DESCRIPTIONS, "Auto dodge", "Dodge automatically in battles.");
         put(DESCRIPTIONS, "Auto shield", "Use shields automatically in Team Rocket battles.");
-        put(DESCRIPTIONS, "Auto incubate", "Hatch eggs with the unlimited incubator.");
+        put(DESCRIPTIONS, "Auto incubate", "Hatch eggs using all available incubators.");
         put(DESCRIPTIONS, "Egg Preview", "Show the Pokémon and IVs each egg will hatch into.");
         put(DESCRIPTIONS, "Incubator priority", "Hatch the shortest or longest distance egg first.");
         put(DESCRIPTIONS, "Auto open gifts", "Open friend gifts automatically.");

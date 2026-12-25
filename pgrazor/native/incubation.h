@@ -63,7 +63,7 @@ enum {
     PGRAZOR_INC_STATUS_UNCONFIRMED   = 5,  /* "Assignment unconfirmed; waiting for inventory" */
     PGRAZOR_INC_STATUS_CONFIRMING    = 6,  /* "Confirming egg assignment" */
     PGRAZOR_INC_STATUS_STOPPED_RETRY = 7,  /* "Incubation stopped; toggle off/on to retry" */
-    PGRAZOR_INC_STATUS_NO_FREE       = 8,  /* "Unlimited incubator in use or unavailable" */
+    PGRAZOR_INC_STATUS_NO_FREE       = 8,  /* "All incubators in use or unavailable" */
     PGRAZOR_INC_STATUS_NO_EGGS       = 9,  /* "No eggs waiting" */
     PGRAZOR_INC_STATUS_STARTING      = 10, /* "Starting <distance> km egg" */
     PGRAZOR_INC_STATUS_ERROR_RETRY   = 11  /* "Incubation unavailable; toggle off/on to retry" */
@@ -237,6 +237,13 @@ typedef struct pgrazor_incubation_api_v1 {
  * on an exact version match, else NULL. The table lives for the process lifetime.
  */
 const void *pgrazor_incubation_api(uint32_t version);
+
+/*
+ * Optional host hook to supply resolved Holoholo.Rpc.Item enum values for the
+ * limited (3-use) and Super incubators without changing the v1 config ABI.
+ * Defaults to the standard POGOProtos IDs (902 and 903).
+ */
+void pgr_incubation_set_extra_items(int32_t basic_item, int32_t super_item);
 
 #ifdef __cplusplus
 } /* extern "C" */

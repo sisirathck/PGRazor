@@ -14,6 +14,12 @@
 // 1 = answered (*out, nullptr when no map is loaded); 0 = not available here: search with m_find.
 static std::atomic<int (*)(void *map_class, void *find_method, void **out)> g_map_source{nullptr};
 extern "C" void pgr_incubation_map_source(int (*source)(void *map_class, void *find_method, void **out)) { g_map_source.store(source); }
+static std::atomic<int32_t> g_basic_item{902};
+static std::atomic<int32_t> g_super_item{903};
+extern "C" void pgr_incubation_set_extra_items(int32_t basic_item, int32_t super_item) {
+    if (basic_item > 0) g_basic_item.store(basic_item, std::memory_order_release);
+    if (super_item > 0) g_super_item.store(super_item, std::memory_order_release);
+}
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -105,6 +111,26 @@ uint64_t boottime_ms() {
 #endif
     if (ts.tv_sec < 0 || ts.tv_nsec < 0) return 0;
     return static_cast<uint64_t>(ts.tv_sec) * 1000ull + static_cast<uint64_t>(ts.tv_nsec) / 1000000ull;
+}
+
+uint64_t realtime_ms() {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_REALTIME, &ts) != 0) return 0;
+    if (ts.tv_sec < 0 || ts.tv_nsec < 0) return 0;
+    return static_cast<uint64_t>(ts.tv_sec) * 1000ull + static_cast<uint64_t>(ts.tv_nsec) / 1000000ull;
+}
+
+// Priority order: Timed (active, expiry > now) -> Unlimited -> Standard (3-use) -> Super.
+// Returns -1 to skip expired Timed incubators or unknown types (e.g. Daily Adventure).
+int incubator_rank(int32_t item, uint64_t expiry_ms, uint64_t now_epoch_ms,
+                   int32_t unlimited, int32_t basic, int32_t super_inc) {
+    if (expiry_ms != 0) {
+        return (now_epoch_ms != 0 && expiry_ms > now_epoch_ms) ? 0 : -1;
+    }
+    if (item == unlimited) return 1;
+    if (basic != 0 && item == basic) return 2;
+    if (super_inc != 0 && item == super_inc) return 3;
+    return -1;
 }
 
 inline bool on_unity_thread(uint64_t proven_tid) {
@@ -361,11 +387,16 @@ void orchestrate(uint64_t now, uint64_t deadline, int longest) {
                                g_config.class_player, &player_h, &err);
         if (err) goto fail;
 
-        // --- incubators: confirm any pending assignment and find the free unlimited one.
+        // --- incubators: confirm any pending assignment and pick best free incubator
+        //     in priority order: Timed (unexpired) -> Unlimited -> Standard -> Super.
         step = PGRAZOR_INC_FAULT_INCUBATORS;
         void *incubators = invoke(g_config.m_incubators, player, nullptr, &err);
         if (err) goto fail;
         if (incubators == nullptr) { err = true; goto fail; }
+        const uint64_t now_epoch_ms = realtime_ms();
+        const int32_t basic_item = g_basic_item.load(std::memory_order_acquire);
+        const int32_t super_item = g_super_item.load(std::memory_order_acquire);
+        int best_rank = 99;
         if (enumerate(incubators, kMaxInc, &err, [&](void *o) -> bool {
             if (!exact(o, g_config.class_inc)) { err = true; return false; } // proto
             int32_t item = read_s32(o, g_config.f_inc_item);
@@ -381,10 +412,14 @@ void orchestrate(uint64_t now, uint64_t deadline, int longest) {
                                      : PGRAZOR_INC_STATUS_ALREADY_IN_USE);
                 }
             }
-            if (!have_free && item == g_config.unlimited && id.len > 0 && assigned == 0 &&
-                read_u64(o, g_config.f_inc_expiry) == 0) {
-                free_h.set(o, &err); if (err) return false;
-                free_id = id; have_free = true;
+            if (id.len > 0 && assigned == 0) {
+                uint64_t expiry_ms = read_u64(o, g_config.f_inc_expiry);
+                int rank = incubator_rank(item, expiry_ms, now_epoch_ms,
+                                          g_config.unlimited, basic_item, super_item);
+                if (rank >= 0 && rank < best_rank) {
+                    free_h.set(o, &err); if (err) return false;
+                    free_id = id; best_rank = rank; have_free = true;
+                }
             }
             return true;
         })) step = PGRAZOR_INC_FAULT_INCUBATOR_LIMIT;

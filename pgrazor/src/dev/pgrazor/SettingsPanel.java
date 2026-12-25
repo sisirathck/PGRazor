@@ -993,7 +993,7 @@ final class SettingsPanel {
         });
         incubatorPriority = button("Priority: shortest distance"); eggsC.addView(incubatorPriority);
         incubatorPriority.setOnClickListener(v -> { Control.setIncubateLongest(!Control.incubateLongest()); host.refresh(); });
-        caption(eggsC, "Unlimited incubator only");
+        caption(eggsC, "Uses Timed, Unlimited, limited, and Super incubators");
         incubatorStatus = caption(eggsC, Control.incubatorStatus());
         eggPreviewSwitch = switchRow(eggsC, "Egg Preview");
         eggPreviewSwitch.setChecked(Control.eggPreview());
