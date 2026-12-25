@@ -841,6 +841,16 @@ public final class AutomationManagerPlanCyclesTest {
             AutomationManager.setPresetEnabled(true, null);
             check(AutomationManager.active() && AutomationManager.currentActivity() == 1,
                 "setPresetEnabled(true) resumes at saved cursor instead of restarting from step 1");
+            AutomationManager.onConnectionLost();
+            // Even with autoResume OFF, checkpoint stays offered for manual Resume + Start over,
+            // and auto-resume will NOT fire automatically.
+            AutomationManager.setAutoResume(false);
+            check(AutomationManager.resumePending() && AutomationManager.resumeStepLabel().contains("Step 2/2"),
+                "Interrupted checkpoint stays available with autoResume OFF: " + AutomationManager.resumeStepLabel());
+            check(!AutomationManager.maybeAutoResume(null), "Auto-resume stays off when toggle is OFF");
+            AutomationManager.startOver(null);
+            check(AutomationManager.active() && AutomationManager.currentActivity() == 0,
+                "startOver clears checkpoint and starts from step 1");
             AutomationManager.stop();
         } finally {
             AutomationManager.setAutoResume(false);

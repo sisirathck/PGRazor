@@ -1213,7 +1213,7 @@ public final class AutomationManager {
                 activityStarted=activityClock();
                 activityAttempts.put(cursor,activityAttempts.getOrDefault(cursor,0)+1);
                 prefs.activity = step;
-                if (prefs.autoResume()) {
+                if (cursor >= 0) {
                     prefs.saveResumeSnapshot(prefs.presetActive(), cursor, planCycle);
                     Control.saveSettings();
                 }
@@ -1932,8 +1932,10 @@ public final class AutomationManager {
     private static void setActive(boolean on, boolean actionPreset, String result, boolean preserveResume) {
         if (prefs.active() == on) return;
         if (!on && preserveResume) {
-            prefs.saveResumeSnapshot(prefs.presetActive(), cursor, planCycle);
-            Control.saveSettings();
+            if (cursor >= 0) {
+                prefs.saveResumeSnapshot(prefs.presetActive(), cursor, planCycle);
+                Control.saveSettings();
+            }
         } else if (!on) {
             if (prefs.resumePending()) {
                 prefs.clearResumeSnapshot();
@@ -2000,10 +2002,6 @@ public final class AutomationManager {
         }
         prefs.setActive(on, actionPreset);
         if (on) {
-            if (prefs.autoResume() && !preserveResume) {
-                prefs.saveResumeSnapshot(actionPreset, cursor, planCycle);
-                Control.saveSettings();
-            }
             if (!actionPreset) prepareRunPlan();
             bagCleanAttemptedSteps.clear();
             freeRaidPassExhausted = false;
@@ -2265,7 +2263,23 @@ public final class AutomationManager {
     public static synchronized void onConnectionLost() {
         lastAutoResumeAttemptAt = 0;
         if (!prefs.active()) return;
-        setActive(false, false, "Connection lost · waiting to resume", prefs.autoResume());
+        setActive(false, false, "Connection lost · waiting to resume", true);
+    }
+
+    public static synchronized void startOver(double[][] poiPoints) {
+        if (prefs.active()) return;
+        prefs.clearResumeSnapshot();
+        Control.saveSettings();
+        setPresetEnabled(true, poiPoints);
+    }
+
+    static synchronized String resumeStepLabel() {
+        if (!prefs.resumePending()) return "";
+        List<Step> steps = runPlan.isEmpty() ? plan : runPlan;
+        if (steps.isEmpty()) return "";
+        int targetCursor = prefs.resumeCursor();
+        int idx = Math.max(0, Math.min(steps.size() - 1, targetCursor < 0 ? 0 : targetCursor));
+        return "Step " + (idx + 1) + "/" + steps.size() + " · " + steps.get(idx).title();
     }
 
     public static synchronized boolean resumePlan(double[][] poiPoints) {

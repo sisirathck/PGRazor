@@ -688,7 +688,6 @@ public final class AutomationManagerPreferences {
     public synchronized boolean autoResume() { return autoResume; }
     public synchronized void setAutoResume(boolean on) {
         autoResume = on;
-        if (!on) clearResumeSnapshot();
     }
 
     synchronized boolean resumePending() { return resumePending; }

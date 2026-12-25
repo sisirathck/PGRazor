@@ -51,6 +51,7 @@ final class AmFloatingBar extends LinearLayout {
     // Compact pill views
     private final LinearLayout compactRow;
     private final GlyphButton compactPlayBtn;
+    private final GlyphButton compactRestartBtn;
     private final View compactDot;
     private final TextView compactText;
     private final GlyphButton compactExpandBtn;
@@ -59,6 +60,7 @@ final class AmFloatingBar extends LinearLayout {
     private final LinearLayout expandedBox;
     private final LinearLayout controlRail;
     private final GlyphButton playPauseBtn;
+    private final GlyphButton restartBtn;
     private final GlyphButton skipBtn;
     private final GlyphButton stopBtn;
     private final LinearLayout statusPanel;
@@ -98,6 +100,13 @@ final class AmFloatingBar extends LinearLayout {
         compactPlayBtn = new GlyphButton(activity, GLYPH_PLAY, dp(32), dp(32));
         compactPlayBtn.setOnClickListener(v -> togglePlayPause());
         compactRow.addView(compactPlayBtn, new LayoutParams(dp(32), dp(32)));
+
+        compactRestartBtn = new GlyphButton(activity, GLYPH_AUTO_RESUME, dp(28), dp(28));
+        compactRestartBtn.setContentDescription("Start over from step 1");
+        compactRestartBtn.setOnClickListener(v -> startOverFromBeginning());
+        LayoutParams cRestartLp = new LayoutParams(dp(28), dp(28));
+        cRestartLp.leftMargin = dp(4);
+        compactRow.addView(compactRestartBtn, cRestartLp);
 
         LinearLayout compactInfo = new LinearLayout(activity);
         compactInfo.setOrientation(HORIZONTAL);
@@ -144,6 +153,13 @@ final class AmFloatingBar extends LinearLayout {
         playPauseBtn = new GlyphButton(activity, GLYPH_PLAY, dp(34), dp(34));
         playPauseBtn.setOnClickListener(v -> togglePlayPause());
         controlRail.addView(playPauseBtn, new LayoutParams(dp(34), dp(34)));
+
+        restartBtn = new GlyphButton(activity, GLYPH_AUTO_RESUME, dp(32), dp(32));
+        restartBtn.setContentDescription("Start over from step 1");
+        restartBtn.setOnClickListener(v -> startOverFromBeginning());
+        LayoutParams restartLp = new LayoutParams(dp(32), dp(32));
+        restartLp.leftMargin = dp(2);
+        controlRail.addView(restartBtn, restartLp);
 
         skipBtn = new GlyphButton(activity, GLYPH_SKIP, dp(32), dp(32));
         skipBtn.setContentDescription("Skip current activity");
@@ -345,9 +361,11 @@ final class AmFloatingBar extends LinearLayout {
             // Compact pill
             compactPlayBtn.setGlyph(active && !paused ? GLYPH_PAUSE : GLYPH_PLAY);
             compactPlayBtn.setColors(
-                paused ? AutomationDesign.amber() : Theme.accentFill(),
+                paused || pendingResume ? AutomationDesign.amber() : Theme.accentFill(),
                 active && dark && !paused ? 0xFF0A1F1B : Color.WHITE,
                 true);
+            compactRestartBtn.setVisibility(pendingResume ? VISIBLE : GONE);
+            compactRestartBtn.setColors(dark ? 0xFF283238 : 0xFFE6ECEE, Theme.ink(), false);
             compactDot.setBackground(circle(dotColor));
             compactText.setTextColor(Theme.ink());
             compactExpandBtn.setColors(Color.TRANSPARENT, Theme.muted(), false);
@@ -361,9 +379,11 @@ final class AmFloatingBar extends LinearLayout {
 
             playPauseBtn.setGlyph(active && !paused ? GLYPH_PAUSE : GLYPH_PLAY);
             playPauseBtn.setColors(
-                paused ? AutomationDesign.amber() : Theme.accentFill(),
+                paused || pendingResume ? AutomationDesign.amber() : Theme.accentFill(),
                 active && dark && !paused ? 0xFF0A1F1B : Color.WHITE,
                 true);
+            restartBtn.setVisibility(pendingResume ? VISIBLE : GONE);
+            restartBtn.setColors(dark ? 0xFF283238 : 0xFFE6ECEE, Theme.ink(), false);
             skipBtn.setVisibility(active ? VISIBLE : GONE);
             skipBtn.setEnabled(canSkip);
             skipBtn.setAlpha(canSkip ? 1f : 0.35f);
@@ -399,30 +419,38 @@ final class AmFloatingBar extends LinearLayout {
 
         // Dynamic live text updates
         String cycleLabel = AutomationManager.liveCycleLabel();
+        String resumeStep = pendingResume ? AutomationManager.resumeStepLabel() : "";
         String badge = paused ? "PAUSED"
             : pendingResume ? "RESUME"
             : !active ? "IDLE"
             : cycleLabel.isEmpty() ? "RUN" : cycleLabel;
         String detail = active ? AutomationManager.liveActivityDetail()
-            : pendingResume ? (AutomationManager.autoResume()
-                ? "Waiting to resume previous task…"
-                : "Interrupted · tap play to resume")
+            : pendingResume ? (!resumeStep.isEmpty()
+                ? resumeStep
+                : (AutomationManager.autoResume()
+                    ? "Waiting to resume previous task…"
+                    : "Interrupted · tap play to resume"))
             : AutomationManager.liveAction();
         if (detail == null || detail.isEmpty()) {
             detail = active ? "Starting…" : "Ready · tap play to start";
         }
         String catchInfo = active ? catchDetail(paused) : "";
 
-        setTextIfChanged(headerTitle, pendingResume ? "Auto-resume" : "Activity Manager");
+        setTextIfChanged(headerTitle, pendingResume
+            ? (AutomationManager.autoResume() ? "Auto-resume" : "Resume ready")
+            : "Activity Manager");
         setTextIfChanged(cyclePill, badge);
         setTextIfChanged(statusDetail, detail);
         setTextIfChanged(catchDetailView, catchInfo);
         catchDetailView.setVisibility(catchInfo.isEmpty() ? GONE : VISIBLE);
 
-        String compactSummary = active ? detail : pendingResume ? "Waiting to resume…" : "AM · Ready";
+        String compactSummary = active ? detail
+            : pendingResume ? (!resumeStep.isEmpty() ? "Resume · " + resumeStep : "Resume…")
+            : "AM · Ready";
         setTextIfChanged(compactText, compactSummary);
 
-        String playDesc = (paused || pendingResume) ? "Resume Automation Manager"
+        String playDesc = paused ? "Resume Automation Manager"
+            : pendingResume ? ("Resume Automation Manager" + (resumeStep.isEmpty() ? "" : " (" + resumeStep + ")"))
             : active ? "Pause Automation Manager" : "Start Automation Manager";
         setDescIfChanged(playPauseBtn, playDesc);
         setDescIfChanged(compactPlayBtn, playDesc);
@@ -471,6 +499,12 @@ final class AmFloatingBar extends LinearLayout {
                 AutomationManager.setPresetEnabled(true, ManagerPois.current().points);
             }
         }
+        onRefresh.run();
+    }
+
+    private void startOverFromBeginning() {
+        Control.leaseMapPoi();
+        AutomationManager.startOver(ManagerPois.current().points);
         onRefresh.run();
     }
 
