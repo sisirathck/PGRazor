@@ -1922,7 +1922,7 @@ public final class Control {
         }
         saveState();
     }
-    static final int DEFAULT_PROFILE_VERSION = 4;
+    static final int DEFAULT_PROFILE_VERSION = 5;
     private static boolean darkTheme=true, acrylicUi=false, quickMenuIconsOnly=false, joystickVisible=false;
     // Visibility only. Bits are stable menu-entry IDs, independent of feature settings.
     private static volatile int quickMenuHidden;
@@ -2154,8 +2154,9 @@ public final class Control {
                     migratedDefaults=true;
                 }
                 if(profileVersion<DEFAULT_PROFILE_VERSION) {
-                    // v4: apply "complete" activities queue once for existing profiles
-                    // while preserving other user settings and custom saved presets.
+                    // v5: apply fixed "complete" activities queue (inheriting global catch/spin/speed
+                    // via -1,-1,-1 instead of 0,0,0) once for existing profiles while preserving other
+                    // user settings and custom saved presets.
                     AutomationManagerPlan.applyZeroTouchDefaults(p);
                     migratedDefaults=true;
                 }

@@ -139,6 +139,18 @@ public final class ManagerPresetsTest {
         assertEq(AutomationManagerPlan.Kind.WALK, core.children.get(4).kind, "core 4 is resupply WALK");
         assertEq(AutomationManagerPlan.Kind.BREAK, core.children.get(5).kind, "core 5 is BREAK");
         assertEq(AutomationManagerPlan.Kind.WALK, ztSteps.get(7).kind, "step 7 is end-of-day tail WALK");
+        for (AutomationManagerPlan.Step step : ztSteps) {
+            if (step.kind != AutomationManagerPlan.Kind.CONSUMABLES && step.kind != AutomationManagerPlan.Kind.SET) {
+                assertEq(-1, step.catchM, step.id + " inherits global catchM");
+                assertEq(-1, step.spinM, step.id + " inherits global spinM");
+                assertEq(-1, step.speed, step.id + " inherits global speed");
+            }
+            for (AutomationManagerPlan.Step child : step.children) {
+                assertEq(-1, child.catchM, child.id + " inherits global catchM");
+                assertEq(-1, child.spinM, child.id + " inherits global spinM");
+                assertEq(-1, child.speed, child.id + " inherits global speed");
+            }
+        }
 
         System.out.println("PASS: ManagerPresets Replace/Update and Delete tests");
     }

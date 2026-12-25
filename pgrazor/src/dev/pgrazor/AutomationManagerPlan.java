@@ -250,17 +250,17 @@ final class AutomationManagerPlan {
 
         static Step daily(String id, int mask, boolean runOnce) {
             return new Step(id, Kind.DAILIES, mask, Kind.DAILIES.defaultCount, 1,
-                0, 0, 0, -1, -1, -1, 0, "", 0, false, runOnce);
+                -1, -1, -1, -1, -1, -1, 0, "", 0, false, runOnce);
         }
 
         static Step walk(String id, int stops, int routeCycles, boolean runOnce) {
             return new Step(id, Kind.WALK, 0, stops, routeCycles,
-                0, 0, 0, -1, -1, -1, 0, "", 0, false, runOnce);
+                -1, -1, -1, -1, -1, -1, 0, "", 0, false, runOnce);
         }
 
         static Step presetStep(String id, Kind kind, int count, boolean runOnce, Properties options) {
             Step base = new Step(id, kind, 0, count, 1,
-                0, 0, 0, -1, -1, -1, 0, "", 0, false, runOnce);
+                -1, -1, -1, -1, -1, -1, 0, "", 0, false, runOnce);
             return options == null || options.isEmpty() ? base : base.withOptions(options);
         }
 
