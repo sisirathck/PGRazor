@@ -47,6 +47,7 @@ public final class AutomationManagerPreferences {
     static final String KEY_PLAN_CYCLES = "automationManagerPlanCycles";
     static final String KEY_SHOW_ACTION_BUTTON = "automationManagerShowActionButton";
     static final String KEY_PAUSE_DURING_COOLDOWN = "automationManagerPauseDuringCooldown";
+    static final String KEY_AUTO_TEAM_MODE = "automationManagerAutoTeamMode";
     static final String KEY_AUTO_RESUME = "automationManagerAutoResume";
     static final String KEY_RESUME_PENDING = "automationManagerResumePending";
     static final String KEY_RESUME_PRESET_MODE = "automationManagerResumePresetMode";
@@ -119,6 +120,7 @@ public final class AutomationManagerPreferences {
     private int planCycles = 0; // 0 = unlimited
     private boolean showActionButton = true;
     private boolean pauseDuringCooldown = true;
+    private TrainerTeam.Mode autoTeamMode = TrainerTeam.Mode.RANDOM;
     private boolean autoResume = false;
     private boolean resumePending = false;
     private boolean resumePresetMode = false;
@@ -390,6 +392,7 @@ public final class AutomationManagerPreferences {
             planCycles = 0;
             showActionButton = true;
             pauseDuringCooldown = true;
+            autoTeamMode = TrainerTeam.Mode.RANDOM;
             autoResume = false;
             resumePending = false;
             resumePresetMode = false;
@@ -446,6 +449,7 @@ public final class AutomationManagerPreferences {
         planCycles = readBounded(p, KEY_PLAN_CYCLES, 0, 999, 0);
         showActionButton = Boolean.parseBoolean(p.getProperty(KEY_SHOW_ACTION_BUTTON, "true"));
         pauseDuringCooldown = Boolean.parseBoolean(p.getProperty(KEY_PAUSE_DURING_COOLDOWN, "true"));
+        autoTeamMode = TrainerTeam.Mode.read(p.getProperty(KEY_AUTO_TEAM_MODE), TrainerTeam.Mode.RANDOM);
         autoResume = Boolean.parseBoolean(p.getProperty(KEY_AUTO_RESUME, "false"));
         resumePending = Boolean.parseBoolean(p.getProperty(KEY_RESUME_PENDING, "false"));
         resumePresetMode = Boolean.parseBoolean(p.getProperty(KEY_RESUME_PRESET_MODE, "false"));
@@ -512,6 +516,7 @@ public final class AutomationManagerPreferences {
         p.setProperty(KEY_PLAN_CYCLES, String.valueOf(planCycles));
         p.setProperty(KEY_SHOW_ACTION_BUTTON, String.valueOf(showActionButton));
         p.setProperty(KEY_PAUSE_DURING_COOLDOWN, String.valueOf(pauseDuringCooldown));
+        p.setProperty(KEY_AUTO_TEAM_MODE, autoTeamMode.name());
         p.setProperty(KEY_AUTO_RESUME, String.valueOf(autoResume));
         p.setProperty(KEY_RESUME_PENDING, String.valueOf(resumePending));
         p.setProperty(KEY_RESUME_PRESET_MODE, String.valueOf(resumePresetMode));
@@ -673,6 +678,11 @@ public final class AutomationManagerPreferences {
 
     public synchronized void setShowActionButton(boolean show) {
         showActionButton = show;
+    }
+
+    public synchronized TrainerTeam.Mode autoTeamMode() { return autoTeamMode; }
+    public synchronized void setAutoTeamMode(TrainerTeam.Mode mode) {
+        autoTeamMode = mode == null ? TrainerTeam.Mode.RANDOM : mode;
     }
 
     public synchronized boolean autoResume() { return autoResume; }

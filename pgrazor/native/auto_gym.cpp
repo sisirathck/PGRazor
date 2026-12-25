@@ -140,6 +140,7 @@ Root live(void *k){
 // A GuiController screen when it is one, else any live instance.
 Root open_ui(void *k){return is_gui(k)?screen(k):live(k);}
 bool on_top(void *gui){return get_bool(gui,"get_IsTopGui");}
+bool is_top(void *o){return !is_gui(klass(o))||on_top(o);}
 void dismiss(void *gui){invoke(method(gui_class(),"Dismiss",0),gui);}
 void *h(unsigned id){return md?const_cast<void*>(md->opt_handles[id]):nullptr;}
 // A game service from the map scene's container (the same lookup gym_repeat.cpp uses).
@@ -186,7 +187,7 @@ const char *stage_name(Stage s){
   case Stage::Deploy:return "deploy";case Stage::Settle:return "settle";default:return "idle";}
 }
 // Why the gym screens are being closed, and what comes after.
-enum class Why {Failed,Defeated,Cleared,Raid,Loss,Stop,Team,Refused};
+enum class Why {Failed,Defeated,Cleared,Raid,Loss,Stop,Team,NoTeam,Refused};
 constexpr int64_t kHeartbeatMs=4500,kScanMs=2000,kStepMs=250,kArriveM=30,kRangeM=80,kTapRetryMs=6000,kActionMs=1500;
 constexpr int64_t kOpenTimeoutMs=15000,kApproachTimeoutMs=45000,kPrepTimeoutMs=30000,kTeamBlockedMs=10000;
 // Battling time per gym; one that has not fallen by then (busy gyms get fed between rounds) is left
@@ -207,16 +208,17 @@ struct Session {
  uint64_t travel_seq=0;
  double anchor_lat=0,anchor_lon=0;bool returned_to_anchor=false;
  bool vgp_closed=false;int64_t arrive_ms=0,close_ms=0;
- Gym target;Kind kind=Kind::Skip;int taps=0,presses=0,surrenders=0;
+ bool team_checked=false;
+ Gym target;Kind kind=Kind::Skip;int taps=0,presses=0,surrenders=0,convo_taps=0;
  // The battle at the current gym: Battle presses, whether a repeat session took it, rounds seen.
  int starts=0,restarts=0,rounds=0,completed_rounds=0,refusals_in_row=0;bool battled=false,repeat_armed=false;uint64_t repeat_sessions=0,repeat_actions=0;
  // Confirmed outcomes across all gyms in this activity.
  int activity_completed_rounds=0;
- int64_t battle_ms=0,blocked_ms=0,gym_ms=0,last_surrender=0,stuck_ms=0;
+ int64_t battle_ms=0,blocked_ms=0,gym_ms=0,last_surrender=0,stuck_ms=0,last_convo_tap=0;
  Why why=Why::Failed;std::string leave_message;
  int64_t deploy_from=0,deploy_started=0,lockout_end=0,winner_lock=0;bool won=false;
  Tally tally;
- std::string phase,message,last_modal;
+ std::string phase,message,last_modal,approach_blocked_diag,leave_blocked_diag;
 };
 Session session;
 uint64_t finished_token=0;
@@ -247,16 +249,16 @@ void heartbeat(int64_t now){
  status(session.phase=="travel"||session.phase.empty()?"waiting":session.phase.c_str(),session.message.empty()?"Auto Gym active":session.message);
 }
 std::string gyms_text(int n){return std::to_string(n)+(n==1?" gym":" gyms");}
-void finish(const char *phase,const std::string &message,bool cleanup_failed=false){
+void finish(const char *phase,const std::string &message,bool cleanup_failed=false,const std::string &extra=""){
  if(session.command.token){
   finished_token=std::max(finished_token,session.command.token);
-  status(phase,message,cleanup_failed?",\"cleanupFailed\":true":"");
+  status(phase,message,std::string(cleanup_failed?",\"cleanupFailed\":true":"")+extra);
  }
  pgr_gym_allow_neutral(false);
  defenders=Defenders{};  // checked again next session (the account may change)
  session=Session{};
 }
-void enter(Stage s,int64_t now){session.stage=s;session.stage_ms=now;session.taps=0;session.presses=0;session.surrenders=0;session.last_tap=0;session.last_surrender=0;session.gone_ms=0;session.blocked_ms=0;session.stuck_ms=0;}
+void enter(Stage s,int64_t now){session.stage=s;session.stage_ms=now;session.taps=0;session.presses=0;session.surrenders=0;session.convo_taps=0;session.last_tap=0;session.last_surrender=0;session.last_convo_tap=0;session.gone_ms=0;session.blocked_ms=0;session.stuck_ms=0;session.approach_blocked_diag.clear();session.leave_blocked_diag.clear();}
 void next(int64_t now,const std::string &why){
  if(!session.selected.empty()){finish("done",why);return;}
  switch(end_rule(session.command,session.tally)){
@@ -347,6 +349,8 @@ Root approach_screen(){return screen(cls("Niantic.Holoholo.Gym.Approach","GymApp
 Root prep_screen(){return screen(cls("Niantic.Holoholo.Gym","GymBattlePrepUIController"));}
 Root continue_screen(){return screen(cls("Niantic.Holoholo.Gym.Battle","GymBattleContinueGuiController"));}
 Root raid_approach(){return open_ui(cls_or_null("Niantic.Holoholo.Raid","RaidApproachUIController"));}
+Root pick_team_screen(){return screen(cls_or_null("Niantic.Holoholo.Gym","PickTeamUIController"));}
+Root convo_screen(){return open_ui(cls_or_null("Niantic.Holoholo.UI.Conversations","ConversationLayoutGui"));}
 // The in-battle UI (VNext first; the older one where it is still used).
 Root battle_ui(){
  if(Root ui=live(cls_or_null("Niantic.Holoholo.VNext","GymBattleUIVNext")))return ui;
@@ -543,11 +547,66 @@ void after_clear(int64_t now,bool ours){
  if(!ours)skip(session.target.fort_id,now+kFailSkipMs);
  next(now,ours?"Gym defeated ("+std::to_string(session.tally.defeated)+")":"Gym already cleared; moving on");
 }
+// -1 unknown/unavailable, 0 Unset (no team chosen yet), 1 assigned (Red/Blue/Yellow).
+int player_team_state(){
+ try{
+  Root player=service("Niantic.Holoholo","IPlayerService");
+  if(!player)return -1;
+  const int unset=enum_literal(cls("Holoholo.Rpc","Team"),"Unset");
+  const int team=unbox<int>(call(player.get(),"GetPlayerTeam"));
+  return team==unset?0:1;
+ }catch(const Failure&){return -1;}
+}
+bool try_tap_convo(void *convo){
+ try{
+  if(void *m=fn<void*(*)(void*,const char*,int)>(boot.meta.class_get_method_from_name)(klass(convo),"ConvoTap",0)){
+   invoke(m,convo);return true;
+  }
+ }catch(const Failure&){}
+ return false;
+}
+bool try_close_pick_team(void *gui){
+ try{
+  if(get_bool(gui,"get_IsBackButtonAssigned")){call(gui,"TriggerBackButtonResponse");return true;}
+ }catch(const Failure&){}
+ try{dismiss(gui);return true;}catch(const Failure&){}
+ return false;
+}
+std::string top_gui_name(){
+ try{
+  static void *find=nullptr;if(!find)find=method(cls("UnityEngine","Resources"),"FindObjectsOfTypeAll",1);
+  void *args[]={type_object(gui_class())};Root arr(invoke(find,nullptr,args));if(!arr)return {};
+  auto ns_fn=fn<const char*(*)(void*)>(exp("class_get_namespace"));
+  auto nm_fn=fn<const char*(*)(void*)>(exp("class_get_name"));
+  const size_t n=array_length(arr.get());
+  std::string opening;
+  for(size_t i=0;i<n&&i<64;++i){
+   void *o=element(arr.get(),i);
+   if(!o||!alive(o))continue;
+   const int32_t st=gui_state(o);
+   if((st!=1&&st!=2)||!on_top(o))continue;
+   void *k=klass(o);const char *ns=ns_fn(k),*nm=nm_fn(k);
+   std::string full=std::string(ns&&*ns?std::string(ns)+".":"")+(nm?nm:"?");
+   if(st==2)return full;
+   if(opening.empty())opening=full+" (opening)";
+  }
+  return opening;
+ }catch(const Failure&){return {};}
+}
+void finish_no_team(){
+ diag("team","UNSET");
+ finish("error","Choose a team before Gym battles",false,",\"team\":\"UNSET\"");
+}
 void step_scan(const Permission &p,int64_t now){
  const bool checking=session.command.deploy&&step_defenders(now);
  if(now-session.last_scan<kScanMs)return;
  if(!p.map_ready){session.last_scan=now;if(session.message!="Waiting for the map")status("waiting","Waiting for the map");return;}
  if(session.stop_requested){finish("stopped","Stopped after "+gyms_text(session.tally.defeated));return;}
+ if(!session.team_checked){
+  const int team=player_team_state();
+  if(team==0){finish_no_team();return;}
+  if(team==1)session.team_checked=true;
+ }
  if(!pgr_scene_claim())return;  // another scene search ran this frame: next frame
  session.last_scan=now;
  std::vector<Gym> found;int loaded=0;
@@ -637,6 +696,7 @@ void step_heal(int64_t now){
  enter(Stage::Open,now);
 }
 void step_open(const Permission &p,int64_t now){
+ if(pick_team_screen()){diag("team","PickTeamUIController open");begin_leave(now,Why::NoTeam,"Choose a team before Gym battles");return;}
  const GymScreen r=gym_screen();
  if(r.active){
   if(!r.fort.empty()&&r.fort!=session.target.fort_id){leave_failed_gym(now,"Another gym opened");return;}
@@ -649,6 +709,11 @@ void step_open(const Permission &p,int64_t now){
  note_modal();
  if(now-session.stage_ms>kOpenTimeoutMs){skip(session.target.fort_id,now+kFailSkipMs);begin_leave(now,Why::Failed,"The gym did not open; trying another");return;}
  if(r.active||session.taps>=3||now-session.last_tap<kTapRetryMs||!p.map_ready||!p.coords)return;
+ if(!session.team_checked){
+  const int team=player_team_state();
+  if(team==0){finish_no_team();return;}
+  if(team==1)session.team_checked=true;
+ }
  Gym g;Root gym=scan_gyms(nullptr,&session.target.fort_id,&g);
  if(!gym){skip(session.target.fort_id,now+kFailSkipMs);next(now,"That gym is gone; looking again");return;}
  const int64_t wall=wall_ms();
@@ -661,6 +726,7 @@ void step_open(const Permission &p,int64_t now){
  call(gym.get(),"OnTapped");++session.taps;session.last_tap=now;status("opening","Opening the gym");
 }
 void step_approach(int64_t now){
+ if(pick_team_screen()){diag("team","PickTeamUIController open");begin_leave(now,Why::NoTeam,"Choose a team before Gym battles");return;}
  if(prep_screen()){enter(Stage::Prep,now);return;}
  const GymScreen r=gym_screen();
  if(!r.active||r.fort!=session.target.fort_id){
@@ -686,6 +752,7 @@ void step_approach(int64_t now){
   std::string title;
   if(Root modal=open_modal(&title)){
    if(session.presses==0){
+    note_modal();
     if(now-session.stage_ms>kApproachTimeoutMs)leave_failed_gym(now,"A dialog blocked the gym; leaving");
     return;
    }
@@ -701,7 +768,17 @@ void step_approach(int64_t now){
  }
  if(now-session.last_tap<kTapRetryMs)return;
  if(session.starts>=kMaxStarts){skip(session.target.fort_id,now+kFailSkipMs);begin_leave(now,Why::Failed,"The gym held out; trying another");return;}
- Root gui=approach_screen();if(!gui||!on_top(gui.get()))return;
+ Root gui=approach_screen();
+ if(!gui)return;
+ if(!on_top(gui.get())){
+  if(now-session.stage_ms>=2000){
+   const std::string top=top_gui_name();
+   const std::string detail=top.empty()?"another screen":top;
+   if(detail!=session.approach_blocked_diag){session.approach_blocked_diag=detail;diag("approach-blocked",detail);}
+  }
+  return;
+ }
+ session.approach_blocked_diag.clear();
  if(!r.in_range){leave_failed_gym(now,"Out of gym range; leaving");return;}
  call(gui.get(),"ClickBattle");++session.presses;session.last_tap=now;status("battle",session.battled?"Next round":"Starting a battle");
 }
@@ -852,6 +929,7 @@ void left(int64_t now){
   case Why::Loss:finish("error","Lost "+std::to_string(kMaxLossesInRow)+" rounds in a row");return;
   case Why::Stop:finish("stopped","Stopped after "+gyms_text(session.tally.defeated));return;
   case Why::Team:finish("error","Team can't battle; heal first");return;
+  case Why::NoTeam:finish_no_team();return;
   case Why::Refused:
    if(session.refusals_in_row>=2){finish("error",session.leave_message.empty()?"The game refused the battle":"Stopped: "+session.leave_message);return;}
    next(now,"Battle refused; trying another");return;
@@ -865,6 +943,37 @@ bool leave_map_confirmed(int64_t now,bool map_only){
  if(!session.gone_ms)session.gone_ms=now;
  return now-session.gone_ms>=kActionMs;
 }
+// Only hold leave on a modal that is actually in front and answerable; a covered modal must not
+// prevent closing the screen on top of it.
+bool leave_modal_blocks(bool has_modal,bool modal_top,int32_t modal_state,bool in_gym_or_surrendered){
+ return has_modal&&modal_top&&modal_state==2&&in_gym_or_surrendered;
+}
+std::string leave_state_summary(bool map_ready,bool gym_active,bool has_modal,bool modal_top,
+ bool has_pop,bool pop_top,bool has_between,bool between_top,bool has_prep,bool prep_top,
+ bool has_approach,bool approach_top,bool has_raid,bool raid_top,bool has_pick_team,bool pick_team_top,
+ bool has_convo,bool convo_top,bool has_battle,const std::string &top){
+ auto add=[&](std::string &out,const char *name,bool open,bool is_t){
+  if(!open)return;
+  if(!out.empty())out+=",";
+  out+=name;if(!is_t)out+="(covered)";
+ };
+ std::string s;
+ if(!top.empty())s="top="+top;
+ std::string open;
+ add(open,"modal",has_modal,modal_top);
+ add(open,"pop",has_pop,pop_top);
+ add(open,"between",has_between,between_top);
+ add(open,"prep",has_prep,prep_top);
+ add(open,"approach",has_approach,approach_top);
+ add(open,"raid",has_raid,raid_top);
+ add(open,"pickTeam",has_pick_team,pick_team_top);
+ add(open,"convo",has_convo,convo_top);
+ if(has_battle){if(!open.empty())open+=",";open+="battle";}
+ if(!s.empty())s+=" ";
+ s+=std::string("gymActive=")+(gym_active?"1":"0")+" mapReady="+(map_ready?"1":"0");
+ if(!open.empty())s+=" open=["+open+"]";
+ return s;
+}
 void step_leave(const Permission &p,int64_t now){
  std::string title;int32_t modal_state=0;Root modal=open_modal(&title,&modal_state);
  Root pop=modal?Root():popup();
@@ -874,28 +983,51 @@ void step_leave(const Permission &p,int64_t now){
  }
  Root between=continue_screen(),prep=prep_screen(),approach=approach_screen(),raid=raid_approach();
  if(raid&&!is_gui(klass(raid.get()))&&!get_bool(raid.get(),"get_IsOpen"))raid=Root();
+ Root pick_team=pick_team_screen(),convo=convo_screen();
  Root battle=(r.active||!p.map_ready)?battle_ui():Root();
- const bool map_only=p.map_ready&&!r.active&&!modal&&!pop&&!between&&!prep&&!approach&&!raid&&!battle;
+ const bool map_only=p.map_ready&&!r.active&&!modal&&!pop&&!between&&!prep&&!approach&&!raid&&!pick_team&&!convo&&!battle;
  if(leave_map_confirmed(now,map_only)){left(now);return;}
+ const bool modal_top=modal&&is_top(modal.get());
+ const bool pop_top=pop&&on_top(pop.get());
+ const bool between_top=between&&on_top(between.get());
+ const bool prep_top=prep&&on_top(prep.get());
+ const bool approach_top=approach&&on_top(approach.get());
+ const bool raid_top=raid&&is_top(raid.get());
+ const bool pick_team_top=pick_team&&is_top(pick_team.get());
+ const bool convo_top=convo&&is_top(convo.get());
+ auto summary=[&](){
+  return leave_state_summary(p.map_ready,r.active,bool(modal),modal_top,bool(pop),pop_top,
+   bool(between),between_top,bool(prep),prep_top,bool(approach),approach_top,bool(raid),raid_top,
+   bool(pick_team),pick_team_top,bool(convo),convo_top,bool(battle),top_gui_name());
+ };
  if(now-session.stage_ms>kLeaveTimeoutMs){
-  diag("leave",r.active?"Gym stayed open":"Map did not return after the battle");
+  diag("leave",(r.active?"Gym stayed open; ":"Map did not return after the battle; ")+summary());
   finish("error","Could not leave the gym; check the game",true);return;
  }
- if(map_only||(r.active&&r.fort.empty())||now-session.last_tap<kActionMs||session.presses>=12)return;
- auto pressed=[&](const std::string &what){++session.presses;session.last_tap=now;diag("leave",what);};
- // Answer the foreground confirmation only while still in the target gym or after our surrender.
- if(modal){
-  if((r.active||session.surrenders>0)&&modal_state==2&&(!is_gui(klass(modal.get()))||on_top(modal.get()))
-      &&press_modal_ok(modal.get()))pressed(title.empty()?std::string("pressed OK"):"pressed OK: "+title);
+ if(map_only)return;
+ // Dialogue overlays can span many taps; keep them on their own counter so they don't exhaust presses.
+ if(convo_top){
+  if(session.convo_taps<40&&now-session.last_convo_tap>=600&&try_tap_convo(convo.get())){
+   ++session.convo_taps;session.last_convo_tap=now;diag("leave","tapped dialogue");
+  }
   return;
  }
- if(pop&&on_top(pop.get())){dismiss(pop.get());pressed("closed a popup");return;}
- if(between&&on_top(between.get())){call(between.get(),"LeaveBattle");pressed("left between defenders");return;}
- if(prep&&on_top(prep.get())){call(prep.get(),"ExitPressed");pressed("closed the team screen");return;}
- if(approach&&on_top(approach.get())){call(approach.get(),"OnBackButtonPressed");pressed("closed the gym");return;}
- if(raid&&(!is_gui(klass(raid.get()))||on_top(raid.get()))){
-  call(raid.get(),"OnBackButtonPressed");pressed("closed the raid screen");return;
+ if(now-session.last_tap<kActionMs||session.presses>=12)return;
+ auto pressed=[&](const std::string &what){++session.presses;session.last_tap=now;diag("leave",what);};
+ // Answer the foreground confirmation only while still in the target gym or after our surrender.
+ if(leave_modal_blocks(bool(modal),modal_top,modal_state,r.active||session.surrenders>0)){
+  if(press_modal_ok(modal.get()))pressed(title.empty()?std::string("pressed OK"):"pressed OK: "+title);
+  return;
  }
+ if(pick_team_top){
+  if(try_close_pick_team(pick_team.get()))pressed("closed the team selection screen");
+  return;
+ }
+ if(pop_top){dismiss(pop.get());pressed("closed a popup");return;}
+ if(between_top){call(between.get(),"LeaveBattle");pressed("left between defenders");return;}
+ if(prep_top){call(prep.get(),"ExitPressed");pressed("closed the team screen");return;}
+ if(approach_top&&!(r.active&&r.fort.empty())){call(approach.get(),"OnBackButtonPressed");pressed("closed the gym");return;}
+ if(raid_top){call(raid.get(),"OnBackButtonPressed");pressed("closed the raid screen");return;}
  // Let a normal battle finish. A requested exit can surrender once the combat controls exist.
  if(battle&&!pop&&(session.why==Why::Raid||session.why==Why::Stop||session.why==Why::Failed
                     ||now-session.stage_ms>kBattleTransitionTimeoutMs)){
@@ -905,6 +1037,11 @@ void step_leave(const Permission &p,int64_t now){
    if(button&&alive(button.get())){call(button.get(),"TrySurrender");pressed("surrendered the battle");}
    else{call(battle.get(),"PressBackButton");pressed("pressed the battle back button");}
   }
+  return;
+ }
+ if(now-session.stage_ms>=2000){
+  const std::string detail=summary();
+  if(detail!=session.leave_blocked_diag){session.leave_blocked_diag=detail;diag("leave-blocked",detail);}
  }
 }
 void step_deploy(const Permission &p,int64_t now){

@@ -816,6 +816,32 @@ public final class AutomationManagerPlanCyclesTest {
             AutomationManager.setPresetEnabled(true, null);
             AutomationManager.resetRuntime();
             check(!AutomationManager.resumePending(), "Explicit resetRuntime clears pending auto-resume");
+
+            // Auto team mode defaults to Random and round-trips through Properties
+            AutomationManagerPreferences teamPrefs = new AutomationManagerPreferences();
+            check(teamPrefs.autoTeamMode() == TrainerTeam.Mode.RANDOM, "Auto team mode defaults to RANDOM");
+            Properties teamProps = new Properties();
+            teamPrefs.setAutoTeamMode(TrainerTeam.Mode.BLUE);
+            teamPrefs.write(teamProps);
+            AutomationManagerPreferences teamRestored = new AutomationManagerPreferences();
+            teamRestored.read(teamProps);
+            check(teamRestored.autoTeamMode() == TrainerTeam.Mode.BLUE, "Auto team mode round-trips");
+            teamProps.setProperty(AutomationManagerPreferences.KEY_AUTO_TEAM_MODE, "INVALID");
+            teamRestored.read(teamProps);
+            check(teamRestored.autoTeamMode() == TrainerTeam.Mode.RANDOM, "Invalid auto team mode falls back to RANDOM");
+
+            // Manual resume via setPresetEnabled(true) resumes at saved cursor instead of step 1
+            AutomationManager.setAutoResume(true);
+            AutomationManager.setPresetEnabled(true, null);
+            AutomationManager.skipActivity();
+            AutomationManager.tickPlan(false);
+            check(AutomationManager.active() && AutomationManager.currentActivity() == 1, "Moved to second activity before manual resume");
+            AutomationManager.onConnectionLost();
+            check(AutomationManager.resumePending(), "Resume snapshot pending after disconnect");
+            AutomationManager.setPresetEnabled(true, null);
+            check(AutomationManager.active() && AutomationManager.currentActivity() == 1,
+                "setPresetEnabled(true) resumes at saved cursor instead of restarting from step 1");
+            AutomationManager.stop();
         } finally {
             AutomationManager.setAutoResume(false);
             AutomationManager.stop();

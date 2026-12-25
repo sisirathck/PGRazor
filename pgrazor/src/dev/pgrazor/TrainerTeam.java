@@ -5,14 +5,25 @@ import android.os.SystemClock;
 /** One account-bound check before any gym travel. Only the main thread drives transitions. */
 final class TrainerTeam {
     enum Mode {
-        ASK("Ask each time"), RED("Valor"), BLUE("Mystic"), YELLOW("Instinct"), SKIP("Skip unassigned accounts");
+        ASK("Ask each time"), RANDOM("Random"), RED("Valor"), BLUE("Mystic"), YELLOW("Instinct"), SKIP("Skip unassigned accounts");
         final String label;
         Mode(String label) { this.label = label; }
         static Mode read(String s) {
-            for (Mode m : values()) if (m.name().equals(s)) return m;
-            return ASK;
+            return read(s, ASK);
         }
-        boolean team() { return this != ASK && this != SKIP; }
+        static Mode read(String s, Mode fallback) {
+            if (s != null) {
+                for (Mode m : values()) if (m.name().equals(s)) return m;
+            }
+            return fallback;
+        }
+        boolean team() { return this == RED || this == BLUE || this == YELLOW; }
+        boolean autoJoin() { return team() || this == RANDOM; }
+        Mode resolveTeam() {
+            if (this != RANDOM) return this;
+            Mode[] teams = {RED, BLUE, YELLOW};
+            return teams[new java.util.Random().nextInt(teams.length)];
+        }
     }
     enum State { CHECK, CHOOSE, JOIN, READY, SKIP, STOP }
     private static volatile TrainerTeam current;
@@ -66,6 +77,13 @@ final class TrainerTeam {
             }
         }
     }
+    static void cacheObserved(String accountId, String team) {
+        if (accountId == null || accountId.isEmpty()) return;
+        if ("UNSET".equals(team) || "RED".equals(team) || "BLUE".equals(team) || "YELLOW".equals(team)) {
+            lastObservedAccount = accountId;
+            lastObservedTeam = team;
+        }
+    }
     /** Last observed team ("UNSET", "RED", "BLUE", "YELLOW") for {@code accountId}, or "" if unknown. */
     static String cachedTeam(String accountId) {
         return accountId != null && accountId.equals(lastObservedAccount) ? lastObservedTeam : "";
@@ -111,7 +129,7 @@ final class TrainerTeam {
             if (mode == Mode.SKIP) { state = State.SKIP; message = "Skipped (no team)"; return; }
             state = State.CHOOSE;
             message = "Choose a team";
-            if (mode.team()) choose(mode);
+            if (mode.autoJoin()) choose(mode.resolveTeam());
             else TrainerTeamUi.ask(this);
         } else if (Mode.read(reply).team()) {
             if (state == State.JOIN && !choice.name().equals(reply)) stop("Team confirmation did not match");

@@ -32,6 +32,8 @@ public final class AutomationManager {
     });
     private static ScheduledFuture<?> speedTask = null;
     private static long activityDeadline, gymReadDeadline;
+    private static TrainerTeam teamCheck;
+    private static Step pendingTeamStep;
     private static AutoGymPreferences gymMaintenance;
     private static MotionEngine.RouteSnapshot maintenanceWalk;
     private static double maintenanceDistance;
@@ -240,6 +242,11 @@ public final class AutomationManager {
             if(ownedController==AutomationManagerPlan.Kind.SNIPER)skipCurrent("interrupted by the user");
             activityDeadline=android.os.SystemClock.elapsedRealtime();
             return;
+        }
+        if (teamCheck != null) {
+            teamCheck.release();
+            teamCheck = null;
+            pendingTeamStep = null;
         }
         draining=ownedController;
         clearRouteDiscovery();
@@ -551,6 +558,9 @@ public final class AutomationManager {
     private static String checkStarterGate(Step step) {
         int level = AccountProfiles.currentLevel();
         String team = TrainerTeam.cachedTeam(AccountProfiles.currentId());
+        if ("UNSET".equals(team) && prefs.autoTeamMode() != TrainerTeam.Mode.SKIP) {
+            team = "";
+        }
         int friends = Friends.knownFriendCount();
         int bagUsed = Control.itemBagOccupiedCount();
         int bagMax = Control.itemBagMax();
@@ -620,6 +630,7 @@ public final class AutomationManager {
     private static String liveActivityDetail(String prefix) {
         Step step = prefs.activity;
         if (maintenanceWalk != null) return prefix + "Defender maintenance · " + AutoGym.status();
+        if (teamCheck != null) return prefix + teamCheck.message;
         if (gymReadDeadline != 0) return prefix + "Auto Gym · Waiting for Today data";
         if (waitingAfterSniper) return prefix + "Back at starting position · " + Cooldown.label();
         if (sniperFinishing) return prefix + "Finishing encounter · " + ShundoSniper.statusText();
@@ -669,7 +680,7 @@ public final class AutomationManager {
     private static void endPlanForRecovery(String result) {
         endedWithCleanupFailure = true;
         lastResult = result;
-        setActive(false, false, result, prefs.autoResume());
+        setActive(false, false, result, true);
     }
 
     static synchronized String lastResult() { return lastResult; }
@@ -755,6 +766,31 @@ public final class AutomationManager {
         if (!options.isEmpty()) settings.read(options);
         settings.maxGyms = step.count;
         return settings;
+    }
+
+    private static boolean ensureTeamForStep(Step step) {
+        if (step.kind != AutomationManagerPlan.Kind.GYM && step.kind != AutomationManagerPlan.Kind.RAID) {
+            return true;
+        }
+        String cached = TrainerTeam.cachedTeam(AccountProfiles.currentId());
+        if (!"UNSET".equals(cached)) return true;
+        TrainerTeam.Mode mode = prefs.autoTeamMode();
+        if (mode == TrainerTeam.Mode.SKIP) {
+            skipCurrent("TEAM_UNSET: Skipped (no team)");
+            return false;
+        }
+        MultiAccount.Kind kind = step.kind == AutomationManagerPlan.Kind.GYM
+            ? MultiAccount.Kind.GYM : MultiAccount.Kind.RAID;
+        try {
+            teamCheck = TrainerTeam.begin(kind, mode, null);
+            pendingTeamStep = step;
+            prefs.waitingForActivity = true;
+            lastResult = "Checking team (" + mode.label + ")";
+            return false;
+        } catch (IllegalStateException unavailable) {
+            skipCurrent(unavailable.getMessage());
+            return false;
+        }
     }
 
     private static void startGymWhenReady(Step step) {
@@ -1216,6 +1252,15 @@ public final class AutomationManager {
                     routeStartDeadline = android.os.SystemClock.elapsedRealtime() + 15_000L;
                     Control.setManagedRouteDiscovery(true);
                 } else if (step.kind == AutomationManagerPlan.Kind.GYM) {
+                    if (!ensureTeamForStep(step)) {
+                        if (teamCheck != null) {
+                            cycleYielded = true;
+                            syncManagerVgp();
+                            return;
+                        }
+                        if (runningRetry) { outcomes.put(cursor, ActivityState.GAVE_UP); runningRetry = false; cursor = resumeAfterRetryCursor; resumeAfterRetryCursor = -1; }
+                        continue;
+                    }
                     try {
                         startGymWhenReady(step);
                         prefs.waitingForActivity = gymReadDeadline != 0;
@@ -1232,6 +1277,15 @@ public final class AutomationManager {
                         continue;
                     }
                 } else if (!step.walk()) {
+                    if (step.kind == AutomationManagerPlan.Kind.RAID && !ensureTeamForStep(step)) {
+                        if (teamCheck != null) {
+                            cycleYielded = true;
+                            syncManagerVgp();
+                            return;
+                        }
+                        if (runningRetry) { outcomes.put(cursor, ActivityState.GAVE_UP); runningRetry = false; cursor = resumeAfterRetryCursor; resumeAfterRetryCursor = -1; }
+                        continue;
+                    }
                     try {
                         startController(step);
                         cycleMadeProgress = true;
@@ -1295,13 +1349,47 @@ public final class AutomationManager {
             return;
         }
         prefs.maintenanceActive = maintenanceWalk != null;
-        prefs.waitingForActivity = waitingAfterSniper || gymReadDeadline != 0 || routeStartDeadline != 0 || skipping || draining != null;
+        prefs.waitingForActivity = waitingAfterSniper || gymReadDeadline != 0 || routeStartDeadline != 0 || teamCheck != null || skipping || draining != null;
         if (pauseRequested()) {
             syncManagerVgp();
             return;
         } else if (incenseBirdPending()) {
             syncManagerVgp();
             return;
+        } else if (teamCheck != null) {
+            teamCheck.poll();
+            if (teamCheck.state == TrainerTeam.State.CHECK
+                    || teamCheck.state == TrainerTeam.State.CHOOSE
+                    || teamCheck.state == TrainerTeam.State.JOIN) {
+                lastResult = teamCheck.message;
+                syncManagerVgp();
+                return;
+            }
+            TrainerTeam done = teamCheck;
+            Step step = pendingTeamStep;
+            teamCheck = null;
+            pendingTeamStep = null;
+            done.release();
+            if (done.state == TrainerTeam.State.READY && step != null) {
+                try {
+                    if (step.kind == AutomationManagerPlan.Kind.GYM) startGymWhenReady(step);
+                    else { startController(step); cycleMadeProgress = true; }
+                    prefs.waitingForActivity = gymReadDeadline != 0;
+                    if (ownedController == null && gymReadDeadline == 0) nextActivity(null);
+                } catch (IllegalStateException | IllegalArgumentException refused) {
+                    activityDeadline = 0;
+                    gymReadDeadline = 0;
+                    prefs.waitingForActivity = false;
+                    skipCurrent(refused.getMessage());
+                    nextActivity(null);
+                }
+            } else {
+                activityDeadline = 0;
+                gymReadDeadline = 0;
+                prefs.waitingForActivity = false;
+                skipCurrent(done.message);
+                nextActivity(null);
+            }
         } else if ((skipping || draining != null) && maintenanceWalk==null && ownedController==null && !waitingAfterSniper) {
             if(draining!=null && controllerRunning(draining))return;
             if(dailyOwner!=null && EzDailies.running())return;
@@ -1489,7 +1577,7 @@ public final class AutomationManager {
             } else checkDefenderMaintenance(android.os.SystemClock.elapsedRealtime());
         }
         prefs.maintenanceActive = maintenanceWalk != null;
-        prefs.waitingForActivity = waitingAfterSniper || gymReadDeadline != 0 || routeStartDeadline != 0 || skipping || draining != null;
+        prefs.waitingForActivity = waitingAfterSniper || gymReadDeadline != 0 || routeStartDeadline != 0 || teamCheck != null || skipping || draining != null;
         syncManagerVgp();
     }
 
@@ -1809,7 +1897,7 @@ public final class AutomationManager {
 
     private static void setActive(boolean on, boolean actionPreset, String result, boolean preserveResume) {
         if (prefs.active() == on) return;
-        if (!on && preserveResume && prefs.autoResume()) {
+        if (!on && preserveResume) {
             prefs.saveResumeSnapshot(prefs.presetActive(), cursor, planCycle);
             Control.saveSettings();
         } else if (!on) {
@@ -1878,7 +1966,7 @@ public final class AutomationManager {
         }
         prefs.setActive(on, actionPreset);
         if (on) {
-            if (prefs.autoResume()) {
+            if (prefs.autoResume() && !preserveResume) {
                 prefs.saveResumeSnapshot(actionPreset, cursor, planCycle);
                 Control.saveSettings();
             }
@@ -1895,6 +1983,8 @@ public final class AutomationManager {
         } else {
             activityDeadline = 0;
             gymReadDeadline = 0;
+            if (teamCheck != null) { teamCheck.release(); teamCheck = null; }
+            pendingTeamStep = null;
             if (maintenanceWalk != null) AutoGym.stop();
             maintenanceWalk = null;
             maintenanceStopping = false;
@@ -1977,6 +2067,9 @@ public final class AutomationManager {
             setActive(false);
             return;
         }
+        if (prefs.resumePending() && resumeFromSnapshot(poiPoints, false)) {
+            return;
+        }
         lastResult = "";
         prepareRunPlan();
         if (!runPlan.isEmpty() && EzDailies.running()) {
@@ -2048,6 +2141,14 @@ public final class AutomationManager {
         prefs.setShowActionButton(show);
         Control.saveSettings();
         Control.event("automation-manager-action-button", show ? "ON" : "OFF");
+    }
+
+    public static TrainerTeam.Mode autoTeamMode() { return prefs.autoTeamMode(); }
+
+    public static synchronized void setAutoTeamMode(TrainerTeam.Mode mode) {
+        prefs.setAutoTeamMode(mode);
+        Control.saveSettings();
+        Control.event("automation-manager-auto-team", prefs.autoTeamMode().name());
     }
 
     public static boolean autoResume() { return prefs.autoResume(); }
@@ -2133,16 +2234,26 @@ public final class AutomationManager {
         setActive(false, false, "Connection lost · waiting to resume", prefs.autoResume());
     }
 
+    public static synchronized boolean resumePlan(double[][] poiPoints) {
+        return resumeFromSnapshot(poiPoints, false);
+    }
+
     public static synchronized boolean maybeAutoResume(double[][] poiPoints) {
-        if (!prefs.autoResume() || !prefs.resumePending() || prefs.active()) return false;
+        return resumeFromSnapshot(poiPoints, true);
+    }
+
+    private static boolean resumeFromSnapshot(double[][] poiPoints, boolean automatic) {
+        if (automatic && !prefs.autoResume()) return false;
+        if (!prefs.resumePending() || prefs.active()) return false;
         if (EzDailies.running()) return false;
         long now = android.os.SystemClock.elapsedRealtime();
-        if (lastAutoResumeAttemptAt != 0 && now - lastAutoResumeAttemptAt < 2500L) return false;
+        if (automatic && lastAutoResumeAttemptAt != 0 && now - lastAutoResumeAttemptAt < 2500L) return false;
         lastAutoResumeAttemptAt = now;
         boolean presetMode = prefs.resumePresetMode();
         int targetCursor = prefs.resumeCursor();
         int targetCycle = prefs.resumeCycle();
         lastResult = "";
+        endedWithCleanupFailure = false;
         prepareRunPlan();
         if (presetMode && runPlan.isEmpty() && !prefs.autoWalkEnabled()) {
             prefs.clearResumeSnapshot();
@@ -2164,7 +2275,7 @@ public final class AutomationManager {
         }
         syncManagerVgp();
         Control.event("automation-manager-auto-resume",
-            "RESUMED cycle=" + planCycle + " cursor=" + cursor);
+            (automatic ? "RESUMED" : "MANUAL_RESUMED") + " cycle=" + planCycle + " cursor=" + cursor);
         return prefs.active();
     }
 

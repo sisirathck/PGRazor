@@ -132,9 +132,33 @@ static void test_battle_recovery(){
  session=Session{};
  quarantine.clear();
 }
+static void test_leave_and_team_recovery(){
+ // A covered modal must not block closing a foreground screen such as PickTeamUIController.
+ assert(leave_modal_blocks(true,true,2,true));
+ assert(!leave_modal_blocks(true,false,2,true));
+ assert(!leave_modal_blocks(true,true,1,true));
+ assert(!leave_modal_blocks(true,true,2,false));
+ assert(!leave_modal_blocks(false,true,2,true));
+
+ const std::string summary=leave_state_summary(false,true,true,false,false,false,false,false,false,false,
+  true,false,false,false,true,true,false,false,false,"Niantic.Holoholo.Gym.PickTeamUIController");
+ assert(summary.find("top=Niantic.Holoholo.Gym.PickTeamUIController")!=std::string::npos);
+ assert(summary.find("gymActive=1 mapReady=0")!=std::string::npos);
+ assert(summary.find("modal(covered)")!=std::string::npos);
+ assert(summary.find("approach(covered)")!=std::string::npos);
+ assert(summary.find("pickTeam")!=std::string::npos);
+
+ // After leaving PickTeamUIController cleanly, Why::NoTeam finishes without cleanup failure.
+ session=Session{};session.active=true;session.command.token=7;session.why=Why::NoTeam;
+ left(20000);
+ assert(!session.active&&finished_token==7);
+ finished_token=0;
+ session=Session{};
+}
 int main(){
  test_today_promise();
  test_battle_recovery();
+ test_leave_and_team_recovery();
  const int64_t now=10000;
  Gym a;a.fort_id="A";a.enabled=a.friendly=true;a.slots=5;a.lat=37;a.lon=-122;
  Gym b=a;b.fort_id="B";b.lat+=0.0004;

@@ -365,7 +365,8 @@ final class ManagerRules {
         speed.update(AutomationManager.randomizeWalkSpeed()
             ? AutomationManager.walkSpeedRandomMinKmh() + "–" + AutomationManager.walkSpeedRandomMaxKmh() + " km/h"
             : AutomationManagerPreferences.formatWalkSpeed(AutomationManager.savedWalkSpeedKmh()), false);
-        controls.update(AutomationManager.pauseDuringCooldown() ? "Pause on CD" : "No pause", false);
+        controls.update((AutomationManager.pauseDuringCooldown() ? "Pause on CD" : "No pause")
+            + " · Team: " + AutomationManager.autoTeamMode().label, false);
         int activeItems = AutomationManager.activeBoostCount();
         int bagUsed = Control.itemBagOccupiedCount();
         int bagMax = Control.itemBagMax();

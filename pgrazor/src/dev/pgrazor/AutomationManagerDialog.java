@@ -2194,7 +2194,7 @@ public final class AutomationManagerDialog {
 
         // --- 3. Controls & cooldown (Tier-2 Card) ---
         LinearLayout controlsBox = rules.controls.content;
-        rules.controls.addSearchKeywords("controls cooldown pause travel action button am screen");
+        rules.controls.addSearchKeywords("controls cooldown pause travel action button am screen team random valor mystic instinct unset");
 
         final CheckBox showActionBtn = new CheckBox(ui);
         showActionBtn.setText("Show action button on screen (AM)");
@@ -2207,6 +2207,29 @@ public final class AutomationManagerDialog {
         pauseCooldown.setTextSize(13f);
         pauseCooldown.setPadding(Theme.dp(ui, 2), Theme.dp(ui, 4), 0, Theme.dp(ui, 4));
         controlsBox.addView(pauseCooldown);
+
+        final TextView[] autoTeamVal = new TextView[1];
+        AutomationDesign.subRow(ui, controlsBox, "Unassigned team", autoTeamVal, false, true, v -> {
+            TrainerTeam.Mode[] modes = TrainerTeam.Mode.values();
+            String[] labels = new String[modes.length];
+            for (int i = 0; i < modes.length; i++) {
+                labels[i] = modes[i] == TrainerTeam.Mode.RANDOM
+                    ? "Random (Valor, Mystic, or Instinct)"
+                    : modes[i].team() ? "Join Team " + modes[i].label : modes[i].label;
+            }
+            AlertDialog dlg = new AlertDialog.Builder(ui)
+                .setTitle("Team for unassigned accounts")
+                .setSingleChoiceItems(labels, AutomationManager.autoTeamMode().ordinal(), (d, which) -> {
+                    AutomationManager.setAutoTeamMode(modes[which]);
+                    d.dismiss();
+                    if (refreshRef[0] != null) refreshRef[0].run();
+                })
+                .setNegativeButton("Cancel", null)
+                .create();
+            DialogLifecycle.bind(activity, dlg, () -> {});
+            dlg.show();
+            Theme.chrome(dlg);
+        });
 
         // --- 4. Inventory items (Tier-2 Card: Lucky Egg, Star Piece, Incense, Daily Adventure Incense) ---
         LinearLayout itemsBox = rules.items.content;
@@ -2412,6 +2435,7 @@ public final class AutomationManagerDialog {
                     ? "Catches one Pokémon with Smart Catch, then nearby Pokémon inside the radius."
                     : "Catches one at a time using Autopilot’s catch rules.");
                 pauseCooldown.setChecked(AutomationManager.pauseDuringCooldown());
+                ManagerLiveStatus.setText(autoTeamVal[0], AutomationManager.autoTeamMode().label);
                 catchWhileWalking.setChecked(AutomationManager.catchWhileTraveling());
                 spinWhileWalking.setChecked(AutomationManager.spinWhileTraveling());
                 randomize.setChecked(AutomationManager.randomizeRadii());
@@ -2522,7 +2546,11 @@ public final class AutomationManagerDialog {
                 update.run();
                 return;
             }
-            AutomationManager.setPresetEnabled(checked, checked ? ManagerPois.current().points : null);
+            if (checked && AutomationManager.resumePending()) {
+                AutomationManager.resumePlan(ManagerPois.current().points);
+            } else {
+                AutomationManager.setPresetEnabled(checked, checked ? ManagerPois.current().points : null);
+            }
             update.run();
         });
         if (rules.multiAccount.headerToggle != null) {

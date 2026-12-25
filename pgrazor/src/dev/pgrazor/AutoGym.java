@@ -200,6 +200,7 @@ public final class AutoGym {
         }
     }
     public static void publish(String detail){
+        String observedTeam="";
         try{
             JSONObject event=new JSONObject(detail);
             if ("today-goal".equals(event.optString("phase"))) { observeToday(event); return; }
@@ -223,25 +224,27 @@ public final class AutoGym {
                 activityCompletedRounds=event.optInt("activityCompletedRounds",activityCompletedRounds);
                 battlePhase="battle".equals(phase);
                 if("done".equals(phase)||"stopped".equals(phase)||"error".equals(phase)){
+                    observedTeam=event.optString("team","");
                     stopMovement();
                     cleanupFailed=event.optBoolean("cleanupFailed");
                     running=stopping=false;
-                    return;
-                }
-                // Never keep walking once a gym is opened, whatever the travel state.
-                if("opening".equals(phase)||battlePhase||"leaving".equals(phase)||"deploying".equals(phase)){
-                    traveling=false;
-                    // Our own stop changes the route generation; record it so tick() doesn't read it as manual movement.
-                    if(route!=0){stopMovement();motionGeneration=Control.engine.routeGeneration();}
-                } else if(!"travel".equals(phase)){
-                    traveling=false;
-                }
-                if("travel".equals(phase)&&running){
-                    if(serial<=travelSerial)return;travelSerial=serial;
-                    final long sequence=serial;final double latitude=lat,longitude=lon;
-                    MAIN.post(()->Control.autoGymTravel(received,sequence,latitude,longitude));
+                } else {
+                    // Never keep walking once a gym is opened, whatever the travel state.
+                    if("opening".equals(phase)||battlePhase||"leaving".equals(phase)||"deploying".equals(phase)){
+                        traveling=false;
+                        // Our own stop changes the route generation; record it so tick() doesn't read it as manual movement.
+                        if(route!=0){stopMovement();motionGeneration=Control.engine.routeGeneration();}
+                    } else if(!"travel".equals(phase)){
+                        traveling=false;
+                    }
+                    if("travel".equals(phase)&&running){
+                        if(serial<=travelSerial)return;travelSerial=serial;
+                        final long sequence=serial;final double latitude=lat,longitude=lon;
+                        MAIN.post(()->Control.autoGymTravel(received,sequence,latitude,longitude));
+                    }
                 }
             }
+            if(!observedTeam.isEmpty())TrainerTeam.cacheObserved(AccountProfiles.currentId(),observedTeam);
         }catch(Exception invalid){Control.event("auto-gym-diagnostic","Invalid controller event: "+invalid.getClass().getSimpleName()+": "+invalid.getMessage());}
     }
     // Control holds its state lock first, matching preference reload/export lock order.

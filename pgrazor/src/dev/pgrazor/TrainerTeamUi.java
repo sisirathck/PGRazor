@@ -41,7 +41,10 @@ final class TrainerTeamUi {
     static void settings(Activity a, MultiAccount.Kind kind, Runnable refresh) {
         TrainerTeam.Mode[] modes = TrainerTeam.Mode.values();
         String[] labels = new String[modes.length];
-        for (int i=0;i<modes.length;i++) labels[i] = modes[i].team() ? "Join Team " + modes[i].label : modes[i].label;
+        for (int i=0;i<modes.length;i++) {
+            labels[i] = modes[i] == TrainerTeam.Mode.RANDOM ? "Random (Valor, Mystic, or Instinct)"
+                : modes[i].team() ? "Join Team " + modes[i].label : modes[i].label;
+        }
         AlertDialog d = new AlertDialog.Builder(Theme.wrap(a)).setTitle("Team for unassigned accounts")
             .setSingleChoiceItems(labels, MultiAccount.teamMode(kind).ordinal(), null)
             .setPositiveButton("Save", (dialog, which) -> {

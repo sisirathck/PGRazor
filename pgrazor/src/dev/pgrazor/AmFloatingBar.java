@@ -290,7 +290,7 @@ final class AmFloatingBar extends LinearLayout {
 
         boolean active = AutomationManager.active();
         boolean paused = AutomationManager.pauseRequested();
-        boolean pendingResume = !active && AutomationManager.autoResume() && AutomationManager.resumePending();
+        boolean pendingResume = !active && AutomationManager.resumePending();
         boolean expanded = AutomationManager.amBarExpanded();
         boolean dark = Theme.dark();
         boolean canSkip = AutomationManager.canSkip();
@@ -404,7 +404,9 @@ final class AmFloatingBar extends LinearLayout {
             : !active ? "IDLE"
             : cycleLabel.isEmpty() ? "RUN" : cycleLabel;
         String detail = active ? AutomationManager.liveActivityDetail()
-            : pendingResume ? "Waiting to resume previous task…"
+            : pendingResume ? (AutomationManager.autoResume()
+                ? "Waiting to resume previous task…"
+                : "Interrupted · tap play to resume")
             : AutomationManager.liveAction();
         if (detail == null || detail.isEmpty()) {
             detail = active ? "Starting…" : "Ready · tap play to start";
@@ -420,7 +422,7 @@ final class AmFloatingBar extends LinearLayout {
         String compactSummary = active ? detail : pendingResume ? "Waiting to resume…" : "AM · Ready";
         setTextIfChanged(compactText, compactSummary);
 
-        String playDesc = paused ? "Resume Automation Manager"
+        String playDesc = (paused || pendingResume) ? "Resume Automation Manager"
             : active ? "Pause Automation Manager" : "Start Automation Manager";
         setDescIfChanged(playPauseBtn, playDesc);
         setDescIfChanged(compactPlayBtn, playDesc);
@@ -463,7 +465,11 @@ final class AmFloatingBar extends LinearLayout {
             AutomationManager.togglePause();
         } else {
             Control.leaseMapPoi();
-            AutomationManager.setPresetEnabled(true, ManagerPois.current().points);
+            if (AutomationManager.resumePending()) {
+                AutomationManager.resumePlan(ManagerPois.current().points);
+            } else {
+                AutomationManager.setPresetEnabled(true, ManagerPois.current().points);
+            }
         }
         onRefresh.run();
     }
