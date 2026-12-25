@@ -34,6 +34,7 @@ public final class GameRoutesTest {
 
     public static void main(String[] args) throws Exception {
         happyPathReversedAndNoDuplicate();
+        continuationSkipsVisitedRoutes();
         malformedSnapshotKept();
         cooldownBlocksSelection();
         farRoutesNotPicked();
@@ -118,6 +119,39 @@ public final class GameRoutesTest {
         c.acceptSnapshot(snap(REWARD)); c.tick(true);
         check(!c.running() && c.status().equals(finished), "No duplicate completion after finish");
         check(c.takeRewardNotice().isEmpty(), "Repeated snapshot does not notify again");
+    }
+
+    /** Continuing with preserveVisited=true skips just-completed routes in both directions. */
+    private static void continuationSkipsVisitedRoutes() throws Exception {
+        long[] clock = {0, 0};
+        MotionEngine engine = new MotionEngine();
+        engine.position(0, 0);
+        engine.speed(30);
+        GameRoutesController c = new GameRoutesController(engine, () -> clock[0], () -> clock[1]);
+        c.setReady(true);
+        check(c.acceptSnapshot(snap(null)), "Snapshot accepted");
+        c.start(1);
+        c.tick(true);
+        check(c.acceptSnapshot(snap(STARTED)), "Started snapshot accepted");
+        c.tick(true);
+        stepUntilIdle(engine);
+        check(c.acceptSnapshot(snap(ELIGIBLE)), "Eligible snapshot accepted");
+        c.tick(true);
+        check(c.acceptSnapshot(snap(REWARD)), "Reward snapshot accepted");
+        c.tick(true);
+        check(!c.running(), "Stopped after first completion");
+
+        String twoRoutes = "{\"routes\":["
+            + "{\"id\":\"A\",\"name\":\"Alpha\",\"reversible\":true,\"cooldownFinishMs\":0,\"points\":[[0.01,0.0],[0.0,0.0]]},"
+            + "{\"id\":\"B\",\"name\":\"Beta\",\"reversible\":false,\"cooldownFinishMs\":0,\"points\":[[0.0105,0.0],[0.02,0.0]]}],"
+            + "\"current\":null}";
+        c.acceptSnapshot(twoRoutes);
+        c.start(1, true);
+        check(c.running() && c.status().contains("Beta"), "Continuation skips just-completed Alpha: " + c.status());
+        c.stop("done");
+        // Fresh start(1) clears visited and may pick Alpha again.
+        c.start(1);
+        check(c.running() && c.status().contains("Alpha"), "Fresh start clears visited: " + c.status());
     }
 
     private static void malformedSnapshotKept() {

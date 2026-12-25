@@ -197,6 +197,10 @@ public final class Control {
         if(!hostLive()||!canEnable())throw new IllegalArgumentException("Location adapter is not ready");
         gameRoutes.start(count); saveState();
     }
+    static void continueGameRoutes(int count) {
+        if(!hostLive()||!canEnable())throw new IllegalArgumentException("Location adapter is not ready");
+        gameRoutes.start(count, true); saveState();
+    }
     public static void stopGameRoutes() { gameRoutes.stop("Stopped"); saveState(); }
     static int dashboardRoutes(){return gameRoutes.dashboardCount();}
     public static boolean managerPaused(){return AutomationManager.pauseRequested();}

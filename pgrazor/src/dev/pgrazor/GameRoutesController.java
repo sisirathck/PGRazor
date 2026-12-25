@@ -275,7 +275,10 @@ final class GameRoutesController {
     }
 
     /** Begin automation; refuses if support is not ready or a game Route is already active. */
-    void start(int max) {
+    void start(int max) { start(max, false); }
+
+    /** Begin automation, optionally keeping already-completed routes excluded (e.g. Daily Adventure Incense continuation). */
+    void start(int max, boolean preserveVisited) {
         synchronized (lock) {
             if (running) return;
             if (!ready) { status = "Route support is not ready yet."; return; }
@@ -296,7 +299,7 @@ final class GameRoutesController {
                             return;
                         }
                         maxCompletions = max <= 0 ? DEFAULT_MAX_COMPLETIONS : Math.min(max, MAX_COMPLETIONS_CAP);
-                        pending.clear(); completions = 0; visited.clear(); running = true;
+                        pending.clear(); completions = 0; if (!preserveVisited) visited.clear(); running = true;
                         selectedId = match.id; selectedReversed = current.reversed;
                         resetMateoState();
                         selectedPoints = pts;
@@ -318,7 +321,7 @@ final class GameRoutesController {
                 status = "A game Route is already active. Finish or cancel it first."; return;
             }
             maxCompletions = max <= 0 ? DEFAULT_MAX_COMPLETIONS : Math.min(max, MAX_COMPLETIONS_CAP);
-            pending.clear(); completions = 0; visited.clear(); running = true; selectedId = null; selectedPoints = null;
+            pending.clear(); completions = 0; if (!preserveVisited) visited.clear(); running = true; selectedId = null; selectedPoints = null;
             status = "Selecting a route…";
             selectNext();
             // Just after a teleport the list may still be the previous place's: ask the game again.

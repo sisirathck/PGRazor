@@ -1521,11 +1521,18 @@ public final class AutomationManager {
                     ownedController = null;
                     if (Control.gameRoutesReady() && Control.gameRoutesHaveFreshSnapshot()) {
                         try {
-                            startController(prefs.activity);
-                            cycleMadeProgress = true;
-                            lastResult = "Starting new route until Daily Adventure Incense ends";
+                            Control.continueGameRoutes(prefs.activity.count);
+                            if (Control.gameRoutesRunning()) {
+                                ownedController = AutomationManagerPlan.Kind.ROUTE;
+                                cycleMadeProgress = true;
+                                lastResult = "Starting new route until Daily Adventure Incense ends";
+                            } else {
+                                // No other unvisited route nearby: leave Route Map completed and move on.
+                                lastResult = Control.gameRoutesStatus();
+                                nextActivity(null);
+                            }
                         } catch (IllegalStateException | IllegalArgumentException refused) {
-                            skipCurrent(refused.getMessage());
+                            lastResult = refused.getMessage();
                             nextActivity(null);
                         }
                     } else {
