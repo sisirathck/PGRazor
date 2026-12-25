@@ -17,7 +17,8 @@ public final class ControlIdleWalkingTest {
         check(route.routeProgress().total==1&&route.walking,"Unspun waypoint remains in route");
         check(route.pruneCoolingStops(new double[][]{{0.001,0}})==1&&!route.walking,
             "A fully spun route completes without walking to its stops");
-        check(!Control.idleWalking(),"Must default off");
+        check(Control.idleWalking(),"Must default on");
+        Control.setIdleWalking(false);
         flag("foreground",true);Control.connect();Control.engine.enabled=true;Control.engine.position(0,0);
         idle();stopped();Control.setIdleWalking(true);idle();check(Control.engine.idleWalkingActive(),"Ready idle motion starts");
         for(String gate:new String[]{"foreground","backendReady","desiredEnabled"}){

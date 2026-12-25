@@ -8,7 +8,7 @@ public final class ControlWildEventTest {
         dev.pgrazor.events.EventSettings.vgpSafari=true;
         dev.pgrazor.events.EventSettings.autoSafari=true;
         check(Control.smartCatchConfig().split(";",-1)[14].equals("0"));
-        check(Control.catchChanceConfig().endsWith("|0|1|0|0|0|1")); // onMap off, Catch preview on, Block non-shiny, Area catch and Area spin off, Show rewards on by default
+        check(Control.catchChanceConfig().endsWith("|1|1|0|50|80|1")); // onMap on, Catch preview on, Block non-shiny off, Area catch 50m and Area spin 80m on, Show rewards on by default
         host.set(null,new android.app.Application());
         for(int mask=0;mask<4;mask++) {
             dev.pgrazor.events.EventSettings.vgpSafari=(mask&1)!=0;
@@ -18,10 +18,14 @@ public final class ControlWildEventTest {
             check(smart.length==21&&smart[0].equals("12")&&smart[20].equals("3")&&smart[1].equals("1")&&smart[15].equals("0")&&smart[16].equals("0")&&smart[17].equals("0"));
             check(smart[14].equals((mask&1)!=0?"1":"0"));
             check(smart[18].equals("1")&&smart[19].equals("1"));
-            check(manual.length==14&&manual[0].equals("C9")&&manual[2].equals("0")&&manual[10].equals("0")&&manual[11].equals("0")&&manual[12].equals("0")&&manual[13].equals("1"));
+            check(manual.length==14&&manual[0].equals("C9")&&manual[2].equals("1")&&manual[3].equals("95")&&manual[10].equals("0")&&manual[11].equals("50")&&manual[12].equals("80")&&manual[13].equals("1"));
             check(manual[5].equals((mask&2)!=0?"1":"0"));
         }
-        check(!Control.autoThrow()&&!Control.autoThrowOnMap());
+        check(Control.autoThrow()&&Control.autoThrowOnMap());
+        check(!Control.vgpOverlay()&&!Control.vgpStatusOverlay()&&!Control.vgpEnabled());
+        check(Control.transferProtect()==12111&&Control.transferKeepLevel()==35);
+        check(Control.pvpKeep(0)&&Control.pvpKeep(1)&&Control.pvpKeep(2)&&Control.pvpRank(0)==10&&Control.pvpRank(1)==10&&Control.pvpRank(2)==10);
+        Control.setAutoThrow(false);Control.setAutoThrowOnMap(false);Control.setAreaCatch(0);Control.setRadiusSpin(false);
         java.util.Properties split=new java.util.Properties();split.setProperty("smartCatchPremium","true");split.setProperty("smartCatchPremiumIv","false");
         SmartCatchSettings.read(split);
         String[] independent=Control.smartCatchConfig().split(";",-1);
@@ -49,7 +53,7 @@ public final class ControlWildEventTest {
         Control.setQuickMenuRows(Control.QUICK_MENU_ENTRIES+2);
         check(Control.quickMenuRows()==20);
         Control.setQuickMenuRows(10);
-        check(Control.transferKeepIvConfig().equals("K1|90"));
+        check(Control.transferKeepIvConfig().equals("K2|90|35"));
         Control.setTransferKeepLevel(30);check(Control.transferKeepIvConfig().equals("K2|90|30"));
         Control.setTransferKeepLevel(51);check(Control.transferKeepLevel()==30);
         Control.setTransferKeepLevel(0);check(Control.transferKeepIvConfig().equals("K1|90"));

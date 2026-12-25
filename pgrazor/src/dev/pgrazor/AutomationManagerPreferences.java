@@ -15,19 +15,19 @@ import java.util.Random;
 public final class AutomationManagerPreferences {
     public static final int AUTO_AREA_CATCH_MIN_M = 0;
     public static final int AUTO_AREA_CATCH_MAX_M = 50;
-    public static final int AUTO_AREA_CATCH_DEFAULT_M = 30;
+    public static final int AUTO_AREA_CATCH_DEFAULT_M = 34;
     public static final int AUTO_AREA_SPIN_MIN_M = 0;
     public static final int AUTO_AREA_SPIN_MAX_M = 80;
-    public static final int AUTO_AREA_SPIN_DEFAULT_M = 30;
+    public static final int AUTO_AREA_SPIN_DEFAULT_M = 40;
     public static final int AUTO_AREA_RANDOM_MIN_M = 15;
     public static final int WALK_SPEED_MIN_KMH = 0;
     public static final int WALK_SPEED_MAX_KMH = 30;
     public static final int WALK_SPEED_DEFAULT_KMH = 10;
     public static final int WALK_SPEED_RANDOM_MIN_DEFAULT_KMH = 7;
-    public static final int WALK_SPEED_RANDOM_MAX_DEFAULT_KMH = 13;
+    public static final int WALK_SPEED_RANDOM_MAX_DEFAULT_KMH = 12;
     public static final int WALK_SPEED_INTERVAL_MIN_S = 10;
     public static final int WALK_SPEED_INTERVAL_MAX_S = 600;
-    public static final int WALK_SPEED_INTERVAL_DEFAULT_S = 60;
+    public static final int WALK_SPEED_INTERVAL_DEFAULT_S = 40;
     public static final int AUTO_WALK_POI_MIN = 1;
     public static final int AUTO_WALK_POI_MAX = AutoWalkPlanner.MAX_STOPS;
     public static final int AUTO_WALK_POI_DEFAULT = 150;
@@ -100,9 +100,9 @@ public final class AutomationManagerPreferences {
     volatile boolean maintenanceActive;
     private int savedAutoAreaCatchRadiusM = AUTO_AREA_CATCH_DEFAULT_M;
     private int savedAutoAreaSpinRadiusM = AUTO_AREA_SPIN_DEFAULT_M;
-    private boolean randomizeRadii = false;
+    private boolean randomizeRadii = true;
     private int savedWalkSpeedKmh = WALK_SPEED_DEFAULT_KMH;
-    private boolean randomizeWalkSpeed = false;
+    private boolean randomizeWalkSpeed = true;
     private int walkSpeedRandomMinKmh = WALK_SPEED_RANDOM_MIN_DEFAULT_KMH;
     private int walkSpeedRandomMaxKmh = WALK_SPEED_RANDOM_MAX_DEFAULT_KMH;
     private int walkSpeedIntervalS = WALK_SPEED_INTERVAL_DEFAULT_S;
@@ -110,7 +110,7 @@ public final class AutomationManagerPreferences {
     private int autoWalkPoiCount = AUTO_WALK_POI_DEFAULT;
     private boolean autoWalkLoop = true;
     private int planCycles = 0; // 0 = unlimited
-    private boolean showActionButton = false;
+    private boolean showActionButton = true;
     private boolean pauseDuringCooldown = true;
     private boolean autoResume = false;
     private boolean resumePending = false;
@@ -349,9 +349,9 @@ public final class AutomationManagerPreferences {
         if (p == null) {
             savedAutoAreaCatchRadiusM = AUTO_AREA_CATCH_DEFAULT_M;
             savedAutoAreaSpinRadiusM = AUTO_AREA_SPIN_DEFAULT_M;
-            randomizeRadii = false;
+            randomizeRadii = true;
             savedWalkSpeedKmh = WALK_SPEED_DEFAULT_KMH;
-            randomizeWalkSpeed = false;
+            randomizeWalkSpeed = true;
             walkSpeedRandomMinKmh = WALK_SPEED_RANDOM_MIN_DEFAULT_KMH;
             walkSpeedRandomMaxKmh = WALK_SPEED_RANDOM_MAX_DEFAULT_KMH;
             walkSpeedIntervalS = WALK_SPEED_INTERVAL_DEFAULT_S;
@@ -359,7 +359,7 @@ public final class AutomationManagerPreferences {
             autoWalkPoiCount = AUTO_WALK_POI_DEFAULT;
             autoWalkLoop = false;
             planCycles = 0;
-            showActionButton = false;
+            showActionButton = true;
             pauseDuringCooldown = true;
             autoResume = false;
             resumePending = false;
@@ -397,9 +397,9 @@ public final class AutomationManagerPreferences {
                 savedAutoAreaSpinRadiusM = AUTO_AREA_SPIN_DEFAULT_M;
             }
         }
-        randomizeRadii = Boolean.parseBoolean(p.getProperty(KEY_RANDOMIZE_RADII, "false"));
+        randomizeRadii = Boolean.parseBoolean(p.getProperty(KEY_RANDOMIZE_RADII, "true"));
         savedWalkSpeedKmh = readBounded(p, KEY_WALK_SPEED_KMH, WALK_SPEED_MIN_KMH, WALK_SPEED_MAX_KMH, WALK_SPEED_DEFAULT_KMH);
-        randomizeWalkSpeed = Boolean.parseBoolean(p.getProperty(KEY_RANDOMIZE_WALK_SPEED, "false"));
+        randomizeWalkSpeed = Boolean.parseBoolean(p.getProperty(KEY_RANDOMIZE_WALK_SPEED, "true"));
         walkSpeedRandomMinKmh = readBounded(p, KEY_WALK_SPEED_RANDOM_MIN_KMH, WALK_SPEED_MIN_KMH, WALK_SPEED_MAX_KMH, WALK_SPEED_RANDOM_MIN_DEFAULT_KMH);
         walkSpeedRandomMaxKmh = readBounded(p, KEY_WALK_SPEED_RANDOM_MAX_KMH, WALK_SPEED_MIN_KMH, WALK_SPEED_MAX_KMH, WALK_SPEED_RANDOM_MAX_DEFAULT_KMH);
         if (walkSpeedRandomMaxKmh < walkSpeedRandomMinKmh) walkSpeedRandomMaxKmh = walkSpeedRandomMinKmh;
@@ -408,7 +408,7 @@ public final class AutomationManagerPreferences {
         autoWalkPoiCount = readBounded(p, KEY_AUTO_WALK_POI_COUNT, AUTO_WALK_POI_MIN, AUTO_WALK_POI_MAX, AUTO_WALK_POI_DEFAULT);
         autoWalkLoop = Boolean.parseBoolean(p.getProperty(KEY_AUTO_WALK_LOOP, "false"));
         planCycles = readBounded(p, KEY_PLAN_CYCLES, 0, 999, 0);
-        showActionButton = Boolean.parseBoolean(p.getProperty(KEY_SHOW_ACTION_BUTTON, "false"));
+        showActionButton = Boolean.parseBoolean(p.getProperty(KEY_SHOW_ACTION_BUTTON, "true"));
         pauseDuringCooldown = Boolean.parseBoolean(p.getProperty(KEY_PAUSE_DURING_COOLDOWN, "true"));
         autoResume = Boolean.parseBoolean(p.getProperty(KEY_AUTO_RESUME, "false"));
         resumePending = Boolean.parseBoolean(p.getProperty(KEY_RESUME_PENDING, "false"));

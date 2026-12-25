@@ -17,9 +17,12 @@ public final class ControlJoystickVisibilityTest {
         at(start+650);both();check(Control.joystickOnMap(),"Stable map restores joystick");
     }
     public static void main(String[] args)throws Exception{
+        check(!Control.joystickVisible(),"Joystick defaults off");
+        Control.setJoystickVisible(true);
         check(Control.joystickOnMap(),"Preview works without native signals");
         flag("foreground",true);Control.connect();at(1000);
         check(!Control.joystickOnMap(),"Connecting waits for map");
+        flag("healEnabled",false);flag("autoIncubate",false);
         check(!Control.buddySamplingRequested(),"No other map sampling clients");
         Control.setAutoThrow(true);
         MultiAccount.paused=true;

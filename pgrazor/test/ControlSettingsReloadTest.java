@@ -11,11 +11,11 @@ public final class ControlSettingsReloadTest {
             public java.io.File getFilesDir(){return new java.io.File(args[0]);}
         };
         Method load=Control.class.getDeclaredMethod("loadSettings",android.app.Application.class);
-        if(Control.gymRepeatEnabled())throw new AssertionError("Gym repeat should default off");
-        if(Control.raidPremiumCatch())throw new AssertionError("Raid premium catch should default off");
+        if(!Control.gymRepeatEnabled())throw new AssertionError("Gym repeat should default on");
+        if(!Control.raidPremiumCatch())throw new AssertionError("Raid premium catch should default on");
         if(Control.incenseBirdAuto())throw new AssertionError("Galarian bird auto-catch should default off");
-        if(Control.localTimeOverlay())throw new AssertionError("Local clock should default off");
-        if(!Control.vgpStatusOverlay())throw new AssertionError("VGP status overlay should default on");
+        if(!Control.localTimeOverlay())throw new AssertionError("Local clock should default on");
+        if(Control.vgpStatusOverlay())throw new AssertionError("VGP status overlay should default off");
         load.setAccessible(true); load.invoke(null,app);
         Control.setIncenseBirdAuto(true);
         load.invoke(null,app);

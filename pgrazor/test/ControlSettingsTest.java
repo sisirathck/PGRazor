@@ -23,6 +23,7 @@ public final class ControlSettingsTest {
             Control.setRaidPremiumCatch(true);
             Control.setLocalTimeOverlay(true);
             Control.setRocketOptions(5);
+            Control.inventory.enabled = false;
             Control.setItemCatalog("1|Poke Ball|150\n101|Potion|4");
             Control.saveItemRules(true,"1:100;101:0;","1:100;101:0;2:250;");
             try{Control.saveItemRules(true,"1:-1;","");throw new AssertionError("Negative cap accepted");}catch(IllegalArgumentException expected){}
@@ -31,13 +32,13 @@ public final class ControlSettingsTest {
             Control.setEvolveTransferMode(5); Control.setEvolveTransferStages(9); Control.setEvolveTransferSpecies("1,abc"); // invalid: all ignored, prior choices kept
             if(Control.evolveTransferMode()!=1||Control.evolveTransferStages()!=2||!Control.evolveTransferSpecies().equals("1,4,25"))throw new AssertionError("Invalid evolve-transfer setter input was not ignored");
             Control.setQuickBallEnabled(true); Control.setQuickSummaryEnabled(true);
-            Control.setIvCatchEnabled(false); Control.setIvOwnedEnabled(true); Control.setStorageIvMode(3); Control.setStorageIvFormat(2); Control.setStorageIvEnabled(false); Control.setIvOwnedMode(3); Control.setIvCatchMode(1); Control.setIvCatchMode(0); Control.setCatchChanceShown(false); if(!Control.catchPreview())throw new AssertionError("Catch preview must default on"); Control.setCatchPreview(false); if(Control.autoLuckyEgg()||Control.autoStarPiece()||!Control.autoBoostConfig().equals("B1|0|0"))throw new AssertionError("Auto boosts must default off"); Control.setAutoLuckyEgg(true); if(Control.eggPreview()||!Control.eggPreviewConfig().equals("E1|0"))throw new AssertionError("Egg Preview must default off"); Control.setEggPreview(true); if(Control.concealUsername()||!Control.concealUsernameText().equals("PGRazor")||!Control.concealUsernameConfig().equals("U2|0|PGRazor"))throw new AssertionError("Conceal username must default off"); Control.setConcealUsername(true); Control.setConcealUsernameText("Player42"); Control.setBulkTransferSpecials(true); Control.setConcealUsernameText(""); Control.setConcealUsernameText("bad name"); Control.setConcealUsernameText("bad|name"); Control.setConcealUsernameText("1234567890123456789012345"); Control.setAutoBall(true); Control.setAutoThrow(true); Control.setAutoThrowOnMap(true); Control.setBlockNonShiny(true); Control.setAreaCatch(30); Control.setRadiusSpin(true);if(!Control.showRewards())throw new AssertionError("Show rewards should default on");Control.setShowRewards(false); Control.setAutoBallTarget(85); Control.setPvpKeep(0,false); Control.setPvpKeep(2,true); Control.setPvpRank(1,25);
+            Control.setIvCatchEnabled(false); Control.setIvOwnedEnabled(true); Control.setStorageIvMode(3); Control.setStorageIvFormat(2); Control.setStorageIvEnabled(false); Control.setIvOwnedMode(3); Control.setIvCatchMode(1); Control.setIvCatchMode(0); Control.setCatchChanceShown(false); if(!Control.catchPreview())throw new AssertionError("Catch preview must default on"); Control.setCatchPreview(false); if(Control.autoLuckyEgg()||Control.autoStarPiece()||!Control.autoBoostConfig().equals("B1|0|0"))throw new AssertionError("Auto boosts must default off"); Control.setAutoLuckyEgg(true); if(!Control.eggPreview()||!Control.eggPreviewConfig().equals("E1|1"))throw new AssertionError("Egg Preview must default on"); Control.setEggPreview(true); if(Control.concealUsername()||!Control.concealUsernameText().equals("PGRazor")||!Control.concealUsernameConfig().equals("U2|0|PGRazor"))throw new AssertionError("Conceal username must default off"); Control.setConcealUsername(true); Control.setConcealUsernameText("Player42"); Control.setBulkTransferSpecials(true); Control.setConcealUsernameText(""); Control.setConcealUsernameText("bad name"); Control.setConcealUsernameText("bad|name"); Control.setConcealUsernameText("1234567890123456789012345"); Control.setAutoBall(true); Control.setAutoThrow(true); Control.setAutoThrowOnMap(true); Control.setBlockNonShiny(true); Control.setAreaCatch(30); Control.setRadiusSpin(true);if(!Control.showRewards())throw new AssertionError("Show rewards should default on");Control.setShowRewards(false); Control.setAutoBallTarget(85); Control.setPvpKeep(0,false); Control.setPvpKeep(2,true); Control.setPvpRank(1,25);
             Control.setThrowGrade(3); Control.setThrowCurve(true); Control.setMapTapMode(2);
             if(Control.joystickRadius()!=0||!Control.joystickScalesWithUi()||Control.effectiveJoystickRadius()!=56)throw new AssertionError("Joystick radius must default to UI scale (56 dp)");
             Control.setJoystickRadius(32); if(Control.joystickRadius()!=32||Control.joystickScalesWithUi())throw new AssertionError("Minimum joystick radius 32 dp rejected");
             Control.setJoystickRadius(96); if(Control.joystickRadius()!=96||Control.joystickScalesWithUi())throw new AssertionError("Maximum joystick radius 96 dp rejected");
             Control.setJoystickRadius(76); Control.setJoystickRadius(10); Control.setJoystickRadius(31); Control.setJoystickRadius(97); Control.setJoystickRadius(120); Control.setJoystickRadius(-1);
-            if(!Control.vgpStatusOverlay())throw new AssertionError("VGP status overlay must default on");
+            if(Control.vgpStatusOverlay())throw new AssertionError("VGP status overlay must default off");
             Control.setVgpStatusOverlay(false);
             Control.setQuickBallReady(false,"Loading"); Control.setQuickSummaryReady(false,"Loading");
         }
@@ -54,7 +55,7 @@ public final class ControlSettingsTest {
         if(!Control.localTimeOverlay())throw new AssertionError("Local clock not persisted across process restart");
         if(Control.rocketOptions()!=5||Control.rocketAllowed())throw new AssertionError("Rocket persistence/readiness");
         if(Control.itemAccessAllowed())throw new AssertionError("Item settings bypassed readiness");
-        if(!Control.quickSpinEnabled()||!Control.autoTransferEnabled()||Control.transferProtect()!=13||!Control.quickBallEnabled()||!Control.quickSummaryEnabled()||Control.throwGrade()!=3||
+        if(!Control.quickSpinEnabled()||!Control.autoTransferEnabled()||Control.transferProtect()!=13||!Control.quickBallEnabled()||!Control.quickSummaryEnabled()||Control.throwRating()!=3||Control.throwVariety()!=1||Control.throwGrade()!=4||
            !Control.throwCurve()||Control.mapTapMode()!=2||!Control.cameraRelative())
             throw new AssertionError("Saved settings lost across readiness/configuration/process restart");
         if(Control.quickSpinAllowed()||Control.autoTransferAllowed()||Control.quickBallAllowed()||Control.quickSummaryAllowed()||Control.mapTapAllowed()||Control.throwAllowed())
@@ -70,14 +71,14 @@ public final class ControlSettingsTest {
         if(Control.joystickRadius()!=76||Control.joystickScalesWithUi()||Control.effectiveJoystickRadius()!=76)throw new AssertionError("Joystick radius lost across process restart");
         if(Control.vgpStatusOverlay())throw new AssertionError("VGP status overlay hide state lost across process restart");
         if(!Control.autoThrow()||!Control.autoThrowOnMap()||!Control.blockNonShiny()||!Control.catchChanceConfig().endsWith("|1|30|80|0")||Control.areaCatch()!=30||!Control.radiusSpin()||Control.showRewards()||Control.catchChanceShown()||Control.catchPreview()||!Control.autoBall()||Control.autoBallTarget()!=85||!Control.catchChanceConfig().startsWith("C9|0|1|85|"))throw new AssertionError("Catch chance settings lost across process restart");
-        if(Control.pvpKeep(0)||!Control.pvpKeep(1)||Control.pvpRank(0)!=50||Control.pvpRank(1)!=25||!Control.pvpKeepConfig().equals("P2|0|25|10|150"))throw new AssertionError("PvP keep settings lost across process restart");
+        if(Control.pvpKeep(0)||!Control.pvpKeep(1)||Control.pvpRank(0)!=10||Control.pvpRank(1)!=25||!Control.pvpKeepConfig().equals("P2|0|25|10|150"))throw new AssertionError("PvP keep settings lost across process restart");
         // Pending off-thread writes must reach disk before this process exits, or the restart cannot see them.
         Control.flushSettings(5000);
         if(args[0].equals("save")) {
             // Read the file directly: this proves the daemon writer drained the newest coalesced snapshot.
             java.util.Properties saved=new java.util.Properties();
             try(java.io.FileInputStream in=new java.io.FileInputStream(new java.io.File(args[1],"pgrazor-settings-v1.properties"))){saved.load(in);}
-            if(!"981".equals(saved.getProperty("battleOptions"))||!"705".equals(saved.getProperty("berryPriority"))||!"5".equals(saved.getProperty("rocketOptions"))||!"true".equals(saved.getProperty("gymRepeatEnabled"))||!"true".equals(saved.getProperty("raidPremiumCatch")))
+            if(!"981".equals(saved.getProperty("battleOptions"))||!"705".equals(saved.getProperty("berryPriority"))||!"5".equals(saved.getProperty("rocketOptions"))||!"true".equals(saved.getProperty("gymRepeatEnabled"))||!"true".equals(saved.getProperty("raidPremiumCatch"))||!String.valueOf(Control.DEFAULT_PROFILE_VERSION).equals(saved.getProperty("defaultProfileVersion")))
                 throw new AssertionError("Queued settings were not flushed to disk before exit");
         }
         System.out.println("PASS: settings "+args[0]);

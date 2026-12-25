@@ -89,13 +89,13 @@ public final class AutoTagPreferences {
         if(name.isEmpty() || name.equals(key)) aliases.remove(key);
         else aliases.setProperty(key,name);
     }
-    private volatile boolean enabled = false;
+    private volatile boolean enabled = true;
     private volatile int mask = RULE_ALL;
     private volatile int gymMinCp = DEFAULT_GYM_MIN_CP;
     private volatile String status = "";
 
     public synchronized void read(Properties p) {
-        enabled = false;
+        enabled = true;
         mask = RULE_ALL;
         gymMinCp = DEFAULT_GYM_MIN_CP;
         status = "";
@@ -113,7 +113,8 @@ public final class AutoTagPreferences {
             if(validName(name)) rename(key,name);
         }
         String en = p.getProperty(KEY_ENABLED);
-        if ("true".equalsIgnoreCase(en) || "1".equals(en)) enabled = true;
+        if ("false".equalsIgnoreCase(en) || "0".equals(en)) enabled = false;
+        else if ("true".equalsIgnoreCase(en) || "1".equals(en)) enabled = true;
         String rawMask = p.getProperty(KEY_MASK);
         if (rawMask != null) {
             try {

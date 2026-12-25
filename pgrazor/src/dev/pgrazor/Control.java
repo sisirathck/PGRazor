@@ -232,13 +232,15 @@ public final class Control {
     private static final Object quickSummaryLock=new Object();
     private static volatile boolean quickSummaryConfigured, quickSummaryReady, quickSummaryEnabled;
     private static volatile boolean quickSummaryAutoDismiss;
-    private static volatile boolean autoTransferEnabled, autoTransferReady;
-    private static volatile int transferProtect=2047;
+    private static volatile boolean autoTransferEnabled=true, autoTransferReady;
+    public static final int TRANSFER_PROTECT_DEFAULT=12111;
+    private static volatile int transferProtect=TRANSFER_PROTECT_DEFAULT;
     /** Auto transfer keeps every catch at or above this IV percent (0..100). */
     public static final int TRANSFER_KEEP_IV_DEFAULT=90;
     private static volatile int transferKeepIv=TRANSFER_KEEP_IV_DEFAULT;
     /** Auto transfer keeps every catch at or above this level (1..50); 0 is off. */
-    private static volatile int transferKeepLevel;
+    public static final int TRANSFER_KEEP_LEVEL_DEFAULT=35;
+    private static volatile int transferKeepLevel=TRANSFER_KEEP_LEVEL_DEFAULT;
     private static volatile String transferStatus="Waiting for transfer support";
     // Custom keep list (canonical, sorted/de-duplicated positive dex IDs) plus the persistent Keep All
     // overlay. Keep All holds every catch regardless of the other rules; the keep list protects the
@@ -261,26 +263,22 @@ public final class Control {
     private static final Object quickBallLock=new Object();
     private static volatile boolean quickBallConfigured, quickBallReady, quickBallEnabled;
     private static volatile String quickBallStatus="";
-    private static volatile boolean throwReady, throwCurve, throwAr, throwArReady;
-    // Independent of throw rating, curveball and Quick Catch. Defaults off.
-    private static volatile boolean throwAlwaysHit, throwAlwaysHitReady;
-    private static volatile int throwGrade, throwVariety;
-    // Optional IV/level overlays rendered by the ball-animation agent. Catch screen
-    // defaults ON (prior behavior); owned Pokemon details defaults OFF. ivOwnedReady
-    // is runtime only: whether the agent resolved the owned-details metadata.
-    private static volatile boolean ivCatchEnabled=true, ivOwnedEnabled, ivOwnedReady;
+    private static volatile boolean throwReady, throwCurve=true, throwAr, throwArReady;
+    // Independent of throw rating, curveball and Quick Catch.
+    private static volatile boolean throwAlwaysHit=true, throwAlwaysHitReady;
+    private static volatile int throwGrade=3, throwVariety=1;
+    // Optional IV/level overlays rendered by the ball-animation agent.
+    private static volatile boolean ivCatchEnabled=true, ivOwnedEnabled=true, ivOwnedReady;
     // What the encounter and details IV panels show, chosen like storageIvFormat: 1 level and
-    // attack/defense/stamina, 2 level and percent, 3 all three. Kept while that display is off.
-    private static volatile int ivCatchFormat=2, ivOwnedFormat=2;
-    // Pokemon storage list IVs: 0 off, 1 level and attack/defense/stamina, 2 level and percent, 3 all three. storageIvFormat is
-    // the chosen format (1-3), kept while the display is off. storageIvStatus is the native module's
-    // last error, runtime only.
-    private static volatile int storageIvMode, storageIvFormat=3;
+    // attack/defense/stamina, 2 level and percent, 3 all three, 4 all three plus best PvP rank.
+    private static volatile int ivCatchFormat=4, ivOwnedFormat=4;
+    // Pokemon storage list IVs: 0 off, 1..4 as above.
+    private static volatile int storageIvMode=4, storageIvFormat=4;
     private static volatile String storageIvStatus="";
-    private static volatile int mapTapMode, mapTapEpoch;
+    private static volatile int mapTapMode=3, mapTapEpoch;
     private static final MapTapSequence mapTapSequence=new MapTapSequence();
     private static volatile boolean mapTapReady;
-    private static volatile boolean spawnBooster,spawnReady;
+    private static volatile boolean spawnBooster=true,spawnReady;
     private static volatile long spawnRangeAt;
     private static volatile double spawnOriginal,spawnEffective;
     public static void setSpawnRange(double original,double effective){if(!spawnBooster||!spawnAllowed()||!Double.isFinite(original)||!Double.isFinite(effective)||original<=0||effective<original)return;spawnOriginal=original;spawnEffective=effective;spawnRangeAt=SystemClock.elapsedRealtime();}
@@ -294,7 +292,7 @@ public final class Control {
     public static void setSpawnBooster(boolean enabled){spawnRangeAt=0;spawnBooster=enabled;saveSettings();}
     public static void setSpawnReady(boolean ready){spawnReady=ready;if(!ready)spawnRangeAt=0;}
     public static boolean spawnAllowed(){return spawnReady&&quickSummaryReady()&&hostLive();}
-    private static volatile int giftOptions;
+    private static volatile int giftOptions=7;
     private static volatile boolean giftsReady;
     private static volatile String giftStatus="Waiting for gift support";
     public static int giftOptions(){return giftOptions;}
@@ -307,7 +305,7 @@ public final class Control {
     public static String giftStatus(){return giftStatus;}
     public static boolean giftsAllowed(){return giftsReady&&quickSummaryReady()&&hostLive();}
     static String giftsDiagnostic(){return "gifts="+giftsReady+" summary="+quickSummaryReady()+" foreground="+foreground+" backend="+backendReady+" connected="+connected()+" account="+AccountProfiles.allowed();}
-    private static volatile boolean vgpEnabled,vgpReady,vgpOverlay,vgpStatusOverlay=true;
+    private static volatile boolean vgpEnabled,vgpReady,vgpOverlay=false,vgpStatusOverlay=false;
     /** Persistent safety preference; when armed a live cooldown keeps VGP off. */
     private static volatile boolean vgpStopOnCooldown;
     /** Autopilot switches itself off this many minutes after it is turned on; 0 is off. */
@@ -431,7 +429,7 @@ public final class Control {
         if(success && "spin".equals(action)) AutomationManager.recordSpin();
         vgp.result(action,success);
     }
-    private static volatile boolean autoIncubate, incubateLongest, incubatorReady;
+    private static volatile boolean autoIncubate=true, incubateLongest, incubatorReady;
     private static volatile String incubatorStatus="Waiting for incubation support";
     public static boolean autoIncubate(){return autoIncubate;}
     public static boolean incubateLongest(){return incubateLongest;}
@@ -519,16 +517,16 @@ public final class Control {
     public static boolean incenseBirdAuto(){return incenseBirdAuto;}
     public static void setIncenseBirdAuto(boolean value){incenseBirdAuto=value;saveSettings();event("incense-bird-auto",value?"ON":"OFF");}
     // Skip the teleport cooldown confirmation: teleports start right away (a toast shows the cooldown).
-    private static volatile boolean skipTeleportConfirm;
+    private static volatile boolean skipTeleportConfirm=true;
     public static boolean skipTeleportConfirm(){return skipTeleportConfirm;}
     public static void setSkipTeleportConfirm(boolean value){skipTeleportConfirm=value;saveSettings();event("skip-teleport-confirm",value?"ON":"OFF");}
     // Small draggable overlay showing the local wall-clock time at the spoofed coordinates (never the
-    // device time). Off by default; the overlay view reads engine coordinates and formats time offline.
-    private static volatile boolean localTimeOverlay;
+    // device time). The overlay view reads engine coordinates and formats time offline.
+    private static volatile boolean localTimeOverlay=true;
     public static boolean localTimeOverlay(){return localTimeOverlay;}
     public static void setLocalTimeOverlay(boolean value){localTimeOverlay=value;saveSettings();}
     // Encounter counter (rolling 24 hours, per account) and its optional map badge.
-    private static volatile boolean encounterCounter=true,encounterOverlay;
+    private static volatile boolean encounterCounter=false,encounterOverlay;
     public static boolean encounterCounter(){return encounterCounter;}
     public static void setEncounterCounter(boolean value){encounterCounter=value;saveSettings();}
     public static boolean encounterOverlay(){return encounterOverlay;}
@@ -545,8 +543,8 @@ public final class Control {
         }
         Cooldown.record(action);
     }
-    private static volatile String berryPriority="";
-    private static volatile boolean encounterBerryEnabled;
+    private static volatile String berryPriority="701,703,705";
+    private static volatile boolean encounterBerryEnabled=true;
     private static volatile boolean berryReady;
     /** Effective choice the native feeder reads: 0 (no feeding) whenever the overlay master is off. */
     public static int autoBerry(){return encounterBerryEnabled?autoBerrySelected():0;}
@@ -568,7 +566,7 @@ public final class Control {
     // Read by the 50 ms transport through autoBerry(); the catalog is parsed once per change, not per call.
     public static int berryCount(int id){String c=itemCatalog;CatalogCounts counted=catalogCounts;if(counted.catalog!=c)catalogCounts=counted=new CatalogCounts(c);Integer n=counted.counts.get(id);return n==null?0:n;}
     static java.util.Map<Integer,Integer> itemCounts(){String c=itemCatalog;CatalogCounts counted=catalogCounts;if(counted.catalog!=c)catalogCounts=counted=new CatalogCounts(c);return counted.counts;}
-    private static volatile int battleOptions;
+    private static volatile int battleOptions=1023;
     private static volatile boolean battlesReady;
     private static volatile String battleStatus="Waiting for battle support";
     /** What the game uses: the Dynamax auto attacks are on while Auto Max runs, else the user's choice. */
@@ -580,7 +578,7 @@ public final class Control {
     public static void setBattlesReady(boolean ready,String status){battlesReady=ready;battleStatus=status;}
     public static void setBattleStatus(String status){battleStatus=status;}
     public static boolean battlesAllowed(){return battlesReady&&quickSummaryReady()&&hostLive();}
-    private static volatile boolean gymRepeatEnabled;
+    private static volatile boolean gymRepeatEnabled=true;
     /** For the game: Auto Gym turns Battle until defeated on for its session. */
     public static boolean gymRepeatEnabled(){return gymRepeatEnabled||AutoGym.running();}
     /** The user's own switch. */
@@ -590,10 +588,10 @@ public final class Control {
     // throw. When berry use is enabled, they also get a Golden Razz Berry; otherwise the
     // existing berry permission gate is respected and no berry is used.
     // Defaults off.
-    private static volatile boolean raidPremiumCatch;
+    private static volatile boolean raidPremiumCatch=true;
     public static boolean raidPremiumCatch(){return raidPremiumCatch;}
     public static void setRaidPremiumCatch(boolean enabled){raidPremiumCatch=enabled;saveSettings();event("raid-premium-catch",enabled?"ON":"OFF");}
-    private static volatile int rocketOptions;
+    private static volatile int rocketOptions=7;
     private static volatile boolean rocketReady;
     private static volatile String rocketStatus="Waiting for battle support";
     /** What the game uses: every Rocket attack while Auto Rocket runs, else the user's choice. */
@@ -736,7 +734,7 @@ public final class Control {
         if(!validItemRules(rules)||!validItemRules(limits))throw new IllegalArgumentException("Invalid item limit");
         itemRules=rules;itemLimits=limits;itemTransferEnabled=enabled;saveSettings();event("item-rules",enabled?"Enabled":"Disabled");
     }
-    private static volatile boolean quickSpinEnabled, quickSpinReady;
+    private static volatile boolean quickSpinEnabled=true, quickSpinReady;
     private static volatile String quickSpinStatus="Waiting for game";
     public static boolean quickSpinEnabled() { return quickSpinEnabled; }
     public static String quickSpinStatus() { return quickSpinStatus; }
@@ -942,7 +940,7 @@ public final class Control {
     // "Hide overlay" (Pad) makes the game look stock: the in-game IV text is off while it is set. These
     // getters feed the native transport; the saved preferences are unchanged.
     private static volatile boolean overlaysHidden;
-    private static volatile boolean screenshotButton, screenshotNative = true;
+    private static volatile boolean screenshotButton=true, screenshotNative = true;
     private static volatile long screenshotRequest, screenshotReady;
     private static long screenshotSerial;
     public static boolean overlaysHidden(){return overlaysHidden;}
@@ -996,7 +994,7 @@ public final class Control {
     // Egg Preview (off by default): native labels each egg in the egg list with the species, and from
     // trainer level 30 the IVs, it will hatch into, worked out from the egg's own data. Hidden with the
     // other overlays. Slot 27, "E1|0/1". eggPreviewStatus is the native module's last error, if any.
-    private static volatile boolean eggPreview;
+    private static volatile boolean eggPreview=true;
     private static volatile String eggPreviewStatus="";
     public static boolean eggPreview(){return eggPreview;}
     public static void setEggPreview(boolean on){eggPreview=on;saveSettings();event("egg-preview-setting",on?"ON":"OFF");}
@@ -1004,13 +1002,13 @@ public final class Control {
     public static String eggPreviewStatus(){return eggPreview?eggPreviewStatus:"";}
     // Catch chance overlay (on by default) and auto ball (off by default) for manual encounters.
     // autoBallTarget is the chance the cheapest ball must reach, in percent.
-    private static volatile boolean catchChanceShown=true, autoBall;
-    private static volatile int autoBallTarget=75;
+    private static volatile boolean catchChanceShown=true, autoBall=true;
+    private static volatile int autoBallTarget=95;
     static final int[] AUTO_BALL_TARGETS={50,65,75,85,95};
-    // Auto Throw (off by default) uses the current Throws preferences and selected ball,
+    // Auto Throw uses the current Throws preferences and selected ball,
     // with Always Hit intrinsic. Auto-Raid keeps its own Excellent/curve policy.
     // Persisted; surfaced to the native owner via C4. Never uses a Master Ball.
-    private static volatile boolean autoThrow, autoThrowOnMap, blockNonShiny;
+    private static volatile boolean autoThrow=true, autoThrowOnMap=true, blockNonShiny;
     // Catch preview (on by default): the Caught / broke free / fled toast as soon as the result is
     // known, during Quick catch and Auto throw on the map.
     private static volatile boolean catchPreview=true;
@@ -1055,7 +1053,7 @@ public final class Control {
     public static String concealUsernameConfig(){return "U2|"+(concealUsername?1:0)+"|"+concealUsernameText;}
     // Bulk transfer any Pokemon (off by default): lets the game's storage multi-select pick shiny, lucky,
     // legendary, mythical and Mega-levelled Pokemon. Native bulk_transfer.cpp, slot 31, "B1|enabled".
-    private static volatile boolean bulkTransferSpecials;
+    private static volatile boolean bulkTransferSpecials=true;
     public static boolean bulkTransferSpecials(){return bulkTransferSpecials;}
     public static void setBulkTransferSpecials(boolean on){bulkTransferSpecials=on;saveSettings();event("bulk-transfer",on?"ON":"OFF");}
     public static String bulkTransferConfig(){return "B1|"+(bulkTransferSpecials?1:0);}
@@ -1146,13 +1144,13 @@ public final class Control {
     public static void setBlockNonShiny(boolean on){blockNonShiny=on;saveSettings();event("block-non-shiny",on?"ON":"OFF");}
     /** Area catch radii in metres; 0 is off. Tapping a Pokémon also catches every Pokémon within it. */
     public static final int[] AREA_CATCH_RADII={0,15,30,50};
-    private static volatile int areaCatch;
+    private static volatile int areaCatch=50;
     public static int areaCatch(){return areaCatch;}
     static int validAreaCatch(int m){for(int r:AREA_CATCH_RADII)if(r==m)return m;return 0;}
     public static void setAreaCatch(int m){areaCatch=validAreaCatch(m);saveSettings();event("area-catch",areaCatch+" m");}
     /** Area spin: tapping a PokéStop in range spins it and every other PokéStop in range (the game's 80 m), without opening it. */
     public static final int RADIUS_SPIN_M=80;
-    private static volatile boolean radiusSpin;
+    private static volatile boolean radiusSpin=true;
     public static boolean radiusSpin(){return radiusSpin;}
     public static void setRadiusSpin(boolean on){radiusSpin=on;saveSettings();event("radius-spin-setting",on?"ON":"OFF");}
     /** Show rewards: a short pop-up of what a Area spin batch or a run of catches on the map gave (RewardToast). On by default. */
@@ -1186,9 +1184,9 @@ public final class Control {
     // pvpKeepLeagues has a bit per league that is on; each league keeps its rank while off.
     static final String[] PVP_LEAGUES={"Great League","Ultra League","Master League"};
     static final String[] PVP_RANK_KEYS={"pvpGreatRank","pvpUltraRank","pvpMasterRank"};
-    static final int[] PVP_RANKS={10,25,50,100}, PVP_DEFAULT_RANKS={50,10,10};
+    static final int[] PVP_RANKS={10,25,50,100}, PVP_DEFAULT_RANKS={10,10,10};
     static final int PVP_META=150;
-    private static volatile int pvpKeepLeagues=3;
+    private static volatile int pvpKeepLeagues=7;
     private static final int[] pvpRanks=PVP_DEFAULT_RANKS.clone();
     public static boolean pvpKeep(int league){return league>=0&&league<3&&(pvpKeepLeagues&(1<<league))!=0;}
     public static void setPvpKeep(int league,boolean on){if(league<0||league>=3)return;pvpKeepLeagues=on?pvpKeepLeagues|(1<<league):pvpKeepLeagues&~(1<<league);saveSettings();event("pvp-keep",PVP_LEAGUES[league]+(on?" ON":" OFF"));}
@@ -1234,7 +1232,7 @@ public final class Control {
         if(!setup.isEmpty())return "K5|"+base+"|"+signIn+"|"+setup;
         if(signIn>0||automationPrompts(battle))return "K6|"+base+"|"+signIn+"|1";
         return "K3|"+base;}
-    private static volatile boolean routeGiftExchange;
+    private static volatile boolean routeGiftExchange=true;
     public static boolean routeGiftExchange(){return routeGiftExchange;}
     public static void setRouteGiftExchange(boolean on){routeGiftExchange=on;saveSettings();event("route-gift-setting",on?"ON":"OFF");}
     /** True when Mateo gift exchange is active (explicit setting or EZ Button Dailies Daily Route). */
@@ -1295,8 +1293,8 @@ public final class Control {
     // revives. healWhen: 0 after battles, 1 periodically, 2 both. healThreshold: heal below this percent
     // of max HP, 100 = any missing HP. healStatus is the module's last problem or this session's items.
     public static final String[] HEAL_WHEN_LABELS={"After battles","Periodically","After battles & periodically"};
-    private static volatile boolean healEnabled,healRevive=true,healFull;
-    private static volatile int healWhen,healThreshold=50;
+    private static volatile boolean healEnabled=true,healRevive=true,healFull;
+    private static volatile int healWhen=2,healThreshold=100;
     private static volatile String healStatus="";
     public static boolean healEnabled(){return healEnabled;}
     public static void setHealEnabled(boolean on){healEnabled=on;if(!on)healStatus="";saveSettings();event("smart-heal",(on?"ON ":"OFF ")+healConfig());}
@@ -1312,7 +1310,7 @@ public final class Control {
     public static void setHealFull(boolean on){healFull=on;saveSettings();event("smart-heal","settings "+healConfig());}
     public static String healStatus(){return healEnabled?healStatus:"";}
     // Smart battling: one switch, off by default. Native smart_battle.cpp owns all of the behaviour.
-    private static volatile boolean smartBattle;
+    private static volatile boolean smartBattle=true;
     private static volatile String smartBattleStatus="";
     public static boolean smartBattle(){return smartBattle;}
     public static void setSmartBattle(boolean on){smartBattle=on;if(!on)smartBattleStatus="";saveSettings();event("smart-battle",on?"ON":"OFF");}
@@ -1877,7 +1875,8 @@ public final class Control {
         }
         saveState();
     }
-    private static boolean darkTheme=true, acrylicUi=false, quickMenuIconsOnly=false, joystickVisible=true;
+    static final int DEFAULT_PROFILE_VERSION = 1;
+    private static boolean darkTheme=true, acrylicUi=false, quickMenuIconsOnly=false, joystickVisible=false;
     // Visibility only. Bits are stable menu-entry IDs, independent of feature settings.
     private static volatile int quickMenuHidden;
     public static boolean acrylicUi(){return acrylicUi;}
@@ -1935,7 +1934,7 @@ public final class Control {
     public static int effectiveJoystickRadius(){return joystickRadius==JOYSTICK_RADIUS_AUTO?JOYSTICK_RADIUS_DEFAULT:joystickRadius;}
     public static void setJoystickRadius(int dp){if(!validJoystickRadius(dp)||dp==joystickRadius)return;joystickRadius=dp;saveSettings();event("joystick-radius",dp==JOYSTICK_RADIUS_AUTO?"auto":dp+"dp");}
     public static boolean darkTheme(){return darkTheme;}
-    private static volatile boolean idleWalking;
+    private static volatile boolean idleWalking=true;
     public static boolean idleWalking(){return idleWalking;}
     public static void setIdleWalking(boolean value){
         idleWalking=value;engine.setIdleWalking(value);saveSettings();
@@ -2005,7 +2004,65 @@ public final class Control {
             quickMenuHidden=0;quickMenuOrder=parseQuickMenuOrder("");acrylicUi=false;quickMenuIconsOnly=false;
             quickMenuRows=QUICK_MENU_DEFAULT_ROWS;
             joystickRadius=JOYSTICK_RADIUS_AUTO;
-            idleWalking=false;engine.setIdleWalking(false);
+            idleWalking=true;engine.setIdleWalking(true);
+            joystickVisible=false;
+            cooldownOverlay=true;
+            skipTeleportConfirm=true;
+            localTimeOverlay=true;
+            encounterCounter=false;
+            encounterOverlay=false;
+            quickSummaryEnabled=true;
+            quickBallEnabled=true;
+            spawnBooster=true;
+            giftOptions=7;
+            autoIncubate=true;
+            incubateLongest=false;
+            vgpOverlay=false;
+            vgpStatusOverlay=false;
+            berryPriority="701,703,705";
+            encounterBerryEnabled=true;
+            battleOptions=1023;
+            gymRepeatEnabled=true;
+            raidPremiumCatch=true;
+            rocketOptions=7;
+            quickSpinEnabled=true;
+            autoTransferEnabled=true;
+            transferProtect=TRANSFER_PROTECT_DEFAULT;
+            transferKeepIv=TRANSFER_KEEP_IV_DEFAULT;
+            transferKeepLevel=TRANSFER_KEEP_LEVEL_DEFAULT;
+            ivCatchEnabled=true;
+            ivOwnedEnabled=true;
+            ivCatchFormat=4;
+            ivOwnedFormat=4;
+            storageIvMode=4;
+            storageIvFormat=4;
+            catchChanceShown=true;
+            catchPreview=true;
+            eggPreview=true;
+            autoBall=true;
+            autoBallTarget=95;
+            autoThrow=true;
+            autoThrowOnMap=true;
+            areaCatch=50;
+            radiusSpin=true;
+            showRewards=true;
+            pvpKeepLeagues=7;
+            for(int i=0;i<3;i++)pvpRanks[i]=PVP_DEFAULT_RANKS[i];
+            bulkTransferSpecials=true;
+            routeGiftExchange=true;
+            screenshotButton=true;
+            screenshotNative=true;
+            smartBattle=true;
+            healEnabled=true;
+            healRevive=true;
+            healFull=false;
+            healWhen=2;
+            healThreshold=100;
+            throwCurve=true;
+            throwAlwaysHit=true;
+            throwGrade=3;
+            throwVariety=1;
+            mapTapMode=3;
             incenseBirdAuto=false; // A profile with no settings file starts with manual throws.
             SmartCatchSettings.read(new Properties());
             AutomationManager.read(new Properties());
@@ -2021,8 +2078,19 @@ public final class Control {
             ShundoSniper.read(new Properties());
             ShinyScanner.read(new Properties());
             PokemonDumpSettings.reset();
+            boolean migratedDefaults=false;
             try(FileInputStream in=settingsFile.openRead()) {
                 Properties p=new Properties(); p.load(in);
+                if(boundedSetting(p,"defaultProfileVersion",100)<DEFAULT_PROFILE_VERSION) {
+                    // One-time migration/reset to the new Automation Manager default setup.
+                    Properties fresh=new Properties();
+                    String savedPlan=p.getProperty(AutomationManagerPlan.KEY);
+                    if(savedPlan!=null)fresh.setProperty(AutomationManagerPlan.KEY,savedPlan);
+                    String savedCatalog=p.getProperty("itemCatalog");
+                    if(savedCatalog!=null)fresh.setProperty("itemCatalog",savedCatalog);
+                    p=fresh;
+                    migratedDefaults=true;
+                }
                 SmartCatchSettings.read(p);
                 AutomationManager.read(p);
                 GymAutomationSettings.read(p);
@@ -2040,7 +2108,7 @@ public final class Control {
                 darkTheme=Boolean.parseBoolean(p.getProperty("darkTheme","true"));
                 acrylicUi=Boolean.parseBoolean(p.getProperty("acrylicUi","false"));
                 quickMenuIconsOnly=Boolean.parseBoolean(p.getProperty("quickMenuIconsOnly","false"));
-                screenshotButton=Boolean.parseBoolean(p.getProperty("screenshotButton","false"));
+                screenshotButton=Boolean.parseBoolean(p.getProperty("screenshotButton","true"));
                 screenshotNative=Boolean.parseBoolean(p.getProperty("screenshotNative","true"));
                 quickMenuHidden=boundedSetting(p,"quickMenuHidden",524287);
                 quickMenuRows=boundedSetting(p,"quickMenuRows",QUICK_MENU_MAX_ROWS);
@@ -2050,23 +2118,23 @@ public final class Control {
                 if(uiScalePercent!=25&&uiScalePercent!=50&&uiScalePercent!=75&&uiScalePercent!=100)uiScalePercent=100;
                 try{joystickRadius=Integer.parseInt(p.getProperty("joystickRadius",String.valueOf(JOYSTICK_RADIUS_AUTO)));}catch(NumberFormatException invalid){joystickRadius=JOYSTICK_RADIUS_AUTO;}
                 if(!validJoystickRadius(joystickRadius))joystickRadius=JOYSTICK_RADIUS_AUTO;
-                joystickVisible=Boolean.parseBoolean(p.getProperty("joystickVisible","true"));
-                idleWalking=Boolean.parseBoolean(p.getProperty("idleWalking","false"));engine.setIdleWalking(idleWalking);
-                cooldownOverlay=Boolean.parseBoolean(p.getProperty("cooldownOverlay","false"));
-                skipTeleportConfirm=Boolean.parseBoolean(p.getProperty("skipTeleportConfirm","false"));
+                joystickVisible=Boolean.parseBoolean(p.getProperty("joystickVisible","false"));
+                idleWalking=Boolean.parseBoolean(p.getProperty("idleWalking","true"));engine.setIdleWalking(idleWalking);
+                cooldownOverlay=Boolean.parseBoolean(p.getProperty("cooldownOverlay","true"));
+                skipTeleportConfirm=Boolean.parseBoolean(p.getProperty("skipTeleportConfirm","true"));
                 incenseBirdAuto=Boolean.parseBoolean(p.getProperty("incenseBirdAuto","false"));
-                localTimeOverlay=Boolean.parseBoolean(p.getProperty("localTimeOverlay","false"));
-                encounterCounter=Boolean.parseBoolean(p.getProperty("encounterCounter","true"));encounterOverlay=Boolean.parseBoolean(p.getProperty("encounterOverlay","false"));
-                quickSummaryEnabled=Boolean.parseBoolean(p.getProperty("autoDismiss","false"));
-                spawnBooster=Boolean.parseBoolean(p.getProperty("spawnBooster","false"));
-                try{giftOptions=Integer.parseInt(p.getProperty("giftOptions","0"));}catch(NumberFormatException ignored){giftOptions=0;}
-                if(giftOptions<0||giftOptions>7)giftOptions=0;
+                localTimeOverlay=Boolean.parseBoolean(p.getProperty("localTimeOverlay","true"));
+                encounterCounter=Boolean.parseBoolean(p.getProperty("encounterCounter","false"));encounterOverlay=Boolean.parseBoolean(p.getProperty("encounterOverlay","false"));
+                quickSummaryEnabled=Boolean.parseBoolean(p.getProperty("autoDismiss","true"));
+                spawnBooster=Boolean.parseBoolean(p.getProperty("spawnBooster","true"));
+                try{giftOptions=Integer.parseInt(p.getProperty("giftOptions","7"));}catch(NumberFormatException ignored){giftOptions=7;}
+                if(giftOptions<0||giftOptions>7)giftOptions=7;
                 // VGP active state is runtime only: always start OFF, ignoring any legacy persisted vgpEnabled.
-                autoIncubate=Boolean.parseBoolean(p.getProperty("autoIncubate","false"));
+                autoIncubate=Boolean.parseBoolean(p.getProperty("autoIncubate","true"));
                 incubateLongest=Boolean.parseBoolean(p.getProperty("incubateLongest","false"));
                 vgpEnabled=false;vgp.clearTarget();
                 vgpOverlay=Boolean.parseBoolean(p.getProperty("vgpOverlay","false"));
-                vgpStatusOverlay=Boolean.parseBoolean(p.getProperty("vgpStatusOverlay","true"));
+                vgpStatusOverlay=Boolean.parseBoolean(p.getProperty("vgpStatusOverlay","false"));
                 vgpStopOnCooldown=Boolean.parseBoolean(p.getProperty("vgpStopOnCooldown","false"));
                 try{int m=Integer.parseInt(p.getProperty("vgpTimerMinutes","0"));vgpTimerMinutes=validVgpTimer(m)?m:0;}catch(NumberFormatException ignored){vgpTimerMinutes=0;}
                 vgp.setTimer(vgpTimerMinutes);
@@ -2075,34 +2143,32 @@ public final class Control {
                 if(buddyBerry!=701&&buddyBerry!=703&&buddyBerry!=705&&buddyBerry!=706&&buddyBerry!=707)buddyBerry=0;
                 int legacyBerry;try{legacyBerry=Integer.parseInt(p.getProperty("autoBerry","0"));}catch(NumberFormatException ignored){legacyBerry=0;}
                 if(!BerryPriority.validId(legacyBerry))legacyBerry=0;
-                berryPriority=BerryPriority.migrate(p.getProperty("berryPriority",legacyBerry==0?"":String.valueOf(legacyBerry)));
-                try{BerryPriority.parse(berryPriority);}catch(IllegalArgumentException invalid){berryPriority="";}
-                // Migration: installs that had an active berry keep the overlay enabled; otherwise it defaults off.
-                encounterBerryEnabled=Boolean.parseBoolean(p.getProperty("encounterBerry",String.valueOf(!berryPriority.isEmpty())));
-                try{battleOptions=Integer.parseInt(p.getProperty("battleOptions","0"));}catch(NumberFormatException ignored){battleOptions=0;}
-                if(battleOptions<0||battleOptions>1023)battleOptions=0;
-                gymRepeatEnabled=Boolean.parseBoolean(p.getProperty("gymRepeatEnabled","false"));
-                raidPremiumCatch=Boolean.parseBoolean(p.getProperty("raidPremiumCatch","false"));
-                try{rocketOptions=Integer.parseInt(p.getProperty("rocketOptions","0"));}catch(NumberFormatException ignored){rocketOptions=0;}
-                if(rocketOptions<0||rocketOptions>7)rocketOptions=0;
+                berryPriority=BerryPriority.migrate(p.getProperty("berryPriority",legacyBerry==0?"701,703,705":String.valueOf(legacyBerry)));
+                try{BerryPriority.parse(berryPriority);}catch(IllegalArgumentException invalid){berryPriority="701,703,705";}
+                encounterBerryEnabled=Boolean.parseBoolean(p.getProperty("encounterBerry","true"));
+                try{battleOptions=Integer.parseInt(p.getProperty("battleOptions","1023"));}catch(NumberFormatException ignored){battleOptions=1023;}
+                if(battleOptions<0||battleOptions>1023)battleOptions=1023;
+                gymRepeatEnabled=Boolean.parseBoolean(p.getProperty("gymRepeatEnabled","true"));
+                raidPremiumCatch=Boolean.parseBoolean(p.getProperty("raidPremiumCatch","true"));
+                try{rocketOptions=Integer.parseInt(p.getProperty("rocketOptions","7"));}catch(NumberFormatException ignored){rocketOptions=7;}
+                if(rocketOptions<0||rocketOptions>7)rocketOptions=7;
                 inventory=SmartItems.read(p);
                 bagStock=UNKNOWN_BAG;
                 catalogAt=0;
                 itemTransferEnabled=Boolean.parseBoolean(p.getProperty("itemTransfer","false"));
                 itemRules=p.getProperty("itemRules","");itemLimits=p.getProperty("itemLimits","");itemCatalog=p.getProperty("itemCatalog","");
                 if(!validItemRules(itemRules)||!validItemRules(itemLimits)){itemTransferEnabled=false;itemRules="";itemLimits="";}
-                quickSpinEnabled=Boolean.parseBoolean(p.getProperty("quickSpin","false"));
-                autoTransferEnabled=Boolean.parseBoolean(p.getProperty("autoTransfer","false"));
-                try { transferProtect=Integer.parseInt(p.getProperty("transferProtect","2047")); if(transferProtect<0||transferProtect>16383)transferProtect=2047; } catch(NumberFormatException e){transferProtect=2047;}
-                // Keep shadow Pokemon (bit 256) arrived later: settings saved before it keep shadows too.
-                if(p.getProperty("transferProtectShadow")==null)transferProtect|=256;
-                // Keep Dynamax (512) and Keep Gigantamax (1024) arrived later still: older settings keep both.
-                if(p.getProperty("transferProtectMax")==null)transferProtect|=1536;
-                // "Keep event / costume" (bit 2) was one option before costume got its own bit (7):
-                // settings saved before the split keep costumes whenever they kept events.
-                if(p.getProperty("transferProtectSplit")==null&&(transferProtect&4)!=0)transferProtect|=128;
+                quickSpinEnabled=Boolean.parseBoolean(p.getProperty("quickSpin","true"));
+                autoTransferEnabled=Boolean.parseBoolean(p.getProperty("autoTransfer","true"));
+                try { transferProtect=Integer.parseInt(p.getProperty("transferProtect",String.valueOf(TRANSFER_PROTECT_DEFAULT))); if(transferProtect<0||transferProtect>16383)transferProtect=TRANSFER_PROTECT_DEFAULT; } catch(NumberFormatException e){transferProtect=TRANSFER_PROTECT_DEFAULT;}
+                // Legacy bit migrations apply only when reading a saved transferProtect value.
+                if(p.getProperty("transferProtect")!=null){
+                    if(p.getProperty("transferProtectShadow")==null)transferProtect|=256;
+                    if(p.getProperty("transferProtectMax")==null)transferProtect|=1536;
+                    if(p.getProperty("transferProtectSplit")==null&&(transferProtect&4)!=0)transferProtect|=128;
+                }
                 try { transferKeepIv=Integer.parseInt(p.getProperty("transferKeepIv",String.valueOf(TRANSFER_KEEP_IV_DEFAULT))); if(!validTransferKeepIv(transferKeepIv))transferKeepIv=TRANSFER_KEEP_IV_DEFAULT; } catch(NumberFormatException e){transferKeepIv=TRANSFER_KEEP_IV_DEFAULT;}
-                try { transferKeepLevel=Integer.parseInt(p.getProperty("transferKeepLevel","0")); if(!validTransferKeepLevel(transferKeepLevel))transferKeepLevel=0; } catch(NumberFormatException e){transferKeepLevel=0;}
+                try { transferKeepLevel=Integer.parseInt(p.getProperty("transferKeepLevel",String.valueOf(TRANSFER_KEEP_LEVEL_DEFAULT))); if(!validTransferKeepLevel(transferKeepLevel))transferKeepLevel=TRANSFER_KEEP_LEVEL_DEFAULT; } catch(NumberFormatException e){transferKeepLevel=TRANSFER_KEEP_LEVEL_DEFAULT;}
                 transferKeepAll=Boolean.parseBoolean(p.getProperty("transferKeepAll","false"));
                 transferOverlayEnabled=Boolean.parseBoolean(p.getProperty("transferOverlay","false"));
                 if(!transferOverlayEnabled)transferKeepAll=false; // no button, no hidden Keep all
@@ -2126,26 +2192,26 @@ public final class Control {
                 evolveTransferSpecies=normalizeKeepSpecies(p.getProperty("evolveTransferSpecies",""),evolveDamaged);
                 if(evolveCorrupt||evolveDamaged[0]){evolveTransferEnabled=false;autoTransferEnabled=false;}
                 ivCatchEnabled=Boolean.parseBoolean(p.getProperty("ivCatch","true"));
-                ivOwnedEnabled=Boolean.parseBoolean(p.getProperty("ivOwned","false"));
+                ivOwnedEnabled=Boolean.parseBoolean(p.getProperty("ivOwned","true"));
                 int catchFormat=boundedSetting(p,"ivCatchFormat",4),ownedFormat=boundedSetting(p,"ivOwnedFormat",4);
-                ivCatchFormat=catchFormat>0?catchFormat:2;ivOwnedFormat=ownedFormat>0?ownedFormat:2;
-                storageIvMode=boundedSetting(p,"storageIv",4);
+                ivCatchFormat=catchFormat>0?catchFormat:4;ivOwnedFormat=ownedFormat>0?ownedFormat:4;
+                storageIvMode=p.getProperty("storageIv")==null?4:boundedSetting(p,"storageIv",4);
                 catchChanceShown=Boolean.parseBoolean(p.getProperty("catchChance","true"));catchPreview=Boolean.parseBoolean(p.getProperty("catchPreview","true"));
-                autoLuckyEgg=Boolean.parseBoolean(p.getProperty("autoLuckyEgg","false"));autoStarPiece=Boolean.parseBoolean(p.getProperty("autoStarPiece","false"));eggPreview=Boolean.parseBoolean(p.getProperty("eggPreview","false"));autoBall=Boolean.parseBoolean(p.getProperty("autoBall","false"));
-                autoThrow=Boolean.parseBoolean(p.getProperty("autoThrow","false"));
-                autoThrowOnMap=Boolean.parseBoolean(p.getProperty("autoThrowOnMap","false"));
+                autoLuckyEgg=Boolean.parseBoolean(p.getProperty("autoLuckyEgg","false"));autoStarPiece=Boolean.parseBoolean(p.getProperty("autoStarPiece","false"));eggPreview=Boolean.parseBoolean(p.getProperty("eggPreview","true"));autoBall=Boolean.parseBoolean(p.getProperty("autoBall","true"));
+                autoThrow=Boolean.parseBoolean(p.getProperty("autoThrow","true"));
+                autoThrowOnMap=Boolean.parseBoolean(p.getProperty("autoThrowOnMap","true"));
                 blockNonShiny=Boolean.parseBoolean(p.getProperty("blockNonShiny","false"));
-                areaCatch=validAreaCatch(boundedSetting(p,"areaCatch",100));
-                radiusSpin=Boolean.parseBoolean(p.getProperty("radiusSpin","false"));showRewards=Boolean.parseBoolean(p.getProperty("showRewards","true"));
-                int target=boundedSetting(p,"autoBallTarget",99);autoBallTarget=target>0?target:75;
-                pvpKeepLeagues=p.getProperty("pvpKeepLeagues")==null?3:boundedSetting(p,"pvpKeepLeagues",7);
+                areaCatch=p.getProperty("areaCatch")==null?50:validAreaCatch(boundedSetting(p,"areaCatch",100));
+                radiusSpin=Boolean.parseBoolean(p.getProperty("radiusSpin","true"));showRewards=Boolean.parseBoolean(p.getProperty("showRewards","true"));
+                int target=boundedSetting(p,"autoBallTarget",99);autoBallTarget=target>0?target:95;
+                pvpKeepLeagues=p.getProperty("pvpKeepLeagues")==null?7:boundedSetting(p,"pvpKeepLeagues",7);
                 skipCutscenes=Boolean.parseBoolean(p.getProperty("skipCutscenes","false"));
                 friendLevelUpLuckyEgg=Boolean.parseBoolean(p.getProperty("friendLevelUpLuckyEgg","false"));
                 concealUsername=Boolean.parseBoolean(p.getProperty("concealUsername","false"));
-                bulkTransferSpecials=Boolean.parseBoolean(p.getProperty("bulkTransferSpecials","false"));
+                bulkTransferSpecials=Boolean.parseBoolean(p.getProperty("bulkTransferSpecials","true"));
                 String savedConceal=p.getProperty("concealUsernameText",CONCEAL_USERNAME_DEFAULT);
                 concealUsernameText=validConcealUsernameText(savedConceal)?savedConceal:CONCEAL_USERNAME_DEFAULT;
-                routeGiftExchange=Boolean.parseBoolean(p.getProperty("routeGiftExchange","false"));
+                routeGiftExchange=Boolean.parseBoolean(p.getProperty("routeGiftExchange","true"));
                 batteryLowRes=Boolean.parseBoolean(p.getProperty("batteryLowRes","false"));
                 batteryFps20=Boolean.parseBoolean(p.getProperty("batteryFps20","false"));
                 batteryLowQuality=Boolean.parseBoolean(p.getProperty("batteryLowQuality","false"));
@@ -2153,20 +2219,21 @@ public final class Control {
                 proximityPocketMode=Boolean.parseBoolean(p.getProperty("proximityPocketMode","false"));
                 amoledIconVisible=Boolean.parseBoolean(p.getProperty("amoledIconVisible","true"));
                 amoledResetOnReturn=Boolean.parseBoolean(p.getProperty("amoledResetOnReturn","true"));
-                healEnabled=Boolean.parseBoolean(p.getProperty("smartHealEnabled","false"));
-                smartBattle=Boolean.parseBoolean(p.getProperty("smartBattle","false"));
+                healEnabled=Boolean.parseBoolean(p.getProperty("smartHealEnabled","true"));
+                smartBattle=Boolean.parseBoolean(p.getProperty("smartBattle","true"));
                 healRevive=Boolean.parseBoolean(p.getProperty("smartHealRevive","true"));
                 healFull=Boolean.parseBoolean(p.getProperty("smartHealFull","false"));
-                healWhen=boundedSetting(p,"smartHealWhen",2);
-                int threshold=boundedSetting(p,"smartHealThreshold",100);healThreshold=threshold==25||threshold==50||threshold==75||threshold==100?threshold:50;
+                healWhen=p.getProperty("smartHealWhen")==null?2:boundedSetting(p,"smartHealWhen",2);
+                int threshold=boundedSetting(p,"smartHealThreshold",100);healThreshold=threshold==25||threshold==50||threshold==75||threshold==100?threshold:100;
                 for(int i=0;i<3;i++){int rank=boundedSetting(p,PVP_RANK_KEYS[i],4096);pvpRanks[i]=rank>0?rank:PVP_DEFAULT_RANKS[i];}
-                int format=boundedSetting(p,"storageIvFormat",4);storageIvFormat=format>0?format:storageIvMode>0?storageIvMode:3;
+                int format=boundedSetting(p,"storageIvFormat",4);storageIvFormat=format>0?format:storageIvMode>0?storageIvMode:4;
                 // Migrate the former independent animation preference to Quick Catch.
                 quickBallEnabled=quickSummaryEnabled;
-                throwCurve=Boolean.parseBoolean(p.getProperty("curve","false"));
-                throwAlwaysHit=Boolean.parseBoolean(p.getProperty("throwAlwaysHit","false"));
+                throwCurve=Boolean.parseBoolean(p.getProperty("curve","true"));
+                throwAlwaysHit=Boolean.parseBoolean(p.getProperty("throwAlwaysHit","true"));
                 throwAr=Boolean.parseBoolean(p.getProperty("throwAr","false"));
-                throwGrade=boundedSetting(p,"grade",3); throwVariety=boundedSetting(p,"throwVariety",3); mapTapMode=boundedSetting(p,"mapTap",3);
+                throwGrade=p.getProperty("grade")==null?3:boundedSetting(p,"grade",3); throwVariety=p.getProperty("throwVariety")==null?1:boundedSetting(p,"throwVariety",3); mapTapMode=p.getProperty("mapTap")==null?3:boundedSetting(p,"mapTap",3);
+                if(migratedDefaults){saveSettings();event("settings-migrated","Applied default profile v"+DEFAULT_PROFILE_VERSION);}
                 event("settings-restored","dismiss="+quickSummaryEnabled+" fastBall="+quickBallEnabled+" grade="+throwGrade+" variety="+throwVariety+" curve="+throwCurve+" mapTap="+mapTapMode+" cameraRelative=true heal="+healConfig());
             } catch(FileNotFoundException missing) {
                 // Defaults apply only until the user first saves a choice.
@@ -2242,6 +2309,7 @@ public final class Control {
         ResearchSettings.write(p);
         ShundoSniper.write(p);
         ShinyScanner.write(p);
+        p.setProperty("defaultProfileVersion",String.valueOf(DEFAULT_PROFILE_VERSION));
         p.setProperty("locationSpoofing",String.valueOf(desiredEnabled));
         p.setProperty("darkTheme",String.valueOf(darkTheme));p.setProperty("acrylicUi",String.valueOf(acrylicUi));p.setProperty("quickMenuIconsOnly",String.valueOf(quickMenuIconsOnly));p.setProperty("uiScalePercent",String.valueOf(uiScalePercent));
         p.setProperty("screenshotButton",String.valueOf(screenshotButton));

@@ -26,7 +26,7 @@ public final class ControlItemCatalogTest {
             "Boost reserve uses tenths of a percent (30 = 3.0%, not 30%) and minimum floor");
         check(SmartItems.boostReserve(1000, 0, 5) == 5,
             "Zero boost percentage honors minimum floor");
-        check(!data.enabled && data.smart, "Smart Item Transfer is default smart logic and starts disabled");
+        check(data.enabled && data.smart, "Smart Item Transfer is default smart logic and starts enabled");
         check(data.free(350) == 15, "Starter bag clamps free slots to minFree (15)");
         check(data.free(2000) == 60 && data.free(2001) == 61, "Mid-size bag scales and rounds up");
         check(data.free(13250) == 75, "Large coin-upgraded bag clamps free slots to maxFree (75)");
@@ -272,6 +272,7 @@ public final class ControlItemCatalogTest {
         flag("foreground", true);
         Control.connect();
         Control.setItemReady(true, "Ready");
+        Control.inventory.enabled = false;
         check(Control.itemAccessAllowed(), "Shared item readiness remains available with auto-discard off");
         check(!Control.itemTransferEnabled() && Control.itemCatalogMode() == 0, "Idle disabled transfer requests no bag scan");
         Control.requestItemCatalog();

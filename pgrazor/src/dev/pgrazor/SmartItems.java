@@ -401,7 +401,7 @@ final class SmartItems {
     }
 
     // --- Persisted Instance State ---
-    boolean enabled = false;
+    boolean enabled = true;
     boolean smart = true;
     int target = DEFAULT_TARGET_PERCENT;
     int minimum = DEFAULT_MIN_FREE;
@@ -815,7 +815,7 @@ final class SmartItems {
             }
 
             data.smart = parseBool(p.getProperty(KEY_SMART), true);
-            data.enabled = parseBool(p.getProperty(KEY_ENABLED), false);
+            data.enabled = parseBool(p.getProperty(KEY_ENABLED), true);
             return data;
         } catch (NumberFormatException invalid) {
             return new SmartItems();

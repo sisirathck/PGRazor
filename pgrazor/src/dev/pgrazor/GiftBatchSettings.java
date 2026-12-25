@@ -29,7 +29,7 @@ public final class GiftBatchSettings {
     private static boolean stopping;      // stop requested; an enabled=0 command stays live until native acks
     private static boolean fullBag = true;
     private static boolean sessionFullBag, sessionPinPostcards;
-    private static boolean pinPostcards;  // pin + delete each received gift's postcard (Vivillon medal)
+    private static boolean pinPostcards = true;  // pin + delete each received gift's postcard (Vivillon medal)
     private static long deadline;         // SystemClock.elapsedRealtime() cut-off for the running pass
     private static String phase = "idle";
     private static String message = DEFAULT_MESSAGE;
@@ -67,7 +67,7 @@ public final class GiftBatchSettings {
     public static void read(Properties p) {
         synchronized (LOCK) {
             fullBag = Boolean.parseBoolean(p.getProperty("giftBatchFullBag", "true"));
-            pinPostcards = Boolean.parseBoolean(p.getProperty("giftBatchPinPostcards", "false"));
+            pinPostcards = Boolean.parseBoolean(p.getProperty("giftBatchPinPostcards", "true"));
         }
     }
 

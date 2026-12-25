@@ -4,8 +4,8 @@ import java.util.Properties;
 
 /** Pure Java account configuration and native wire serialization for the Buddy Emotion Engine. */
 public final class BuddyEmotionPreferences {
-    private boolean enabled, gifts;
-    private boolean overlay=true;
+    private boolean enabled=true, gifts=true;
+    private boolean overlay=false;
     private int reserve=50;
     private String berries="703,701,705";
 
@@ -31,8 +31,8 @@ public final class BuddyEmotionPreferences {
         boolean legacy=!p.containsKey("buddyEmotionEnabled")&&p.containsKey("buddyBerry");
         String old=p.getProperty(legacy?"buddyBerry":"buddyEmotionBerry", "703");
         if(legacy&&old.equals("707"))old="708";
-        enabled=flag(p,"Enabled",legacy&&!old.isEmpty()&&!old.equals("0")&&validBerries(old));gifts=flag(p,"Gifts",false);
-        overlay=flag(p,"Overlay",true);
+        enabled=flag(p,"Enabled",true);gifts=flag(p,"Gifts",true);
+        overlay=flag(p,"Overlay",false);
         String fallback=(legacy||p.containsKey("buddyEmotionBerry"))?(old.equals("0")?"":validBerries(old)?old:"703"):"703,701,705";
         String saved=p.getProperty("buddyEmotionBerries",fallback);
         berries=validBerries(saved)?saved:fallback;reserve=number(p,"Reserve",legacy?0:50,0,1000);

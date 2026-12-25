@@ -30,7 +30,7 @@ public final class ControlHiddenOverlayTest {
         check(last.shown()&&Control.storageIvConfig().startsWith("S2|3|"),"Showing brings back overlays and storage IVs");
         last.setPip(true);check(!last.shown(),"The mini window hides the layer");
         last.setPip(false);check(last.shown(),"Full screen shows it again");
-        check(!Control.screenshotButton()&&Control.screenshotNative(),"Screenshot settings defaults");
+        check(Control.screenshotButton()&&Control.screenshotNative(),"Screenshot settings defaults");
         Control.setIvCatchEnabled(true);
         Control.setIvOwnedEnabled(true);
         Control.setEggPreview(true);

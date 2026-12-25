@@ -6,6 +6,10 @@ public final class ControlEggInventoryTest {
         java.lang.reflect.Field f=Control.class.getDeclaredField(name);f.setAccessible(true);f.set(null,value);
     }
     public static void main(String[] args)throws Exception{
+        set("autoThrow",false);set("autoThrowOnMap",false);set("radiusSpin",false);set("autoTransferEnabled",false);
+        set("healEnabled",false);set("autoIncubate",false);
+        java.lang.reflect.Field area=Control.class.getDeclaredField("areaCatch");area.setAccessible(true);area.set(null,0);
+        Control.inventory.enabled=false;
         for(boolean skip:new boolean[]{false,true})for(boolean incubate:new boolean[]{false,true})for(boolean egg:new boolean[]{false,true}){
             set("skipCutscenes",skip);set("autoIncubate",incubate);set("friendLevelUpLuckyEgg",egg);
             String expected=(incubate?"K6|":"K3|")+(skip?1:0)+"|"+(incubate?1:0)+"|"+(egg?1:0)+(incubate?"|0|1":"");
