@@ -1,6 +1,7 @@
 #include "auto_tag.h"
 
 #include "auto_tag_policy.h"
+#include "evolve_transfer_policy.h"
 #include "pvp_keep.h"
 #include "runtime_bootstrap.h"
 #include "runtime_metadata.h"
@@ -8,6 +9,7 @@
 #include "scene_cache.h"
 #include "shared_metadata.h"
 #include "transfer_facts.h"
+#include "transfer_policy.h"
 
 #include <android/log.h>
 #include <dlfcn.h>
@@ -34,9 +36,9 @@ constexpr uint64_t kCacheWaitTimeoutMs = 20000;
 constexpr uint64_t kRpcTimeoutMs = 15000;
 constexpr uint64_t kFailCooldownMs = 60000;
 constexpr uint64_t kMinRetryGapMs = 1000;
-constexpr uint64_t kAutoScanIntervalMs = 60000;
-constexpr uint64_t kNewWatchIntervalMs = 5000;
-constexpr uint64_t kNewCatchGraceMs = 5000;
+constexpr uint64_t kAutoScanIntervalMs = 900000;  // 15 minutes
+constexpr uint64_t kNewWatchIntervalMs = 10000;   // 10 seconds
+constexpr uint64_t kNewCatchGraceMs = 15000;      // Wait for transfer RPC (15 s timeout) before checking
 constexpr int kNewWatchBatchLimit = 5;
 constexpr int kScanBatchSize = 20;
 
@@ -296,6 +298,85 @@ bool read_config(Config &out) {
   if (tr->get_string(32, buf, sizeof(buf) - 1, &len) || len >= sizeof(buf)) return false;
   if (tr->sample(&z) || !z.snapshot_fresh || z.fault || a.snapshot_seq != z.snapshot_seq) return false;
   return parse_config(buf, len, out);
+}
+
+struct TransferPolicySnapshot {
+  bool valid = false;
+  bool auto_transfer = false;
+  bool transfer_hatched = true;
+  int32_t protect = 0;
+  uint32_t keep_iv = 0;
+  std::vector<int32_t> keep_ids;
+};
+
+bool read_transfer_policy(TransferPolicySnapshot &out) {
+  out = TransferPolicySnapshot{};
+  const auto *tr = static_cast<const PgrRuntimeTransportApi *>(pgrazor_runtime_transport_api(1));
+  if (!tr) return false;
+  PgrRuntimeTransportSample a{}, z{};
+  static char text[10001];
+  uint32_t len = 0;
+  int allowed = 0, hatched = 1;
+  int32_t protect = 0;
+  if (tr->sample(&a) || !a.snapshot_fresh || a.fault) return false;
+  if (tr->get_bool(5, &allowed) || tr->get_bool(44, &hatched) ||
+      tr->get_int(8, &protect) || protect < 0 || protect > 16383) return false;
+  std::set<int> keep;
+  if (tr->get_string(4, text, sizeof(text) - 1, &len) || len >= sizeof(text) ||
+      !pgr_evolve_transfer::species_list(text, len, keep)) return false;
+  uint32_t keep_iv = 0;
+  if (tr->get_string(25, text, sizeof(text) - 1, &len) == 0 && len < sizeof(text))
+    keep_iv = pgr_transfer_keep_iv_parse(text, len);
+  if (tr->sample(&z) || !z.snapshot_fresh || z.fault || a.snapshot_seq != z.snapshot_seq) return false;
+  out.valid = true;
+  out.auto_transfer = allowed != 0;
+  out.transfer_hatched = hatched != 0;
+  out.protect = protect;
+  out.keep_iv = keep_iv;
+  out.keep_ids.assign(keep.begin(), keep.end());
+  return true;
+}
+
+bool optional_bool(void *o, const char *name) {
+  try { return field<bool>(o, name, "System.Boolean"); } catch (...) { return false; }
+}
+
+bool optional_has_text(void *o, const char *name) {
+  try { return !read_str(field<void *>(o, name, "System.String")).empty(); } catch (...) { return false; }
+}
+
+bool is_held_by_game(void *pokemon, uint64_t id, void *buddy) {
+  if (optional_bool(pokemon, "favorite_")) return true;
+  if (optional_bool(pokemon, "isBad_") || optional_bool(pokemon, "isComponent_") ||
+      optional_bool(pokemon, "isFusion_") || optional_bool(pokemon, "isActivelyTraining_") ||
+      optional_bool(pokemon, "inEscrow_")) return true;
+  if (optional_has_text(pokemon, "deployedFortId_") || optional_has_text(pokemon, "deployedStationId_")) return true;
+  try { if (field<int64_t>(pokemon, "tradedTimeMs_", "System.Int64") != 0) return true; } catch (...) {}
+  if (buddy) {
+    try {
+      uint64_t lookup = id;
+      void *args[] = {&lookup};
+      if (boxed<bool>(call(buddy, "GetIsBuddy", 1, args), "System.Boolean")) return true;
+    } catch (...) {}
+  }
+  return false;
+}
+
+bool kept_by_transfer_policy(const TransferPolicySnapshot &tp, uint64_t id, void *pokemon,
+                             const PgrTransferFactsOut &facts, uint64_t owner, void *buddy) {
+  if (!tp.valid) return false;
+  if (is_held_by_game(pokemon, id, buddy)) return true;
+  if (!tp.transfer_hatched && optional_bool(pokemon, "hatchedFromEgg_")) return true;
+  const auto *policy = static_cast<const PgrTransferApi *>(pgrazor_transfer_policy_api(1));
+  if (!policy || !policy->decide) return false;
+  PgrTransferInput input{1, sizeof(input), facts.attack, facts.defense, facts.stamina, facts.species,
+                         uint32_t(tp.protect), facts.known, facts.flags, 0,
+                         uint32_t(tp.keep_ids.size()), tp.keep_iv, tp.keep_ids.data()};
+  if (policy->decide(&input) != 0) return true;
+  char why[96]{};
+  if (pgr_level_keep && pgr_level_keep(pokemon, tp.keep_iv, facts.species, owner, why, sizeof(why)) > 0) return true;
+  if (pgr_pvp_keep && pgr_pvp_keep(pokemon, facts.attack, facts.defense, facts.stamina, facts.species, owner, why, sizeof(why)) > 0) return true;
+  return false;
 }
 
 void ensure_init(const PgrSharedMetadataOutput *md) {
@@ -576,7 +657,7 @@ struct StorageScan {
   uint64_t token = 0;
   bool auto_mode = false;
   int trainer_level = 0;
-  Root rows, gm;
+  Root rows, gm, buddy;
   int total = 0, index = 0, errors = 0, consecutive = 0;
   bool finished = false;
 };
@@ -684,8 +765,11 @@ void poll_set_tags(uint64_t now) {
 
 void queue_matches(const Config &cfg, uint64_t caught_id, void *pokemon, void *gm,
                    const PgrTransferFactsOut *facts, uint64_t owner, bool stored,
-                   bool silent, int trainer_level) {
+                   bool silent, int trainer_level,
+                   bool keep_only = false, bool is_kept = true,
+                   bool remove_stale_when_unkept = false) {
     if (g_state.queued.count(caught_id)) return;
+    if (keep_only && !is_kept && !remove_stale_when_unkept) return;
     Facts f;
     f.attack = facts->attack;
     f.defense = facts->defense;
@@ -741,7 +825,7 @@ void queue_matches(const Config &cfg, uint64_t caught_id, void *pokemon, void *g
       f.can_power_up = check_can_power_up(f.level_half, lv, f.power_up_known);
     }
 
-    auto desired = evaluate_tags(cfg, f);
+    auto desired = (keep_only && !is_kept) ? std::vector<TagSpec>{} : evaluate_tags(cfg, f);
     std::vector<std::string> desired_keys;
     desired_keys.reserve(desired.size());
     for (const auto &spec : desired) desired_keys.push_back(normalize(spec.name));
@@ -856,7 +940,9 @@ void watch_new_pokemon(Config cfg, uint64_t tid, uint64_t now) {
 
   const auto *api = static_cast<const PgrTransferFactsApi *>(pgrazor_transfer_facts_api(PGR_TF_API_VERSION));
   if (!api || !api->inspect) return;
-  Root gm;
+  TransferPolicySnapshot tp;
+  if (!read_transfer_policy(tp)) return;
+  Root gm, buddy;
   int trainer_level = 0;
   cfg.country.clear();
   int queued_now = 0;
@@ -867,6 +953,7 @@ void watch_new_pokemon(Config cfg, uint64_t tid, uint64_t now) {
     if (!gm) {
       gm = resolve_service("", "IGameMasterData");
       if (!gm) break;
+      try { buddy = resolve_service("Niantic.Holoholo.Buddy", "IBuddyPokemonService"); } catch (...) {}
       trainer_level = read_trainer_level();
     }
     uint64_t lookup = id;
@@ -884,11 +971,12 @@ void watch_new_pokemon(Config cfg, uint64_t tid, uint64_t now) {
     req.caught_id = id;
     req.pokemon = pk.get();
     req.gm = gm.get();
-    req.protect = 8191;
+    req.protect = uint32_t(tp.protect) | PGR_TF_PROTECT_SIZE;
     PgrTransferFactsOut facts{};
     if (api->inspect(&req, &facts) == PGR_TF_VALID) {
+      const bool kept = kept_by_transfer_policy(tp, id, pk.get(), facts, tid, buddy.get());
       const size_t before = g_state.queue.size();
-      queue_matches(cfg, id, pk.get(), gm.get(), &facts, tid, false, false, trainer_level);
+      queue_matches(cfg, id, pk.get(), gm.get(), &facts, tid, false, false, trainer_level, true, kept, false);
       if (g_state.queue.size() > before) {
         __android_log_print(ANDROID_LOG_INFO, "PGRazorAutoTag",
                             "bag-watch queued #%d (%llu)", facts.species,
@@ -907,6 +995,7 @@ void finish_scan(const char *message) {
   bool was_auto = scan.auto_mode;
   scan.rows.reset();
   scan.gm.reset();
+  scan.buddy.reset();
   scan.finished = true;
   if (was_auto) {
     g_state.next_auto_scan_ms = clock_ms() + kAutoScanIntervalMs;
@@ -917,6 +1006,8 @@ void finish_scan(const char *message) {
 }
 
 void scan_storage(Config cfg, uint64_t tid) {
+  TransferPolicySnapshot tp;
+  if (!read_transfer_policy(tp)) return;
   if (!scan.rows) {
     Root bag = resolve_service("Niantic.Holoholo", "IPokemonBag");
     require(bool(bag), "Storage unavailable");
@@ -926,6 +1017,7 @@ void scan_storage(Config cfg, uint64_t tid) {
     require(n > 0 && n <= 30000, "Storage count unavailable");
     scan.gm = resolve_service("", "IGameMasterData");
     require(bool(scan.gm), "Game master unavailable");
+    try { scan.buddy = resolve_service("Niantic.Holoholo.Buddy", "IBuddyPokemonService"); } catch (...) {}
     scan.trainer_level = read_trainer_level();
     Root rows(fn<void *(*)(void *, uintptr_t)>(dl_exp("array_new"))(cls("Holoholo.Rpc", "PokemonProto"), n));
     require(bool(rows), "Storage snapshot unavailable");
@@ -957,10 +1049,12 @@ void scan_storage(Config cfg, uint64_t tid) {
     req.caught_id = field<uint64_t>(pk.get(), "id_", "System.UInt64");
     req.pokemon = pk.get();
     req.gm = scan.gm.get();
-    req.protect = 8191;
+    req.protect = uint32_t(tp.protect) | PGR_TF_PROTECT_SIZE;
     PgrTransferFactsOut facts{};
     require(api->inspect(&req, &facts) == PGR_TF_VALID, "Cannot read stored Pokémon");
-    queue_matches(cfg, req.caught_id, pk.get(), req.gm, &facts, tid, true, scan.auto_mode, scan.trainer_level);
+    const bool kept = kept_by_transfer_policy(tp, req.caught_id, pk.get(), facts, tid, scan.buddy.get());
+    queue_matches(cfg, req.caught_id, pk.get(), req.gm, &facts, tid, true, scan.auto_mode, scan.trainer_level,
+                  true, kept, true);
     if (!scan.auto_mode && scan.index % 100 == 0) {
       emit_status("storage", "Checked " + std::to_string(scan.index) + " / " + std::to_string(scan.total));
     }

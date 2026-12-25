@@ -115,12 +115,20 @@ int main() {
   auto st_unk = evaluate_tags(hcfg, hundo);
   assert(has_tag(st_unk, "100 IV") && !has_tag(st_unk, "Shundo - Tradable") && !has_tag(st_unk, "Shundo - Non Tradable"));
 
-  // 4. Multiples of 10 IV tiers: 80+ IV (12/12/12 = 36/45 = 80%), 0% IV nundo.
+  // 4. IV tiers respect keep_iv_pct (90% default skips 80+ IV; 80% tags 80+ IV; 0% tags 10+..90+ IV), plus 0% IV nundo.
   Facts f80;
   f80.attack = 12; f80.defense = 12; f80.stamina = 12;
-  auto t80 = evaluate_tags(cfg, f80);
+  assert(!has_tag(evaluate_tags(cfg, f80), "80+ IV"));
+  Config cfg80 = cfg;
+  cfg80.keep_iv_pct = 80;
+  auto t80 = evaluate_tags(cfg80, f80);
   assert(has_tag(t80, "80+ IV"));
   assert(!has_tag(t80, "70+ IV"));
+  Config cfg0 = cfg;
+  cfg0.keep_iv_pct = 0;
+  Facts f15;
+  f15.attack = 2; f15.defense = 2; f15.stamina = 3; // 15%
+  assert(has_tag(evaluate_tags(cfg0, f15), "10+ IV"));
 
   Facts nundo;
   nundo.attack = 0; nundo.defense = 0; nundo.stamina = 0;
@@ -149,13 +157,34 @@ int main() {
   assert(sanitize_country("  India  ", 9) == "India");
   assert(sanitize_country("A\nB", 3).empty());
 
-  // 8. PvP tier boundaries + user keep_rank > 100.
+  // 8. PvP tier boundaries respect keep_rank (including disabled leagues = 0).
+  assert(pvp_tier_tag("GL", 1, 0).empty());
+  assert(pvp_tier_tag("GL", 1, 10) == "GL Top 10");
+  assert(pvp_tier_tag("GL", 11, 10).empty());
   assert(pvp_tier_tag("GL", 1, 50) == "GL Top 10");
   assert(pvp_tier_tag("UL", 11, 50) == "UL Top 25");
   assert(pvp_tier_tag("GL", 50, 50) == "GL Top 50");
-  assert(pvp_tier_tag("UL", 99, 50) == "UL Top 100");
+  assert(pvp_tier_tag("UL", 99, 50).empty());
+  assert(pvp_tier_tag("UL", 99, 100) == "UL Top 100");
   assert(pvp_tier_tag("GL", 120, 150) == "GL Top 150");
   assert(pvp_tier_tag("GL", 120, 50).empty());
+
+  // Stale lower-tier IV and higher-rank PvP tags stay in managed_tag_keys for cleanup.
+  Config cleanup_cfg = cfg;
+  cleanup_cfg.enabled = true;
+  cleanup_cfg.mask = RULE_IV_TIERS | RULE_PVP;
+  cleanup_cfg.keep_iv_pct = 90;
+  cleanup_cfg.pvp_keep_rank[0] = 10;
+  cleanup_cfg.pvp_keep_rank[1] = 0;
+  cleanup_cfg.pvp_keep_rank[2] = 0;
+  Facts cleanup_f{};
+  cleanup_f.species = 25;
+  cleanup_f.attack = 12; cleanup_f.defense = 12; cleanup_f.stamina = 12;
+  auto cleanup_keys = managed_tag_keys(cleanup_cfg, cleanup_f, true);
+  auto has_ck = [&](const std::string &k) {
+    return std::find(cleanup_keys.begin(), cleanup_keys.end(), normalize(k)) != cleanup_keys.end();
+  };
+  assert(has_ck("40+ IV") && has_ck("80+ IV") && has_ck("GL Top 25") && has_ck("UL Top 100"));
 
   // 9. Eggs are never auto-tagged.
   cfg.enabled = true;

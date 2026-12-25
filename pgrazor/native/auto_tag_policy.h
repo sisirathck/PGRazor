@@ -302,7 +302,7 @@ inline void add_unique_key(std::vector<std::string> &out, const Config &cfg, con
 }
 
 inline std::string pvp_tier_tag(const char *league, int rank, int keep_rank) {
-  if (rank <= 0) return {};
+  if (rank <= 0 || keep_rank <= 0 || rank > keep_rank) return {};
   char buf[24];
   if (rank <= 10) {
     std::snprintf(buf, sizeof(buf), "%s Top 10", league);
@@ -320,11 +320,8 @@ inline std::string pvp_tier_tag(const char *league, int rank, int keep_rank) {
     std::snprintf(buf, sizeof(buf), "%s Top 100", league);
     return buf;
   }
-  if (keep_rank > 0 && rank <= keep_rank) {
-    std::snprintf(buf, sizeof(buf), "%s Top %d", league, keep_rank);
-    return buf;
-  }
-  return {};
+  std::snprintf(buf, sizeof(buf), "%s Top %d", league, keep_rank);
+  return buf;
 }
 
 // Compute every applicable tag for a Pokemon. Does not affect transfer decisions.
@@ -349,7 +346,8 @@ inline std::vector<TagSpec> evaluate_tags(const Config &cfg, const Facts &f) {
       if (is_untradable_permanent(f)) add_unique(out, seen, "Shundo - Non Tradable", "Red");
       else add_unique(out, seen, "Shundo - Tradable", "Red");
     }
-    if ((cfg.mask & RULE_IV_TIERS) && sum < 45 && iv_pct >= 10) {
+    const int min_iv = std::max(10, cfg.keep_iv_pct);
+    if ((cfg.mask & RULE_IV_TIERS) && sum < 45 && iv_pct >= min_iv) {
       const int bucket = (iv_pct / 10) * 10;
       char buf[16];
       std::snprintf(buf, sizeof(buf), "%d+ IV", bucket);

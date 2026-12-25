@@ -1582,7 +1582,7 @@ public final class AutomationManagerDialog {
             String loc = Control.autoTagCurrentCountry();
             String last = AutomationManager.autoTagStatus();
             StringBuilder note = new StringBuilder();
-            note.append(tags.create?"Dynamically adds/removes managed tags every minute while AM runs.":"Dynamically updates existing managed tags every minute while AM runs.");
+            note.append(tags.create?"Dynamically adds/removes managed tags on kept Pokémon every 15 min while AM runs.":"Dynamically updates existing managed tags on kept Pokémon every 15 min while AM runs.");
             if (locOn) {
                 note.append(" Location: ").append(loc.isEmpty() ? "resolving…" : loc).append('.');
             }

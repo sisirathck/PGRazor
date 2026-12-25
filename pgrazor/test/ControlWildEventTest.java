@@ -23,7 +23,7 @@ public final class ControlWildEventTest {
         }
         check(Control.autoThrow()&&Control.autoThrowOnMap());
         check(!Control.vgpOverlay()&&!Control.vgpStatusOverlay()&&!Control.vgpEnabled());
-        check(Control.transferProtect()==12111&&Control.transferKeepLevel()==35);
+        check(Control.transferProtect()==12107&&Control.transferKeepLevel()==35);
         check(Control.pvpKeep(0)&&Control.pvpKeep(1)&&Control.pvpKeep(2)&&Control.pvpRank(0)==10&&Control.pvpRank(1)==10&&Control.pvpRank(2)==10);
         Control.setAutoThrow(false);Control.setAutoThrowOnMap(false);Control.setAreaCatch(0);Control.setRadiusSpin(false);
         java.util.Properties split=new java.util.Properties();split.setProperty("smartCatchPremium","true");split.setProperty("smartCatchPremiumIv","false");

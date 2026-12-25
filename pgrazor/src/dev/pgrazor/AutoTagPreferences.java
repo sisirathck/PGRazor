@@ -7,8 +7,8 @@ import java.util.Properties;
  *
  * <p>Persisted under dedicated {@code automationManagerAutoTag*} keys so standalone transfer rules
  * remain untouched. Every rule (including {@link #RULE_LOCATION} for country tagging) is checked
- * by default; the master switch {@link #enabled()} defaults to {@code false} until the user
- * enables auto-tagging.
+ * by default; the master switch {@link #enabled()} defaults to {@code true} until the user
+ * turns auto-tagging off.
  */
 public final class AutoTagPreferences {
     public static final int RULE_IV_TIERS   = 1 << 0;  // 90+ IV, 80+ IV, ..., 10+ IV
