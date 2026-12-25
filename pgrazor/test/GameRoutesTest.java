@@ -191,15 +191,46 @@ public final class GameRoutesTest {
         check(c.status().toLowerCase().contains("host"), "Host-unavailable status");
     }
 
-    private static void refusesOverActiveRoute() {
+    private static void refusesOverActiveRoute() throws Exception {
+        // Paused active Route is still refused until native unpause/cancel exists.
         long[] clock = {0, 0};
-        GameRoutesController c = new GameRoutesController(new MotionEngine(), () -> clock[0], () -> clock[1]);
+        MotionEngine engine = new MotionEngine(); engine.position(0, 0); engine.speed(30);
+        GameRoutesController c = new GameRoutesController(engine, () -> clock[0], () -> clock[1]);
         c.setReady(true);
-        c.acceptSnapshot(snap(STARTED)); // a game Route is already active
+        c.acceptSnapshot(snap("\"current\":{\"id\":\"A\",\"started\":true,\"paused\":true}"));
         c.start(2);
-        check(!c.running(), "Does not start over an active game Route");
+        check(!c.running(), "Does not start over a paused game Route");
         check(c.status().toLowerCase().contains("finish") || c.status().toLowerCase().contains("cancel"),
-            "Asks the user to finish or cancel first");
+            "Asks the user to finish or cancel paused route first");
+
+        // Far (>3 km) active Route is refused instead of walking across the city.
+        engine = new MotionEngine(); engine.position(0.05, 0.0); engine.speed(30);
+        c = new GameRoutesController(engine, () -> clock[0], () -> clock[1]);
+        c.setReady(true);
+        c.acceptSnapshot(snap(STARTED));
+        c.start(2);
+        check(!c.running() && c.status().contains("too far away"), "Refuses far active game Route: " + c.status());
+
+        // Nearby unpaused in-progress Route resumes from the nearest waypoint onward and completes.
+        String multi = "{\"routes\":[{\"id\":\"M\",\"name\":\"Mid\",\"reversible\":false,\"cooldownFinishMs\":0,"
+            + "\"points\":[[0.0,0.0],[0.004,0.0],[0.008,0.0]]}],"
+            + "\"current\":{\"id\":\"M\",\"started\":true,\"reversed\":false}}";
+        engine = new MotionEngine(); engine.position(0.004, 0.0); engine.speed(30);
+        c = new GameRoutesController(engine, () -> clock[0], () -> clock[1]);
+        c.setReady(true);
+        c.acceptSnapshot(multi);
+        c.start(1);
+        check(c.running() && c.status().startsWith("Resuming the active Route"), "Resumes nearby active Route: " + c.status());
+        check(engine.routeProgress().total == 2, "Resumes from nearest waypoint (2 remaining, not 3): " + engine.routeProgress().total);
+        stepUntilIdle(engine);
+        c.acceptSnapshot(multi.replace("\"reversed\":false", "\"reversed\":false,\"completedWalk\":true,\"inRangeOfEnd\":true"));
+        c.tick(true);
+        JSONObject cmd = lastCommand(c);
+        check(cmd != null && "complete".equals(cmd.optString("action")) && "M".equals(cmd.optString("id")),
+            "Completes resumed Route when eligible");
+        c.acceptSnapshot(multi.replace("\"started\":true,\"reversed\":false", "\"acquiredReward\":true"));
+        c.tick(true);
+        check(!c.running() && c.status().contains("Done"), "Finishes resumed Route after reward confirmation");
     }
 
     /** An async start request that the game never confirms times out without a blind retry. */

@@ -272,16 +272,37 @@ final class GameRoutesController {
             if(engine.walking) { status="Stop the current walk first."; return; }
             if(engine.speedKmh<=0) { status="Choose a walking speed first."; return; }
             if (hasCurrent && !current.acquiredReward) {
-                // Explicit Start can recover a completed walk that still needs its end/reward.
-                if(current.started && current.completedWalk && !current.paused && !current.isCompleting) {
-                    for(RouteInfo r:routes) if(r.id.equals(current.id)) {
-                        maxCompletions=max<=0?DEFAULT_MAX_COMPLETIONS:Math.min(max,MAX_COMPLETIONS_CAP);
-                        pending.clear();completions=0;visited.clear();running=true;selectedId=r.id;selectedReversed=current.reversed;
+                // Explicit Start can resume a nearby unpaused active Route (completed or in progress).
+                if (current.started && !current.paused && !current.isCompleting) {
+                    RouteInfo match = routeById(current.id);
+                    if (match != null && match.points != null && match.points.length > 0) {
+                        double[][] pts = current.reversed ? reversed(match.points) : copy(match.points);
+                        int startIdx = current.completedWalk ? pts.length - 1 : nearestPointIndex(pts);
+                        double d = distance(pts[startIdx]);
+                        if (d > MAX_START_M) {
+                            status = String.format(java.util.Locale.US,
+                                "Active game Route is too far away (%.1f km). Finish or cancel it in game first.", d / 1000.0);
+                            return;
+                        }
+                        maxCompletions = max <= 0 ? DEFAULT_MAX_COMPLETIONS : Math.min(max, MAX_COMPLETIONS_CAP);
+                        pending.clear(); completions = 0; visited.clear(); running = true;
+                        selectedId = match.id; selectedReversed = current.reversed;
                         resetMateoState();
-                        selectedPoints=current.reversed?reversed(r.points):copy(r.points);
-                        if(!issueWalk(new double[][]{selectedPoints[selectedPoints.length-1]})){halt("Could not reach the Route endpoint.");return;}
-                        phase=Phase.TRAVERSE;status="Returning to the completed Route's endpoint…";return;
+                        selectedPoints = pts;
+                        double[][] remaining = current.completedWalk
+                            ? new double[][]{pts[pts.length - 1]}
+                            : java.util.Arrays.copyOfRange(pts, startIdx, pts.length);
+                        if (!issueWalk(remaining)) { halt("Could not resume the active Route."); return; }
+                        phase = Phase.TRAVERSE;
+                        status = current.completedWalk
+                            ? "Returning to the completed Route's endpoint…"
+                            : "Resuming the active Route…";
+                        return;
                     }
+                }
+                if (current.paused) {
+                    status = "A game Route is paused in game. Finish or cancel it in game first.";
+                    return;
                 }
                 status = "A game Route is already active. Finish or cancel it first."; return;
             }
@@ -587,6 +608,16 @@ final class GameRoutesController {
             out[i][0] = lat; out[i][1] = lon;
         }
         return out;
+    }
+
+    private int nearestPointIndex(double[][] pts) {
+        int best = 0;
+        double bestD = distance(pts[0]);
+        for (int i = 1; i < pts.length; i++) {
+            double d = distance(pts[i]);
+            if (d < bestD) { bestD = d; best = i; }
+        }
+        return best;
     }
 
     private double distance(double[] p) {
