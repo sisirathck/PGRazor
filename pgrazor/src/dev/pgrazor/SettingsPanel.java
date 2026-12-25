@@ -87,7 +87,7 @@ final class SettingsPanel {
     private Button evolveTransferStages, evolveTransferMaxCandy, evolveTransferMode, evolveTransferList;
     // Boolean settings use proper switches.
     private Switch skipTeleportSwitch;
-    private Switch idleWalkSwitch, locationSwitch, vgpSwitch, joystickSwitch, cooldownSwitch, localTimeSwitch, encounterCounterSwitch, encounterOverlaySwitch, spawnSwitch, autoTransferSwitch,
+    private Switch idleWalkSwitch, locationSwitch, vgpSwitch, joystickSwitch, cooldownSwitch, localTimeSwitch, encounterCounterSwitch, encounterOverlaySwitch, spawnSwitch, autoTransferSwitch, transferHatchedSwitch,
         quickSpinSwitch, bulkTransferSwitch, radiusSpinSwitch, showRewardsSwitch, berrySwitch, quickSummarySwitch, catchPreviewSwitch, luckyEggSwitch, starPieceSwitch, curveSwitch, alwaysHitSwitch, arSwitch, blockNonShinySwitch, transferOverlaySwitch, catchChanceSwitch, autoBallSwitch, autoThrowSwitch, autoThrowMapSwitch, skipCutscenesSwitch, friendEggSwitch, concealUsernameSwitch, routeGiftSwitch,
         batteryResSwitch, batteryFpsSwitch, batteryQualitySwitch, batteryWorldSwitch, proximityPocketSwitch, amoledIconSwitch, amoledResetSwitch;
     private Button autoBallTarget, berryPriority, areaCatch;
@@ -762,6 +762,8 @@ final class SettingsPanel {
         LinearLayout txC = group(transfer, "Transfer on catch");
         autoTransferSwitch = switchRow(txC, "Transfer new catches"); autoTransferSwitch.setChecked(Control.autoTransferEnabled());
         autoTransferSwitch.setOnCheckedChangeListener((v,checked) -> { if(checked==Control.autoTransferEnabled())return; Control.setAutoTransferEnabled(autoTransferSwitch.isChecked()); host.refresh(); });
+        transferHatchedSwitch = switchRow(txC, "Apply for hatched eggs"); transferHatchedSwitch.setChecked(Control.transferHatchedEnabled());
+        transferHatchedSwitch.setOnCheckedChangeListener((v,checked) -> { if(checked==Control.transferHatchedEnabled())return; Control.setTransferHatchedEnabled(checked); host.refresh(); });
         keepIvRow(txC);
         keepLevelRow(txC);
         caption(txC, "Catches at or above the IV cutoff are kept; the rest are transferred. Drag the slider or type a value from 0 to 100. A level from 1 to 50 also keeps every catch at or above that level; 0 turns it off. Transfers are permanent. Favorites and unknown data are always kept.");
@@ -1588,6 +1590,7 @@ final class SettingsPanel {
         for(CheckBox box:vgpChoices)SettingsUi.enabled(box,Control.vgpOverlay());
         SettingsUi.enabled(vgpStatusToggle,Control.vgpOverlay());
         SettingsUi.enabled(vgpCooldownStop,Control.vgpOverlay());SettingsUi.enabled(vgpTimer,Control.vgpOverlay());smartRefresh.run();
+        if(transferHatchedSwitch!=null)SettingsUi.enabled((View)transferHatchedSwitch.getParent(),Control.autoTransferEnabled());
         for(CheckBox box:transferProtection)SettingsUi.enabled(box,Control.autoTransferEnabled());
         SettingsUi.enabled(transferKeepList,Control.autoTransferEnabled());
         if(transferKeepIvRow!=null)SettingsUi.enabled(transferKeepIvRow,Control.autoTransferEnabled());
@@ -1648,6 +1651,7 @@ final class SettingsPanel {
     private void refreshTransfer() {
         status(quickSummaryStatus,Control.quickSummaryStatus());
         autoTransferSwitch.setChecked(Control.autoTransferEnabled());
+        if(transferHatchedSwitch!=null)transferHatchedSwitch.setChecked(Control.transferHatchedEnabled());
         showKeepIv(false);showKeepLevel(false);
         for(int i=0;i<transferProtection.length;i++)transferProtection[i].setChecked((Control.transferProtect()&(1<<i))!=0);
         for(int i=0;i<3;i++){pvpKeep[i].setChecked(Control.pvpKeep(i));set(pvpRank[i],"Top "+Control.pvpRank(i));pvpRank[i].setEnabled(Control.pvpKeep(i));}

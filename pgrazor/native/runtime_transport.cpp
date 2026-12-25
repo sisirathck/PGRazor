@@ -144,6 +144,7 @@ constexpr bool kGuardedBool[PGR_TRANSPORT_BOOLS] = {
   false,                                                                // 41 (managerPaused)
   true,                                                                 // 42 (gymTodayRequested)
   false,                                                                // 43 (raidPremiumCatch: user setting, not a guarded readiness flag)
+  false,                                                                // 44 (transferHatchedEnabled: user setting, not a guarded readiness flag)
 };
 
 // --- little-endian frame accessors (the wire is LE; ARM64 is LE, so these are plain loads/stores) ---------

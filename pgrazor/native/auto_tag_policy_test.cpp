@@ -89,13 +89,31 @@ int main() {
   hundo.species=150;
   hundo.attack = 15; hundo.defense = 15; hundo.stamina = 15;
   hundo.flags = PGR_TF_FLAG_DYNAMAX | PGR_TF_FLAG_SHADOW | PGR_TF_FLAG_RAID | PGR_TF_FLAG_RARE;
-  auto htags = evaluate_tags(cfg, hundo);
+  Config hcfg = cfg;
+  hcfg.mask |= RULE_HUNDO;
+  auto htags = evaluate_tags(hcfg, hundo);
   assert(has_tag(htags, "100 IV"));
   assert(!has_tag(htags, "90+ IV"));
   assert(has_tag(htags, "Dynamax"));
   assert(has_tag(htags, "Shadow"));
   assert(has_tag(htags, "Raid"));
   assert(has_tag(htags, "Legendary"));
+  // With RULE_HUNDO off and RULE_IV_TIERS on, 15/15/15 does not emit 100 IV or 90+ IV.
+  auto htags_off = evaluate_tags(cfg, hundo);
+  assert(!has_tag(htags_off, "100 IV"));
+  assert(!has_tag(htags_off, "90+ IV"));
+  // Shundo tags depend on trade_known and permanent blockers.
+  hcfg.mask = RULE_HUNDO | RULE_SHUNDO;
+  hundo.flags = PGR_TF_FLAG_SHINY;
+  hundo.trade_known = true;
+  auto st_ok = evaluate_tags(hcfg, hundo);
+  assert(has_tag(st_ok, "100 IV") && has_tag(st_ok, "Shundo - Tradable") && !has_tag(st_ok, "Shundo - Non Tradable"));
+  hundo.flags |= PGR_TF_FLAG_SHADOW;
+  auto st_no = evaluate_tags(hcfg, hundo);
+  assert(has_tag(st_no, "100 IV") && has_tag(st_no, "Shundo - Non Tradable") && !has_tag(st_no, "Shundo - Tradable"));
+  hundo.trade_known = false;
+  auto st_unk = evaluate_tags(hcfg, hundo);
+  assert(has_tag(st_unk, "100 IV") && !has_tag(st_unk, "Shundo - Tradable") && !has_tag(st_unk, "Shundo - Non Tradable"));
 
   // 4. Multiples of 10 IV tiers: 80+ IV (12/12/12 = 36/45 = 80%), 0% IV nundo.
   Facts f80;
@@ -152,7 +170,7 @@ int main() {
   f.cp = 2500;
   assert(has_tag(evaluate_tags(cfg, f), "Gym"));
 
-  // 11. Trade eligibility (permanent blockers only) + Special Trade + Meltan/Melmetal + Zygarde/Eternatus.
+  // 11. Trade eligibility (permanent blockers only) + Can be traded - Special + Meltan/Melmetal + Zygarde/Eternatus.
   cfg.mask = RULE_TRADABLE | RULE_SPECIAL_TRADE | RULE_EVOLVE | RULE_CANT_EVOLVE | RULE_MAXED;
   Facts normal;
   normal.species = 25;
@@ -162,7 +180,7 @@ int main() {
   normal.power_up_known = true;
   normal.can_power_up = true;
   auto nt = evaluate_tags(cfg, normal);
-  assert(has_tag(nt, "Tradable") && !has_tag(nt, "Untradable") && !has_tag(nt, "Special Trade"));
+  assert(has_tag(nt, "Can be traded - Regular") && !has_tag(nt, "Untradable") && !has_tag(nt, "Can be traded - Special"));
   assert(has_tag(nt, "evolve") && !has_tag(nt, "Can't evolve") && !has_tag(nt, "Maxed"));
 
   // Evolving swaps evolve -> Can't evolve, and maxing adds Maxed.
@@ -171,39 +189,39 @@ int main() {
   auto evolved = evaluate_tags(cfg, normal);
   assert(!has_tag(evolved, "evolve") && has_tag(evolved, "Can't evolve") && has_tag(evolved, "Maxed"));
 
-  // Permanent blockers mark Untradable and suppress Special Trade.
+  // Permanent blockers mark Untradable and suppress Can be traded - Special.
   Facts traded = normal;
   traded.already_traded = true;
   traded.flags = PGR_TF_FLAG_SHINY;
   auto tt = evaluate_tags(cfg, traded);
-  assert(has_tag(tt, "Untradable") && !has_tag(tt, "Tradable") && !has_tag(tt, "Special Trade"));
+  assert(has_tag(tt, "Untradable") && !has_tag(tt, "Can be traded - Regular") && !has_tag(tt, "Can be traded - Special"));
 
   Facts shadow = normal;
   shadow.flags = PGR_TF_FLAG_SHADOW | PGR_TF_FLAG_BACKGROUND;
   assert(has_tag(evaluate_tags(cfg, shadow), "Untradable"));
-  assert(!has_tag(evaluate_tags(cfg, shadow), "Special Trade"));
+  assert(!has_tag(evaluate_tags(cfg, shadow), "Can be traded - Special"));
 
   Facts purified = normal;
   purified.is_purified = true;
   auto pt = evaluate_tags(cfg, purified);
-  assert(has_tag(pt, "Tradable") && has_tag(pt, "Special Trade"));
+  assert(has_tag(pt, "Can be traded - Regular") && has_tag(pt, "Can be traded - Special"));
 
   Facts meltan = normal;
   meltan.species = 808;
   meltan.is_mythical = true;
   meltan.mythical_known = true;
   auto mt = evaluate_tags(cfg, meltan);
-  assert(has_tag(mt, "Tradable") && has_tag(mt, "Special Trade"));
+  assert(has_tag(mt, "Can be traded - Regular") && has_tag(mt, "Can be traded - Special"));
 
   Facts mew = meltan;
   mew.species = 151;
   auto mewt = evaluate_tags(cfg, mew);
-  assert(has_tag(mewt, "Untradable") && !has_tag(mewt, "Special Trade"));
+  assert(has_tag(mewt, "Untradable") && !has_tag(mewt, "Can be traded - Special"));
 
   Facts zygarde = normal;
   zygarde.species = 718;
   assert(has_tag(evaluate_tags(cfg, zygarde), "Untradable"));
-  assert(!has_tag(evaluate_tags(cfg, zygarde), "Special Trade"));
+  assert(!has_tag(evaluate_tags(cfg, zygarde), "Can be traded - Special"));
 
   Facts eternatus = normal;
   eternatus.species = 890;
@@ -221,19 +239,19 @@ int main() {
   Facts unknown;
   unknown.species = 25;
   auto unk_tags = evaluate_tags(cfg, unknown);
-  assert(!has_tag(unk_tags, "Tradable") && !has_tag(unk_tags, "Untradable"));
+  assert(!has_tag(unk_tags, "Can be traded - Regular") && !has_tag(unk_tags, "Untradable"));
   assert(!has_tag(unk_tags, "Can't evolve") && !has_tag(unk_tags, "Maxed"));
   auto unk_keys = managed_tag_keys(cfg, unknown, false);
   assert(unk_keys.empty());
 
   // Known facts produce normalized removable keys respecting aliases and enabled rules only.
-  cfg.names["Tradable"] = "TradeOK";
+  cfg.names["Can be traded - Regular"] = "TradeOK";
   cfg.names["Can't evolve"] = "FinalStage";
   auto keys = managed_tag_keys(cfg, normal, false);
   auto has_key = [&](const std::string &k) {
     return std::find(keys.begin(), keys.end(), normalize(k)) != keys.end();
   };
-  assert(has_key("TradeOK") && has_key("Untradable") && has_key("Special Trade"));
+  assert(has_key("TradeOK") && has_key("Untradable") && has_key("Can be traded - Special"));
   assert(has_key("evolve") && has_key("FinalStage") && has_key("Maxed"));
   assert(!has_key("Shiny") && !has_key("Japan"));
 

@@ -11,7 +11,7 @@ import java.util.Properties;
  * enables auto-tagging.
  */
 public final class AutoTagPreferences {
-    public static final int RULE_IV_TIERS   = 1 << 0;  // 100 IV, 90+ IV, 80+ IV, ..., 10+ IV
+    public static final int RULE_IV_TIERS   = 1 << 0;  // 90+ IV, 80+ IV, ..., 10+ IV
     public static final int RULE_NUNDO      = 1 << 1;  // 0% IV
     public static final int RULE_LEVEL      = 1 << 2;  // Lv <keepLevel>+
     public static final int RULE_PVP        = 1 << 3;  // GL/UL/ML Top 10 / 25 / 50 / 100
@@ -30,11 +30,13 @@ public final class AutoTagPreferences {
     public static final int RULE_GYM        = 1 << 16; // Gym
     public static final int RULE_LOCATION   = 1 << 17; // Country tag (default ON)
     public static final int RULE_HATCHED       = 1 << 23; // Hatched
-    public static final int RULE_TRADABLE      = 1 << 24; // Tradable / Untradable (permanent blockers)
-    public static final int RULE_SPECIAL_TRADE = 1 << 25; // Special Trade
+    public static final int RULE_TRADABLE      = 1 << 24; // Can be traded - Regular / Untradable (permanent blockers)
+    public static final int RULE_SPECIAL_TRADE = 1 << 25; // Can be traded - Special
     public static final int RULE_CANT_EVOLVE   = 1 << 26; // Can't evolve (swaps with evolve)
     public static final int RULE_MAXED         = 1 << 27; // Maxed out (no power-up available)
-    public static final int RULE_ALL           = (1 << 28) - 1;
+    public static final int RULE_HUNDO         = 1 << 28; // 100 IV (15/15/15)
+    public static final int RULE_SHUNDO        = 1 << 29; // Shundo - Tradable / Shundo - Non Tradable
+    public static final int RULE_ALL           = (1 << 30) - 1;
 
     public static final int DEFAULT_GYM_MIN_CP = 2000;
     public static final int MIN_GYM_CP = 100;
@@ -51,11 +53,11 @@ public final class AutoTagPreferences {
         RULE_RAID, RULE_RESEARCH, RULE_RARE,
         RULE_BACKGROUND, RULE_COSTUME, RULE_EVENT, RULE_SIZE,
         RULE_EVOLVE, RULE_GYM, RULE_LOCATION, 1<<18, 1<<19, 1<<20, 1<<21, 1<<22, RULE_HATCHED,
-        RULE_TRADABLE, RULE_SPECIAL_TRADE, RULE_CANT_EVOLVE, RULE_MAXED
+        RULE_TRADABLE, RULE_SPECIAL_TRADE, RULE_CANT_EVOLVE, RULE_MAXED, RULE_HUNDO, RULE_SHUNDO
     };
 
     static final String[] RULE_LABELS = {
-        "IV tiers (100 IV, 90+ IV, 80+ IV…)",
+        "IV tiers (90+ IV, 80+ IV…)",
         "0% IV (nundo)",
         "Keep level (Lv N+)",
         "PvP ranks (GL/UL/ML Top 10/25/50/100)",
@@ -73,12 +75,14 @@ public final class AutoTagPreferences {
         "Can evolve (evolve)",
         "Gym CP threshold (Gym)",
         "Location (country)", "Mythical", "Ultra Beasts", "Mega-capable", "Primal-capable", "Mighty", "Hatched",
-        "Tradable / Untradable (permanent)", "Special Trade", "Can't evolve", "Maxed out (Maxed)"
+        "Can be traded - Regular / Untradable (permanent)", "Can be traded - Special", "Can't evolve", "Maxed out (Maxed)",
+        "100 IV (hundo)", "Shundo (Tradable / Non Tradable)"
     };
 
     static final String[] TAGS = {"Shiny","Shadow","Raid","Legendary","Mythical","Ultra Beasts",
         "Mega-capable","Primal-capable","Mighty","Research","Hatched","Dynamax","Gigantamax","BG","Costume",
-        "Event","XXL","XXS","evolve","Can't evolve","Maxed","Gym","Tradable","Untradable","Special Trade",
+        "Event","XXL","XXS","evolve","Can't evolve","Maxed","Gym","Can be traded - Regular","Untradable","Can be traded - Special",
+        "Shundo - Tradable","Shundo - Non Tradable",
         "0% IV","100 IV","90+ IV","80+ IV","70+ IV",
         "60+ IV","50+ IV","40+ IV","30+ IV","20+ IV","10+ IV","Lv","GL","UL","ML"};
     volatile boolean create = true;
@@ -110,6 +114,14 @@ public final class AutoTagPreferences {
                 String legacy=p.getProperty("automationManagerAutoTagName.#"+("evolve".equals(key)?"Evolve":"Gym"),"").trim();
                 if(!legacy.isEmpty() && !legacy.equals("#Evolve") && !legacy.equals("#Gym")) name=legacy;
             }
+            if(name.isEmpty() && "Can be traded - Regular".equals(key)){
+                String legacy=p.getProperty("automationManagerAutoTagName.Tradable","").trim();
+                if(!legacy.isEmpty() && !legacy.equals("Tradable")) name=legacy;
+            }
+            if(name.isEmpty() && "Can be traded - Special".equals(key)){
+                String legacy=p.getProperty("automationManagerAutoTagName.Special Trade","").trim();
+                if(!legacy.isEmpty() && !legacy.equals("Special Trade")) name=legacy;
+            }
             if(validName(name)) rename(key,name);
         }
         String en = p.getProperty(KEY_ENABLED);
@@ -122,7 +134,8 @@ public final class AutoTagPreferences {
                 if (parsed >= 0 && parsed <= RULE_ALL) {
                     if (parsed == 262143 && !p.containsKey("automationManagerAutoTagCreate")) mask = RULE_ALL;
                     else if (parsed == 8388607 && !p.containsKey("automationManagerAutoTagName.Hatched")) mask = RULE_ALL;
-                    else if (parsed == 16777215 && !p.containsKey("automationManagerAutoTagName.Tradable")) mask = RULE_ALL;
+                    else if (parsed == 16777215 && !p.containsKey("automationManagerAutoTagName.Tradable") && !p.containsKey("automationManagerAutoTagName.Can be traded - Regular")) mask = RULE_ALL;
+                    else if (parsed == 268435455 && !p.containsKey("automationManagerAutoTagName.Shundo - Tradable")) mask = RULE_ALL;
                     else mask = parsed;
                 }
             } catch (NumberFormatException ignored) {}
@@ -142,6 +155,8 @@ public final class AutoTagPreferences {
         for(String key:TAGS) p.setProperty("automationManagerAutoTagName."+key,label(key));
         p.remove("automationManagerAutoTagName.#Evolve");
         p.remove("automationManagerAutoTagName.#Gym");
+        p.remove("automationManagerAutoTagName.Tradable");
+        p.remove("automationManagerAutoTagName.Special Trade");
         p.setProperty(KEY_ENABLED, Boolean.toString(enabled));
         p.setProperty(KEY_MASK, Integer.toString(mask));
         p.setProperty(KEY_GYM_MIN_CP, Integer.toString(gymMinCp));

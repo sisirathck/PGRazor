@@ -101,9 +101,9 @@ void toast(const std::string &message){auto tr=transport();if(!tr)return;PgrRunt
 struct Settings {bool valid=false,on=false,keep_all=false,map=false;int32_t protect=2047;uint32_t keep_iv=0;std::vector<int32_t> keep;};
 Settings settings(bool lists){
  Settings s;auto tr=transport();if(!tr)return s;
- PgrRuntimeTransportSample a{},z{};static char text[10001];uint32_t n=0;int allowed=0,keep_all=0,active=0,ready=0,map=0;
+ PgrRuntimeTransportSample a{},z{};static char text[10001];uint32_t n=0;int allowed=0,keep_all=0,active=0,ready=0,map=0,hatched=0;
  if(tr->sample(&a)||!a.snapshot_fresh||a.fault)return s;
- if(tr->get_bool(5,&allowed)||tr->get_bool(35,&keep_all)||tr->get_int(8,&s.protect)||s.protect<0||s.protect>16383)return s;
+ if(tr->get_bool(5,&allowed)||tr->get_bool(35,&keep_all)||tr->get_bool(44,&hatched)||tr->get_int(8,&s.protect)||s.protect<0||s.protect>16383)return s;
  tr->get_bool(3,&active);tr->get_bool(16,&ready);tr->get_bool(38,&map);
  if(lists){
  std::set<int> keep;if(tr->get_string(4,text,sizeof(text)-1,&n)||n>=sizeof(text)||!pgr_evolve_transfer::species_list(text,n,keep))return s;
@@ -112,7 +112,7 @@ Settings settings(bool lists){
  if(tr->get_string(25,text,sizeof(text)-1,&n)==0&&n<sizeof(text))s.keep_iv=pgr_transfer_keep_iv_parse(text,n);
  }
  if(tr->sample(&z)||!z.snapshot_fresh||z.fault||a.snapshot_seq!=z.snapshot_seq)return s;
- s.valid=true;s.on=allowed&&active&&ready;s.keep_all=keep_all;s.map=map;return s;
+ s.valid=true;s.on=allowed&&active&&ready&&hatched;s.keep_all=keep_all;s.map=map;return s;
 }
 
 // The catch path's kept labels (encounter_host.cpp kept_label), for the policy's reason codes.

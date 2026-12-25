@@ -16,7 +16,7 @@
 namespace pgr_auto_tag {
 
 enum RuleBit : uint32_t {
-  RULE_IV_TIERS      = 1u << 0,   // 100 IV, 90+ IV, 80+ IV, ..., 10+ IV
+  RULE_IV_TIERS      = 1u << 0,   // 90+ IV, 80+ IV, ..., 10+ IV
   RULE_NUNDO         = 1u << 1,   // 0% IV (0/0/0)
   RULE_LEVEL         = 1u << 2,   // Lv <keepLevel>+
   RULE_PVP           = 1u << 3,   // GL/UL/ML Top 10 / 25 / 50 / 100 (or keepRank)
@@ -40,11 +40,13 @@ enum RuleBit : uint32_t {
   RULE_PRIMAL        = 1u << 21,
   RULE_MIGHTY        = 1u << 22,
   RULE_HATCHED       = 1u << 23,
-  RULE_TRADABLE      = 1u << 24,  // Tradable / Untradable (permanent blockers)
-  RULE_SPECIAL_TRADE = 1u << 25,  // Special Trade
+  RULE_TRADABLE      = 1u << 24,  // Can be traded - Regular / Untradable (permanent blockers)
+  RULE_SPECIAL_TRADE = 1u << 25,  // Can be traded - Special
   RULE_CANT_EVOLVE   = 1u << 26,  // Can't evolve (swaps with evolve)
   RULE_MAXED         = 1u << 27,  // Maxed (no power-up available)
-  RULE_ALL           = (1u << 28) - 1u
+  RULE_HUNDO         = 1u << 28,  // 100 IV (15/15/15)
+  RULE_SHUNDO        = 1u << 29,  // Shundo - Tradable / Shundo - Non Tradable
+  RULE_ALL           = (1u << 30) - 1u
 };
 
 constexpr int kDefaultGymMinCp = 2000;
@@ -340,15 +342,18 @@ inline std::vector<TagSpec> evaluate_tags(const Config &cfg, const Facts &f) {
     if ((cfg.mask & RULE_NUNDO) && sum == 0) {
       add_unique(out, seen, "0% IV", "Green");
     }
-    if (cfg.mask & RULE_IV_TIERS) {
-      if (sum == 45) {
-        add_unique(out, seen, "100 IV", "Red");
-      } else if (iv_pct >= 10) {
-        const int bucket = (iv_pct / 10) * 10;
-        char buf[16];
-        std::snprintf(buf, sizeof(buf), "%d+ IV", bucket);
-        add_unique(out, seen, buf, bucket >= 90 ? "Red" : bucket >= 80 ? "Orange" : "Yellow");
-      }
+    if ((cfg.mask & RULE_HUNDO) && sum == 45) {
+      add_unique(out, seen, "100 IV", "Red");
+    }
+    if ((cfg.mask & RULE_SHUNDO) && sum == 45 && (f.flags & PGR_TF_FLAG_SHINY) && f.trade_known) {
+      if (is_untradable_permanent(f)) add_unique(out, seen, "Shundo - Non Tradable", "Red");
+      else add_unique(out, seen, "Shundo - Tradable", "Red");
+    }
+    if ((cfg.mask & RULE_IV_TIERS) && sum < 45 && iv_pct >= 10) {
+      const int bucket = (iv_pct / 10) * 10;
+      char buf[16];
+      std::snprintf(buf, sizeof(buf), "%d+ IV", bucket);
+      add_unique(out, seen, buf, bucket >= 90 ? "Red" : bucket >= 80 ? "Orange" : "Yellow");
     }
   }
 
@@ -397,10 +402,10 @@ inline std::vector<TagSpec> evaluate_tags(const Config &cfg, const Facts &f) {
   if ((cfg.mask & RULE_GYM) && cfg.gym_min_cp > 0 && f.cp >= cfg.gym_min_cp) add_unique(out, seen, "Gym", "Green");
   if ((cfg.mask & RULE_TRADABLE) && f.trade_known) {
     if (is_untradable_permanent(f)) add_unique(out, seen, "Untradable", "Red");
-    else add_unique(out, seen, "Tradable", "Green");
+    else add_unique(out, seen, "Can be traded - Regular", "Green");
   }
   if ((cfg.mask & RULE_SPECIAL_TRADE) && f.trade_known && is_special_trade(f)) {
-    add_unique(out, seen, "Special Trade", "Orange");
+    add_unique(out, seen, "Can be traded - Special", "Orange");
   }
   if ((cfg.mask & RULE_LOCATION) && !cfg.country.empty()) add_unique(out, seen, cfg.country, "Gray");
 
@@ -422,8 +427,12 @@ inline std::vector<std::string> managed_tag_keys(const Config &cfg, const Facts 
                         f.stamina >= 0 && f.stamina <= 15;
   if (valid_iv) {
     if (cfg.mask & RULE_NUNDO) add_unique_key(out, cfg, "0% IV");
+    if (cfg.mask & RULE_HUNDO) add_unique_key(out, cfg, "100 IV");
+    if ((cfg.mask & RULE_SHUNDO) && f.trade_known) {
+      add_unique_key(out, cfg, "Shundo - Tradable");
+      add_unique_key(out, cfg, "Shundo - Non Tradable");
+    }
     if (cfg.mask & RULE_IV_TIERS) {
-      add_unique_key(out, cfg, "100 IV");
       for (int bucket = 10; bucket <= 90; bucket += 10) {
         char buf[16];
         std::snprintf(buf, sizeof(buf), "%d+ IV", bucket);
@@ -477,10 +486,10 @@ inline std::vector<std::string> managed_tag_keys(const Config &cfg, const Facts 
   if ((cfg.mask & RULE_MAXED) && f.power_up_known) add_unique_key(out, cfg, "Maxed");
   if (cfg.mask & RULE_GYM) add_unique_key(out, cfg, "Gym");
   if ((cfg.mask & RULE_TRADABLE) && f.trade_known) {
-    add_unique_key(out, cfg, "Tradable");
+    add_unique_key(out, cfg, "Can be traded - Regular");
     add_unique_key(out, cfg, "Untradable");
   }
-  if ((cfg.mask & RULE_SPECIAL_TRADE) && f.trade_known) add_unique_key(out, cfg, "Special Trade");
+  if ((cfg.mask & RULE_SPECIAL_TRADE) && f.trade_known) add_unique_key(out, cfg, "Can be traded - Special");
   return out;
 }
 

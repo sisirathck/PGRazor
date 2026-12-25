@@ -709,7 +709,7 @@ void queue_matches(const Config &cfg, uint64_t caught_id, void *pokemon, void *g
         f.hatched_known = true;
       } catch (const Failure &) {}
     }
-    if (cfg.mask & (RULE_TRADABLE | RULE_SPECIAL_TRADE)) {
+    if (cfg.mask & (RULE_TRADABLE | RULE_SPECIAL_TRADE | RULE_SHUNDO)) {
       try {
         f.already_traded = field<int64_t>(pokemon, "tradedTimeMs_", "System.Int64") != 0;
         f.is_bad = field<bool>(pokemon, "isBad_", "System.Boolean");
@@ -719,7 +719,7 @@ void queue_matches(const Config &cfg, uint64_t caught_id, void *pokemon, void *g
         f.trade_known = true;
       } catch (const Failure &) {}
     }
-    if (cfg.mask & (RULE_MYTHICAL | RULE_TRADABLE | RULE_SPECIAL_TRADE)) {
+    if (cfg.mask & (RULE_MYTHICAL | RULE_TRADABLE | RULE_SPECIAL_TRADE | RULE_SHUNDO)) {
       f.is_mythical = check_mythical(pokemon, gm, f.mythical_known);
     }
     f.cp = field<int>(pokemon, "cp_", "System.Int32");

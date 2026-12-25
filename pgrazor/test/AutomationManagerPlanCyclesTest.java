@@ -945,5 +945,26 @@ public final class AutomationManagerPlanCyclesTest {
         barRestored.resetAmBarDefaults();
         check(barRestored.amBarCorner() == AutomationManagerPreferences.AM_BAR_CORNER_TOP_LEFT, "Reset restores Top left corner");
         check(barRestored.amBarShowShortcuts(), "Reset restores shortcut strip");
+
+        // Auto-tag RULE_HUNDO, RULE_SHUNDO, mask migration, and trade tag alias migration.
+        AutoTagPreferences tags = new AutoTagPreferences();
+        check(tags.ruleEnabled(AutoTagPreferences.RULE_HUNDO) && tags.ruleEnabled(AutoTagPreferences.RULE_SHUNDO),
+            "RULE_HUNDO and RULE_SHUNDO default on");
+        check(tags.label("Can be traded - Regular").equals("Can be traded - Regular")
+            && tags.label("Can be traded - Special").equals("Can be traded - Special"),
+            "Trade tags default to renamed labels");
+        Properties legacyTags = new Properties();
+        legacyTags.setProperty(AutoTagPreferences.KEY_MASK, "268435455");
+        legacyTags.setProperty("automationManagerAutoTagName.Tradable", "MyTrade");
+        legacyTags.setProperty("automationManagerAutoTagName.Special Trade", "MySpecial");
+        tags.read(legacyTags);
+        check(tags.mask() == AutoTagPreferences.RULE_ALL, "Old 28-bit mask migrates to RULE_ALL");
+        check(tags.label("Can be traded - Regular").equals("MyTrade"), "Legacy Tradable custom alias migrates");
+        check(tags.label("Can be traded - Special").equals("MySpecial"), "Legacy Special Trade custom alias migrates");
+        Properties savedTags = new Properties();
+        tags.write(savedTags);
+        check(savedTags.getProperty("automationManagerAutoTagName.Tradable") == null
+            && savedTags.getProperty("automationManagerAutoTagName.Special Trade") == null,
+            "Legacy trade alias keys removed after write");
     }
 }

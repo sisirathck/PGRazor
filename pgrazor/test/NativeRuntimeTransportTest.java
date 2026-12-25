@@ -11,7 +11,7 @@ import java.nio.charset.StandardCharsets;
  */
 public final class NativeRuntimeTransportTest {
     // Wire constants mirror runtime_transport.h / NativeRuntimeTransport.
-    private static final int MAGIC_SNAPSHOT = 0x53524750, MAGIC_EVENTS = 0x45524750, VERSION = 32;
+    private static final int MAGIC_SNAPSHOT = 0x53524750, MAGIC_EVENTS = 0x45524750, VERSION = 33;
     private static final int OFF_BOOLS = 32, OFF_INTS = 80, OFF_DOUBLES = 120, OFF_PULSES = 136, OFF_STRINGS = 160;
     private static final int EVENT_HEADER = 32;
 
@@ -101,8 +101,9 @@ public final class NativeRuntimeTransportTest {
         require(snap.get(OFF_BOOLS + 40) == 0);        // gymRepeatEnabled slot 40
         require(snap.get(OFF_BOOLS + 41) == 0);        // managerPaused
         require(snap.get(OFF_BOOLS + 42) == 0);        // gymTodayRequested
-        require(snap.get(OFF_BOOLS + 43) == 0);        // raidPremiumCatch (frame v32, 44 bools)
-        for (int i = OFF_BOOLS + 44; i < OFF_INTS; i++) require(snap.get(i) == 0);  // 4 zero padding bytes after 44 bools
+        require(snap.get(OFF_BOOLS + 43) == 0);        // raidPremiumCatch (frame v32)
+        require(snap.get(OFF_BOOLS + 44) == 0);        // transferHatchedEnabled (frame v33, 45 bools)
+        for (int i = OFF_BOOLS + 45; i < OFF_INTS; i++) require(snap.get(i) == 0);  // 3 zero padding bytes after 45 bools
         require(snap.getInt(OFF_INTS) == 0);           // battleOptions default 0
         require(Double.isNaN(snap.getDouble(OFF_DOUBLES)));         // latitude NaN -> null coord
         require(Double.isNaN(snap.getDouble(OFF_DOUBLES + 8)));     // longitude NaN
@@ -195,6 +196,12 @@ public final class NativeRuntimeTransportTest {
         Control.raidPremium = false;
         t.tick();
         require(fake.lastSnapshot[OFF_BOOLS + 43] == 0);
+        Control.transferHatched = true;
+        t.tick();
+        require(fake.lastSnapshot[OFF_BOOLS + 44] == 1);
+        Control.transferHatched = false;
+        t.tick();
+        require(fake.lastSnapshot[OFF_BOOLS + 44] == 0);
 
         // 3. A valid event batch dispatches to Control exactly once (no replay on the next tick).
         fake.nextEvents = new FrameBuilder()

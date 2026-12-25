@@ -232,7 +232,7 @@ public final class Control {
     private static final Object quickSummaryLock=new Object();
     private static volatile boolean quickSummaryConfigured, quickSummaryReady, quickSummaryEnabled;
     private static volatile boolean quickSummaryAutoDismiss;
-    private static volatile boolean autoTransferEnabled=true, autoTransferReady;
+    private static volatile boolean autoTransferEnabled=true, transferHatchedEnabled=true, autoTransferReady;
     public static final int TRANSFER_PROTECT_DEFAULT=12111;
     private static volatile int transferProtect=TRANSFER_PROTECT_DEFAULT;
     /** Auto transfer keeps every catch at or above this IV percent (0..100). */
@@ -827,6 +827,8 @@ public final class Control {
         return (quickSummaryEnabled || AutoRocket.running() || AutoMax.running()) && quickSummaryReady && hostLive();
     }
     public static boolean autoTransferEnabled(){return autoTransferEnabled;}
+    public static boolean transferHatchedEnabled(){return transferHatchedEnabled;}
+    public static void setTransferHatchedEnabled(boolean enabled){transferHatchedEnabled=enabled;saveSettings();event("hatch-transfer-setting",enabled?"ON":"OFF");}
     public static boolean autoTransferReady(){return quickSummaryReady()&&autoTransferReady;}
     public static int transferProtect(){return transferProtect;}
     public static String transferStatus(){return transferStatus;}
@@ -2036,6 +2038,7 @@ public final class Control {
             rocketOptions=7;
             quickSpinEnabled=true;
             autoTransferEnabled=true;
+            transferHatchedEnabled=true;
             transferProtect=TRANSFER_PROTECT_DEFAULT;
             transferKeepIv=TRANSFER_KEEP_IV_DEFAULT;
             transferKeepLevel=TRANSFER_KEEP_LEVEL_DEFAULT;
@@ -2189,6 +2192,7 @@ public final class Control {
                 if(!validItemRules(itemRules)||!validItemRules(itemLimits)){itemTransferEnabled=false;itemRules="";itemLimits="";}
                 quickSpinEnabled=Boolean.parseBoolean(p.getProperty("quickSpin","true"));
                 autoTransferEnabled=Boolean.parseBoolean(p.getProperty("autoTransfer","true"));
+                transferHatchedEnabled=Boolean.parseBoolean(p.getProperty("autoTransferHatched","true"));
                 try { transferProtect=Integer.parseInt(p.getProperty("transferProtect",String.valueOf(TRANSFER_PROTECT_DEFAULT))); if(transferProtect<0||transferProtect>16383)transferProtect=TRANSFER_PROTECT_DEFAULT; } catch(NumberFormatException e){transferProtect=TRANSFER_PROTECT_DEFAULT;}
                 // Legacy bit migrations apply only when reading a saved transferProtect value.
                 if(p.getProperty("transferProtect")!=null){
@@ -2391,7 +2395,7 @@ public final class Control {
         inventory.write(p);
         p.setProperty("itemTransfer",String.valueOf(itemTransferEnabled));p.setProperty("itemRules",itemRules);p.setProperty("itemLimits",itemLimits);p.setProperty("itemCatalog",itemCatalog);
         p.setProperty("quickSpin",String.valueOf(quickSpinEnabled));
-        p.setProperty("autoTransfer",String.valueOf(autoTransferEnabled)); p.setProperty("transferProtect",String.valueOf(transferProtect));p.setProperty("transferProtectSplit","1");p.setProperty("transferProtectShadow","1");p.setProperty("transferProtectMax","1");p.setProperty("transferKeepIv",String.valueOf(transferKeepIv));p.setProperty("transferKeepLevel",String.valueOf(transferKeepLevel));
+        p.setProperty("autoTransfer",String.valueOf(autoTransferEnabled)); p.setProperty("autoTransferHatched",String.valueOf(transferHatchedEnabled)); p.setProperty("transferProtect",String.valueOf(transferProtect));p.setProperty("transferProtectSplit","1");p.setProperty("transferProtectShadow","1");p.setProperty("transferProtectMax","1");p.setProperty("transferKeepIv",String.valueOf(transferKeepIv));p.setProperty("transferKeepLevel",String.valueOf(transferKeepLevel));
         p.setProperty("transferKeepAll",String.valueOf(transferKeepAll)); p.setProperty("transferOverlay",String.valueOf(transferOverlayEnabled)); p.setProperty("transferKeepSpecies",transferKeepSpecies);
         p.setProperty("evolveTransferEnabled",String.valueOf(evolveTransferEnabled)); p.setProperty("evolveTransferMode",String.valueOf(evolveTransferMode)); p.setProperty("evolveTransferStages",String.valueOf(evolveTransferStages));p.setProperty("evolveTransferMaxCandy",String.valueOf(evolveTransferMaxCandy)); p.setProperty("evolveTransferSpecies",evolveTransferSpecies);
         p.setProperty("ivCatch",String.valueOf(ivCatchEnabled)); p.setProperty("ivOwned",String.valueOf(ivOwnedEnabled)); p.setProperty("ivCatchFormat",String.valueOf(ivCatchFormat)); p.setProperty("ivOwnedFormat",String.valueOf(ivOwnedFormat)); p.setProperty("storageIv",String.valueOf(storageIvMode)); p.setProperty("storageIvFormat",String.valueOf(storageIvFormat));
