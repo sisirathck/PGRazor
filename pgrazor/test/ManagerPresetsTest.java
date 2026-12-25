@@ -83,6 +83,53 @@ public final class ManagerPresetsTest {
         assertFalse(presets.replacePreset(ManagerPresets.PRESET_BALANCED, customProps), "built-in name refused");
         assertFalse(presets.replacePreset("NonExistent", customProps), "unknown name refused");
 
+        // Zero-Touch A-to-Z built-in preset protections and structure.
+        assertTrue(presets.isBuiltIn(ManagerPresets.PRESET_ZERO_TOUCH), "Zero-Touch is built-in");
+        assertTrue(presets.isBuiltInConflict(ManagerPresets.PRESET_ZERO_TOUCH), "Zero-Touch name protected");
+        assertEq(null, presets.overwriteTarget(ManagerPresets.PRESET_ZERO_TOUCH), "Zero-Touch not overwritable");
+        assertFalse(presets.replacePreset(ManagerPresets.PRESET_ZERO_TOUCH, customProps), "cannot replace Zero-Touch");
+        SharedPreferences ztPrefs = new SharedPreferences();
+        ztPrefs.edit().putString("selected", ManagerPresets.PRESET_ZERO_TOUCH).commit();
+        ManagerPresets ztPresets = new ManagerPresets(ztPrefs);
+        assertFalse(ztPresets.canModifySelected(), "cannot modify Zero-Touch");
+        assertFalse(ztPresets.deleteSelectedPreset(), "cannot delete Zero-Touch");
+        assertTrue(ztPresets.revertSelected(), "can load Zero-Touch via revertSelected");
+        assertEq("1", String.valueOf(AutomationManager.prefs.planCycles()), "Zero-Touch uses 1 plan cycle");
+        assertTrue(AutomationManager.prefs.dailyIncenseContinueWalk(), "Zero-Touch enables dailyIncenseContinueWalk");
+        Properties ztWritten = new Properties();
+        AutomationManager.write(ztWritten);
+        // Verify steps encode/decode cleanly and stay well within LIMIT = 32.
+        java.util.List<AutomationManagerPlan.Step> ztSteps = AutomationManagerPlan.read(ztWritten);
+        assertEq(7, ztSteps.size(), "Zero-Touch has 7 top-level steps");
+        assertTrue(ztSteps.size() <= AutomationManagerPlan.LIMIT, "Zero-Touch respects LIMIT=32");
+        assertEq(AutomationManagerPlan.Kind.GIFTS, ztSteps.get(0).kind, "step 0 is GIFTS");
+        assertTrue(ztSteps.get(0).runOnce, "GIFTS is runOnce");
+        assertEq(AutomationManagerPlan.Kind.DAILIES, ztSteps.get(1).kind, "step 1 is DAILIES");
+        assertTrue(ztSteps.get(1).runOnce, "DAILIES is runOnce");
+        assertEq(189, ztSteps.get(1).dailyMask, "DAILIES excludes GIFTS/ROUTE/INCENSE");
+        assertEq(AutomationManagerPlan.Kind.CONSUMABLES, ztSteps.get(2).kind, "step 2 is CONSUMABLES");
+        assertTrue(ztSteps.get(2).runOnce, "CONSUMABLES is runOnce");
+        assertEq(1 << AodBoosts.DAILY_INCENSE, ztSteps.get(2).consumables, "CONSUMABLES uses Daily Adventure Incense");
+        assertEq(AutomationManagerPlan.Kind.ROUTE, ztSteps.get(3).kind, "step 3 is ROUTE");
+        assertTrue(ztSteps.get(3).runOnce, "ROUTE is runOnce");
+        assertEq(AutomationManagerPlan.Kind.WALK, ztSteps.get(4).kind, "step 4 is fallback WALK");
+        assertTrue(ztSteps.get(4).runOnce, "fallback WALK is runOnce");
+        AutomationManagerPlan.Step core = ztSteps.get(5);
+        assertEq(AutomationManagerPlan.Kind.SET, core.kind, "step 5 is Daily Core Loop SET");
+        assertEq(3, core.count, "Daily Core Loop repeats 3 times");
+        assertEq(6, core.children.size(), "Daily Core Loop has 6 steps");
+        assertEq(AutomationManagerPlan.Kind.GYM, core.children.get(0).kind, "core 0 is GYM");
+        assertEq("true", core.children.get(0).battleOptions().getProperty("autoGymSkipAtCoinCap"), "GYM skips at coin cap");
+        assertEq(AutomationManagerPlan.Kind.RAID, core.children.get(1).kind, "core 1 is RAID");
+        assertEq("4", core.children.get(1).battleOptions().getProperty("autoRaidTierMask"), "RAID is 5-star only");
+        assertEq("true", core.children.get(1).battleOptions().getProperty("autoRaidFreePass"), "RAID uses daily free pass");
+        assertEq("false", core.children.get(1).battleOptions().getProperty("autoRaidPremiumPass"), "RAID disables premium pass");
+        assertEq(AutomationManagerPlan.Kind.MAX, core.children.get(2).kind, "core 2 is MAX");
+        assertEq(AutomationManagerPlan.Kind.ROCKET, core.children.get(3).kind, "core 3 is ROCKET");
+        assertEq(AutomationManagerPlan.Kind.WALK, core.children.get(4).kind, "core 4 is resupply WALK");
+        assertEq(AutomationManagerPlan.Kind.BREAK, core.children.get(5).kind, "core 5 is BREAK");
+        assertEq(AutomationManagerPlan.Kind.WALK, ztSteps.get(6).kind, "step 6 is end-of-day tail WALK");
+
         System.out.println("PASS: ManagerPresets Replace/Update and Delete tests");
     }
 }

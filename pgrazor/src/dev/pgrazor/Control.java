@@ -1676,6 +1676,7 @@ public final class Control {
     static void openOverlayPositions() { if (pad != null) pad.openOverlayPositions(); }
     static void confirmHideOverlays() { if (pad != null) pad.confirmHideOverlays(); }
     static void refreshOverlays() { if (pad != null) pad.refreshOverlays(); }
+    static void resetAmBarPosition() { if (pad != null) pad.resetAmBarPosition(); }
     static void applyOverlayTheme() { if (pad != null) pad.applyOverlayTheme(); }
     static Pad panelFor(Activity owner) { return pad != null && pad.activity == owner ? pad : null; }
     /** Both Automation entry points and the on-map card use the foreground panel's window. */

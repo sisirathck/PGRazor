@@ -865,5 +865,72 @@ public final class AutomationManagerPlanCyclesTest {
         check(h.updatePrioritizeCatch(810, 1000, true, 100, 50, 50), "Second cycle pauses spinning at threshold");
         h.setPrioritizeCatchEnabled(false);
         check(!h.isPrioritizeCatchActive(), "Disabling option immediately clears active latch");
+
+        // Starter-account Fast-Skip Gate checks.
+        Step gym = Step.create(Kind.GYM);
+        Step raid = Step.create(Kind.RAID);
+        Step rocket = Step.create(Kind.ROCKET);
+        Step max = Step.create(Kind.MAX);
+        Step gifts = Step.create(Kind.GIFTS);
+        Step giftsFullBag = new Step("gifts-full", Kind.GIFTS, 0, 1, 1, 1, 0, 0, -1, -1, -1, 0);
+        Step dailies = Step.daily("d-1", 189, true);
+        Step walk = Step.walk("w-1", 30, 1, false);
+
+        check(AutoRaidPreferences.TIER_FIVE_STAR == 4, "Zero-Touch RAID tierMask literal matches TIER_FIVE_STAR");
+        check((1 | 4 | 8 | 16 | 32 | 128) == 189, "Zero-Touch DAILIES mask literal excludes GIFTS/ROUTE/INCENSE");
+
+        check(AutomationManager.starterSkipReason(gym, 3, "", -1, -1, -1, false, false, false, false, false, false)
+            .startsWith("TRAINER_LEVEL_TOO_LOW:"), "Level < 5 fast-skips GYM");
+        check(AutomationManager.starterSkipReason(raid, 4, "", -1, -1, -1, false, false, false, false, false, false)
+            .startsWith("TRAINER_LEVEL_TOO_LOW:"), "Level < 5 fast-skips RAID");
+        check(AutomationManager.starterSkipReason(dailies, 1, "", -1, -1, -1, false, false, false, false, false, false) == null,
+            "Level 1 still runs EZ Dailies for XP");
+        check(AutomationManager.starterSkipReason(walk, 1, "", -1, -1, -1, false, false, false, false, false, false) == null,
+            "Level 1 still runs Auto-walk for XP");
+        check(AutomationManager.starterSkipReason(gym, 5, "", -1, -1, -1, false, false, false, false, false, false) == null,
+            "Level 5 unlocks GYM");
+        check(AutomationManager.starterSkipReason(rocket, 7, "", -1, -1, -1, false, false, false, false, false, false)
+            .startsWith("TRAINER_LEVEL_TOO_LOW:"), "Level < 8 fast-skips ROCKET");
+        check(AutomationManager.starterSkipReason(max, 12, "", -1, -1, -1, false, false, false, false, false, false)
+            .startsWith("TRAINER_LEVEL_TOO_LOW:"), "Level < 13 fast-skips MAX");
+        check(AutomationManager.starterSkipReason(max, 0, "", -1, -1, -1, false, false, false, false, false, false) == null,
+            "Unknown level (0) never false-skips");
+        check(AutomationManager.starterSkipReason(gym, 20, "UNSET", -1, -1, -1, false, false, false, false, false, false)
+            .startsWith("TEAM_UNSET:"), "Unset team fast-skips GYM");
+        check(AutomationManager.starterSkipReason(raid, 20, "UNSET", -1, -1, -1, false, false, false, false, false, false)
+            .startsWith("TEAM_UNSET:"), "Unset team fast-skips RAID");
+        check(AutomationManager.starterSkipReason(gym, 20, "RED", -1, -1, -1, false, false, true, false, false, false)
+            .startsWith("COIN_CAP:"), "Coin cap fast-skips GYM");
+        check(AutomationManager.starterSkipReason(gym, 20, "BLUE", -1, -1, -1, false, false, false, true, false, false)
+            .startsWith("DEFENDER_CAP:"), "Defender cap fast-skips GYM");
+        check(AutomationManager.starterSkipReason(raid, 20, "YELLOW", -1, -1, -1, false, false, false, false, true, false)
+            .startsWith("FREE_PASS_USED:"), "Spent free pass fast-skips RAID");
+        check(AutomationManager.starterSkipReason(gifts, 20, "RED", 0, 100, 500, false, false, false, false, false, false)
+            .startsWith("NO_FRIENDS:"), "Zero friends fast-skips GIFTS");
+        check(AutomationManager.starterSkipReason(rocket, 20, "RED", -1, -1, -1, false, false, false, false, false, true)
+            .startsWith("PARTY_UNHEALTHY:"), "Unhealthy party without revives fast-skips battle steps");
+        check(AutomationManager.starterSkipReason(gifts, 20, "RED", 5, 500, 500, true, false, false, false, false, false) == null,
+            "Bag full allows one auto-clean attempt before skipping GIFTS");
+        check(AutomationManager.starterSkipReason(gifts, 20, "RED", 5, 500, 500, true, true, false, false, false, false)
+            .startsWith("BAG_FULL:"), "Bag full after auto-clean attempt fast-skips GIFTS");
+        check(AutomationManager.starterSkipReason(giftsFullBag, 20, "RED", 5, 500, 500, false, false, false, false, false, false) == null,
+            "GIFTS with fullBag enabled does not skip on full bag");
+
+        // AM floating bar layout preferences (corner + shortcut visibility).
+        AutomationManagerPreferences barPrefs = new AutomationManagerPreferences();
+        check(barPrefs.amBarCorner() == AutomationManagerPreferences.AM_BAR_CORNER_TOP_LEFT, "Default bar corner is Top left");
+        check(barPrefs.amBarShowShortcuts(), "Default shortcut strip is visible");
+        barPrefs.setAmBarCorner(AutomationManagerPreferences.AM_BAR_CORNER_BOTTOM_LEFT);
+        barPrefs.setAmBarShowShortcuts(false);
+        Properties barProps = new Properties();
+        barPrefs.write(barProps);
+        AutomationManagerPreferences barRestored = new AutomationManagerPreferences();
+        barRestored.read(barProps);
+        check(barRestored.amBarCorner() == AutomationManagerPreferences.AM_BAR_CORNER_BOTTOM_LEFT, "Bar corner persists");
+        check(!barRestored.amBarShowShortcuts(), "Bar shortcut visibility persists");
+        check("Bottom left".equals(AutomationManagerPreferences.formatAmBarCorner(barRestored.amBarCorner())), "Corner formats cleanly");
+        barRestored.resetAmBarDefaults();
+        check(barRestored.amBarCorner() == AutomationManagerPreferences.AM_BAR_CORNER_TOP_LEFT, "Reset restores Top left corner");
+        check(barRestored.amBarShowShortcuts(), "Reset restores shortcut strip");
     }
 }

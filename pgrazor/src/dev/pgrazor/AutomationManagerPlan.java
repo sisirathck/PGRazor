@@ -202,6 +202,22 @@ final class AutomationManagerPlan {
                 0, 0, 0, -1, -1, -1);
         }
 
+        static Step daily(String id, int mask, boolean runOnce) {
+            return new Step(id, Kind.DAILIES, mask, Kind.DAILIES.defaultCount, 1,
+                0, 0, 0, -1, -1, -1, 0, "", 0, false, runOnce);
+        }
+
+        static Step walk(String id, int stops, int routeCycles, boolean runOnce) {
+            return new Step(id, Kind.WALK, 0, stops, routeCycles,
+                0, 0, 0, -1, -1, -1, 0, "", 0, false, runOnce);
+        }
+
+        static Step presetStep(String id, Kind kind, int count, boolean runOnce, Properties options) {
+            Step base = new Step(id, kind, 0, count, 1,
+                0, 0, 0, -1, -1, -1, 0, "", 0, false, runOnce);
+            return options == null || options.isEmpty() ? base : base.withOptions(options);
+        }
+
         static Step consumables(String id, int selection) {
             return special(id, Kind.CONSUMABLES, 1, selection, Collections.emptyList());
         }
@@ -211,12 +227,16 @@ final class AutomationManagerPlan {
         }
 
         static Step set(String id, int count, List<Step> children, boolean runOnce) {
-            return special(id, Kind.SET, count, 0, children).withRunOnce(runOnce);
+            return special(id, Kind.SET, count, 0, children, runOnce);
         }
 
         private static Step special(String id, Kind kind, int count, int selection, List<Step> children) {
+            return special(id, kind, count, selection, children, false);
+        }
+
+        private static Step special(String id, Kind kind, int count, int selection, List<Step> children, boolean runOnce) {
             return new Step(id, kind, 0, count, 1, -1, -1, -1, -1, -1, -1, 0, "", 0, false,
-                false, selection, children);
+                runOnce, selection, children);
         }
 
         boolean daily() { return kind == Kind.DAILIES; }
@@ -239,7 +259,7 @@ final class AutomationManagerPlan {
         Step withRunOnce(boolean enabled) {
             if (runOnce == enabled) return this;
             if (kind == Kind.SET) return set(id, count, children, enabled);
-            if (kind == Kind.CONSUMABLES) return special(id, kind, count, consumables, children).withRunOnce(enabled);
+            if (kind == Kind.CONSUMABLES) return special(id, kind, count, consumables, children, enabled);
             return new Step(id, kind, dailyMask, count, routeCycles, catchM, spinM, speed,
                 routeCatchM, routeSpinM, routeSpeed, walkDistanceM, options, timeLimitMinutes, returnAfterSniper, enabled);
         }

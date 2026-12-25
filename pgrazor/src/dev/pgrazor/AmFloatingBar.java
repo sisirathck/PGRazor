@@ -426,7 +426,7 @@ final class AmFloatingBar extends LinearLayout {
         setDescIfChanged(statusPanel, "Open Automation Manager. " + detail
             + (catchInfo.isEmpty() ? "" : ". " + catchInfo));
 
-        boolean hasStrip = !enabledIcons.isEmpty();
+        boolean hasStrip = AutomationManager.amBarShowShortcuts() && !enabledIcons.isEmpty();
         stripDivider.setVisibility(hasStrip ? VISIBLE : GONE);
         iconScroll.setVisibility(hasStrip ? VISIBLE : GONE);
     }

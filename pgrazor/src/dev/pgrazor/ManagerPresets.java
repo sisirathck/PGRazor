@@ -33,6 +33,7 @@ final class ManagerPresets {
     static final String PRESET_BALANCED = "Balanced Automation";
     static final String PRESET_CATCH = "Catch Priority";
     static final String PRESET_SPIN = "Spin Priority";
+    static final String PRESET_ZERO_TOUCH = "Zero-Touch A-to-Z";
     static final String PRESET_CUSTOM = "Custom Sequence";
 
     static final String PREFS_PREFIX = "am-presets";
@@ -70,6 +71,9 @@ final class ManagerPresets {
         plans.put(PRESET_SPIN, spinPlan);
         builtIn.add(PRESET_SPIN);
 
+        plans.put(PRESET_ZERO_TOUCH, buildZeroTouchPlan());
+        builtIn.add(PRESET_ZERO_TOUCH);
+
         for (String key : new TreeSet<>(store.getAll().keySet())) {
             if (!key.startsWith("plan/")) continue;
             try {
@@ -81,9 +85,55 @@ final class ManagerPresets {
         }
     }
 
-    private static Properties copyOf(Properties src) {
+    private Properties copyOf(Properties src) {
         Properties out = new Properties();
         out.putAll(src);
+        return out;
+    }
+
+    /**
+     * Built-in one-button preset ("Zero-Touch A-to-Z"):
+     * front-loads 1× daily tasks (Gifts → EZ Dailies → Daily Adventure Incense → Route Map → fallback Auto-walk),
+     * repeats a 3× "Daily Core Loop" Activity Set (Auto Gym → 5★ Free-Pass Auto Raid → Auto Max → Auto Rocket →
+     * resupply Auto-walk → Break), and finishes with an end-of-day Auto-walk tail step.
+     */
+    private Properties buildZeroTouchPlan() {
+        Properties out = copyOf(defaults);
+        out.setProperty(AutomationManagerPreferences.KEY_PLAN_CYCLES, "1");
+        out.setProperty("automationManagerDailyIncenseContinueWalk", "true");
+
+        // EZ Dailies minus GIFTS (bit 2), ROUTE (bit 64), and INCENSE (bit 256), which run explicitly around it.
+        int dailiesMask = 1 | 4 | 8 | 16 | 32 | 128;
+
+        Properties gymOpts = new Properties();
+        gymOpts.setProperty("autoGymSkipAtCoinCap", "true");
+        gymOpts.setProperty("autoGymDeploy", "true");
+        gymOpts.setProperty("autoGymWalk", "true");
+
+        Properties raidOpts = new Properties();
+        raidOpts.setProperty("autoRaidTierMask", "4"); // AutoRaidPreferences.TIER_FIVE_STAR
+        raidOpts.setProperty("autoRaidFreePass", "true");
+        raidOpts.setProperty("autoRaidPremiumPass", "false");
+
+        java.util.List<AutomationManagerPlan.Step> coreLoop = java.util.Arrays.asList(
+            AutomationManagerPlan.Step.presetStep("zt-gym", AutomationManagerPlan.Kind.GYM, 2, false, gymOpts),
+            AutomationManagerPlan.Step.presetStep("zt-raid", AutomationManagerPlan.Kind.RAID, 1, false, raidOpts),
+            AutomationManagerPlan.Step.presetStep("zt-max", AutomationManagerPlan.Kind.MAX, 2, false, null),
+            AutomationManagerPlan.Step.presetStep("zt-rocket", AutomationManagerPlan.Kind.ROCKET, 3, false, null),
+            AutomationManagerPlan.Step.walk("zt-walk-resupply", 50, 1, false),
+            AutomationManagerPlan.Step.presetStep("zt-break", AutomationManagerPlan.Kind.BREAK, 15, false, null)
+        );
+
+        java.util.List<AutomationManagerPlan.Step> steps = java.util.Arrays.asList(
+            AutomationManagerPlan.Step.presetStep("zt-gifts", AutomationManagerPlan.Kind.GIFTS, 1, true, null),
+            AutomationManagerPlan.Step.daily("zt-dailies", dailiesMask, true),
+            AutomationManagerPlan.Step.consumables("zt-incense", 1 << AodBoosts.DAILY_INCENSE).withRunOnce(true),
+            AutomationManagerPlan.Step.presetStep("zt-route", AutomationManagerPlan.Kind.ROUTE, 1, true, null),
+            AutomationManagerPlan.Step.walk("zt-walk-fallback", 30, 1, true),
+            AutomationManagerPlan.Step.set("zt-core-loop", 3, coreLoop, false),
+            AutomationManagerPlan.Step.walk("zt-walk-tail", 150, 1, false)
+        );
+        AutomationManagerPlan.write(out, steps);
         return out;
     }
 

@@ -812,10 +812,40 @@ public final class AutomationManagerDialog {
         container.addView(showBar);
 
         final CheckBox startExpanded = new CheckBox(ui);
-        startExpanded.setText("Expand bar (show controls & icons)");
+        startExpanded.setText("Expand bar (show controls & status)");
         startExpanded.setTextSize(12.5f);
         startExpanded.setPadding(Theme.dp(ui, 2), Theme.dp(ui, 2), 0, Theme.dp(ui, 3));
         container.addView(startExpanded);
+
+        final CheckBox showShortcuts = new CheckBox(ui);
+        showShortcuts.setText("Show shortcut icon strip");
+        showShortcuts.setTextSize(12.5f);
+        showShortcuts.setPadding(Theme.dp(ui, 2), Theme.dp(ui, 2), 0, Theme.dp(ui, 3));
+        container.addView(showShortcuts);
+
+        final TextView cornerEyebrow = AutomationDesign.eyebrow(ui, "Default bar placement");
+        LinearLayout.LayoutParams cornerLblLp = new LinearLayout.LayoutParams(-1, -2);
+        cornerLblLp.topMargin = Theme.dp(ui, 8);
+        cornerLblLp.bottomMargin = Theme.dp(ui, 4);
+        container.addView(cornerEyebrow, cornerLblLp);
+
+        final String[] cornerLabels = {"Top left", "Top right", "Bottom left", "Bottom right"};
+        final int[] cornerValues = {
+            AutomationManagerPreferences.AM_BAR_CORNER_TOP_LEFT,
+            AutomationManagerPreferences.AM_BAR_CORNER_TOP_RIGHT,
+            AutomationManagerPreferences.AM_BAR_CORNER_BOTTOM_LEFT,
+            AutomationManagerPreferences.AM_BAR_CORNER_BOTTOM_RIGHT
+        };
+        int curCornerIdx = 0;
+        int curCorner = AutomationManager.amBarCorner();
+        for (int i = 0; i < cornerValues.length; i++) if (cornerValues[i] == curCorner) curCornerIdx = i;
+        final LinearLayout cornerSeg = AutomationDesign.segmentedControl(ui, cornerLabels, curCornerIdx, idx -> {
+            if (syncing[0]) return;
+            AutomationManager.setAmBarCorner(cornerValues[idx]);
+            Control.resetAmBarPosition();
+            notify.run();
+        });
+        container.addView(cornerSeg, new LinearLayout.LayoutParams(-1, -2));
 
         final CheckBox autoResume = new CheckBox(ui);
         autoResume.setText("Auto-resume previous task");
@@ -976,6 +1006,11 @@ public final class AutomationManagerDialog {
             AutomationManager.setAmBarExpanded(checked);
             notify.run();
         });
+        showShortcuts.setOnCheckedChangeListener((b, checked) -> {
+            if (syncing[0]) return;
+            AutomationManager.setAmBarShowShortcuts(checked);
+            notify.run();
+        });
         autoResume.setOnCheckedChangeListener((b, checked) -> {
             if (syncing[0]) return;
             AutomationManager.setAutoResume(checked);
@@ -996,6 +1031,7 @@ public final class AutomationManagerDialog {
         });
         resetBtn.setOnClickListener(v -> {
             AutomationManager.resetAmBarDefaults();
+            Control.resetAmBarPosition();
             lastOrderKey[0] = "";
             notify.run();
         });
@@ -1007,6 +1043,22 @@ public final class AutomationManagerDialog {
                 showBar.setTextColor(AutomationDesign.textPrimary());
                 startExpanded.setChecked(AutomationManager.amBarExpanded());
                 startExpanded.setTextColor(AutomationDesign.textPrimary());
+                showShortcuts.setChecked(AutomationManager.amBarShowShortcuts());
+                showShortcuts.setTextColor(AutomationDesign.textPrimary());
+                showShortcuts.setEnabled(AutomationManager.amBarExpanded());
+                showShortcuts.setAlpha(AutomationManager.amBarExpanded() ? 1f : 0.45f);
+                cornerEyebrow.setTextColor(AutomationDesign.textEyebrow());
+                int corner = AutomationManager.amBarCorner();
+                int cornerSel = 0;
+                for (int i = 0; i < cornerValues.length; i++) if (cornerValues[i] == corner) cornerSel = i;
+                cornerSeg.setTag(cornerSel);
+                for (int i = 0; i < cornerSeg.getChildCount(); i++) {
+                    TextView tv = (TextView) cornerSeg.getChildAt(i);
+                    boolean active = i == cornerSel;
+                    tv.setTextColor(active ? AutomationDesign.teal() : AutomationDesign.textMuted());
+                    tv.setTypeface(active ? Theme.medium() : android.graphics.Typeface.DEFAULT);
+                    tv.setBackground(active ? AutomationDesign.card(ui, AutomationDesign.tealSoft(), AutomationDesign.tealSoftStroke(), 6f) : null);
+                }
                 autoResume.setChecked(AutomationManager.autoResume());
                 autoResume.setTextColor(AutomationDesign.textPrimary());
                 resumeHint.setTextColor(AutomationDesign.textMuted());
@@ -2163,7 +2215,7 @@ public final class AutomationManagerDialog {
 
         // --- 7. AM floating bar (Tier-2 Card: configurable floating AM bar & auto-resume) ---
         LinearLayout amBarBox = rules.amBar.content;
-        rules.amBar.addSearchKeywords("am floating bar button widget overlay expand collapse pill scale size amoled minimal 2d map local time preset settings auto resume reconnect disconnect icons");
+        rules.amBar.addSearchKeywords("am floating bar button widget overlay expand collapse pill corner placement position top bottom left right shortcut strip hide scale size amoled minimal 2d map local time preset settings auto resume reconnect disconnect icons");
         rules.amBar.buildContentOnOpen(() -> buildAmFloatingBarSection(activity, ui, amBarBox, refreshRef));
 
         // =========================================================================

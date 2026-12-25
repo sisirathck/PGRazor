@@ -55,8 +55,15 @@ public final class AutomationManagerPreferences {
     static final String KEY_AM_BAR_EXPANDED = "automationManagerBarExpanded";
     static final String KEY_AM_BAR_SCALE = "automationManagerBarScale";
     static final String KEY_AM_BAR_AMOLED_MODE = "automationManagerBarAmoledMode";
+    static final String KEY_AM_BAR_CORNER = "automationManagerBarCorner";
+    static final String KEY_AM_BAR_SHOW_SHORTCUTS = "automationManagerBarShowShortcuts";
     static final String KEY_AM_BAR_ICONS_ENABLED = "automationManagerBarIcons";
     static final String KEY_AM_BAR_ICONS_ORDER = "automationManagerBarIconsOrder";
+
+    public static final int AM_BAR_CORNER_TOP_LEFT = 0;
+    public static final int AM_BAR_CORNER_TOP_RIGHT = 1;
+    public static final int AM_BAR_CORNER_BOTTOM_LEFT = 2;
+    public static final int AM_BAR_CORNER_BOTTOM_RIGHT = 3;
 
     public static final int AM_BAR_SCALE_MIN = 80;
     public static final int AM_BAR_SCALE_MAX = 130;
@@ -120,6 +127,8 @@ public final class AutomationManagerPreferences {
     private boolean amBarExpanded = true;
     private int amBarScale = AM_BAR_SCALE_DEFAULT;
     private int amBarAmoledMode = AM_BAR_AMOLED_MINIMAL;
+    private int amBarCorner = AM_BAR_CORNER_TOP_LEFT;
+    private boolean amBarShowShortcuts = true;
     private final java.util.List<BarIcon> amBarOrder =
         new java.util.ArrayList<>(java.util.Arrays.asList(BarIcon.values()));
     private final java.util.EnumSet<BarIcon> amBarEnabled = java.util.EnumSet.allOf(BarIcon.class);
@@ -442,6 +451,8 @@ public final class AutomationManagerPreferences {
         amBarExpanded = Boolean.parseBoolean(p.getProperty(KEY_AM_BAR_EXPANDED, "true"));
         amBarScale = normalizeAmBarScale(readBounded(p, KEY_AM_BAR_SCALE, AM_BAR_SCALE_MIN, AM_BAR_SCALE_MAX, AM_BAR_SCALE_DEFAULT));
         amBarAmoledMode = readBounded(p, KEY_AM_BAR_AMOLED_MODE, AM_BAR_AMOLED_ASK, AM_BAR_AMOLED_MAP, AM_BAR_AMOLED_MINIMAL);
+        amBarCorner = readBounded(p, KEY_AM_BAR_CORNER, AM_BAR_CORNER_TOP_LEFT, AM_BAR_CORNER_BOTTOM_RIGHT, AM_BAR_CORNER_TOP_LEFT);
+        amBarShowShortcuts = Boolean.parseBoolean(p.getProperty(KEY_AM_BAR_SHOW_SHORTCUTS, "true"));
         readBarIcons(p.getProperty(KEY_AM_BAR_ICONS_ORDER), p.getProperty(KEY_AM_BAR_ICONS_ENABLED));
         catchAndSpinWhileTraveling = Boolean.parseBoolean(p.getProperty(KEY_TRAVEL_CATCH_SPIN, "true"));
         catchWhileTraveling = Boolean.parseBoolean(p.getProperty(KEY_TRAVEL_CATCH, String.valueOf(catchAndSpinWhileTraveling)));
@@ -505,6 +516,8 @@ public final class AutomationManagerPreferences {
         p.setProperty(KEY_AM_BAR_EXPANDED, String.valueOf(amBarExpanded));
         p.setProperty(KEY_AM_BAR_SCALE, Integer.toString(amBarScale));
         p.setProperty(KEY_AM_BAR_AMOLED_MODE, Integer.toString(amBarAmoledMode));
+        p.setProperty(KEY_AM_BAR_CORNER, Integer.toString(amBarCorner));
+        p.setProperty(KEY_AM_BAR_SHOW_SHORTCUTS, String.valueOf(amBarShowShortcuts));
         p.setProperty(KEY_AM_BAR_ICONS_ORDER, formatBarIcons(amBarOrder));
         p.setProperty(KEY_AM_BAR_ICONS_ENABLED, formatBarIcons(enabledBarIconsLocked()));
         p.setProperty(KEY_TRAVEL_CATCH_SPIN, String.valueOf(catchWhileTraveling && spinWhileTraveling));
@@ -704,6 +717,26 @@ public final class AutomationManagerPreferences {
         return "Minimal";
     }
 
+    public synchronized int amBarCorner() { return amBarCorner; }
+    public synchronized void setAmBarCorner(int corner) {
+        if (corner < AM_BAR_CORNER_TOP_LEFT || corner > AM_BAR_CORNER_BOTTOM_RIGHT) {
+            throw new IllegalArgumentException("Invalid AM floating bar corner");
+        }
+        amBarCorner = corner;
+    }
+
+    public static String formatAmBarCorner(int corner) {
+        switch (corner) {
+            case AM_BAR_CORNER_TOP_RIGHT: return "Top right";
+            case AM_BAR_CORNER_BOTTOM_LEFT: return "Bottom left";
+            case AM_BAR_CORNER_BOTTOM_RIGHT: return "Bottom right";
+            default: return "Top left";
+        }
+    }
+
+    public synchronized boolean amBarShowShortcuts() { return amBarShowShortcuts; }
+    public synchronized void setAmBarShowShortcuts(boolean show) { amBarShowShortcuts = show; }
+
     public synchronized java.util.List<BarIcon> barIconOrder() {
         return new java.util.ArrayList<>(amBarOrder);
     }
@@ -739,6 +772,8 @@ public final class AutomationManagerPreferences {
         amBarExpanded = true;
         amBarScale = AM_BAR_SCALE_DEFAULT;
         amBarAmoledMode = AM_BAR_AMOLED_MINIMAL;
+        amBarCorner = AM_BAR_CORNER_TOP_LEFT;
+        amBarShowShortcuts = true;
         amBarOrder.clear();
         amBarOrder.addAll(java.util.Arrays.asList(BarIcon.values()));
         amBarEnabled.clear();

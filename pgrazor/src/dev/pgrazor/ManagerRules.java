@@ -383,8 +383,17 @@ final class ManagerRules {
         if (!AutomationManager.showActionButton()) {
             amBar.update(AutomationManager.autoResume() ? "Hidden · Auto-resume" : "Hidden", false, true);
         } else {
-            int iconCount = AutomationManager.enabledBarIcons().size();
-            String barSummary = "Shown · " + iconCount + (iconCount == 1 ? " icon" : " icons")
+            String cornerLabel = AutomationManagerPreferences.formatAmBarCorner(AutomationManager.amBarCorner());
+            String modePart;
+            if (!AutomationManager.amBarExpanded()) {
+                modePart = "Pill";
+            } else if (!AutomationManager.amBarShowShortcuts()) {
+                modePart = "No shortcuts";
+            } else {
+                int iconCount = AutomationManager.enabledBarIcons().size();
+                modePart = iconCount + (iconCount == 1 ? " icon" : " icons");
+            }
+            String barSummary = "Shown · " + cornerLabel + " · " + modePart
                 + " · " + AutomationManager.amBarScale() + "%";
             if (AutomationManager.autoResume()) barSummary += " · Auto-resume";
             amBar.update(barSummary, AutomationManager.resumePending(), false);

@@ -250,6 +250,7 @@ public final class Pad {
         FrameLayout.LayoutParams amButtonLayout=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.LEFT);
         amButtonLayout.leftMargin=dp(12);amButtonLayout.topMargin=dp(218);overlays.addView(amToggle,amButtonLayout);
         amDrag=OverlayDrag.attach(overlays,amToggle,"automation-manager");
+        amDrag.placeDefault=this::placeAmBarDefault;
         amToggle.attachDrag(amDrag);
         vgpActivity=text("Autopilot",12,ink());vgpActivity.setPadding(dp(10),dp(6),dp(10),dp(6));vgpActivity.setMaxLines(2);vgpActivity.setEllipsize(android.text.TextUtils.TruncateAt.END);
         FrameLayout.LayoutParams vgpLayout=new FrameLayout.LayoutParams(dp(220),-2,Gravity.TOP|Gravity.LEFT);overlays.addView(vgpActivity,vgpLayout);vgpActivity.setVisibility(View.GONE);
@@ -727,6 +728,23 @@ public final class Pad {
         });}); dialog.show();styleTree(form);
     }
     void openOverlayPositions(){if(!closed)OverlayPositions.show(activity,handles);}
+    void resetAmBarPosition(){if(!closed&&amDrag!=null){amDrag.reset();refresh();}}
+    private void placeAmBarDefault(){
+        if(amToggle==null||parent==null)return;
+        Rect safe=UiViewport.bounds(parent);
+        if(safe.isEmpty())return;
+        int w=OverlayDrag.visualWidth(amToggle),h=OverlayDrag.visualHeight(amToggle);
+        int margin=dp(12);
+        int corner=AutomationManager.amBarCorner();
+        boolean right=corner==AutomationManagerPreferences.AM_BAR_CORNER_TOP_RIGHT
+            ||corner==AutomationManagerPreferences.AM_BAR_CORNER_BOTTOM_RIGHT;
+        boolean bottom=corner==AutomationManagerPreferences.AM_BAR_CORNER_BOTTOM_LEFT
+            ||corner==AutomationManagerPreferences.AM_BAR_CORNER_BOTTOM_RIGHT;
+        float x=right?safe.right-w-margin:safe.left+margin;
+        float y=bottom?safe.bottom-h-margin:(right?safe.top+dp(140):safe.top+dp(218));
+        amToggle.setX(UiViewportPolicy.clamp(x,safe.left,safe.right,w));
+        amToggle.setY(UiViewportPolicy.clamp(y,safe.top,safe.bottom,h));
+    }
     void refreshOverlays(){if(!closed)refresh();}
     void applyOverlayTheme(){if(!closed)applyTheme();}
     /** "Hide overlay": confirm first, naming the three-finger tap that shows the overlays again. */

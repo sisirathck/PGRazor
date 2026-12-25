@@ -51,16 +51,17 @@ public class SharedPreferences {
 import java.util.Properties;
 public final class AutomationManager {
  static final AutomationManagerPreferences prefs = new AutomationManagerPreferences();
+ private static java.util.List<AutomationManagerPlan.Step> plan = new java.util.ArrayList<>();
  static boolean active;
  static boolean active(){return active;}
  static void setAutoAreaCatchRadiusM(int m){prefs.setAutoAreaCatchRadiusM(m);}
  static int autoAreaCatchRadiusM(){return prefs.savedAutoAreaCatchRadiusM();}
  static boolean isDeferredRetryBlocked(boolean atEndOfSet, boolean skippedNoMove, long elapsedSinceDeferMs, long minWaitMs){return !atEndOfSet && (skippedNoMove || elapsedSinceDeferMs < minWaitMs);}
- static void read(Properties p){prefs.read(p);}
- static void write(Properties p){prefs.write(p);}
+ static void read(Properties p){prefs.read(p);plan=AutomationManagerPlan.read(p);}
+ static void write(Properties p){prefs.write(p);AutomationManagerPlan.write(p,plan);}
 }""",
     "dev/pgrazor/Control.java": "package dev.pgrazor; final class Control { static void saveSettings(){} }",
-    "dev/pgrazor/AodBoosts.java": "package dev.pgrazor; final class AodBoosts { static final String[] NAMES={\"Lucky Egg\",\"Star Piece\",\"Incense\",\"Daily Adventure Incense\"}; }",
+    "dev/pgrazor/AodBoosts.java": "package dev.pgrazor; final class AodBoosts { static final int DAILY_INCENSE=3; static final String[] NAMES={\"Lucky Egg\",\"Star Piece\",\"Incense\",\"Daily Adventure Incense\"}; }",
     "dev/pgrazor/AutoWalkPlanner.java": "package dev.pgrazor; final class AutoWalkPlanner { static final int MAX_STOPS=5000; }",
 }
 

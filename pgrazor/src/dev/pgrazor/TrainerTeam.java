@@ -16,6 +16,7 @@ final class TrainerTeam {
     }
     enum State { CHECK, CHOOSE, JOIN, READY, SKIP, STOP }
     private static volatile TrainerTeam current;
+    private static volatile String lastObservedAccount = "", lastObservedTeam = "";
     private static long sequence = System.currentTimeMillis();
     final MultiAccount.Kind kind;
     final String account, trainer;
@@ -56,7 +57,18 @@ final class TrainerTeam {
     }
     static void publish(String detail) {
         TrainerTeam t = current;
-        if (t != null && detail.startsWith(t.token + "|")) t.response = detail.substring(t.token.length()+1);
+        if (t != null && detail.startsWith(t.token + "|")) {
+            String value = detail.substring(t.token.length()+1);
+            t.response = value;
+            if ("UNSET".equals(value) || "RED".equals(value) || "BLUE".equals(value) || "YELLOW".equals(value)) {
+                lastObservedAccount = t.account;
+                lastObservedTeam = value;
+            }
+        }
+    }
+    /** Last observed team ("UNSET", "RED", "BLUE", "YELLOW") for {@code accountId}, or "" if unknown. */
+    static String cachedTeam(String accountId) {
+        return accountId != null && accountId.equals(lastObservedAccount) ? lastObservedTeam : "";
     }
     private boolean sameAccount() {
         return AccountSwitcher.ready() && account.equals(AccountSwitcher.current());

@@ -56,6 +56,7 @@ public final class Friends {
     private enum Mode { ADDING, SCANNING, REMOVING }
     private static Mode mode = Mode.ADDING;
     private static boolean scanIssued;
+    private static int knownFriendCount = -1;
     private static final List<Row> rows = new ArrayList<>();         // the last scan, for Prune
     private static final java.util.Map<String, String> removeNames = new java.util.HashMap<>();
     private static int errorsInRow;
@@ -339,9 +340,13 @@ public final class Friends {
         return current.isEmpty() || !shared.contains(current) || System.currentTimeMillis() - sharedAtWall > SHARE_EVERY_MS;
     }
 
+    /** Last confirmed friend count from a completed friend list scan, or -1 if unknown. */
+    static int knownFriendCount() { synchronized (LOCK) { return knownFriendCount; } }
+
     /** Logout / account reset: forget the run and any command; the saved choices stay. */
     public static void reset() {
         synchronized (LOCK) {
+            knownFriendCount = -1;
             queue.clear(); running = stopping = fetching = needCode = false; cmdToken = 0; cmdForRun = false;
             phase = "idle"; message = IDLE_MESSAGE; sent = skipped = failed = accepted = removed = 0; rows.clear();
             shareTryAt = acceptAt = 0; current = ""; shareNote = "";
@@ -458,6 +463,7 @@ public final class Friends {
                     report = addResult(ePhase, result, text, arg);
                 } else if (op == LIST && forRun) {
                     if ("done".equals(ePhase)) {
+                        knownFriendCount = rows.size();
                         long now = System.currentTimeMillis(); int n = 0;
                         for (Row r : rows) if (prunable(r, pruneInactive, pruneBelow, now)) n++;
                         endRun("done", rows.size() + " friends, " + n + " to remove");

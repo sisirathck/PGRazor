@@ -240,6 +240,13 @@ final class AccountProfiles {
         message=text;AccountSessions.toast(Control.accountActivity(),text);
     }
     private static int seenLevel;  // main thread
+    /** Last known trainer level for the current account (0 if unknown). */
+    static int currentLevel(){
+        if(seenLevel>0)return seenLevel;
+        if(store==null)return 0;
+        AccountProfileStore.Profile profile=store.get(startupId);
+        return profile==null?0:profile.level;
+    }
     /** The trainer level the game reports; saved for the signed-in account once it is verified. */
     static void level(int value){
         if(value<1||value>AccountProfileStore.MAX_LEVEL)return;

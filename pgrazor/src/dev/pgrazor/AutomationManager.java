@@ -51,6 +51,9 @@ public final class AutomationManager {
     private static final List<Integer> activityRows = new ArrayList<>();
     private static final List<SetRun> activitySets = new ArrayList<>();
     private static final java.util.Set<String> completedOnce = new java.util.HashSet<>();
+    private static final java.util.Set<String> bagCleanAttemptedSteps = new java.util.HashSet<>();
+    private static boolean freeRaidPassExhausted;
+    private static boolean activeRaidFreePassOnly;
     private static final int CONSUMABLE_READY_SECONDS = 15;
     private static final int CONSUMABLE_CONFIRM_SECONDS = 12;
     static final int CONSUMABLE_MAX_SECONDS = CONSUMABLE_READY_SECONDS + CONSUMABLE_CONFIRM_SECONDS;
@@ -469,6 +472,112 @@ public final class AutomationManager {
         return sniperFinishing || waitingAfterSniper;
     }
 
+    /**
+     * Pure-Java starter-account eligibility gate. Returns a {@code "<CODE>: <reason>"} string
+     * when a step is positively known to be ineligible (so it fast-skips instead of burning
+     * no-target timeouts), or {@code null} when eligible or when the signal is unknown.
+     */
+    static String starterSkipReason(Step step, int trainerLevel, String cachedTeam, int friendCount,
+                                    int bagUsed, int bagMax, boolean canAutoCleanBag, boolean autoCleanTried,
+                                    boolean gymCoinCapReached, boolean gymDefenderCapReached,
+                                    boolean freePassOnlyExhausted, boolean partyUnhealthyNoRevives) {
+        if (step == null) return null;
+        if (step.kind == AutomationManagerPlan.Kind.GYM) {
+            if (trainerLevel > 0 && trainerLevel < 5)
+                return "TRAINER_LEVEL_TOO_LOW: Unlocks at level 5 (current: " + trainerLevel + ")";
+            if ("UNSET".equals(cachedTeam))
+                return "TEAM_UNSET: Choose a team before Gym battles";
+            if (gymCoinCapReached)
+                return "COIN_CAP: 50 PokéCoins earned or projected today";
+            if (gymDefenderCapReached)
+                return "DEFENDER_CAP: Five defenders already deployed";
+            if (partyUnhealthyNoRevives)
+                return "PARTY_UNHEALTHY: No healthy party or revives available";
+        } else if (step.kind == AutomationManagerPlan.Kind.RAID) {
+            if (trainerLevel > 0 && trainerLevel < 5)
+                return "TRAINER_LEVEL_TOO_LOW: Unlocks at level 5 (current: " + trainerLevel + ")";
+            if ("UNSET".equals(cachedTeam))
+                return "TEAM_UNSET: Choose a team before Raids";
+            if (freePassOnlyExhausted)
+                return "FREE_PASS_USED: Daily Free Raid Pass already spent";
+            if (partyUnhealthyNoRevives)
+                return "PARTY_UNHEALTHY: No healthy party or revives available";
+        } else if (step.kind == AutomationManagerPlan.Kind.ROCKET) {
+            if (trainerLevel > 0 && trainerLevel < 8)
+                return "TRAINER_LEVEL_TOO_LOW: Unlocks at level 8 (current: " + trainerLevel + ")";
+            if (partyUnhealthyNoRevives)
+                return "PARTY_UNHEALTHY: No healthy party or revives available";
+        } else if (step.kind == AutomationManagerPlan.Kind.MAX) {
+            if (trainerLevel > 0 && trainerLevel < 13)
+                return "TRAINER_LEVEL_TOO_LOW: Unlocks at level 13 (current: " + trainerLevel + ")";
+            if (partyUnhealthyNoRevives)
+                return "PARTY_UNHEALTHY: No healthy party or revives available";
+        } else if (step.kind == AutomationManagerPlan.Kind.GIFTS) {
+            if (friendCount == 0)
+                return "NO_FRIENDS: No friends confirmed on this account";
+            boolean fullBagAllowed = step.catchM != 0;
+            boolean bagFull = bagMax > 0 && bagUsed >= bagMax;
+            if (!fullBagAllowed && bagFull && (!canAutoCleanBag || autoCleanTried))
+                return "BAG_FULL: Item bag full (" + bagUsed + "/" + bagMax + ")";
+        }
+        return null;
+    }
+
+    private static boolean raidStepFreePassOnly(Step step) {
+        AutoRaidPreferences settings = AutoRaid.preferences();
+        java.util.Properties options = step.battleOptions();
+        if (!options.isEmpty()) settings.read(options);
+        return settings.freePass && !settings.premiumPass;
+    }
+
+    private static boolean partyUnhealthyWithoutRevives() {
+        String heal = Control.healStatus();
+        if (heal == null || heal.isEmpty()) return false;
+        String lower = heal.toLowerCase(java.util.Locale.US);
+        boolean healBlocked = lower.contains("no revive") || lower.contains("out of revive")
+            || lower.contains("no potion") || lower.contains("heal or revive");
+        if (!healBlocked) return false;
+        String catalog = Control.itemCatalog();
+        if (catalog == null || catalog.isEmpty()) return false;
+        java.util.Map<Integer, Integer> counts = Control.itemCounts();
+        int revives = counts.getOrDefault(SmartItems.ID_REVIVE, 0)
+            + counts.getOrDefault(SmartItems.ID_MAX_REVIVE, 0);
+        return revives <= 0;
+    }
+
+    private static String checkStarterGate(Step step) {
+        int level = AccountProfiles.currentLevel();
+        String team = TrainerTeam.cachedTeam(AccountProfiles.currentId());
+        int friends = Friends.knownFriendCount();
+        int bagUsed = Control.itemBagOccupiedCount();
+        int bagMax = Control.itemBagMax();
+        boolean bagFull = bagMax > 0 && bagUsed >= bagMax;
+        SmartItems.Plan itemPlan = bagFull && Control.managingItems() ? Control.inventoryPlan(Control.inventory) : null;
+        boolean canCleanBag = itemPlan != null && itemPlan.discardEstimate > 0;
+        boolean cleanTried = bagCleanAttemptedSteps.contains(step.id);
+
+        if (step.kind == AutomationManagerPlan.Kind.GIFTS && step.catchM == 0 && bagFull && canCleanBag && !cleanTried) {
+            bagCleanAttemptedSteps.add(step.id);
+            Control.event("automation-manager-autoclean", "Bag full (" + bagUsed + "/" + bagMax + "); allowing one Smart Items clean before skipping Gifts");
+        }
+
+        boolean coinCap = false;
+        boolean defenderCap = false;
+        if (step.kind == AutomationManagerPlan.Kind.GYM) {
+            String block = AutoGym.goalBlock(gymSettings(step));
+            if (block != null) {
+                coinCap = block.contains("PokéCoins");
+                defenderCap = block.contains("Five defenders");
+            }
+        }
+        boolean freePassExhausted = step.kind == AutomationManagerPlan.Kind.RAID
+            && freeRaidPassExhausted && raidStepFreePassOnly(step);
+        boolean unhealthy = partyUnhealthyWithoutRevives();
+
+        return starterSkipReason(step, level, team, friends, bagUsed, bagMax,
+            canCleanBag, cleanTried, coinCap, defenderCap, freePassExhausted, unhealthy);
+    }
+
     static synchronized String nextActivityTitle() {
         List<Step> steps = runPlan;
         if (retryReady())
@@ -757,6 +866,7 @@ public final class AutomationManager {
                 AutoRaidPreferences settings = AutoRaid.preferences();
                 if (!options.isEmpty()) settings.read(options);
                 settings.maxRaids = step.count;
+                activeRaidFreePassOnly = settings.freePass && !settings.premiumPass;
                 AutoRaid.start(settings, false);
                 break;
             }
@@ -1017,6 +1127,18 @@ public final class AutomationManager {
                 break;
             }
             Step step = runPlan.get(cursor);
+            String starterSkip = checkStarterGate(step);
+            if (starterSkip != null) {
+                activityDeadline = 0;
+                skipCurrent(starterSkip);
+                if (runningRetry) {
+                    outcomes.put(cursor, ActivityState.GAVE_UP);
+                    runningRetry = false;
+                    cursor = resumeAfterRetryCursor;
+                    resumeAfterRetryCursor = -1;
+                }
+                continue;
+            }
             timedActivity=cursor;
             activityStarted=activityClock();
             activityAttempts.put(cursor,activityAttempts.getOrDefault(cursor,0)+1);
@@ -1123,6 +1245,7 @@ public final class AutomationManager {
             resumeAfterRetryCursor = -1;
             runningRetry = false;
             retriedSteps.clear();
+            bagCleanAttemptedSteps.clear();
             idleTargetSince = 0;
             raidEmptySince = 0;
             planCycle++;
@@ -1234,6 +1357,10 @@ public final class AutomationManager {
                 idleTargetSince = 0;
                 raidEmptySince = 0;
                 lastResult = controllerStatus(ownedController);
+                if (ownedController == AutomationManagerPlan.Kind.RAID && activeRaidFreePassOnly
+                        && lastResult != null && lastResult.contains("Out of allowed raid passes")) {
+                    freeRaidPassExhausted = true;
+                }
                 if (ownedController == AutomationManagerPlan.Kind.SNIPER) finishSniperActivity();
                 else if (ownedController == AutomationManagerPlan.Kind.ROUTE && dailyIncenseHoldActive() && prefs.activity != null) {
                     ownedController = null;
@@ -1687,6 +1814,7 @@ public final class AutomationManager {
             resumeAfterRetryCursor = -1;
             runningRetry = false;
             retriedSteps.clear();
+            bagCleanAttemptedSteps.clear();
             idleTargetSince = 0;
             raidEmptySince = 0;
         }
@@ -1702,6 +1830,7 @@ public final class AutomationManager {
             resumeAfterRetryCursor = -1;
             runningRetry = false;
             retriedSteps.clear();
+            bagCleanAttemptedSteps.clear();
             idleTargetSince = 0;
             raidEmptySince = 0;
         }
@@ -1719,6 +1848,9 @@ public final class AutomationManager {
                 Control.saveSettings();
             }
             if (!actionPreset) prepareRunPlan();
+            bagCleanAttemptedSteps.clear();
+            freeRaidPassExhausted = false;
+            activeRaidFreePassOnly = false;
             gymMaintenance = planMaintenance(plan);
             nextMaintenanceCheck = nextMaintenanceVisit = 0;
             planCycle = 1;
@@ -1742,6 +1874,9 @@ public final class AutomationManager {
             cursor = -1;
             planCycle = 1;
             cycleMadeProgress = false;
+            bagCleanAttemptedSteps.clear();
+            freeRaidPassExhausted = false;
+            activeRaidFreePassOnly = false;
             prefs.dailyRouteActive = false;
             prefs.dailyIncenseActive = false;
             prefs.waitingForActivity = false;
@@ -1910,6 +2045,20 @@ public final class AutomationManager {
 
     public static synchronized void setAmBarAmoledMode(int mode) {
         prefs.setAmBarAmoledMode(mode);
+        Control.saveSettings();
+    }
+
+    public static int amBarCorner() { return prefs.amBarCorner(); }
+
+    public static synchronized void setAmBarCorner(int corner) {
+        prefs.setAmBarCorner(corner);
+        Control.saveSettings();
+    }
+
+    public static boolean amBarShowShortcuts() { return prefs.amBarShowShortcuts(); }
+
+    public static synchronized void setAmBarShowShortcuts(boolean show) {
+        prefs.setAmBarShowShortcuts(show);
         Control.saveSettings();
     }
 
