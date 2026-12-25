@@ -83,10 +83,22 @@ final class AccountsDialog {
         importCsv.setOnClickListener(v->{
             if(PtcImport.running()){PtcImport.stop();return;}
             CheckBox setup=new CheckBox(ui);setup.setText(NewFeatures.label("Set up new accounts"));
-            TextView note=new TextView(ui);note.setText("Accepts the game's terms, picks a look and a starter, and sets the trainer name (the trainerName column, or a generated one).");
-            LinearLayout options=new LinearLayout(ui);options.setOrientation(LinearLayout.VERTICAL);int optionPad=Theme.dp(ui,20);options.setPadding(optionPad,0,optionPad,0);options.addView(setup);options.addView(note);
+            TextView note=new TextView(ui);note.setText("Accepts the game's terms, enters the referral code (if set), picks a look and a starter, and sets the trainer name (the trainerName column, or a generated one).");
+            TextView refLabel=new TextView(ui);refLabel.setText("Referral code (optional)");refLabel.setPadding(0,Theme.dp(ui,10),0,0);
+            EditText refInput=new EditText(ui);refInput.setSingleLine(true);refInput.setHint("Blank to skip");
+            refInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            refInput.setText(PtcImport.savedReferralCode());
+            Runnable refState=()->{boolean on=setup.isChecked();refLabel.setEnabled(on);refInput.setEnabled(on);refLabel.setAlpha(on?1f:0.5f);refInput.setAlpha(on?1f:0.5f);};
+            setup.setOnCheckedChangeListener((b,checked)->refState.run());
+            refState.run();
+            LinearLayout options=new LinearLayout(ui);options.setOrientation(LinearLayout.VERTICAL);int optionPad=Theme.dp(ui,20);options.setPadding(optionPad,0,optionPad,0);options.addView(setup);options.addView(note);options.addView(refLabel);options.addView(refInput);
             editor(activity,Theme.builder(ui).setTitle("Import PTC accounts").setMessage("Pick a CSV file with a username,password header. Each account is signed in once, then the game returns to this account.")
-                .setView(options).setNegativeButton("Cancel",null).setPositiveButton("Pick file",(d,w)->PtcImport.pick(activity,setup.isChecked())).create());
+                .setView(options).setNegativeButton("Cancel",null).setPositiveButton("Pick file",(d,w)->{
+                    String code=PtcImport.normalizeReferralCode(refInput.getText().toString());
+                    if(code==null){Toast.makeText(activity,"Referral code must be 6-12 letters or digits",Toast.LENGTH_SHORT).show();return;}
+                    PtcImport.setReferralCode(code);
+                    PtcImport.pick(activity,setup.isChecked());
+                }).create());
         });
         Button reset=new Button(ui);reset.setText("Reset sign-in choices");body.addView(reset);
         reset.setOnClickListener(v->confirmation(activity,Theme.builder(ui).setTitle("Reset sign-in choices?")

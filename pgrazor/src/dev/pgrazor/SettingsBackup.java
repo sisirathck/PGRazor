@@ -162,7 +162,7 @@ final class SettingsBackup {
         String profileId=AccountProfiles.currentId();
         SharedPreferences presetStore=context.getSharedPreferences(ManagerPresets.prefsName(profileId),Context.MODE_PRIVATE);
         JSONObject amPresets=new JSONObject();
-        amPresets.put("selected",presetStore.getString("selected",ManagerPresets.PRESET_BALANCED));
+        amPresets.put("selected",presetStore.getString("selected",ManagerPresets.PRESET_ZERO_TOUCH));
         JSONObject presetMap=new JSONObject();
         for(String key:new TreeSet<>(presetStore.getAll().keySet())){
             if(!key.startsWith("plan/"))continue;

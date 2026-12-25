@@ -473,6 +473,8 @@ int main(){
  {const auto k=parse_policy("K4|0|0|0|1",10);assert(!k.cutscenes&&!k.inventory&&!k.friend_egg&&k.login==1);}
  {const auto k=parse_policy("K4|0|0|0|2",10);assert(k.login==2);}
  {const auto k=parse_policy("K5|1|0|0|2|Ash123",17);assert(k.cutscenes&&k.login==2);}
+ {const auto k=parse_policy("K5|0|1|0|2|pokipillowrock|TW2YYQ3DK",35);assert(!k.cutscenes&&k.inventory&&k.login==2&&k.automation);}
+ assert(!parse_policy("K5|1|0|0|2|123456789012345|123456789012345678901234",49).automation);
  {const auto k=parse_policy("K6|0|0|0|0|1",12);assert(k.automation&&!k.cutscenes&&!k.inventory&&!k.friend_egg&&!k.login);}
  {const auto k=parse_policy("K6|1|0|1|2|1",12);assert(k.automation&&k.cutscenes&&k.inventory&&k.friend_egg&&k.login==2);}
  for(const char *bad:{"K6|1|1|1|1","K6|1|1|1|1|2","K6|1|1|1|1|1|"})assert(!parse_policy(bad,uint32_t(std::strlen(bad))).automation);

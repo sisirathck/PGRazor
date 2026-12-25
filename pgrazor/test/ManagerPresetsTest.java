@@ -23,6 +23,8 @@ public final class ManagerPresetsTest {
         SharedPreferences prefs = new SharedPreferences();
         AutomationManager.setAutoAreaCatchRadiusM(25);
         ManagerPresets presets = new ManagerPresets(prefs);
+        assertEq("complete", ManagerPresets.PRESET_ZERO_TOUCH, "default preset named complete");
+        assertEq(ManagerPresets.PRESET_ZERO_TOUCH, presets.selectedName(), "defaults to complete");
 
         // Built-in presets cannot be modified or deleted.
         assertFalse(presets.canModifySelected(), "built-in preset cannot be modified");
@@ -32,7 +34,7 @@ public final class ManagerPresetsTest {
         // Save a custom preset via store (mimics saveAs).
         Properties customProps = new Properties();
         AutomationManager.write(customProps);
-        prefs.edit().putString("plan/MyGrind", "{\"schemaVersion\":1,\"name\":\"MyGrind\",\"settings\":"
+        prefs.edit().putString("zeroTouchDefaultV1", "1").putString("plan/MyGrind", "{\"schemaVersion\":1,\"name\":\"MyGrind\",\"settings\":"
             + "{\"automationManagerAutoAreaCatchM\":\"25\"}}").putString("selected", "MyGrind").commit();
         presets = new ManagerPresets(prefs);
         assertEq("MyGrind", presets.selectedName(), "selected is MyGrind");
@@ -88,8 +90,11 @@ public final class ManagerPresetsTest {
         assertTrue(presets.isBuiltInConflict(ManagerPresets.PRESET_ZERO_TOUCH), "Zero-Touch name protected");
         assertEq(null, presets.overwriteTarget(ManagerPresets.PRESET_ZERO_TOUCH), "Zero-Touch not overwritable");
         assertFalse(presets.replacePreset(ManagerPresets.PRESET_ZERO_TOUCH, customProps), "cannot replace Zero-Touch");
+        SharedPreferences legacyZt = new SharedPreferences();
+        legacyZt.edit().putString("zeroTouchDefaultV1", "1").putString("selected", "Zero-Touch A-to-Z").commit();
+        assertEq("complete", new ManagerPresets(legacyZt).selectedName(), "legacy Zero-Touch name migrates to complete");
         SharedPreferences ztPrefs = new SharedPreferences();
-        ztPrefs.edit().putString("selected", ManagerPresets.PRESET_ZERO_TOUCH).commit();
+        ztPrefs.edit().putString("zeroTouchDefaultV1", "1").putString("selected", ManagerPresets.PRESET_ZERO_TOUCH).commit();
         ManagerPresets ztPresets = new ManagerPresets(ztPrefs);
         assertFalse(ztPresets.canModifySelected(), "cannot modify Zero-Touch");
         assertFalse(ztPresets.deleteSelectedPreset(), "cannot delete Zero-Touch");

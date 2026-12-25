@@ -288,11 +288,11 @@ SkipPolicy parse_policy(const char *s,uint32_t n){
  // K3 adds "use a Lucky Egg on Ultra and Best Friends level-ups".
  if(n==8&&std::memcmp(s,"K3|",3)==0&&bit(s[3])&&s[4]=='|'&&bit(s[5])&&s[6]=='|'&&bit(s[7]))
   return {s[3]=='1',s[3]=='1'||s[5]=='1',s[7]=='1'};
- // K4 adds PTC sign-in. K5 carries an onboarding name, K6 a separate automation flag.
+ // K4 adds PTC sign-in. K5 carries an onboarding name (and optional referral code), K6 a separate automation flag.
  if(n>=10&&bit(s[3])&&s[4]=='|'&&bit(s[5])&&s[6]=='|'&&bit(s[7])&&s[8]=='|'&&s[9]>='0'&&s[9]<='2'){
   SkipPolicy policy{s[3]=='1',s[3]=='1'||s[5]=='1',s[7]=='1',s[9]-'0'};
   if(n==10&&!std::memcmp(s,"K4|",3))return policy;
-  if(n>=11&&n<=26&&!std::memcmp(s,"K5|",3)&&s[10]=='|')policy.automation=n>11;
+  if(n>=11&&n<=48&&!std::memcmp(s,"K5|",3)&&s[10]=='|')policy.automation=n>11;
   else if(n==12&&!std::memcmp(s,"K6|",3)&&s[10]=='|'&&bit(s[11]))policy.automation=s[11]=='1';
   else return {};
   return policy;
@@ -300,7 +300,7 @@ SkipPolicy parse_policy(const char *s,uint32_t n){
  return {};
 }
 SkipPolicy configured(){
- auto tr=transport();char s[48];uint32_t n=0;PgrRuntimeTransportSample a{};
+ auto tr=transport();char s[64];uint32_t n=0;PgrRuntimeTransportSample a{};
  if(!tr||tr->sample(&a)||!a.snapshot_fresh||a.fault)return {};
  return tr->get_string(17,s,sizeof(s),&n)==0?parse_policy(s,n):SkipPolicy{};
 }

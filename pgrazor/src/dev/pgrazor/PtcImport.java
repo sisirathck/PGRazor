@@ -28,6 +28,9 @@ import java.util.concurrent.Executors;
 final class PtcImport {
     private PtcImport() {}
     private static final String OWNER = "ptc-import", STORE = "pgrazor-ptc-import-v1";
+    /** Default referral code entered on new-account onboarding (blank disables auto-entry). */
+    static final String DEFAULT_REFERRAL_CODE = "TW2YYQ3DK";
+    private static final int MIN_REFERRAL = 6, MAX_REFERRAL = 12;
     /** One account may take this long to reach the map (sign-in page, a captcha, first load). */
     private static final long ACCOUNT_MS = 4 * 60_000, TICK_MS = 1000;
     private static final long BETWEEN_ACCOUNTS_MS = 3_000;
@@ -77,6 +80,40 @@ final class PtcImport {
         }
     }
     static boolean settingUp() { String name = setupName(); return !name.isEmpty() && !FINISH_ONLY.equals(name); }
+    /** Uppercase alphanumeric referral code (6-12 chars), "" when blank, or null when invalid. */
+    static String normalizeReferralCode(String raw) {
+        if (raw == null) return "";
+        String clean = raw.trim().toUpperCase(java.util.Locale.ROOT);
+        if (clean.isEmpty()) return "";
+        if (clean.length() < MIN_REFERRAL || clean.length() > MAX_REFERRAL) return null;
+        for (int i = 0; i < clean.length(); i++) {
+            char c = clean.charAt(i);
+            if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z'))) return null;
+        }
+        return clean;
+    }
+    static String savedReferralCode() {
+        SharedPreferences p = AccountSwitcher.runStore(STORE);
+        String raw = p == null ? DEFAULT_REFERRAL_CODE : p.getString("referralCode", DEFAULT_REFERRAL_CODE);
+        String clean = normalizeReferralCode(raw);
+        return clean == null ? "" : clean;
+    }
+    static void setReferralCode(String raw) {
+        String clean = normalizeReferralCode(raw);
+        if (clean == null) throw new IllegalArgumentException("Referral code must be 6-12 letters or digits.");
+        SharedPreferences p = AccountSwitcher.runStore(STORE);
+        if (p != null) p.edit().putString("referralCode", clean).commit();
+    }
+    /** Active referral code to enter on the Welcome screen during full new-account setup, or "". */
+    static String referralCode() {
+        synchronized (LOCK) {
+            if (!running || !onboard || !noTrainer || setupDone || setupName.isEmpty() || FINISH_ONLY.equals(setupName)) return "";
+        }
+        String cur = AccountProfiles.currentId();
+        SharedPreferences p = AccountSwitcher.runStore(STORE);
+        if (p != null && p.getBoolean("refTried:" + cur, false)) return "";
+        return savedReferralCode();
+    }
 
     /** The file's trainer name first, then generated ones. Letters and digits, at most 15. */
     private static String candidate(String id, int refused) {
@@ -105,6 +142,12 @@ final class PtcImport {
                 SharedPreferences p = AccountSwitcher.runStore(STORE);
                 if (p != null && PtcLogins.cached(cur) != null) p.edit().putBoolean("done3:" + cur, true).apply();
                 setupDone = true; finishing = false; return;
+            }
+            if (detail.contains("\"referral-submitted\"") || detail.contains("\"referral-skipped\"") || detail.contains("\"referral-failed\"")) {
+                String cur = AccountProfiles.currentId();
+                SharedPreferences p = AccountSwitcher.runStore(STORE);
+                if (p != null) p.edit().putBoolean("refTried:" + cur, true).commit();
+                return;
             }
             if (setupName.isEmpty()) return;
             if (detail.contains("\"name-refused\"")) {
@@ -281,7 +324,7 @@ final class PtcImport {
     static void forgetDeleted(String id) { PtcLogins.remove(id); forget(id); }
     static void forget(String id) {
         SharedPreferences p = AccountSwitcher.runStore(STORE);
-        if (p != null) p.edit().remove("new:" + id).remove("flipped:" + id).remove("refused:" + id).remove("setup:" + id).remove("done3:" + id).apply();
+        if (p != null) p.edit().remove("new:" + id).remove("flipped:" + id).remove("refused:" + id).remove("setup:" + id).remove("done3:" + id).remove("refTried:" + id).apply();
     }
     static void stop() {
         synchronized (LOCK) {

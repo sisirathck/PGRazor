@@ -166,17 +166,86 @@ void event(const char *phase,const std::string &detail=std::string()){
  std::string json=std::string("{\"kind\":\"setup\",\"phase\":")+quote(phase)+(detail.empty()?"":",\"detail\":"+quote(detail))+"}";
  PgrRuntimeTransportString s[]={{"cutscene-skip",13},{json.c_str(),uint32_t(json.size())}};tr->emit(19,nullptr,0,s,2);
 }
-// The trainer name from "K5|c|i|f|login|name": 3 to 15 letters and digits, "0" (only end the first steps), or "" (off).
-std::string configured(){
- auto tr=transport();char s[48];uint32_t n=0;PgrRuntimeTransportSample a{};
+// The trainer name (and optional referral code) from "K5|c|i|f|login|name[|referral]":
+// name is 3 to 15 letters and digits, "0" (only end the first steps), or "" (off).
+// referral is optional, 6 to 12 letters and digits.
+struct SetupConfig {std::string name,referral;};
+bool is_alnum(const char *s,size_t len){
+ for(size_t i=0;i<len;++i){const char c=s[i];if(!((c>='0'&&c<='9')||(c>='a'&&c<='z')||(c>='A'&&c<='Z')))return false;}
+ return true;
+}
+SetupConfig configured(){
+ auto tr=transport();char s[64];uint32_t n=0;PgrRuntimeTransportSample a{};
  if(!tr||tr->sample(&a)||!a.snapshot_fresh||a.fault)return {};
  if(tr->get_string(17,s,sizeof(s),&n)||n<12||n>=sizeof(s)||std::memcmp(s,"K5|",3))return {};
  int bars=0;uint32_t at=0;for(uint32_t i=0;i<n;++i)if(s[i]=='|'&&++bars==5){at=i+1;break;}
  if(bars!=5)return {};
- if(n-at==1&&s[at]=='0')return "0";
- if(n-at<3||n-at>15)return {};
- for(uint32_t i=at;i<n;++i){const char c=s[i];if(!((c>='0'&&c<='9')||(c>='a'&&c<='z')||(c>='A'&&c<='Z')))return {};}
- return std::string(s+at,n-at);
+ uint32_t end=at;while(end<n&&s[end]!='|')++end;
+ const size_t name_len=end-at;
+ SetupConfig out;
+ if(name_len==1&&s[at]=='0')out.name="0";
+ else if(name_len>=3&&name_len<=15&&is_alnum(s+at,name_len))out.name.assign(s+at,name_len);
+ else return {};
+ if(end<n&&s[end]=='|'){
+  const uint32_t r_at=end+1;const size_t r_len=n-r_at;
+  if(r_len>=6&&r_len<=12&&is_alnum(s+r_at,r_len))out.referral.assign(s+r_at,r_len);
+ }
+ return out;
+}
+// Reads an instance reference field from an object or its parent classes; null if absent or value-typed.
+void *read_object_field(void *o,const char *name){
+ if(!o||!name)return nullptr;
+ for(void *c=klass(o);c;c=fn<void*(*)(void*)>(exp("class_get_parent"))(c)){
+  void *f=fn<void*(*)(void*,const char*)>(boot.meta.class_get_field_from_name)(c,name);
+  if(!f||(fn<int(*)(void*)>(boot.meta.field_get_flags)(f)&0x10))continue;
+  void *t=fn<void*(*)(void*)>(boot.meta.field_get_type)(f);
+  void *tk=t?fn<void*(*)(void*)>(boot.meta.class_from_type)(t):nullptr;
+  if(!tk||fn<bool(*)(void*)>(exp("class_is_valuetype"))(tk))return nullptr;
+  void *val=nullptr;fn<void(*)(void*,void*,void*)>(boot.runtime.field_get_value)(o,f,&val);
+  return val;
+ }
+ return nullptr;
+}
+bool press_object(void *b){
+ if(!b||!alive(b))return false;
+ void *bk=klass(b);
+ if(void *pgo=cls("Niantic.Holoholo.UI","PgoButton")){
+  if(bk==pgo||fn<bool(*)(void*,void*,bool)>(exp("class_is_subclass_of"))(bk,pgo,false))return press(b,true);
+ }
+ if(void *btn=cls("UnityEngine.UI","Button")){
+  if(bk==btn||fn<bool(*)(void*,void*,bool)>(exp("class_is_subclass_of"))(bk,btn,false))return press(b,false);
+ }
+ return false;
+}
+Root find_enter_code_page(void *gui){
+ void *enter_cls=cls("Niantic.Holoholo.Referral","EnterReferralCodePage");
+ if(!enter_cls)return Root();
+ Root in_gui=children(gui,enter_cls,false);const size_t gn=array_length(in_gui.get());
+ for(size_t i=0;i<gn&&i<4;++i){
+  void *p=element(in_gui.get(),i);
+  if(p&&alive(p)&&unbox<bool>(call(p,"get_isActiveAndEnabled")))return Root(p);
+ }
+ Root all=all_of(enter_cls);const size_t an=array_length(all.get());
+ for(size_t i=0;i<an&&i<4;++i){
+  void *p=element(all.get(),i);
+  if(p&&alive(p)&&unbox<bool>(call(p,"get_isActiveAndEnabled")))return Root(p);
+ }
+ return Root();
+}
+bool set_input_text(void *root,const std::string &value){
+ const char *candidates[][2]={{"TMPro","TMP_InputField"},{"UnityEngine.UI","InputField"}};
+ for(const auto &pair:candidates){
+  void *k=cls(pair[0],pair[1]);if(!k)continue;
+  Root arr=children(root,k,false);const size_t n=array_length(arr.get());
+  for(size_t i=0;i<n&&i<4;++i){
+   void *field=element(arr.get(),i);
+   if(!field||!alive(field)||!unbox<bool>(call(field,"get_isActiveAndEnabled")))continue;
+   void *args[]={managed_string(value)};
+   call(field,"set_text",1,args);
+   return true;
+  }
+ }
+ return false;
 }
 
 // Which of the game's first-steps marks this account has, e.g. "LegalScreen=1 ... " (for the log).
@@ -219,9 +288,14 @@ Marks read_marks(){
 }
 
 // --- Steps ----------------------------------------------------------------------------------
-int64_t next_at=0,starter_at=0,name_at=0,noted_at=0;
-std::string tried_name,noted;
-bool refused_sent=false;
+int64_t next_at=0,starter_at=0,name_at=0,noted_at=0,referral_at=0;
+std::string tried_name,noted,referral_done;
+int referral_open_tries=0,referral_submit_tries=0;
+bool refused_sent=false,referral_typed=false,referral_submitted=false;
+void reset_referral(){
+ referral_open_tries=0;referral_submit_tries=0;
+ referral_typed=false;referral_submitted=false;referral_at=0;referral_done.clear();
+}
 // One line per new situation, so a screen this does not know shows up in the log once.
 void note(const std::string &what){
  const int64_t now=clock_ms();if(what==noted&&now-noted_at<30000)return;
@@ -248,13 +322,13 @@ bool step_name(const std::string &name){
  tried_name=name;name_at=now;refused_sent=false;
  event("name-entered",typed?"field":"handler");wait(1500);return true;
 }
-bool first_screens(const std::string &name,bool full);
+bool first_screens(const std::string &name,const std::string &referral,bool full);
 // One step. A named account whose first steps the game has not marked as over gets that mark through the
 // game's player service: the game sets it in its own catch step, which a catch made for it never runs,
 // and without it every start opens on Welcome. "done" goes to Java once it is set and no first screen is up.
-void step(const std::string &name){
- const bool full=name!="0";
- const bool acted=first_screens(name,full);
+void step(const SetupConfig &cfg){
+ const bool full=cfg.name!="0";
+ const bool acted=first_screens(cfg.name,cfg.referral,full);
  const Marks m=read_marks();if(!m.valid)return;
  static int64_t marked_at=0,done_at=0;const int64_t now=clock_ms();
  if(m.name&&!m.over&&now-marked_at>10000){
@@ -276,7 +350,7 @@ void step(const std::string &name){
  }
  if(m.over&&m.contacts&&!acted&&now-done_at>5000){done_at=now;event("done");}
 }
-bool first_screens(const std::string &name,bool full){
+bool first_screens(const std::string &name,const std::string &referral,bool full){
  // The contacts prompt, should it be up: its Cancel.
  if(void *k=cls("Niantic.Platform.AddressBookImport.Internal","NewUserInitialOnboardingGuiController")){
   Root arr=all_of(k);const size_t n=array_length(arr.get());
@@ -318,6 +392,54 @@ bool first_screens(const std::string &name,bool full){
   note("look: "+describe(gui.get()));return true;
  }
  if(Root gui=screen(cls("Niantic.Holoholo.Referral","ReferralEntryGuiController"))){
+  if(full&&referral_submitted){
+   if(Root page=find_enter_code_page(gui.get())){
+    if(clock_ms()-referral_at<6000)return true;
+    void *skip=read_object_field(page.get(),"skipButton");
+    if(!press_object(skip))press_named(page.get(),"skip");
+    referral_submitted=false;
+    event("referral-skipped","page stayed open");wait(1500);return true;
+   }
+   referral_submitted=false;
+  }
+  if(full&&!referral.empty()&&referral_done!=referral){
+   const int64_t now=clock_ms();
+   Root page=find_enter_code_page(gui.get());
+   if(page){
+    if(!referral_typed){
+     if(!set_input_text(page.get(),referral)){
+      void *skip=read_object_field(page.get(),"skipButton");
+      if(!press_object(skip))press_named(page.get(),"skip");
+      referral_done=referral;
+      event("referral-failed","no input field: "+describe(page.get()));wait(1500);return true;
+     }
+     referral_typed=true;referral_at=now;
+     event("referral-typed",referral);wait(800);return true;
+    }
+    void *submit=read_object_field(page.get(),"submitButton");
+    if(press_object(submit)||press_named(page.get(),"submit")){
+     referral_submitted=true;referral_at=now;referral_done=referral;
+     event("referral-submitted",referral);wait(2000);return true;
+    }
+    if(++referral_submit_tries>=4){
+     void *skip=read_object_field(page.get(),"skipButton");
+     if(!press_object(skip))press_named(page.get(),"skip");
+     referral_done=referral;
+     event("referral-failed","submit not ready: "+describe(page.get()));wait(1500);return true;
+    }
+    wait(700);return true;
+   }
+   if(referral_open_tries<2){
+    void *welcome=read_object_field(gui.get(),"referralWelcomePage");
+    void *enter=welcome?read_object_field(welcome,"enterCodeButton"):nullptr;
+    if(press_object(enter)||press_named(gui.get(),"enter")||press_named(gui.get(),"referral")){
+     ++referral_open_tries;referral_at=now;
+     event("referral-open");wait(1500);return true;
+    }
+   }
+   referral_done=referral;
+   event("referral-failed","cannot open: "+describe(gui.get()));
+  }
   if(press_named(gui.get(),"continue")){event("welcome");wait(2000);}else note("welcome: "+describe(gui.get()));
   return true;
  }
@@ -366,7 +488,7 @@ void step_notice_after_dialogue(){
 void pgr_onboarding_tick(uint64_t tid){
  if(busy||!tid||tid!=uint64_t(gettid()))return;
  struct Guard{Guard(){busy=true;}~Guard(){busy=false;}}guard;
- const std::string name=configured();
+ const SetupConfig cfg=configured();
  const int64_t now=clock_ms();
  // Once per launch: an account still shown the game's Welcome has first steps open; which ones goes in the log.
  static int64_t first=0;static bool checked=false;if(!first)first=now;
@@ -387,12 +509,12 @@ void pgr_onboarding_tick(uint64_t tid){
    step_notice_after_dialogue();
   }catch(const Failure &f){dialogue_at=0;event("notice-left","failed: "+f.where);}catch(...){dialogue_at=0;}
  }
- if(name.empty()){tried_name.clear();next_at=0;return;}
+ if(cfg.name.empty()){tried_name.clear();reset_referral();next_at=0;return;}
  if(now<next_at)return;
  next_at=now+500;
  try{
   if(!ready){auto api=static_cast<const PgrBootApi*>(pgrazor_runtime_bootstrap_api(1));boot.version=1;boot.size=sizeof(boot);require(api&&api->snapshot(&boot)==0,"Runtime unavailable");ready=true;}
-  step(name);
+  step(cfg);
  }catch(const Failure &f){note("failed: "+f.where);next_at=clock_ms()+2000;}
  catch(...){note("failed");next_at=clock_ms()+2000;}
 }

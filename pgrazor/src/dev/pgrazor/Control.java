@@ -1265,7 +1265,10 @@ public final class Control {
         // K5 keeps the onboarding name in its existing slot. K6 enables automation prompt
         // dismissals and preserves the sign-in mode and all three independent settings.
         int signIn=PtcImport.signInMode();String setup=PtcImport.setupName();
-        if(!setup.isEmpty())return "K5|"+base+"|"+signIn+"|"+setup;
+        if(!setup.isEmpty()){
+            String referral=PtcImport.referralCode();
+            return "K5|"+base+"|"+signIn+"|"+setup+(referral.isEmpty()?"":"|"+referral);
+        }
         if(signIn>0||automationPrompts(battle))return "K6|"+base+"|"+signIn+"|1";
         return "K3|"+base;}
     private static volatile boolean routeGiftExchange=true;
@@ -1919,7 +1922,7 @@ public final class Control {
         }
         saveState();
     }
-    static final int DEFAULT_PROFILE_VERSION = 3;
+    static final int DEFAULT_PROFILE_VERSION = 4;
     private static boolean darkTheme=true, acrylicUi=false, quickMenuIconsOnly=false, joystickVisible=false;
     // Visibility only. Bits are stable menu-entry IDs, independent of feature settings.
     private static volatile int quickMenuHidden;
@@ -2111,7 +2114,9 @@ public final class Control {
             mapTapMode=3;
             incenseBirdAuto=false; // A profile with no settings file starts with manual throws.
             SmartCatchSettings.read(new Properties());
-            AutomationManager.read(new Properties());
+            Properties defaultAm=new Properties();
+            AutomationManagerPlan.applyZeroTouchDefaults(defaultAm);
+            AutomationManager.read(defaultAm);
             GymAutomationSettings.read(new Properties());
             AutoRaid.read(new Properties());
             AutoRocket.read(new Properties());
@@ -2143,9 +2148,15 @@ public final class Control {
                     p.setProperty(AutomationManagerPreferences.KEY_PRIO_CATCH_ENABLED,"true");
                     migratedDefaults=true;
                 }
-                if(profileVersion<DEFAULT_PROFILE_VERSION) {
+                if(profileVersion<3) {
                     // v3: enable boost-gated auto-claim & auto-catch once for existing profiles.
                     p.setProperty(AutomationManagerPreferences.KEY_REQUIRE_BOOSTS_FOR_CATCH_AND_CLAIM,"true");
+                    migratedDefaults=true;
+                }
+                if(profileVersion<DEFAULT_PROFILE_VERSION) {
+                    // v4: apply "complete" activities queue once for existing profiles
+                    // while preserving other user settings and custom saved presets.
+                    AutomationManagerPlan.applyZeroTouchDefaults(p);
                     migratedDefaults=true;
                 }
                 SmartCatchSettings.read(p);

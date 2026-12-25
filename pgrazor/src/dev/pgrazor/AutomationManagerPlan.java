@@ -9,6 +9,51 @@ import java.util.Properties;
 final class AutomationManagerPlan {
     static final String KEY = "automationManagerActivities";
     static final int LIMIT = 32;
+
+    /**
+     * Applies the built-in "complete" activities queue, finite cycle count (1×), and
+     * Daily Adventure Incense continue-walk flag without resetting other AM preferences.
+     */
+    static void applyZeroTouchDefaults(Properties out) {
+        if (out == null) return;
+        out.setProperty(AutomationManagerPreferences.KEY_PLAN_CYCLES, "1");
+        out.setProperty("automationManagerDailyIncenseContinueWalk", "true");
+
+        // EZ Dailies minus GIFTS (bit 2), ROUTE (bit 64), and INCENSE (bit 256), which run explicitly around it.
+        int dailiesMask = 1 | 4 | 8 | 16 | 32 | 128;
+
+        Properties gymOpts = new Properties();
+        gymOpts.setProperty("autoGymSkipAtCoinCap", "true");
+        gymOpts.setProperty("autoGymDeploy", "true");
+        gymOpts.setProperty("autoGymWalk", "true");
+
+        Properties raidOpts = new Properties();
+        raidOpts.setProperty("autoRaidTierMask", "4"); // AutoRaidPreferences.TIER_FIVE_STAR
+        raidOpts.setProperty("autoRaidMinPlayers", "10");
+        raidOpts.setProperty("autoRaidFreePass", "true");
+        raidOpts.setProperty("autoRaidPremiumPass", "false");
+
+        List<Step> coreLoop = java.util.Arrays.asList(
+            Step.presetStep("zt-gym", Kind.GYM, 2, false, gymOpts),
+            Step.presetStep("zt-raid", Kind.RAID, 5, false, raidOpts),
+            Step.presetStep("zt-max", Kind.MAX, 3, false, null),
+            Step.presetStep("zt-rocket", Kind.ROCKET, 3, false, null),
+            Step.walk("zt-walk-resupply", 50, 1, false),
+            Step.presetStep("zt-break", Kind.BREAK, 15, false, null)
+        );
+
+        List<Step> steps = java.util.Arrays.asList(
+            Step.presetStep("zt-gifts", Kind.GIFTS, 1, true, null),
+            Step.presetStep("zt-research", Kind.RESEARCH, 1, true, null),
+            Step.daily("zt-dailies", dailiesMask, true),
+            Step.consumables("zt-incense", 1 << 3).withRunOnce(true), // AodBoosts.DAILY_INCENSE
+            Step.presetStep("zt-route", Kind.ROUTE, 1, true, null),
+            Step.walk("zt-walk-fallback", 30, 1, true),
+            Step.set("zt-core-loop", 3, coreLoop, false),
+            Step.walk("zt-walk-tail", 150, 1, false)
+        );
+        write(out, steps);
+    }
     /** A negative upper bound means the plan has no predictable finish. */
     static final class Duration {
         long low, high;
