@@ -140,17 +140,37 @@ public final class ManagerPresetsTest {
         assertEq(AutomationManagerPlan.Kind.BREAK, core.children.get(5).kind, "core 5 is BREAK");
         assertEq(AutomationManagerPlan.Kind.WALK, ztSteps.get(7).kind, "step 7 is end-of-day tail WALK");
         for (AutomationManagerPlan.Step step : ztSteps) {
-            if (step.kind != AutomationManagerPlan.Kind.CONSUMABLES && step.kind != AutomationManagerPlan.Kind.SET) {
+            if (step.kind == AutomationManagerPlan.Kind.GIFTS) {
+                assertEq(0, step.catchM, step.id + " disables full-bag gift open");
+                assertEq(0, step.spinM, step.id + " disables pin postcards");
+                assertEq(0, step.speed, step.id + " keeps speed 0");
+            } else if (step.kind != AutomationManagerPlan.Kind.CONSUMABLES && step.kind != AutomationManagerPlan.Kind.SET) {
                 assertEq(-1, step.catchM, step.id + " inherits global catchM");
                 assertEq(-1, step.spinM, step.id + " inherits global spinM");
                 assertEq(-1, step.speed, step.id + " inherits global speed");
             }
             for (AutomationManagerPlan.Step child : step.children) {
-                assertEq(-1, child.catchM, child.id + " inherits global catchM");
-                assertEq(-1, child.spinM, child.id + " inherits global spinM");
-                assertEq(-1, child.speed, child.id + " inherits global speed");
+                if (child.kind == AutomationManagerPlan.Kind.BREAK) {
+                    assertEq(0, child.catchM, child.id + " disables catch during break");
+                    assertEq(0, child.spinM, child.id + " disables spin during break");
+                    assertEq(0, child.speed, child.id + " keeps speed 0");
+                } else {
+                    assertEq(-1, child.catchM, child.id + " inherits global catchM");
+                    assertEq(-1, child.spinM, child.id + " inherits global spinM");
+                    assertEq(-1, child.speed, child.id + " inherits global speed");
+                }
             }
         }
+        AutomationManagerPlan.Step routeDefault = AutomationManagerPlan.Step.create(AutomationManagerPlan.Kind.ROUTE);
+        assertEq(-1, routeDefault.catchM, "Step.create ROUTE inherits catchM");
+        assertEq(-1, routeDefault.spinM, "Step.create ROUTE inherits spinM");
+        assertEq(-1, routeDefault.speed, "Step.create ROUTE inherits speed");
+        AutomationManagerPlan.Step breakDefault = AutomationManagerPlan.Step.create(AutomationManagerPlan.Kind.BREAK);
+        assertEq(0, breakDefault.catchM, "Step.create BREAK defaults catch off");
+        assertEq(0, breakDefault.spinM, "Step.create BREAK defaults spin off");
+        AutomationManagerPlan.Step giftsDefault = AutomationManagerPlan.Step.create(AutomationManagerPlan.Kind.GIFTS);
+        assertEq(0, giftsDefault.catchM, "Step.create GIFTS defaults full-bag off");
+        assertEq(0, giftsDefault.spinM, "Step.create GIFTS defaults pin off");
 
         System.out.println("PASS: ManagerPresets Replace/Update and Delete tests");
     }

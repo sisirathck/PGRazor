@@ -710,7 +710,7 @@ public final class Control {
     public static int itemCatalogMode(){
         if(!hostLive())return 0;
         long now=SystemClock.elapsedRealtime();
-        if(now<itemCatalogUntil || (managingItems() && inventory.smart))return 2;
+        if(now<itemCatalogUntil || (managingItems() && inventory.smart) || AutomationManager.needsBallCatalog())return 2;
         return now<berryCatalogUntil||encounterBerryVisible()?1:0;
     }
     public static void setItemReady(boolean ready,String status){
@@ -1064,12 +1064,13 @@ public final class Control {
     }
     static String boostGateStatus(){
         if(!AutomationManager.requireBoostsForCatchAndClaim())
-            return "Gate off — auto-claim & auto-catch run anytime.";
+            return "Gate off — GO Pass / pass rewards & encounters claim anytime.";
         long now=SystemClock.elapsedRealtime();
         String reason=boostGateShortReason(now);
         return reason.isEmpty()
             ? "Active — Lucky Egg & Star Piece running (real 2× XP, 1.5× Stardust)."
-            : "Holding — " + reason + ". PokéStop spinning & walking continue.";
+            : "Holding GO Pass / pass & other claims + story/pass encounters — " + reason
+                + ". Field Research, Special, Timed, regular catching, spinning & walking continue.";
     }
     // Conceal username (off by default): replaces the active account's trainer name in game UI text
     // with "PGRazor" or a custom 1..24 alphanumeric name. Slot 30, "U2|enabled|name".
@@ -1922,7 +1923,7 @@ public final class Control {
         }
         saveState();
     }
-    static final int DEFAULT_PROFILE_VERSION = 5;
+    static final int DEFAULT_PROFILE_VERSION = 6;
     private static boolean darkTheme=true, acrylicUi=false, quickMenuIconsOnly=false, joystickVisible=false;
     // Visibility only. Bits are stable menu-entry IDs, independent of feature settings.
     private static volatile int quickMenuHidden;
@@ -2154,9 +2155,9 @@ public final class Control {
                     migratedDefaults=true;
                 }
                 if(profileVersion<DEFAULT_PROFILE_VERSION) {
-                    // v5: apply fixed "complete" activities queue (inheriting global catch/spin/speed
-                    // via -1,-1,-1 instead of 0,0,0) once for existing profiles while preserving other
-                    // user settings and custom saved presets.
+                    // v6: re-apply fixed "complete" activities queue (global -1,-1,-1 inheritance for
+                    // walk/battle/route steps, and 0,0,0 off booleans for zt-gifts and zt-break) once
+                    // for existing profiles while preserving other user settings and custom presets.
                     AutomationManagerPlan.applyZeroTouchDefaults(p);
                     migratedDefaults=true;
                 }

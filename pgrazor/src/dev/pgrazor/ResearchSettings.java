@@ -77,7 +77,7 @@ public final class ResearchSettings {
 
     static String status() {
         String gate = Control.boostGateHolding()
-            ? "\nClaims & encounter catches paused: " + Control.boostGateShortReason()
+            ? "\nGO Pass / pass claims & story/pass encounters paused: " + Control.boostGateShortReason()
             : "";
         synchronized (LOCK) {
             String counts = "This session: claimed " + claimed + ", removed " + removed + ", caught " + caught

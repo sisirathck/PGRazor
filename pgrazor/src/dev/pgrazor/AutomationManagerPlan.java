@@ -39,11 +39,11 @@ final class AutomationManagerPlan {
             Step.presetStep("zt-max", Kind.MAX, 3, false, null),
             Step.presetStep("zt-rocket", Kind.ROCKET, 3, false, null),
             Step.walk("zt-walk-resupply", 50, 1, false),
-            Step.presetStep("zt-break", Kind.BREAK, 15, false, null)
+            new Step("zt-break", Kind.BREAK, 0, 15, 1, 0, 0, 0, -1, -1, -1, 0, "", 0, false, false)
         );
 
         List<Step> steps = java.util.Arrays.asList(
-            Step.presetStep("zt-gifts", Kind.GIFTS, 1, true, null),
+            new Step("zt-gifts", Kind.GIFTS, 0, 1, 1, 0, 0, 0, -1, -1, -1, 0, "", 0, false, true),
             Step.presetStep("zt-research", Kind.RESEARCH, 1, true, null),
             Step.daily("zt-dailies", dailiesMask, true),
             Step.consumables("zt-incense", 1 << 3).withRunOnce(true), // AodBoosts.DAILY_INCENSE
@@ -244,8 +244,9 @@ final class AutomationManagerPlan {
         }
 
         static Step create(Kind kind) {
+            int def = (kind == Kind.BREAK || kind == Kind.GIFTS) ? 0 : -1;
             return new Step(java.util.UUID.randomUUID().toString(), kind, 0, kind.defaultCount, false,
-                0, 0, 0, -1, -1, -1);
+                def, def, def, -1, -1, -1);
         }
 
         static Step daily(String id, int mask, boolean runOnce) {

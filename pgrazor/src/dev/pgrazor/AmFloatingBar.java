@@ -172,7 +172,7 @@ final class AmFloatingBar extends LinearLayout {
         statusPanel.setGravity(Gravity.CENTER_VERTICAL);
         statusPanel.setClickable(true);
         statusPanel.setFocusable(true);
-        statusPanel.setMinimumWidth(dp(120));
+        statusPanel.setMinimumWidth(dp(168));
         statusPanel.setOnClickListener(v -> AutomationManagerDialog.show(activity));
         LayoutParams statusLp = new LayoutParams(0, -2, 1f);
         statusLp.leftMargin = dp(9);
@@ -193,8 +193,9 @@ final class AmFloatingBar extends LinearLayout {
         headerTitle.setTextSize(11f);
         headerTitle.setTypeface(Theme.medium());
         headerTitle.setSingleLine(true);
+        headerTitle.setEllipsize(TextUtils.TruncateAt.END);
         headerTitle.setIncludeFontPadding(false);
-        headerLine.addView(headerTitle, new LayoutParams(-2, -2));
+        headerLine.addView(headerTitle, new LayoutParams(0, -2, 1f));
 
         cyclePill = new TextView(activity);
         cyclePill.setTextSize(9.5f);
@@ -206,7 +207,7 @@ final class AmFloatingBar extends LinearLayout {
         pillLp.leftMargin = dp(6);
         headerLine.addView(cyclePill, pillLp);
 
-        statusPanel.addView(headerLine, new LayoutParams(-2, -2));
+        statusPanel.addView(headerLine, new LayoutParams(-1, -2));
 
         statusDetail = new TextView(activity);
         statusDetail.setTextSize(11.5f);
@@ -554,7 +555,16 @@ final class AmFloatingBar extends LinearLayout {
         String reason;
         if (paused) reason = "Plan paused";
         else if (AutomationManager.cooldownPaused()) reason = "Paused · cooldown";
-        else if (!Control.vgpEnabled()) reason = "Autopilot off";
+        else if (!Control.vgpEnabled()) {
+            if (AutomationManager.active() && AutomationManager.catchLaneHeld() && AutomationManager.spinLaneHeld()) {
+                String held = AutomationManager.catchHeldStatus(Control.vgpOptionsSetting());
+                reason = held.isEmpty() ? "Autopilot off" : held;
+            } else if (AutomationManager.active() && AutomationManager.prioritizeCatchActive() && catchM <= 0) {
+                reason = "Bag full · catch paused";
+            } else {
+                reason = "Autopilot off";
+            }
+        }
         else if (!Control.vgpMapVisible()) reason = "Waiting for map";
         else if (AutomationManager.autoAreaCatchSuspended()) reason = "Catch paused · Shiny Scanner";
         else {
@@ -563,6 +573,8 @@ final class AmFloatingBar extends LinearLayout {
             if (!feedback.isEmpty()) reason = feedback;
             else if (lanes == 0 && (catchM > 0 || spinM > 0)) reason = "Waiting · " + Control.vgpStatus();
             else if (catchM > 0 && (lanes & 1) == 0) reason = "Catch lane paused";
+            else if (AutomationManager.prioritizeCatchActive() && (lanes & 1) != 0 && (lanes & 2) == 0)
+                reason = "Bag full · catch only";
             else if (spinM > 0 && (lanes & 2) == 0) reason = "Spin lane paused";
             else reason = Control.vgpStatus()
                 .replace("Nearby Pokemon outside catch range", "Pokémon out of range")

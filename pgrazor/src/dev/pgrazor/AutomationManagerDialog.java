@@ -2151,7 +2151,7 @@ public final class AutomationManagerDialog {
         prioritizeCatchPanel.addView(prioritizeCatchStatus);
 
         final CheckBox requireBoostsForCatchClaim = new CheckBox(ui);
-        requireBoostsForCatchClaim.setText("Only auto-claim & auto-catch with Star Piece + Lucky Egg");
+        requireBoostsForCatchClaim.setText("Only claim GO Pass / pass rewards with Star Piece + Lucky Egg");
         requireBoostsForCatchClaim.setTextSize(12.5f);
         requireBoostsForCatchClaim.setPadding(Theme.dp(ui, 2), Theme.dp(ui, 8), 0, Theme.dp(ui, 2));
         lanes.addView(requireBoostsForCatchClaim);

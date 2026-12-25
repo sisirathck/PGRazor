@@ -720,7 +720,7 @@ void step(uint64_t tid){
   pgr_research::forget_unlisted(st.handled,listed,st.pending_id);pgr_research::forget_unlisted(st.failed,listed,st.pending_id);
   pgr_research::forget_unlisted(st.not_before,listed,st.pending_id);}
  // With nothing switched on the scan only keeps the task list for Settings current.
- if(!c.valid||(!c.claim&&!c.remove&&!c.catch_encounters&&!c.story&&!c.tasks)){st.next_scan=now+kOffScanMs;return;}
+ if(!c.valid||(!c.claim&&!c.remove&&!c.catch_encounters&&!c.catch_story_encounters&&!c.story&&!c.tasks)){st.next_scan=now+kOffScanMs;return;}
  if(now<st.next_action)return;
  if(now-st.window>=kWindowMs){st.window=now;st.actions=0;st.capped=false;}
  if(st.actions>=kMaxActionsPerWindow){
@@ -748,7 +748,7 @@ void step(uint64_t tid){
  st.claims_waiting=claims_wait;
  // A waiting reward encounter of story research goes first: the game refuses that research's next claim
  // until it is caught.
- if(c.catch_encounters&&begin_encounter(false,true))return;
+ if(c.catch_story_encounters&&begin_encounter(false,true))return;
  // Then story research: one met part or finished page at a time, never while the game is completing a reward.
  if(c.story&&!claims_wait&&st.active>=0&&st.completed>=0)
   for(size_t i=0;i<stories.size();++i){

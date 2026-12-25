@@ -103,16 +103,23 @@ public final class ResearchPreferences {
         return config(true);
     }
     /**
-     * When {@code allowClaimAndCatch} is false, field/story reward claims and waiting encounter
-     * auto-catches are held while auto-delete and task-completion settings remain unchanged.
+     * When {@code allowPassClaimAndCatch} is true, emits {@code R3|remove|claim|catch|story|tasks|T1,T2,...}.
+     * When {@code false} (GO Pass boost gate holding), emits
+     * {@code R4|remove|claim|catchField|0|storyWithoutOther|tasks|T1,T2,...}, holding GO Pass / pass /
+     * weekly / other claims (bit 4) and waiting story/pass reward encounters while leaving Field Research,
+     * Special, Timed, auto-delete, and task completion unchanged.
      */
-    public synchronized String config(boolean allowClaimAndCatch) {
-        boolean activeClaim = allowClaimAndCatch && claim;
-        boolean activeCatch = allowClaimAndCatch && catchEncounters;
-        int story = allowClaimAndCatch ? ((claimSpecial ? 1 : 0) + (claimTimed ? 2 : 0) + (claimOther ? 4 : 0)) : 0;
-        return "R3|" + (remove ? 1 : 0) + "|" + (activeClaim ? 1 : 0) + "|" + (activeCatch ? 1 : 0) + "|"
-            + story + "|" + (tasks ? (taskSnapshot ? 1 : 0) + (taskThrow ? 2 : 0) + (taskBerry ? 4 : 0) + (taskEvolve ? 8 : 0) : 0) + "|"
-            + (remove ? String.join(",", selected) : "");
+    public synchronized String config(boolean allowPassClaimAndCatch) {
+        int tasksMask = tasks ? (taskSnapshot ? 1 : 0) + (taskThrow ? 2 : 0) + (taskBerry ? 4 : 0) + (taskEvolve ? 8 : 0) : 0;
+        String list = remove ? String.join(",", selected) : "";
+        if (allowPassClaimAndCatch) {
+            int story = (claimSpecial ? 1 : 0) + (claimTimed ? 2 : 0) + (claimOther ? 4 : 0);
+            return "R3|" + (remove ? 1 : 0) + "|" + (claim ? 1 : 0) + "|" + (catchEncounters ? 1 : 0) + "|"
+                + story + "|" + tasksMask + "|" + list;
+        }
+        int storyWithoutOther = (claimSpecial ? 1 : 0) + (claimTimed ? 2 : 0);
+        return "R4|" + (remove ? 1 : 0) + "|" + (claim ? 1 : 0) + "|" + (catchEncounters ? 1 : 0) + "|0|"
+            + storyWithoutOther + "|" + tasksMask + "|" + list;
     }
     synchronized boolean automating() {
         return claim || claimSpecial || claimTimed || claimOther || (remove && !selected.isEmpty())

@@ -47,6 +47,8 @@ public final class ResearchPreferencesTest {
         p.setTasks(false);
         require(p.taskEvolve() && p.config().startsWith("R3|1|1|1|7|0|"), "master switch pauses evolutions");
         p.setTasks(true);
+        require(p.config(false).equals("R4|1|1|1|0|3|15|HALLOWEEN_26_NICE_THROWS_P2"),
+            "boost gate holds GO Pass/other (bit 4) and story/pass encounters while keeping field, special, timed, remove, tasks");
         { Properties saved = new Properties(); p.write(saved); ResearchPreferences q = new ResearchPreferences(); q.read(saved);
           require(q.claimSpecial() && q.claimTimed() && q.claimOther() && q.taskThrow() && q.taskBerry() && q.taskEvolve() && q.tasks() && q.taskSnapshot() && q.config().equals(p.config()), "story and task switches are saved"); }
         p.setClaimSpecial(false); p.setClaimTimed(false); p.setTasks(false); p.setTaskSnapshot(false);

@@ -997,8 +997,8 @@ public final class AutomationManagerPlanCyclesTest {
         rp.setProperty("researchTaskSnapshot", "true");
         research.read(rp);
         check("R3|1|1|1|7|1|TASK_A".equals(research.config(true)), "Ungated research config preserves all flags");
-        check("R3|1|0|0|0|1|TASK_A".equals(research.config(false)),
-            "Gated research config pauses claims/story/encounters while keeping delete & tasks");
+        check("R4|1|1|1|0|3|1|TASK_A".equals(research.config(false)),
+            "Gated research config holds GO Pass/other (bit 4) and story/pass encounters while keeping field, special, timed, delete & tasks");
 
         long now = SystemClock.now;
         try {
@@ -1012,17 +1012,11 @@ public final class AutomationManagerPlanCyclesTest {
 
             check(Control.autoBoostConfig().startsWith("B5|0|0|"),
                 "Boost gate keeps active buffs polled even outside AM consumables / AMOLED");
-            check(Control.boostGateHolding(), "No boosts active holds gate");
-            check(AutomationManager.catchLaneHeld(), "No boosts holds Autopilot catch lane");
-            check(!AutomationManager.spinLaneHeld(), "No boosts keeps PokéStop spin lane open");
-            check(AutomationManager.effectiveAutoAreaCatchRadiusM() == 0, "No boosts zeroes effective catch radius");
-            check("R3|1|0|0|0|1|TASK_A".equals(Control.researchConfig()), "No boosts gates Control.researchConfig()");
-            check("Spinning only: waiting for Lucky Egg & Star Piece".equals(AutomationManager.catchHeldStatus(3)),
-                "Held status explains spinning-only waiting for both boosts: " + AutomationManager.catchHeldStatus(3));
-            check("Paused: waiting for Lucky Egg & Star Piece".equals(AutomationManager.catchHeldStatus(1)),
-                "Held status explains catch-only paused: " + AutomationManager.catchHeldStatus(1));
-            check("Catching paused: waiting for Lucky Egg & Star Piece".equals(AutomationManager.catchHeldStatus(9)),
-                "Held status explains catching paused with Power Spots: " + AutomationManager.catchHeldStatus(9));
+            check(Control.boostGateHolding(), "No boosts active holds GO Pass boost gate");
+            check(!AutomationManager.catchLaneHeld(), "GO Pass boost gate must never hold regular map catching");
+            check(!AutomationManager.spinLaneHeld(), "GO Pass boost gate keeps PokéStop spin lane open");
+            check(AutomationManager.effectiveAutoAreaCatchRadiusM() == 30, "Regular map catch radius unaffected by GO Pass boost gate");
+            check("R4|1|1|1|0|3|1|TASK_A".equals(Control.researchConfig()), "No boosts gates only GO Pass/other & story/pass encounters");
 
             // Lucky Egg only still holds.
             Control.activityBoosts.accept("1|600|1|0|0|0|0|0|0|1", now);
@@ -1033,11 +1027,11 @@ public final class AutomationManagerPlanCyclesTest {
             Control.activityBoosts.accept("1|0|1|600|0|0|0|0|0|1", now + 2000);
             check(Control.boostGateHolding() && "waiting for Lucky Egg".equals(Control.boostGateShortReason()),
                 "Star Piece only still waits for Lucky Egg");
-            // Both active releases catch lane and research claims.
+            // Both active releases GO Pass / pass claims and story/pass encounters.
             Control.activityBoosts.accept("1|600|1|600|0|0|0|0|0|1", now + 3000);
             check(!Control.boostGateHolding(), "Both boosts active releases gate");
-            check(!AutomationManager.catchLaneHeld(), "Both boosts releases catch lane");
-            check(AutomationManager.effectiveAutoAreaCatchRadiusM() == 30, "Both boosts restores catch radius");
+            check(!AutomationManager.catchLaneHeld(), "Both boosts keeps catch lane open");
+            check(AutomationManager.effectiveAutoAreaCatchRadiusM() == 30, "Both boosts keeps catch radius");
             check("R3|1|1|1|7|1|TASK_A".equals(Control.researchConfig()), "Both boosts releases Control.researchConfig()");
 
             // Disabling gate releases even with no boosts active.
@@ -1045,14 +1039,96 @@ public final class AutomationManagerPlanCyclesTest {
             check(Control.boostGateHolding(), "Resetting boosts re-engages gate");
             AutomationManager.setRequireBoostsForCatchAndClaim(false);
             check(!Control.boostGateHolding() && !AutomationManager.catchLaneHeld(),
-                "Turning gate off releases catch lane immediately");
+                "Turning gate off releases GO Pass gate immediately");
             check("R3|1|1|1|7|1|TASK_A".equals(Control.researchConfig()),
                 "Turning gate off releases research config immediately");
+
+            // Bag >= 80% + balls > reserve + missing boosts must keep catching (never deadlock both lanes).
+            AutomationManager.setActive(false);
+            AutomationManager.setRequireBoostsForCatchAndClaim(true);
+            AutomationManager.setPrioritizeCatchEnabled(true);
+            AutomationManager.setPlanCycles(1);
+            AutomationManager.replaceActivities(List.of(Step.walk("bag-walk", 30, 1, false), activity(Kind.BREAK, 0)));
+            AutomationManager.setPresetEnabled(true, null);
+            check(!AutomationManager.catchLaneHeld(), "Bag-full walk with missing boosts still allows regular catching");
+            // Awaiting POIs times out after 30 s and advances to the next step instead of hanging forever.
+            check(AutomationManager.awaitingPresetPois(), "Walk step starts waiting for nearby stops");
+            SystemClock.now += AutomationManager.AWAITING_POIS_TIMEOUT_MS;
+            AutomationManager.tickPlan(false);
+            check(!AutomationManager.awaitingPresetPois() && AutomationManager.currentActivity() == 1,
+                "Awaiting nearby stops times out and advances to BREAK");
+            check(AutomationManager.activityDashboard().steps.get(0).state == ActivityState.SKIPPED
+                && AutomationManager.activityDashboard().steps.get(0).reason.contains("no nearby stops"),
+                "Timed-out awaiting stops records skip reason");
+            AutomationManager.stop();
+
+            // Verify bag >= 80% with balls > reserve holds SPIN only while CATCH stays open even without boosts,
+            // and keeps live ball catalog polling active even when Smart Items is disabled.
+            try {
+                boolean oldSmartEnabled = Control.inventory.enabled;
+                Control.inventory.enabled = false;
+                Control.setItemCatalog("1|Poke Ball|200\n2|Great Ball|20\n3|Ultra Ball|50");
+                java.lang.reflect.Field bagField = Control.class.getDeclaredField("bagStock");
+                bagField.setAccessible(true);
+                Object oldBag = bagField.get(null);
+                java.lang.reflect.Constructor<?> bagCtor = oldBag.getClass().getDeclaredConstructor(int.class, int.class, long.class);
+                bagCtor.setAccessible(true);
+                bagField.set(null, bagCtor.newInstance(360, 400, SystemClock.now));
+                java.lang.reflect.Field fgField = Control.class.getDeclaredField("foreground");
+                java.lang.reflect.Field backendField = Control.class.getDeclaredField("backendReady");
+                java.lang.reflect.Field leaseField = Control.class.getDeclaredField("leaseDeadline");
+                fgField.setAccessible(true);
+                backendField.setAccessible(true);
+                leaseField.setAccessible(true);
+                boolean oldFg = fgField.getBoolean(null);
+                boolean oldBackend = backendField.getBoolean(null);
+                long oldLease = leaseField.getLong(null);
+                fgField.setBoolean(null, true);
+                backendField.setBoolean(null, true);
+                Control.renewLease();
+                try {
+                    AutomationManager.setPlanCycles(1);
+                    AutomationManager.replaceActivities(List.of(Step.walk("bag-walk-90", 30, 1, false)));
+                    AutomationManager.setPresetEnabled(true, null);
+                    check(Control.boostGateHolding(), "Boosts still inactive during bag-full walk");
+                    check(AutomationManager.spinLaneHeld() && AutomationManager.prioritizeCatchActive(),
+                        "Bag 90% with balls > reserve holds spin lane");
+                    check(!AutomationManager.catchLaneHeld() && AutomationManager.effectiveAutoAreaCatchRadiusM() == 30,
+                        "Bag 90% with missing boosts keeps regular catch lane active (no deadlock)");
+                    check(AutomationManager.needsBallCatalog() && Control.itemCatalogMode() == 2,
+                        "Active bag-full walk requests live ball catalog even with Smart Items off");
+                    // Drop balls to exact reserves (0/0/20) -> spin lane must resume immediately.
+                    Control.setItemCatalog("1|Poke Ball|0\n2|Great Ball|0\n3|Ultra Ball|20");
+                    check(!AutomationManager.spinLaneHeld() && !AutomationManager.prioritizeCatchActive(),
+                        "Reaching ball reserves (0/0/20) releases spin lane");
+                    AutomationManager.stop();
+                    check(!AutomationManager.needsBallCatalog() && Control.itemCatalogMode() == 0,
+                        "Stopping AM releases ball catalog polling demand");
+                } finally {
+                    fgField.setBoolean(null, oldFg);
+                    backendField.setBoolean(null, oldBackend);
+                    leaseField.setLong(null, oldLease);
+                    bagField.set(null, oldBag);
+                    Control.inventory.enabled = oldSmartEnabled;
+                    Control.setItemCatalog("1|Poke Ball|0\n2|Great Ball|0\n3|Ultra Ball|0");
+                }
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError("Unable to set bagStock for bag-full test", e);
+            }
+
+            // Repeating Research step with runOnce=false and planCycles=0 must terminate cleanly (no StackOverflowError).
+            AutomationManager.setPlanCycles(0);
+            AutomationManager.replaceActivities(List.of(Step.create(Kind.RESEARCH)));
+            AutomationManager.setPresetEnabled(true, null);
+            check(!AutomationManager.active() && AutomationManager.lastResult().contains("instant activities only"),
+                "Repeating instant Research step exits cleanly instead of infinite recursion");
         } finally {
             ResearchSettings.read(new Properties());
             Control.activityBoosts.reset();
             Control.aodBoosts.reset();
             AutomationManager.setActive(false);
+            AutomationManager.setPlanCycles(0);
+            AutomationManager.replaceActivities(List.of());
             AutomationManager.setRequireBoostsForCatchAndClaim(true);
         }
     }

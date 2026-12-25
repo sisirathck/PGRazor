@@ -43,6 +43,8 @@ public final class AutomationManager {
     private static Double savedStandaloneWalkSpeedKmh = null;
     private static volatile boolean managerStartedWalk = false;
     private static boolean awaitingPresetPois;
+    static final long AWAITING_POIS_TIMEOUT_MS = 30_000L;
+    private static long awaitingPresetPoisDeadline;
     private static boolean managerStartedVgp = false;
     private static String autoWalkNote = "";
 
@@ -209,6 +211,7 @@ public final class AutomationManager {
         }
         if(nextMaintenanceCheck!=0)nextMaintenanceCheck+=elapsed;
         if(nextMaintenanceVisit!=0)nextMaintenanceVisit+=elapsed;
+        if(awaitingPresetPoisDeadline!=0)awaitingPresetPoisDeadline+=elapsed;
         Control.pauseRouteCommands(false);
         cycleStarted+=elapsed;
         if(timedActivity>=0)activityStarted+=elapsed;
@@ -1111,168 +1114,177 @@ public final class AutomationManager {
         managerStartedWalk = false;
         autoWalkNote = "";
         while (true) {
-            // A rejected start can advance again within this same call.
-            finishActivityTiming();
-            if (!runningRetry && retryReady()) {
-                resumeAfterRetryCursor = cursor;
-                cursor = pendingRetryIndex;
-                pendingRetryIndex = -1;
-                deferredFromCursor = -1;
-                deferredAtElapsed = 0L;
-                lastStepSkippedNoMove = false;
-                retriedSteps.add(cursor);
-                runningRetry = true;
-                outcomes.remove(cursor);
-                skipReasons.remove(cursor);
-            } else if (advanceActivity() >= runPlan.size()) {
-                break;
-            }
-            Step step = runPlan.get(cursor);
-            String starterSkip = checkStarterGate(step);
-            if (starterSkip != null) {
-                activityDeadline = 0;
-                skipCurrent(starterSkip);
-                if (runningRetry) {
-                    outcomes.put(cursor, ActivityState.GAVE_UP);
-                    runningRetry = false;
-                    cursor = resumeAfterRetryCursor;
-                    resumeAfterRetryCursor = -1;
-                }
-                continue;
-            }
-            timedActivity=cursor;
-            activityStarted=activityClock();
-            activityAttempts.put(cursor,activityAttempts.getOrDefault(cursor,0)+1);
-            prefs.activity = step;
-            if (prefs.autoResume()) {
-                prefs.saveResumeSnapshot(prefs.presetActive(), cursor, planCycle);
-                Control.saveSettings();
-            }
-            prefs.dailyRouteActive = false;
-            prefs.dailyIncenseActive = false;
-            prefs.waitingForActivity = step.kind == AutomationManagerPlan.Kind.ROUTE
-                || step.kind == AutomationManagerPlan.Kind.GYM;
-            syncManagerVgp();
-            applyCurrentWalkSpeed();
-            int minutes = step.durationMinutes();
-            if (minutes > 0) activityDeadline = android.os.SystemClock.elapsedRealtime() + minutes * 60_000L;
-            if (step.daily()) {
-                int pending = EzDailies.pending(step.dailyMask);
-                if (pending == 0) {
-                    activityDeadline = 0;
-                    skipCurrent("Already done today");
-                    continue;
-                }
-                dailyOwner = new Object();
-                try {
-                    EzDailies.startManaged(pending, dailyOwner);
-                    cycleMadeProgress = true;
-                } catch (IllegalStateException | IllegalArgumentException refused) {
-                    dailyOwner = null;
-                    activityDeadline = 0;
-                    skipCurrent(refused.getMessage());
-                    continue;
-                }
-            } else if (step.kind == AutomationManagerPlan.Kind.CONSUMABLES) {
-                remainingConsumables = step.consumables;
-                requestedConsumable = -1;
-                consumableDeadline = android.os.SystemClock.elapsedRealtime() + CONSUMABLE_READY_SECONDS * 1000L;
-                consumableIssues.clear();
-            } else if (step.kind == AutomationManagerPlan.Kind.RESEARCH) {
-                int ticked = ResearchSettings.enableAllAndSave();
-                cycleMadeProgress = true;
-                String detail = "Enabled all Research options (" + ticked
-                    + (ticked == 1 ? " task ticked)" : " tasks ticked)");
-                lastResult = detail;
-                Control.event("automation-manager-research", detail);
+            boolean cycleYielded = false;
+            while (true) {
+                // A rejected start can advance again within this same call.
                 finishActivityTiming();
-                outcomes.put(cursor, ActivityState.COMPLETED);
-                skipReasons.remove(cursor);
-                activityDeadline = 0;
-                if (runningRetry) {
-                    runningRetry = false;
-                    cursor = resumeAfterRetryCursor;
-                    resumeAfterRetryCursor = -1;
+                if (!runningRetry && retryReady()) {
+                    resumeAfterRetryCursor = cursor;
+                    cursor = pendingRetryIndex;
+                    pendingRetryIndex = -1;
+                    deferredFromCursor = -1;
+                    deferredAtElapsed = 0L;
+                    lastStepSkippedNoMove = false;
+                    retriedSteps.add(cursor);
+                    runningRetry = true;
+                    outcomes.remove(cursor);
+                    skipReasons.remove(cursor);
+                } else if (advanceActivity() >= runPlan.size()) {
+                    break;
                 }
-                continue;
-            } else if (step.kind == AutomationManagerPlan.Kind.BREAK) {
-                if (Control.engine.walking) {
+                Step step = runPlan.get(cursor);
+                String starterSkip = checkStarterGate(step);
+                if (starterSkip != null) {
                     activityDeadline = 0;
-                    skipCurrent("walking already active");
+                    skipCurrent(starterSkip);
+                    if (runningRetry) {
+                        outcomes.put(cursor, ActivityState.GAVE_UP);
+                        runningRetry = false;
+                        cursor = resumeAfterRetryCursor;
+                        resumeAfterRetryCursor = -1;
+                    }
                     continue;
                 }
-                cycleMadeProgress = true;
-            } else if (step.kind == AutomationManagerPlan.Kind.ROUTE) {
-                if (Control.gameRoutesRunning()) {
-                    activityDeadline = 0;
-                    skipCurrent("Route Map is already running");
-                    continue;
+                timedActivity=cursor;
+                activityStarted=activityClock();
+                activityAttempts.put(cursor,activityAttempts.getOrDefault(cursor,0)+1);
+                prefs.activity = step;
+                if (prefs.autoResume()) {
+                    prefs.saveResumeSnapshot(prefs.presetActive(), cursor, planCycle);
+                    Control.saveSettings();
                 }
-                routeStartDeadline = android.os.SystemClock.elapsedRealtime() + 15_000L;
-                Control.setManagedRouteDiscovery(true);
-            } else if (step.kind == AutomationManagerPlan.Kind.GYM) {
-                try {
-                    startGymWhenReady(step);
-                    prefs.waitingForActivity = gymReadDeadline != 0;
-                    if (ownedController == null && gymReadDeadline == 0) {
+                prefs.dailyRouteActive = false;
+                prefs.dailyIncenseActive = false;
+                prefs.waitingForActivity = step.kind == AutomationManagerPlan.Kind.ROUTE
+                    || step.kind == AutomationManagerPlan.Kind.GYM;
+                syncManagerVgp();
+                applyCurrentWalkSpeed();
+                int minutes = step.durationMinutes();
+                if (minutes > 0) activityDeadline = android.os.SystemClock.elapsedRealtime() + minutes * 60_000L;
+                if (step.daily()) {
+                    int pending = EzDailies.pending(step.dailyMask);
+                    if (pending == 0) {
+                        activityDeadline = 0;
+                        skipCurrent("Already done today");
+                        continue;
+                    }
+                    dailyOwner = new Object();
+                    try {
+                        EzDailies.startManaged(pending, dailyOwner);
+                        cycleMadeProgress = true;
+                    } catch (IllegalStateException | IllegalArgumentException refused) {
+                        dailyOwner = null;
+                        activityDeadline = 0;
+                        skipCurrent(refused.getMessage());
+                        continue;
+                    }
+                } else if (step.kind == AutomationManagerPlan.Kind.CONSUMABLES) {
+                    remainingConsumables = step.consumables;
+                    requestedConsumable = -1;
+                    consumableDeadline = android.os.SystemClock.elapsedRealtime() + CONSUMABLE_READY_SECONDS * 1000L;
+                    consumableIssues.clear();
+                } else if (step.kind == AutomationManagerPlan.Kind.RESEARCH) {
+                    int ticked = ResearchSettings.enableAllAndSave();
+                    cycleMadeProgress = true;
+                    String detail = "Enabled all Research options (" + ticked
+                        + (ticked == 1 ? " task ticked)" : " tasks ticked)");
+                    lastResult = detail;
+                    Control.event("automation-manager-research", detail);
+                    finishActivityTiming();
+                    outcomes.put(cursor, ActivityState.COMPLETED);
+                    skipReasons.remove(cursor);
+                    activityDeadline = 0;
+                    if (runningRetry) {
+                        runningRetry = false;
+                        cursor = resumeAfterRetryCursor;
+                        resumeAfterRetryCursor = -1;
+                    }
+                    continue;
+                } else if (step.kind == AutomationManagerPlan.Kind.BREAK) {
+                    if (Control.engine.walking) {
+                        activityDeadline = 0;
+                        skipCurrent("walking already active");
+                        continue;
+                    }
+                    cycleMadeProgress = true;
+                } else if (step.kind == AutomationManagerPlan.Kind.ROUTE) {
+                    if (Control.gameRoutesRunning()) {
+                        activityDeadline = 0;
+                        skipCurrent("Route Map is already running");
+                        continue;
+                    }
+                    routeStartDeadline = android.os.SystemClock.elapsedRealtime() + 15_000L;
+                    Control.setManagedRouteDiscovery(true);
+                } else if (step.kind == AutomationManagerPlan.Kind.GYM) {
+                    try {
+                        startGymWhenReady(step);
+                        prefs.waitingForActivity = gymReadDeadline != 0;
+                        if (ownedController == null && gymReadDeadline == 0) {
+                            if (runningRetry) { outcomes.put(cursor, ActivityState.GAVE_UP); runningRetry = false; cursor = resumeAfterRetryCursor; resumeAfterRetryCursor = -1; }
+                            continue;
+                        }
+                    } catch (IllegalStateException | IllegalArgumentException refused) {
+                        activityDeadline = 0;
+                        gymReadDeadline = 0;
+                        prefs.waitingForActivity = false;
+                        skipCurrent(runningRetry ? "retried, " + refused.getMessage() + " · gave up for this cycle" : refused.getMessage());
                         if (runningRetry) { outcomes.put(cursor, ActivityState.GAVE_UP); runningRetry = false; cursor = resumeAfterRetryCursor; resumeAfterRetryCursor = -1; }
                         continue;
                     }
-                } catch (IllegalStateException | IllegalArgumentException refused) {
-                    activityDeadline = 0;
-                    gymReadDeadline = 0;
-                    prefs.waitingForActivity = false;
-                    skipCurrent(runningRetry ? "retried, " + refused.getMessage() + " · gave up for this cycle" : refused.getMessage());
-                    if (runningRetry) { outcomes.put(cursor, ActivityState.GAVE_UP); runningRetry = false; cursor = resumeAfterRetryCursor; resumeAfterRetryCursor = -1; }
-                    continue;
-                }
-            } else if (!step.walk()) {
-                try {
-                    startController(step);
+                } else if (!step.walk()) {
+                    try {
+                        startController(step);
+                        cycleMadeProgress = true;
+                    } catch (IllegalStateException | IllegalArgumentException refused) {
+                        activityDeadline = 0;
+                        skipCurrent(runningRetry ? "retried, " + refused.getMessage() + " · gave up for this cycle" : refused.getMessage());
+                        if (runningRetry) { outcomes.put(cursor, ActivityState.GAVE_UP); runningRetry = false; cursor = resumeAfterRetryCursor; resumeAfterRetryCursor = -1; }
+                        continue;
+                    }
+                } else {
                     cycleMadeProgress = true;
-                } catch (IllegalStateException | IllegalArgumentException refused) {
-                    activityDeadline = 0;
-                    skipCurrent(runningRetry ? "retried, " + refused.getMessage() + " · gave up for this cycle" : refused.getMessage());
-                    if (runningRetry) { outcomes.put(cursor, ActivityState.GAVE_UP); runningRetry = false; cursor = resumeAfterRetryCursor; resumeAfterRetryCursor = -1; }
-                    continue;
+                    awaitingPresetPois = true;
+                    awaitingPresetPoisDeadline = android.os.SystemClock.elapsedRealtime() + AWAITING_POIS_TIMEOUT_MS;
+                    autoWalkNote = "Waiting for nearby POIs…";
+                    onPresetPois(points);
                 }
-            } else {
-                cycleMadeProgress = true;
-                awaitingPresetPois = true;
-                autoWalkNote = "Waiting for nearby POIs…";
-                onPresetPois(points);
+                cycleYielded = true;
+                syncManagerVgp();
+                return;
             }
-            syncManagerVgp();
+            int targetCycles = prefs.planCycles();
+            if (!cycleMadeProgress) {
+                endPlan("All activities skipped · nothing pending");
+                return;
+            }
+            if (!cycleYielded && targetCycles <= 0) {
+                endPlan("Plan complete · " + planCycle + (planCycle == 1 ? " cycle" : " cycles") + " (instant activities only)");
+                return;
+            }
+            if (nextRunnable(0) < runPlan.size() && (targetCycles <= 0 || planCycle < targetCycles)) {
+                long now=android.os.SystemClock.elapsedRealtime();
+                previousCycleMs=now-cycleStarted;
+                cycleStarted=now;
+                outcomes.clear();
+                skipReasons.clear();
+                activityTimes.clear();
+                activityAttempts.clear();
+                pendingRetryIndex = -1;
+                deferredFromCursor = -1;
+                resumeAfterRetryCursor = -1;
+                runningRetry = false;
+                retriedSteps.clear();
+                bagCleanAttemptedSteps.clear();
+                idleTargetSince = 0;
+                raidEmptySince = 0;
+                planCycle++;
+                cursor = -1;
+                cycleMadeProgress = false;
+                continue;
+            }
+            endPlan("Plan complete · " + planCycle + (planCycle == 1 ? " cycle" : " cycles"));
             return;
         }
-        int targetCycles = prefs.planCycles();
-        if (!cycleMadeProgress) {
-            endPlan("All activities skipped · nothing pending");
-            return;
-        }
-        if (nextRunnable(0) < runPlan.size() && (targetCycles <= 0 || planCycle < targetCycles)) {
-            long now=android.os.SystemClock.elapsedRealtime();
-            previousCycleMs=now-cycleStarted;
-            cycleStarted=now;
-            outcomes.clear();
-            skipReasons.clear();
-            activityTimes.clear();
-            activityAttempts.clear();
-            pendingRetryIndex = -1;
-            deferredFromCursor = -1;
-            resumeAfterRetryCursor = -1;
-            runningRetry = false;
-            retriedSteps.clear();
-            bagCleanAttemptedSteps.clear();
-            idleTargetSince = 0;
-            raidEmptySince = 0;
-            planCycle++;
-            cursor = -1;
-            cycleMadeProgress = false;
-            nextActivity(points);
-            return;
-        }
-        endPlan("Plan complete · " + planCycle + (planCycle == 1 ? " cycle" : " cycles"));
     }
 
     // Driven by the movement loop even with the dashboard closed.
@@ -1461,6 +1473,11 @@ public final class AutomationManager {
                 if (outcomes.get(cursor) != ActivityState.SKIPPED) skipCurrent(EzDailies.managedFailureSummary());
                 nextActivity(null);
             } else if (state > 0) nextActivity(null);
+        } else if (awaitingPresetPois && awaitingPresetPoisDeadline != 0
+                && android.os.SystemClock.elapsedRealtime() >= awaitingPresetPoisDeadline) {
+            cancelPendingPresetWalk();
+            skipCurrent("no nearby stops loaded");
+            nextActivity(null);
         } else if (managerStartedWalk) {
             if (Control.engine.routeGeneration() != walkGeneration) {
                 endPlanForRecovery("Walk interrupted");
@@ -1983,6 +2000,7 @@ public final class AutomationManager {
             nextActivity(poiPoints);
         } else if (prefs.autoWalkEnabled()) {
             awaitingPresetPois = true;
+            awaitingPresetPoisDeadline = android.os.SystemClock.elapsedRealtime() + AWAITING_POIS_TIMEOUT_MS;
             autoWalkNote = "Waiting for nearby POIs…";
             onPresetPois(poiPoints);
         }
@@ -2001,6 +2019,7 @@ public final class AutomationManager {
     private static void cancelPendingPresetWalk() {
         if (awaitingPresetPois) {
             awaitingPresetPois = false;
+            awaitingPresetPoisDeadline = 0;
             autoWalkNote = "";
         }
     }
@@ -2139,6 +2158,7 @@ public final class AutomationManager {
             nextActivity(poiPoints);
         } else if (prefs.autoWalkEnabled()) {
             awaitingPresetPois = true;
+            awaitingPresetPoisDeadline = android.os.SystemClock.elapsedRealtime() + AWAITING_POIS_TIMEOUT_MS;
             autoWalkNote = "Waiting for nearby POIs…";
             onPresetPois(poiPoints);
         }
@@ -2408,7 +2428,7 @@ public final class AutomationManager {
      * {@link AutomationManagerPreferences#UNMANAGED_RADIUS_M} (-1) when inactive.
      */
     public static int effectiveAutoAreaCatchRadiusM() {
-        if (cooldownPaused() || Control.boostGateHolding()) return 0;
+        if (cooldownPaused()) return 0;
         return prefs.resolveAutoAreaCatchRadiusM(ShinyScanner.managed(), traveling());
     }
 
@@ -2427,8 +2447,11 @@ public final class AutomationManager {
     public static synchronized void setRequireBoostsForCatchAndClaim(boolean enabled) {
         prefs.setRequireBoostsForCatchAndClaim(enabled);
         Control.saveSettings();
-        syncManagerVgp();
         Control.event("automation-manager-boost-gate", enabled ? "enabled" : "disabled");
+    }
+    static boolean prioritizeCatchActive() { return prefs.isPrioritizeCatchActive(); }
+    static boolean needsBallCatalog() {
+        return prefs.prioritizeCatchEnabled() && prioritizeCatchScopeActive();
     }
     public static synchronized void setPrioritizeCatchEnabled(boolean enabled) {
         prefs.setPrioritizeCatchEnabled(enabled);
@@ -2553,7 +2576,6 @@ public final class AutomationManager {
     public static boolean catchLaneHeld() {
         boolean walking = traveling();
         return pauseRequested() || cooldownPaused()
-            || Control.boostGateHolding()
             || (walking && (!prefs.catchWhileTraveling() || Control.engine.speedKmh <= 0))
             || prefs.isCatchLaneHeld(ShinyScanner.managed(), walking);
     }
@@ -2579,12 +2601,11 @@ public final class AutomationManager {
                 ? "Paused until activity allows Catch & Spin"
                 : "Paused during " + step.title();
         }
-        if (Control.boostGateHolding()) {
-            String reason = Control.boostGateShortReason();
-            int otherLanes = wantedOptions & Control.VGP_LANES & ~1;
-            if (otherLanes == 2) return spinLaneHeld() ? "Paused: " + reason + "; Auto Area Spin is Off" : "Spinning only: " + reason;
-            if (otherLanes != 0) return "Catching paused: " + reason;
-            return "Paused: " + reason;
+        if (walking && Control.engine.speedKmh <= 0) {
+            return "Paused: Walk speed is 0 km/h";
+        }
+        if (walking && !prefs.catchWhileTraveling()) {
+            return "Paused: Catch while traveling is Off";
         }
         String reason = autoAreaCatchSuspended()
             ? "Auto Area Catch suspended while Shiny Scanner is on"
@@ -2612,8 +2633,6 @@ public final class AutomationManager {
         String catchState;
         if (autoAreaCatchSuspended()) {
             catchState = "Catch suspended while Shiny Scanner is on (saved: " + catchSaved + ")";
-        } else if (Control.boostGateHolding()) {
-            catchState = "Catch paused (" + Control.boostGateShortReason() + ")";
         } else {
             int effCatch = effectiveAutoAreaCatchRadiusM();
             Integer ovCatch = runtimeAutoAreaCatchOverrideM();

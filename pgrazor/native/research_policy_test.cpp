@@ -14,12 +14,14 @@ Quest quest(int progress,int target,const char *templ="CHALLENGE_CATCH_EASY",boo
 }
 int main(){
  Config c;
- assert(parses("R3|0|0|0|0|0|",c)&&c.valid&&!c.remove&&!c.claim&&c.templates.empty());
- assert(parses("R3|1|1|1|3|1|B_TWO,A_ONE",c)&&c.remove&&c.claim&&c.catch_encounters&&c.templates.size()==2&&c.templates.count("A_ONE"));
- assert(parses("R3|0|0|1|0|0|",c)&&c.catch_encounters&&!c.claim);
+ assert(parses("R3|0|0|0|0|0|",c)&&c.valid&&!c.remove&&!c.claim&&!c.catch_story_encounters&&c.templates.empty());
+ assert(parses("R3|1|1|1|3|1|B_TWO,A_ONE",c)&&c.remove&&c.claim&&c.catch_encounters&&c.catch_story_encounters&&c.templates.size()==2&&c.templates.count("A_ONE"));
+ assert(parses("R3|0|0|1|0|0|",c)&&c.catch_encounters&&c.catch_story_encounters&&!c.claim);
+ assert(parses("R4|1|1|1|0|3|1|TASK_A",c)&&c.valid&&c.remove&&c.claim&&c.catch_encounters&&!c.catch_story_encounters&&c.story==3&&c.tasks==1&&c.templates.count("TASK_A"));
+ assert(parses("R4|0|0|0|1|4|15|",c)&&c.valid&&!c.catch_encounters&&c.catch_story_encounters&&c.story==kStoryOther&&c.tasks==15&&c.templates.empty());
  assert(parses("R3|0|0|0|7|0|",c)&&(c.story&kStoryOther)&&!parses("R3|0|0|0|8|0|",c));
  assert(parses("R3|0|0|0|0|7|",c)&&(c.tasks&kTaskThrow)&&(c.tasks&kTaskBerry)&&!(c.tasks&kTaskEvolve));
- for(const char *bad:{"","R3|","R2|1|1|1|","R3|2|0|0|0|0|","R3|1|1|1|0|0|A,","R3|1|1|1|0|0|,A","R3|1|1|1|0|0|A,,B","R3|1|1|1|0|0|A,A","R3|1|1|1|0|0|lower","R3|1|1|1|0|0|A B","R3|1|1|1|0|0","R3|1|1|2|0|0|","R3|1|1|1|0|16|","R3|1|1|1|0|08|","R3|1|1|1|0|10","R3|1|1|1|0|1x|","R3|1|1|1|0|"})
+ for(const char *bad:{"","R3|","R2|1|1|1|","R3|2|0|0|0|0|","R3|1|1|1|0|0|A,","R3|1|1|1|0|0|,A","R3|1|1|1|0|0|A,,B","R3|1|1|1|0|0|A,A","R3|1|1|1|0|0|lower","R3|1|1|1|0|0|A B","R3|1|1|1|0|0","R3|1|1|2|0|0|","R3|1|1|1|0|16|","R3|1|1|1|0|08|","R3|1|1|1|0|10","R3|1|1|1|0|1x|","R3|1|1|1|0|","R4|","R4|1|1|1|0|0|","R4|1|1|1|2|0|0|","R4|1|1|1|0|8|0|","R4|1|1|1|0|0|16|","R4|1|1|1|0|0|10"})
   assert(!parses(bad,c)&&!c.valid);
  assert(!parses("R3|1|1|0|0|0|"+std::string(kMaxTemplateBytes+1,'A'),c));
  std::string many="R3|1|1|0|0|0|";for(size_t i=0;i<=kMaxTemplates;++i)many+=(i?",T":"T")+std::to_string(i);

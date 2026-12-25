@@ -14,23 +14,38 @@ constexpr size_t kMaxTemplates=300,kMaxTemplateBytes=96;
 // field research: weekly, pass and walking tasks). tasks: which tasks are completed
 // for the player (bit 1 snapshots, bit 2 throws, bit 4 berries, bit 8 unrestricted evolution tasks).
 constexpr int kStorySpecial=1,kStoryTimed=2,kStoryOther=4,kTaskSnapshot=1,kTaskThrow=2,kTaskBerry=4,kTaskEvolve=8;
-struct Config {bool valid=false,remove=false,claim=false,catch_encounters=false;int story=0,tasks=0;std::set<std::string> templates;};
+struct Config {bool valid=false,remove=false,claim=false,catch_encounters=false,catch_story_encounters=false;int story=0,tasks=0;std::set<std::string> templates;};
 inline const std::string &key_of(const std::string &id){return id;}
 template<class V>inline const std::string &key_of(const std::pair<const std::string,V> &entry){return entry.first;}
 // Template ids are the game's quest template keys, e.g. CHALLENGE_CATCH_EASY_POKEMON.
 inline bool template_char(char c){return (c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_';}
-// "R3|remove|claim|catch|story|tasks|T1,T2,..." with 0/1 flags, two masks (story 0..7, tasks 0..15) and an
-// optional, duplicate-free template list.
+// "R3|remove|claim|catch|story|tasks|T1,T2,..." (legacy shared catch flag) or
+// "R4|remove|claim|catchField|catchStory|story|tasks|T1,T2,..." (independent field/story catch flags),
+// with 0/1 flags, two masks (story 0..7, tasks 0..15) and an optional, duplicate-free template list.
 inline bool flag(char c){return c=='0'||c=='1';}
 inline bool parse(const char *s,size_t n,Config &out){
- out=Config{};if(!s||n<13||n>kMaxTemplates*(kMaxTemplateBytes+1)+14||std::memcmp(s,"R3|",3))return false;
+ out=Config{};if(!s||n<13)return false;
+ const bool v3=std::memcmp(s,"R3|",3)==0;
+ const bool v4=std::memcmp(s,"R4|",3)==0;
+ if(!v3&&!v4)return false;
+ if(v3&&n>kMaxTemplates*(kMaxTemplateBytes+1)+14)return false;
+ if(v4&&(n<15||n>kMaxTemplates*(kMaxTemplateBytes+1)+16))return false;
  if(!flag(s[3])||s[4]!='|'||!flag(s[5])||s[6]!='|'||!flag(s[7])||s[8]!='|')return false;
- if(s[9]<'0'||s[9]>'7'||s[10]!='|'||s[11]<'0'||s[11]>'9')return false;
- Config c;c.remove=s[3]=='1';c.claim=s[5]=='1';c.catch_encounters=s[7]=='1';c.story=s[9]-'0';c.tasks=s[11]-'0';
- size_t at=12;
+ Config c;c.remove=s[3]=='1';c.claim=s[5]=='1';c.catch_encounters=s[7]=='1';
+ size_t at=9;
+ if(v4){
+  if(!flag(s[9])||s[10]!='|')return false;
+  c.catch_story_encounters=s[9]=='1';
+  at=11;
+ }else{
+  c.catch_story_encounters=c.catch_encounters;
+ }
+ if(s[at]<'0'||s[at]>'7'||s[at+1]!='|'||s[at+2]<'0'||s[at+2]>'9')return false;
+ c.story=s[at]-'0';c.tasks=s[at+2]-'0';
+ at+=3;
  if(s[at]!='|'){
-  if(n<14||s[11]!='1'||s[12]<'0'||s[12]>'5'||s[13]!='|')return false;
-  c.tasks=10+s[12]-'0';++at;
+  if(n<at+2||s[at-1]!='1'||s[at]<'0'||s[at]>'5'||s[at+1]!='|')return false;
+  c.tasks=10+s[at]-'0';++at;
  }
  ++at;
  while(at<n){
