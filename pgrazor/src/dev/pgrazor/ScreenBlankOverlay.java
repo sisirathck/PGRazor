@@ -688,6 +688,12 @@ final class ScreenBlankOverlay {
             acct.setSingleLine(true);
             acct.setEllipsize(android.text.TextUtils.TruncateAt.END);
             acct.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+            int trainerLevel=entry.levelForDisplay();
+            TextView level=line(top,11,SOFT,0);
+            level.setText(trainerLevel>0?"Lv. "+trainerLevel:"Lv. —");
+            level.setContentDescription(trainerLevel>0?"Trainer level "+trainerLevel:"Trainer level unknown");
+            level.setPadding(dp(6),0,0,0);
+            level.setSingleLine(true);
             TextView status=line(top,11,MINT,0);
             status.setText(entry.status);
             status.setPadding(dp(8),0,0,0);

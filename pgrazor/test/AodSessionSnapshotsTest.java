@@ -11,8 +11,23 @@ import org.json.JSONObject;
 
 public final class AodSessionSnapshotsTest {
     public static void main(String[] args) throws Exception {
+        legacySnapshotLevelFallback();
         rotationKeepsFinalAndLiveGainsSeparate();
         System.out.println("AodSessionSnapshotsTest OK");
+    }
+
+    private static void legacySnapshotLevelFallback() throws Exception {
+        JSONObject legacy = new JSONObject().put("id", "legacy");
+        AccountSwitcher.profiles.put("legacy",
+            new AccountProfileStore.Profile("legacy", "Trainer", null, 1L, "", 20));
+        assertEq(0, AodSessionSnapshots.Entry.fromJson(legacy).levelForDisplay(),
+            "a profile without a verified identity has an unknown level");
+        AccountSwitcher.profiles.put("legacy",
+            new AccountProfileStore.Profile("legacy", "Trainer", "bound", 1L, "Trainer", 20));
+        assertEq(20, AodSessionSnapshots.Entry.fromJson(legacy).levelForDisplay(),
+            "old snapshots use the bound profile's last verified level");
+        assertEq(18, AodSessionSnapshots.Entry.fromJson(legacy.put("level", 18)).levelForDisplay(),
+            "the snapshot's captured level wins over newer profile metadata");
     }
 
     private static void rotationKeepsFinalAndLiveGainsSeparate() throws Exception {
@@ -23,6 +38,7 @@ public final class AodSessionSnapshotsTest {
         AutomationManagerMultiAccount.status();
 
         AccountProfiles.profile = "first";
+        AccountProfiles.trainerLevel = 18;
         sample(50_000, 1000, 50, 20, 5.0);
         startPlan();
         sample(65_000, 5200, 62, 28, 6.4);
@@ -33,10 +49,12 @@ public final class AodSessionSnapshotsTest {
         checkEntry(AodSessionSnapshots.list().get(0), "first", "Running", 30_000L,
             15_000, 4200, 12, 8, 1.4);
         assertEq(30_000L, persisted(prefs).getJSONObject(0).getLong("elapsedMs"), "live checkpoint");
+        assertEq(18, AodSessionSnapshots.list().get(0).levelForDisplay(), "first live level");
         assertEq("interrupted", AodSessionSnapshots.outcomeAfterRestart("first"),
             "an unfinished checkpoint has an interrupted outcome after restart");
 
         sample(71_000, 6000, 71, 30, 6.5);
+        AccountProfiles.trainerLevel = 19;
         SystemClock.now += 30_000L;
         AutomationManager.tickPlan(false);
         assertEq(null, AutomationManager.dashboardSession(), "dashboard torn down before rotation advances");
@@ -47,6 +65,7 @@ public final class AodSessionSnapshotsTest {
         checkEntry(first, "first", result, 60_000L, 21_000, 5000, 21, 10, 1.5);
         assertEq(1L, first.fled, "fled preserved");
         assertEq(1L, first.shiny, "shiny preserved");
+        assertEq(19, first.levelForDisplay(), "final snapshot captures the level-up");
         assertEq(result, AodSessionSnapshots.outcomeAfterRestart("first"), "terminal outcome survives restart");
         assertEq(false, persisted(prefs).getJSONObject(0).has("catches"), "only aggregate data stored");
 
@@ -55,10 +74,14 @@ public final class AodSessionSnapshotsTest {
         AccountSwitcher.runPrefs.edit()
             .putString(AodSessionSnapshots.PREFS_KEY, persisted(prefs).toString()).commit();
         AccountProfiles.profile = "next";
+        AccountProfiles.trainerLevel = 22;
+        AccountProfiles.confirmed = false;
         SessionStats.snapshotHistory = new SessionStatsHistory();
         startPlan();
         AodSessionSnapshots.Entry waiting = AodSessionSnapshots.list().get(1);
         assertEq(false, waiting.hasStats, "next account starts without a verified reading");
+        assertEq(0, waiting.levelForDisplay(), "unverified live level is ignored");
+        AccountProfiles.confirmed = true;
         sample(100_000, 200, 18, 2, 0.0);
         AodSessionSnapshots.captureFirstReading();
         sample(123_200, 200, 28, 7, 0.0);
@@ -66,9 +89,12 @@ public final class AodSessionSnapshotsTest {
         List<AodSessionSnapshots.Entry> entries = AodSessionSnapshots.list();
         checkEntry(entries.get(0), "first", result, 60_000L, 21_000, 5000, 21, 10, 1.5);
         checkEntry(entries.get(1), "next", "Running", 20_000L, 23_200, 0, 10, 5, 0.0);
+        assertEq(19, entries.get(0).levelForDisplay(), "previous account keeps its saved level after handoff");
+        assertEq(22, entries.get(1).levelForDisplay(), "next account displays its own verified level");
 
         AutomationManager.stop();
         AccountProfiles.profile = "first";
+        AccountProfiles.trainerLevel = 20;
         SessionStats.snapshotHistory = new SessionStatsHistory();
         sample(80_000, 7000, 74, 35, 7.0);
         startPlan();
@@ -80,6 +106,7 @@ public final class AodSessionSnapshotsTest {
         checkEntry(AodSessionSnapshots.list().get(0), "first", "Plan stopped", 70_000L,
             23_500, 5500, 22, 12, 1.7);
         assertEq(23_200L, AodSessionSnapshots.list().get(1).xp, "next profile stays separate");
+        assertEq(20, AodSessionSnapshots.list().get(0).levelForDisplay(), "repeat visit updates the level");
         AodSessionSnapshots.clearRunStore();
         assertEq(0, AodSessionSnapshots.list().size(), "new run clears the prior rotation");
     }

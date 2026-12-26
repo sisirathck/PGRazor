@@ -20,14 +20,16 @@ final class AodSessionSnapshots {
 
     static final class Entry {
         final String accountId, accountName, status;
+        final int trainerLevel;
         final long elapsedMs, xp, dust, caught, fled, shiny, stops;
         final boolean hasStats;
         final double km;
 
-        Entry(String id, String name, String status, long elapsedMs, boolean hasStats,
+        Entry(String id, String name, int trainerLevel, String status, long elapsedMs, boolean hasStats,
               long xp, long dust, long caught, long fled, long shiny, long stops, double km) {
             this.accountId = id;
             this.accountName = name;
+            this.trainerLevel = validLevel(trainerLevel);
             this.status = status;
             this.elapsedMs = elapsedMs;
             this.hasStats = hasStats;
@@ -41,20 +43,22 @@ final class AodSessionSnapshots {
         }
 
         Entry withStatus(String outcome) {
-            return new Entry(accountId, accountName, outcome, elapsedMs, hasStats, xp, dust, caught,
+            return new Entry(accountId, accountName, trainerLevel, outcome, elapsedMs, hasStats, xp, dust, caught,
                 fled, shiny, stops, km);
         }
 
         Entry plus(Entry previous) {
             if (previous == null) return this;
-            return new Entry(accountId, accountName, status, previous.elapsedMs + elapsedMs,
+            int level = trainerLevel > 0 ? trainerLevel : previous.trainerLevel;
+            return new Entry(accountId, accountName, level, status, previous.elapsedMs + elapsedMs,
                 previous.hasStats && hasStats, previous.xp + xp, previous.dust + dust,
                 previous.caught + caught, previous.fled + fled, previous.shiny + shiny,
                 previous.stops + stops, previous.km + km);
         }
 
         JSONObject toJson() throws JSONException {
-            return new JSONObject().put("id", accountId).put("name", accountName).put("status", status)
+            return new JSONObject().put("id", accountId).put("name", accountName)
+                .put("level", trainerLevel).put("status", status)
                 .put("elapsedMs", elapsedMs).put("hasStats", hasStats).put("xp", xp).put("dust", dust)
                 .put("caught", caught).put("fled", fled).put("shiny", shiny).put("stops", stops).put("km", km);
         }
@@ -63,10 +67,15 @@ final class AodSessionSnapshots {
             if (o == null) return null;
             String id = o.optString("id", "").trim();
             if (id.isEmpty()) return null;
-            return new Entry(id, o.optString("name", "Account"), o.optString("status", "Running"),
+            return new Entry(id, o.optString("name", "Account"), o.optInt("level", 0),
+                o.optString("status", "Running"),
                 o.optLong("elapsedMs", 0L), o.optBoolean("hasStats", false), o.optLong("xp", 0L),
                 o.optLong("dust", 0L), o.optLong("caught", 0L), o.optLong("fled", 0L),
                 o.optLong("shiny", 0L), o.optLong("stops", 0L), o.optDouble("km", 0.0));
+        }
+
+        int levelForDisplay() {
+            return trainerLevel > 0 ? trainerLevel : savedLevel(accountId);
         }
     }
 
@@ -116,8 +125,25 @@ final class AodSessionSnapshots {
         for (AodCatches.Notice n : rows.kept) {
             if (n.shiny) shiny++;
         }
-        return new Entry(id, accountDisplayName(id), status, Math.max(0L, elapsed), change != null,
+        return new Entry(id, accountDisplayName(id), currentLevel(id), status, Math.max(0L, elapsed), change != null,
             xp, dust, Math.max(rows.caught, statsCaught), rows.escaped.length, shiny, stops, km);
+    }
+
+    private static int currentLevel(String accountId) {
+        if (accountId.equals(AccountProfiles.currentId()) && AccountProfiles.verified()) {
+            int level = validLevel(AccountProfiles.currentLevel());
+            if (level > 0) return level;
+        }
+        return savedLevel(accountId);
+    }
+
+    private static int savedLevel(String accountId) {
+        AccountProfileStore.Profile profile = AccountSwitcher.profile(accountId);
+        return profile != null && profile.bound() ? validLevel(profile.level) : 0;
+    }
+
+    private static int validLevel(int level) {
+        return level >= 1 && level <= AccountProfileStore.MAX_LEVEL ? level : 0;
     }
 
     static void begin(AutomationManager.DashboardSession session) {
