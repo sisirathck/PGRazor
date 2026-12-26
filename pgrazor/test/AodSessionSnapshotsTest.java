@@ -114,7 +114,7 @@ public final class AodSessionSnapshotsTest {
     private static void startPlan() {
         Properties snapshot = new Properties();
         AutomationManagerPlan.write(snapshot, List.of(Step.presetStep("pause", Kind.BREAK, 1, false, null)));
-        assertEq(true, AutomationManager.startManagedSnapshot(snapshot, null, 1), "managed plan starts");
+        assertEq(true, AutomationManager.startManagedSnapshot(snapshot, null, 60_000L), "managed plan starts");
     }
 
     private static void sample(long xp, long dust, long caught, long stops, double km) {

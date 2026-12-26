@@ -1717,7 +1717,15 @@ public final class Control {
         }
     }
     public static void checkLease() {
-        if(!connected() && !leaseExpired) { leaseExpired=true; cameraSampleRequest.set(false); invalidateQuickBallOutcome(); invalidateCameraHeading("Connection lost"); if (AutomationManager.autoResume() && !AutomationManager.hasPausedWalk()) AutomationManager.onConnectionLost(); suspendMotion(); saveState(); connection="Adapter heartbeat late - suspended"; event("heartbeat-expired","Runtime suspended; saved enabled preference unchanged"); }
+        if(!connected() && !leaseExpired) {
+            leaseExpired=true; cameraSampleRequest.set(false); invalidateQuickBallOutcome(); invalidateCameraHeading("Connection lost");
+            if (!AutomationManager.hasPausedWalk()
+                    && (AutomationManager.autoResume() || AutomationManager.managedPlayRemainingMs() >= 0L)) {
+                AutomationManager.onConnectionLost();
+            }
+            suspendMotion(); saveState(); connection="Adapter heartbeat late - suspended";
+            event("heartbeat-expired","Runtime suspended; saved enabled preference unchanged");
+        }
     }
     public static boolean connected() { return !instrumented || android.os.SystemClock.elapsedRealtime() <= leaseDeadline; }
     /** Shared host gate: foreground, with a ready backend whose connection lease is still live. */
@@ -1830,8 +1838,9 @@ public final class Control {
         BagStock lastBag=bagStock;
         bagStock=new BagStock(lastBag.total,lastBag.capacity,0);
         catalogAt=0;
-        engine.pause(); backendReady = false;
+        backendReady = false;
         AutomationManager.onConnectionLost();
+        suspendMotion();
         setQuickSummaryReady(false,"Catch summary support disconnected");
         setQuickBallReady(false,"Ball animation support disconnected");
         invalidateCameraHeading("Adapter disconnected");
@@ -1931,7 +1940,7 @@ public final class Control {
         AutoMax.reset();
         AutoGym.reset();
         StampRally.reset();
-        GiftBatchSettings.reset();Friends.reset();Trade.reset();AccountSwitcher.reset();AutomationManagerMultiAccount.reset();
+        GiftBatchSettings.reset();Friends.reset();Trade.reset();AccountSwitcher.reset();
         EzDailies.reset();
         aodCatchCommand = ""; aodCatchStatus = ""; aodDetails = null;
         autoWalkPlanning = AutomationManager.awaitingPresetPois();
@@ -2088,6 +2097,9 @@ public final class Control {
     }
     /** UI-facing decisions stay on the main thread. Only MotionLoop advances the position. */
     static void tickAutomations(boolean joystickHeld){
+        if (AutomationManager.pauseRequested() && hostLive() && AutomationManager.managedPlayRemainingMs() >= 0L) {
+            AutomationManager.resumeFromBackground();
+        }
         if (joystickHeld && AutomationManager.active()) AutomationManager.releaseTemporaryOverrides();
         OneShotAutomation.tick(joystickHeld);
         AutoRaid.tick(joystickHeld);

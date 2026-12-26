@@ -213,7 +213,7 @@ public final class AutomationManagerPlanCyclesTest {
         AutomationManagerPlan.write(plan, List.of(rest));
         try {
             AccountProfiles.trainerLevel = 39;
-            check(AutomationManager.startManagedSnapshot(plan, null, 45), "Beginner starts below cutoff");
+            check(AutomationManager.startManagedSnapshot(plan, null, 45 * 60_000L), "Beginner starts below cutoff");
             check(Control.smartCatchConfig().startsWith("15;") && Control.smartCatchConfig().endsWith(";80"),
                 "Beginner publishes its scoped IV preference");
             SystemClock.now += 60_000L;
@@ -226,7 +226,7 @@ public final class AutomationManagerPlanCyclesTest {
             AutomationManager.tickPlan(false);
             check(!AutomationManager.active() && AutomationManager.BEGINNER_LEVEL_COMPLETE.equals(AutomationManager.lastResult()),
                 "At the activity boundary the level cutoff ends the plan");
-            check(!AutomationManager.startManagedSnapshot(plan, null, 45), "Already graduated accounts cannot start Beginner");
+            check(!AutomationManager.startManagedSnapshot(plan, null, 45 * 60_000L), "Already graduated accounts cannot start Beginner");
             check(!Control.smartCatchConfig().startsWith("15;"), "Stopping releases Beginner's catch policy");
         } finally {
             AccountProfiles.trainerLevel = 0;
@@ -249,7 +249,7 @@ public final class AutomationManagerPlanCyclesTest {
         stock.setAccessible(true);
         Object savedStock = stock.get(null);
         try {
-            check(AutomationManager.startManagedSnapshot(plan, null, 45), "Beginner starts its walk");
+            check(AutomationManager.startManagedSnapshot(plan, null, 45 * 60_000L), "Beginner starts its walk");
             stock.set(null, new Control.BagStock(50, 100, start, 8, 2, 0, start));
             check(AutomationManager.effectiveAutoAreaCatchRadiusM() == 0
                 && AutomationManager.effectiveAutoAreaSpinRadiusM() == 80, "Low regular ball stock holds catch only");
@@ -288,7 +288,7 @@ public final class AutomationManagerPlanCyclesTest {
                 Properties snapshot = new Properties();
                 snapshot.setProperty(AutomationManagerPreferences.KEY_PLAN_CYCLES, "0");
                 AutomationManagerPlan.write(snapshot, queue);
-                check(AutomationManager.startManagedSnapshot(snapshot, null, 45), "managed plan starts");
+                check(AutomationManager.startManagedSnapshot(snapshot, null, 45 * 60_000L), "managed plan starts");
                 SystemClock.now += 45 * 60_000L;
                 AutomationManager.tickPlan(false);
                 check(AutomationManager.active() && AutomationManager.breaking(), "45m leaves the current activity running");
@@ -306,7 +306,7 @@ public final class AutomationManagerPlanCyclesTest {
             Properties shortPlan = new Properties();
             shortPlan.setProperty(AutomationManagerPreferences.KEY_PLAN_CYCLES, "1");
             AutomationManagerPlan.write(shortPlan, List.of(Step.create(Kind.BREAK)));
-            check(AutomationManager.startManagedSnapshot(shortPlan, null, 45), "short plan starts with a fresh deadline");
+            check(AutomationManager.startManagedSnapshot(shortPlan, null, 45 * 60_000L), "short plan starts with a fresh deadline");
             check(AutomationManager.managedPlayRemainingMs() == 45 * 60_000L, "each account gets its own play window");
             SystemClock.now += Kind.BREAK.defaultCount * 60_000L;
             AutomationManager.tickPlan(false);

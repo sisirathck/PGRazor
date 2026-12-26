@@ -570,11 +570,7 @@ final class ScreenBlankOverlay {
         btnBg.setStroke(Math.max(1, dp(1)), 0x2EFFFFFF);
         btnBg.setCornerRadius(dp(23));
         returnBtn.setBackground(btnBg);
-        returnBtn.setOnClickListener(v -> {
-            Control.setPowerMode(0);
-            dismiss();
-            if (onReturn != null) onReturn.run();
-        });
+        returnBtn.setOnClickListener(v -> returnToGame());
         LinearLayout.LayoutParams btnParams = new LinearLayout.LayoutParams(-2, -2);
         size(returnBtn,14);
         btnParams.topMargin=dp(4);btnParams.bottomMargin=dp(6);
@@ -1678,7 +1674,8 @@ final class ScreenBlankOverlay {
         if (sessionAccountLabel != null) {
             textIfChanged(sessionAccountLabel, "Account · " + AodSessionSnapshots.accountDisplayName(sessionAccount));
         }
-        String elapsed = formatElapsed(Math.max(0L, nowMs - sessionActivatedAtMs));
+        long playElapsed = AutomationManagerMultiAccount.playElapsedMs(sessionAccount);
+        String elapsed = formatElapsed(playElapsed >= 0L ? playElapsed : Math.max(0L, nowMs - sessionActivatedAtMs));
         textIfChanged(sessionVal, elapsed);
         if(baselineValues==null)
             baselineValues=!detachedBaseline && run!=null && sessionAccount.equals(run.account) && run.baseline!=null
@@ -1804,10 +1801,7 @@ final class ScreenBlankOverlay {
         returnBtn.setTextColor(WHITE);
         returnBtn.setBackground(Theme.shape(activity, 0xFF1A1D20, 0xFF2D3338, 20));
         returnBtn.setPadding(dp(16), 0, dp(16), 0);
-        returnBtn.setOnClickListener(v -> {
-            hidePureBlack();
-            if (onReturn != null) onReturn.run();
-        });
+        returnBtn.setOnClickListener(v -> returnToGame());
         bar.addView(returnBtn, new LinearLayout.LayoutParams(-2, dp(42)));
 
         FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
@@ -1849,6 +1843,12 @@ final class ScreenBlankOverlay {
         String timePattern = DateFormat.is24HourFormat(activity) ? "HH:mm" : "h:mm a";
         textIfChanged(pureBlackTime, new SimpleDateFormat(timePattern, Locale.getDefault()).format(now));
         textIfChanged(pureBlackDate, new SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(now));
+    }
+
+    private void returnToGame() {
+        Control.setPowerMode(0);
+        dismiss();
+        if (onReturn != null) onReturn.run();
     }
 
     private void dismiss() {

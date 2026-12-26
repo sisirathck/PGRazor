@@ -725,7 +725,7 @@ public final class AutomationManager {
      * Runs a frozen Automation Manager snapshot (used by Multi-Account) without overwriting the
      * target account's own saved AM settings or activities.
      */
-    static synchronized boolean startManagedSnapshot(Properties snapshot, double[][] poiPoints, int playMinutes) {
+    static synchronized boolean startManagedSnapshot(Properties snapshot, double[][] poiPoints, long playBudgetMs) {
         if (prefs.active() || snapshot == null) return false;
         Properties backup = new Properties();
         write(backup);
@@ -733,7 +733,7 @@ public final class AutomationManager {
         endedWithCleanupFailure = false;
         deferredAtElapsed = 0L;
         lastStepSkippedNoMove = false;
-        managedPlayDeadline = playMinutes > 0 ? android.os.SystemClock.elapsedRealtime() + playMinutes * 60_000L : 0L;
+        managedPlayDeadline = playBudgetMs > 0L ? android.os.SystemClock.elapsedRealtime() + playBudgetMs : 0L;
         try {
             read(snapshot);
             prefs.clearResumeSnapshot();
@@ -2338,6 +2338,10 @@ public final class AutomationManager {
     public static synchronized void onConnectionLost() {
         lastAutoResumeAttemptAt = 0;
         if (!prefs.active()) return;
+        if (managedPlayDeadline != 0L) {
+            pauseForBackground();
+            return;
+        }
         setActive(false, false, "Connection lost · waiting to resume", true);
     }
 

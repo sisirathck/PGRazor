@@ -88,7 +88,15 @@ public final class ControlMateoConfigTest {
  }
 }""",
     'dev/pgrazor/events/EventSettings.java': 'package dev.pgrazor.events; public final class EventSettings {public static boolean vgpSafari, autoSafari; public static boolean wildVgpSafari(android.app.Application app){return vgpSafari;} public static boolean wildAutoBallSafari(android.app.Application app){return autoSafari;} public static boolean boxCollectorEnabled(android.app.Application app){return false;} public static void publishBoxCollectorCapability(boolean value){}}',
-    'android/content/Context.java': 'package android.content; public class Context {public static final String NOTIFICATION_SERVICE="notification";}',
+    'android/content/Context.java': 'package android.content; public class Context {public static final String NOTIFICATION_SERVICE="notification"; public ContentResolver getContentResolver(){return new ContentResolver();}}',
+    'android/content/ContentResolver.java': 'package android.content; public class ContentResolver {}',
+    'android/provider/Settings.java': '''package android.provider;
+public final class Settings {
+ public static final class Global {
+  public static final String BOOT_COUNT="boot_count";
+  public static int getInt(android.content.ContentResolver resolver,String key,int fallback){return BOOT_COUNT.equals(key)?7:fallback;}
+ }
+}''',
     'android/content/SharedPreferences.java': '''package android.content;
 public class SharedPreferences {
  private final java.util.Map<String,Object> values=new java.util.HashMap<>();
@@ -262,7 +270,7 @@ public class Pad {public final android.app.Activity activity; public Pad(android
     'dev/pgrazor/LogActivity.java': 'package dev.pgrazor; public class LogActivity extends android.app.Activity {}',
     'dev/pgrazor/BatchEvolutionSettings.java': 'package dev.pgrazor; public final class BatchEvolutionSettings { public static String config(){return "1|0|0|Evolve";} public static boolean enabled(){return false;} public static void reset(){} public static void publish(String s){} }',
     'dev/pgrazor/PokemonDumpSettings.java': 'package dev.pgrazor; public final class PokemonDumpSettings { public static String config(){return "";} public static void reset(){} public static void publish(String s){} }',
-    'dev/pgrazor/AccountSwitcher.java': 'package dev.pgrazor; final class AccountSwitcher { static String current(){return AccountProfiles.currentId();} static final java.util.Map<String,AccountProfileStore.Profile> profiles=new java.util.HashMap<>(); static AccountProfileStore.Profile profile(String id){return profiles.get(id);} static boolean usable(String id){return false;} static boolean ready(){return false;} static boolean pending(String who){return false;} static boolean request(String who,String id){return false;} static void tick(){} static void cancel(String who){} static android.content.SharedPreferences runPrefs; static android.content.SharedPreferences runStore(String name){return runPrefs;} static void reset(){} }',
+    'dev/pgrazor/AccountSwitcher.java': 'package dev.pgrazor; final class AccountSwitcher { static String current(){return AccountProfiles.currentId();} static final java.util.Map<String,AccountProfileStore.Profile> profiles=new java.util.HashMap<>(); static AccountProfileStore.Profile profile(String id){return profiles.get(id);} static boolean usable(String id){return false;} static boolean ready; static boolean ready(){return ready;} static boolean pending(String who){return false;} static boolean request(String who,String id){return false;} static void tick(){} static void cancel(String who){} static android.content.SharedPreferences runPrefs; static android.content.SharedPreferences runStore(String name){return runPrefs;} static void reset(){} }',
     'dev/pgrazor/AccountRestartActivity.java': 'package dev.pgrazor; public final class AccountRestartActivity { public static boolean launch(android.app.Activity a,boolean s){return false;} }',
     'dev/pgrazor/PipMode.java': 'package dev.pgrazor; final class PipMode { static boolean keeps(android.app.Activity activity){return false;} }',
     'dev/pgrazor/MultiAccount.java': 'package dev.pgrazor; public final class MultiAccount { public enum Kind { RAID, GYM } static boolean paused,busy; public static boolean running(Kind k){return paused||busy;} static boolean raidPaused(){return paused;} public static void tick(){} public static boolean running(){return busy||paused;} }',

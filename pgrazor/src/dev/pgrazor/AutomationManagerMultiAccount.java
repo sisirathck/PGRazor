@@ -2,6 +2,7 @@ package dev.pgrazor;
 
 import android.content.SharedPreferences;
 import android.os.SystemClock;
+import android.provider.Settings;
 import java.io.IOException;
 import java.io.StringReader;
 import java.io.StringWriter;
@@ -49,6 +50,7 @@ public final class AutomationManagerMultiAccount {
     static final String PHASE_IDLE = "idle";
     static final String PHASE_SWITCHING = "switching";
     static final String PHASE_WAITING_READY = "waiting_ready";
+    static final String PHASE_RESUMING = "resuming_plan";
     static final String PHASE_RUNNING = "running_plan";
     static final String PHASE_RETURNING = "returning";
 
@@ -65,6 +67,7 @@ public final class AutomationManagerMultiAccount {
     static final String EV_COOLDOWN_SKIP = "COOLDOWN_SKIP";
     static final String EV_SETTLE_WAIT = "SETTLE_WAIT";
     static final String EV_PLAN_START = "PLAN_START";
+    static final String EV_PLAN_RESUME = "PLAN_RESUME";
     static final String EV_PLAN_DONE = "PLAN_DONE";
     static final String EV_PLAN_FAILED = "PLAN_FAILED";
     static final String EV_CLEANUP_RETRY = "CLEANUP_RETRY";
@@ -101,11 +104,14 @@ public final class AutomationManagerMultiAccount {
     private static int beginnerLevelCutoffCfg;
     private static long phaseWall;
     private static long accountStartedWall;
+    private static long accountStartedElapsed;
+    private static int accountStartedBoot;
     private static final List<String> order = new ArrayList<>();
     private static final List<String> results = new ArrayList<>();
     private static final List<String> events = new ArrayList<>();
 
     // Transient per-process state.
+    private static int bootCount;
     private static long lastTick;
     private static long readyAt;
     private static long mapShownAt;
@@ -142,6 +148,10 @@ public final class AutomationManagerMultiAccount {
         playMinutesPerAccountCfg = validPlayMinutes(p.getInt("playMinutesPerAccountRun", 0));
         phaseWall = p.getLong("phaseWall", 0L);
         accountStartedWall = p.getLong("accountStartedWall", 0L);
+        accountStartedElapsed = p.getLong("accountStartedElapsed", 0L);
+        accountStartedBoot = p.getInt("accountStartedBoot", -1);
+        android.app.Application app = Control.application();
+        bootCount = app == null ? -1 : Settings.Global.getInt(app.getContentResolver(), Settings.Global.BOOT_COUNT, -1);
         order.clear();
         order.addAll(splitIds(p.getString("order", "")));
         results.clear();
@@ -178,6 +188,8 @@ public final class AutomationManagerMultiAccount {
             .putInt("playMinutesPerAccountRun", playMinutesPerAccountCfg)
             .putLong("phaseWall", phaseWall)
             .putLong("accountStartedWall", accountStartedWall)
+            .putLong("accountStartedElapsed", accountStartedElapsed)
+            .putInt("accountStartedBoot", accountStartedBoot)
             .putString("order", String.join(",", order))
             .putString("results", String.join("\n", results))
             .putString("events", String.join("\n", events))
@@ -393,6 +405,22 @@ public final class AutomationManagerMultiAccount {
         return busyFlag;
     }
 
+    /** Elapsed play time for the current timed visit, or -1 when this account has no active timer. */
+    static long playElapsedMs(String accountId) {
+        synchronized (LOCK) {
+            load();
+            if (!running || playMinutesPerAccountCfg <= 0 || accountStartedWall <= 0L
+                    || (!PHASE_RUNNING.equals(phase) && !PHASE_RESUMING.equals(phase))
+                    || index < 0 || index >= order.size() || !order.get(index).equals(accountId)) return -1L;
+            return visitElapsedMs(SystemClock.elapsedRealtime(), System.currentTimeMillis());
+        }
+    }
+
+    private static long visitElapsedMs(long now, long wall) {
+        return Math.max(0L, bootCount >= 0 && accountStartedBoot == bootCount
+            ? now - accountStartedElapsed : wall - accountStartedWall);
+    }
+
     public static String status() {
         synchronized (LOCK) {
             load();
@@ -543,7 +571,7 @@ public final class AutomationManagerMultiAccount {
             load();
             if (!running) return;
             stopPlan = PHASE_RUNNING.equals(phase);
-            if (stopPlan && index >= 0 && index < order.size()) {
+            if ((stopPlan || PHASE_RESUMING.equals(phase)) && index >= 0 && index < order.size()) {
                 AodSessionSnapshots.finish(AutomationManager.dashboardSession(), "Stopped");
                 String accountId = order.get(index);
                 if ("interrupted".equals(AodSessionSnapshots.outcomeAfterRestart(accountId))) {
@@ -586,9 +614,6 @@ public final class AutomationManagerMultiAccount {
         restarts = 0;
         startedHere = false;
         loggedCooldownWait = false;
-        if (PHASE_RUNNING.equals(nextPhase)) {
-            accountStartedWall = phaseWall;
-        }
     }
 
     private static void tripCircuitBreaker(String reason) {
@@ -679,7 +704,7 @@ public final class AutomationManagerMultiAccount {
         lastTick = now;
 
         Properties startProps = null;
-        int startPlayMinutes = 0;
+        long startPlayBudgetMs = 0L;
         boolean doRestart = false;
         boolean doSwitch = false;
         String switchTarget = "";
@@ -743,7 +768,9 @@ public final class AutomationManagerMultiAccount {
                     switchTotal = order.size();
                     break;
                 }
+                case PHASE_RESUMING:
                 case PHASE_WAITING_READY: {
+                    boolean resuming = PHASE_RESUMING.equals(phase);
                     if (index < 0 || index >= order.size()) {
                         enter(PHASE_RETURNING, "Returning to " + profileLabel(homeId));
                         save();
@@ -752,19 +779,40 @@ public final class AutomationManagerMultiAccount {
                     String target = order.get(index);
                     String name = profileLabel(target);
                     if (!cur.equals(target)) {
+                        if (resuming) {
+                            advance("interrupted (account changed)");
+                            return;
+                        }
                         enter(PHASE_SWITCHING, "Switching to " + name);
                         save();
                         return;
                     }
-                    if (!AccountSwitcher.ready() || !Control.automationReady()) {
-                        if (inPhase > READY_MS) {
+                    boolean switchReady = AccountSwitcher.ready();
+                    startPlayBudgetMs = playMinutesPerAccountCfg * 60_000L;
+                    if (resuming && switchReady && Control.accountManagementAllowed()) {
+                        // A new process has no plan deadline. Recover the original visit's budget.
+                        long visitElapsed = visitElapsedMs(now, wall);
+                        if (maxMinutesPerAccountCfg > 0 && visitElapsed > maxMinutesPerAccountCfg * 60_000L) {
+                            recordEvent(EV_WATCHDOG, index, order.size(), "cap=" + maxMinutesPerAccountCfg + "m exceeded");
+                            advance("watchdog (" + maxMinutesPerAccountCfg + "m cap)");
+                            return;
+                        }
+                        startPlayBudgetMs -= visitElapsed;
+                        if (startPlayBudgetMs <= 0L) {
+                            recordEvent(EV_PLAY_TIME_DONE, index, order.size(), playMinutesPerAccountCfg + "m · expired during interruption");
+                            advance("Play time reached · during interruption");
+                            return;
+                        }
+                    }
+                    if (!switchReady || !Control.automationReady()) {
+                        if (!resuming && inPhase > READY_MS) {
                             recordEvent(EV_READY_TIMEOUT, index, order.size(), name + " not ready");
                             if (recordFailureAndCheckBreaker("game not ready")) return;
                             recordEvent(EV_SKIP, index, order.size(), "Skipping " + name);
                             advance("skipped (game not ready)");
                             return;
                         }
-                        lastMessage = "Waiting for " + name;
+                        lastMessage = resuming ? "Waiting to resume " + name : "Waiting for " + name;
                         return;
                     }
                     if (!Control.mapShown()) {
@@ -825,13 +873,12 @@ public final class AutomationManagerMultiAccount {
                     }
                     if (skipAtBeginnerCutoff(target)) return;
                     startProps = readProperties(planSnapshot);
-                    startPlayMinutes = playMinutesPerAccountCfg;
                     break;
                 }
                 case PHASE_RUNNING: {
                     boolean active = AutomationManager.active();
                     if ((active || cleanupRetryUntil > 0L) && maxMinutesPerAccountCfg > 0 && accountStartedWall > 0L
-                            && wall - accountStartedWall > maxMinutesPerAccountCfg * 60_000L) {
+                            && visitElapsedMs(now, wall) > maxMinutesPerAccountCfg * 60_000L) {
                         recordEvent(EV_WATCHDOG, index, order.size(),
                             "cap=" + maxMinutesPerAccountCfg + "m exceeded");
                         if (active) AutomationManager.stop();
@@ -864,6 +911,12 @@ public final class AutomationManagerMultiAccount {
                         String outcome = index >= 0 && index < order.size()
                             ? AodSessionSnapshots.outcomeAfterRestart(order.get(index)) : "interrupted";
                         if ("interrupted".equalsIgnoreCase(outcome)) {
+                            if (playMinutesPerAccountCfg > 0 && accountStartedWall > 0L
+                                    && index >= 0 && index < order.size() && cur.equals(order.get(index))) {
+                                enter(PHASE_RESUMING, "Recovering timed plan for " + profileLabel(cur));
+                                save();
+                                return;
+                            }
                             recordEvent(EV_PLAN_FAILED, index, order.size(), "Interrupted by restart");
                         }
                         advance(outcome);
@@ -941,8 +994,10 @@ public final class AutomationManagerMultiAccount {
         if (startProps != null) {
             String startErr = null;
             boolean started = false;
+            long launchedAt = System.currentTimeMillis();
+            long launchedElapsed = SystemClock.elapsedRealtime();
             try {
-                started = AutomationManager.startManagedSnapshot(startProps, ManagerPois.current().points, startPlayMinutes);
+                started = AutomationManager.startManagedSnapshot(startProps, ManagerPois.current().points, startPlayBudgetMs);
             } catch (RuntimeException e) {
                 startErr = e.getMessage() == null ? "could not start plan" : e.getMessage();
             }
@@ -957,8 +1012,16 @@ public final class AutomationManagerMultiAccount {
                     recordEvent(EV_PLAN_FAILED, index, order.size(), reason);
                     advance("skipped (" + reason + ")");
                 } else {
-                    startedHere = true;
-                    recordEvent(EV_PLAN_START, index, order.size(), profileLabel(AccountSwitcher.current()));
+                    boolean resuming = PHASE_RESUMING.equals(phase);
+                    if (!resuming) {
+                        accountStartedWall = launchedAt;
+                        accountStartedElapsed = launchedElapsed;
+                    } else if (bootCount >= 0 && accountStartedBoot != bootCount) {
+                        accountStartedElapsed = launchedElapsed - (playMinutesPerAccountCfg * 60_000L - startPlayBudgetMs);
+                    }
+                    accountStartedBoot = bootCount;
+                    recordEvent(resuming ? EV_PLAN_RESUME : EV_PLAN_START, index, order.size(),
+                        profileLabel(AccountSwitcher.current()));
                     enter(PHASE_RUNNING, profileLabel(AccountSwitcher.current()) + " running");
                     startedHere = true;
                     save();
