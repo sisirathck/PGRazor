@@ -63,6 +63,13 @@ def standalone_manifest(data):
     return result
 
 
+def clean_entry(entry):
+    info = zipfile.ZipInfo(entry.filename, date_time=entry.date_time)
+    info.compress_type = entry.compress_type
+    info.external_attr = entry.external_attr
+    return info
+
+
 def merge(apks, output):
     package, base, rows, abis = nonroot.inspect_set(apks)
     if package != 'com.nianticlabs.pokemongo' or abis != {'arm64-v8a'}:
@@ -83,12 +90,12 @@ def merge(apks, output):
             if nonroot.signature_entry(entry.filename): continue
             seen.add(entry.filename)
             if entry.filename == 'AndroidManifest.xml':
-                target.writestr(copy.copy(entry), standalone_manifest(source.read(entry))); continue
-            with source.open(entry) as reader, target.open(copy.copy(entry), 'w') as writer: shutil.copyfileobj(reader, writer)
+                target.writestr(clean_entry(entry), standalone_manifest(source.read(entry))); continue
+            with source.open(entry) as reader, target.open(clean_entry(entry), 'w') as writer: shutil.copyfileobj(reader, writer)
         for path, entry in extras:
             if entry.filename in seen: raise ValueError('Duplicate split member: '+entry.filename)
             seen.add(entry.filename)
-            with zipfile.ZipFile(path) as archive, archive.open(entry) as reader, target.open(copy.copy(entry), 'w') as writer: shutil.copyfileobj(reader, writer)
+            with zipfile.ZipFile(path) as archive, archive.open(entry) as reader, target.open(clean_entry(entry), 'w') as writer: shutil.copyfileobj(reader, writer)
         if 'lib/arm64-v8a/libil2cpp.so' not in seen: raise ValueError('Game runtime missing')
 
 
