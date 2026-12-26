@@ -101,6 +101,30 @@ int main() {
         assert(defenders_of(full) == 6 && defenders_of(weak) == 6 - 5);
         Gym unknown = enemy; unknown.slots = -1; assert(defenders_of(unknown) == 6);
     }
+    // Ready deployment wins, then short lockout waiting, then battle.
+    {
+        Gym waiting = own; waiting.fort_id = "waiting"; waiting.lon = 1.002;
+        Gym ready = own; ready.fort_id = "ready"; ready.lon = 1.003;
+        Gym battle = enemy; battle.fort_id = "battle"; battle.lon = 1.001;
+        waiting.deploy_lockout_end_ms = wall + 179999;
+        waiting.same_team_lockout_end_ms = wall + 1000;
+        std::vector<Gym> w{battle, waiting, ready}; Kind k;
+        assert(select_target(w, 1, 1, cmd, {}, 0, wall, 1, 1, true, &k) == 2 && k == Kind::Deploy);
+        w[2].slots = 0;
+        assert(select_target(w, 1, 1, cmd, {}, 0, wall, 1, 1, true, &k) == 1 && k == Kind::WaitDeploy);
+        w[1].same_team_lockout_end_ms = wall + 180000;
+        assert(select_target(w, 1, 1, cmd, {}, 0, wall, 1, 1, true, &k) == 0 && k == Kind::Battle);
+        w[1].same_team_lockout_end_ms = wall + 1000;
+        assert(select_target(w, 1, 1, cmd, {}, 0, wall, 1, 1, false, &k) == 0 && k == Kind::Battle);
+        w[1].slots = 0;
+        assert(select_target(w, 1, 1, cmd, {}, 0, wall, 1, 1, true, &k) == 0 && k == Kind::Battle);
+        w[1].slots = 1;
+        w[1].raid_battle_ms = wall - 1; w[1].raid_end_ms = wall + 1000;
+        assert(select_target(w, 1, 1, cmd, {}, 0, wall, 1, 1, true, &k) == 0 && k == Kind::Battle);
+        w[1].raid_battle_ms = w[1].raid_end_ms = 0;
+        assert(select_target(w, 1, 1, cmd, {}, 0, wall + 179999, 1, 1, true, &k) == 1 && k == Kind::Deploy);
+        assert(select_target(w, 1, 1, cmd, {{"waiting", 100}}, 0, wall, 1, 1, true, &k) == 0 && k == Kind::Battle);
+    }
     // Any open-spot (Deploy) gym within the radius strictly beats any Battle gym, even a much closer 1-defender one.
     {
         Command r5;

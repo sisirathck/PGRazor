@@ -90,7 +90,7 @@ struct Gym {
     bool defending = false;           // one of the player's Pokémon already defends it
 };
 
-enum class Kind { Skip, Battle, Deploy };
+enum class Kind { Skip, Battle, Deploy, WaitDeploy };
 
 // An egg that hatches this soon is not worth travelling to: the boss would take the gym mid battle.
 constexpr int64_t kEggSoonMs = 120000;
@@ -127,13 +127,14 @@ constexpr double kDefenderCostM = 100.0;
 
 // Actionable, not-quarantined gym within the radius of the anchor. Any Deploy gym (friendly open slot
 // or neutral) within the radius always takes priority over Battle gyms; among Deploy gyms pick the
-// nearest. Only when no Deploy gym is available within the radius fall back to Battle gyms (distance,
+// nearest. Otherwise wait on the map for an eligible deployment locked for under three minutes.
+// If none qualifies, fall back to Battle gyms (distance,
 // plus kDefenderCostM per defender). Returns -1 when none. `deploy` is whether a defender can be placed
 // at all right now.
 inline int select_target(const std::vector<Gym>& gyms, double lat, double lon, const Command& cmd,
                          const std::map<std::string, int64_t>& quarantine, int64_t now_ms, int64_t wall_ms,
                          double anchor_lat, double anchor_lon, bool deploy, Kind* kind_out = nullptr) {
-    int best_deploy = -1, best_battle = -1;
+    int best_deploy = -1, best_wait = -1, best_battle = -1;
     double best_deploy_d = 0.0, best_battle_d = 0.0;
     for (size_t i = 0; i < gyms.size(); ++i) {
         const Gym& g = gyms[i];
@@ -141,7 +142,14 @@ inline int select_target(const std::vector<Gym>& gyms, double lat, double lon, c
         if (distance_m(anchor_lat, anchor_lon, g.lat, g.lon) > double(cmd.radius_m)) continue;
         auto q = quarantine.find(g.fort_id);
         if (q != quarantine.end() && q->second > now_ms) continue;
-        const Kind k = classify(g, wall_ms, cmd.deploy && deploy);
+        Kind k = classify(g, wall_ms, cmd.deploy && deploy);
+        const int64_t lock_end = std::max(g.deploy_lockout_end_ms, g.same_team_lockout_end_ms);
+        if (k == Kind::Skip && lock_end > wall_ms && lock_end - wall_ms < 180000) {
+            Gym unlocked = g;
+            unlocked.deploy_lockout_end_ms = unlocked.same_team_lockout_end_ms = 0;
+            if (classify(unlocked, wall_ms, cmd.deploy && deploy) == Kind::Deploy)
+                k = Kind::WaitDeploy;
+        }
         if (k == Kind::Skip) continue;
         const double dist = distance_m(lat, lon, g.lat, g.lon);
         if (k == Kind::Deploy) {
@@ -149,6 +157,8 @@ inline int select_target(const std::vector<Gym>& gyms, double lat, double lon, c
                 best_deploy = static_cast<int>(i);
                 best_deploy_d = dist;
             }
+        } else if (k == Kind::WaitDeploy) {
+            if (best_wait < 0) best_wait = static_cast<int>(i);
         } else {
             const double d = dist + kDefenderCostM * defenders_of(g);
             if (best_battle < 0 || d < best_battle_d) {
@@ -160,6 +170,10 @@ inline int select_target(const std::vector<Gym>& gyms, double lat, double lon, c
     if (best_deploy >= 0) {
         if (kind_out) *kind_out = Kind::Deploy;
         return best_deploy;
+    }
+    if (best_wait >= 0) {
+        if (kind_out) *kind_out = Kind::WaitDeploy;
+        return best_wait;
     }
     if (kind_out) *kind_out = best_battle >= 0 ? Kind::Battle : Kind::Skip;
     return best_battle;

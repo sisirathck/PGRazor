@@ -631,6 +631,10 @@ void step_scan(const Permission &p,int64_t now){
  const int64_t wall=wall_ms();
  Kind kind=Kind::Skip;
  const int pick=select_target(found,p.lat,p.lon,session.command,quarantine,now,wall,session.anchor_lat,session.anchor_lon,deploy_possible(),&kind);
+ if(pick>=0&&kind==Kind::WaitDeploy){
+  if(session.message!="Waiting for a gym deployment lockout")status("waiting","Waiting for a gym deployment lockout");
+  return;
+ }
  if(pick<0){
   if(!session.selected.empty()&&!checking){finish("stopped","Selected gym unavailable or ineligible");return;}
   if(!session.returned_to_anchor&&distance_m(p.lat,p.lon,session.anchor_lat,session.anchor_lon)>200){
