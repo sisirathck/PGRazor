@@ -174,7 +174,8 @@ final class AmFloatingBar extends LinearLayout {
         stopBtn = new GlyphButton(activity, GLYPH_STOP, dp(32), dp(32));
         stopBtn.setContentDescription("Stop Automation Manager");
         stopBtn.setOnClickListener(v -> {
-            AutomationManager.setPresetEnabled(false, null);
+            if (AutomationManagerMultiAccount.running()) AutomationManagerMultiAccount.stop();
+            else AutomationManager.setPresetEnabled(false, null);
             onRefresh.run();
         });
         LayoutParams stopLp = new LayoutParams(dp(32), dp(32));
@@ -305,8 +306,9 @@ final class AmFloatingBar extends LinearLayout {
         if (!shown) return;
 
         boolean active = AutomationManager.active();
+        boolean multiRunning = AutomationManagerMultiAccount.running();
         boolean paused = AutomationManager.pauseRequested();
-        boolean pendingResume = !active && AutomationManager.resumePending();
+        boolean pendingResume = !active && !multiRunning && AutomationManager.resumePending();
         boolean expanded = AutomationManager.amBarExpanded();
         boolean dark = Theme.dark();
         boolean canSkip = AutomationManager.canSkip();
@@ -332,7 +334,7 @@ final class AmFloatingBar extends LinearLayout {
         // Dynamic outer border + surface styling
         int look = (active ? 1 : 0) | (paused ? 2 : 0) | (dark ? 4 : 0)
             | (pendingResume ? 8 : 0) | (expanded ? 16 : 0) | (canSkip ? 32 : 0)
-            | (localTimeOn ? 64 : 0) | (autoResumeOn ? 128 : 0);
+            | (localTimeOn ? 64 : 0) | (autoResumeOn ? 128 : 0) | (multiRunning ? 256 : 0);
 
         List<BarIcon> enabledIcons = AutomationManager.enabledBarIcons();
         String iconKey = buildIconKey(enabledIcons);
@@ -344,10 +346,10 @@ final class AmFloatingBar extends LinearLayout {
 
         int surfaceColor = dark ? 0xE6141A1D : 0xF5FFFFFF;
         int strokeColor = paused || pendingResume ? AutomationDesign.amber()
-            : active ? Theme.accent()
+            : active || multiRunning ? Theme.accent()
             : Theme.border();
         int dotColor = paused || pendingResume ? AutomationDesign.amber()
-            : active ? AutomationDesign.success()
+            : active || multiRunning ? AutomationDesign.success()
             : Theme.muted();
 
         if (appliedLook != look) {
@@ -360,6 +362,7 @@ final class AmFloatingBar extends LinearLayout {
 
             // Compact pill
             compactPlayBtn.setGlyph(active && !paused ? GLYPH_PAUSE : GLYPH_PLAY);
+            compactPlayBtn.setEnabled(active || !multiRunning);
             compactPlayBtn.setColors(
                 paused || pendingResume ? AutomationDesign.amber() : Theme.accentFill(),
                 active && dark && !paused ? 0xFF0A1F1B : Color.WHITE,
@@ -378,6 +381,7 @@ final class AmFloatingBar extends LinearLayout {
             controlRail.setBackground(rail);
 
             playPauseBtn.setGlyph(active && !paused ? GLYPH_PAUSE : GLYPH_PLAY);
+            playPauseBtn.setEnabled(active || !multiRunning);
             playPauseBtn.setColors(
                 paused || pendingResume ? AutomationDesign.amber() : Theme.accentFill(),
                 active && dark && !paused ? 0xFF0A1F1B : Color.WHITE,
@@ -388,7 +392,8 @@ final class AmFloatingBar extends LinearLayout {
             skipBtn.setEnabled(canSkip);
             skipBtn.setAlpha(canSkip ? 1f : 0.35f);
             skipBtn.setColors(dark ? 0xFF283238 : 0xFFE6ECEE, Theme.ink(), false);
-            stopBtn.setVisibility(active ? VISIBLE : GONE);
+            stopBtn.setVisibility(active || multiRunning ? VISIBLE : GONE);
+            stopBtn.setContentDescription(multiRunning ? "Stop Multi-Account" : "Stop Automation Manager");
             stopBtn.setColors(dark ? 0xFF3A1F22 : 0xFFFCE8E6, AutomationDesign.danger(), false);
 
             statusDot.setBackground(circle(dotColor));
@@ -422,9 +427,11 @@ final class AmFloatingBar extends LinearLayout {
         String resumeStep = pendingResume ? AutomationManager.resumeStepLabel() : "";
         String badge = paused ? "PAUSED"
             : pendingResume ? "RESUME"
+            : multiRunning && !active ? "RUN"
             : !active ? "IDLE"
             : cycleLabel.isEmpty() ? "RUN" : cycleLabel;
-        String detail = active ? AutomationManager.liveActivityDetail()
+        String detail = multiRunning ? AutomationManagerMultiAccount.status()
+            : active ? AutomationManager.liveActivityDetail()
             : pendingResume ? (!resumeStep.isEmpty()
                 ? resumeStep
                 : (AutomationManager.autoResume()
@@ -444,7 +451,7 @@ final class AmFloatingBar extends LinearLayout {
         setTextIfChanged(catchDetailView, catchInfo);
         catchDetailView.setVisibility(catchInfo.isEmpty() ? GONE : VISIBLE);
 
-        String compactSummary = active ? detail
+        String compactSummary = active || multiRunning ? detail
             : pendingResume ? (!resumeStep.isEmpty() ? "Resume · " + resumeStep : "Resume…")
             : "AM · Ready";
         setTextIfChanged(compactText, compactSummary);
@@ -491,7 +498,8 @@ final class AmFloatingBar extends LinearLayout {
     private void togglePlayPause() {
         if (AutomationManager.active()) {
             AutomationManager.togglePause();
-        } else {
+        } else if (!AutomationManagerMultiAccount.running()
+                && !AutomationManagerDialog.startMultiAccountIfEnabled(activity)) {
             Control.leaseMapPoi();
             if (AutomationManager.resumePending()) {
                 AutomationManager.resumePlan(ManagerPois.current().points);
@@ -503,8 +511,11 @@ final class AmFloatingBar extends LinearLayout {
     }
 
     private void startOverFromBeginning() {
-        Control.leaseMapPoi();
-        AutomationManager.startOver(ManagerPois.current().points);
+        if (!AutomationManagerMultiAccount.running()
+                && !AutomationManagerDialog.startMultiAccountIfEnabled(activity)) {
+            Control.leaseMapPoi();
+            AutomationManager.startOver(ManagerPois.current().points);
+        }
         onRefresh.run();
     }
 

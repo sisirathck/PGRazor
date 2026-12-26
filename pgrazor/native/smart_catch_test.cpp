@@ -154,6 +154,14 @@ void pure_tests(){
   assert(pgr_smart_ball_cap(nullptr,1)==3);
   for(const std::string &bad:{"12;1;1;701;0;0;0;3;1;0;75;;;0;0;0;0;0;0;1","12;1;1;701;0;0;0;3;1;0;75;;;0;0;0;0;0;0;1;0",
      "12;1;1;701;0;0;0;3;1;0;75;;;0;0;0;0;0;0;1;4","12;1;1;701;0;0;0;3;1;0;75;;;0;0;0;0;0;0;1;2;"})assert(!parse(bad).enabled);}
+ // Beginner prefers known high IVs while keeping the ordinary catch rules available.
+ {
+  const auto beginner=parse("15;1;1;701;0;0;0;3;1;0;75;;25;0;0;0;1;1;0;0;2;50;80;80");
+  assert(beginner.enabled&&beginner.preferred_iv==80&&beginner.auto_area_catch_m==50&&beginner.auto_area_spin_m==80);
+  assert(!beginner.catch_count&&!beginner.shiny_only&&!beginner.background_only&&beginner.max_ball==2);
+  const auto invalid=parse("15;1;1;701;0;0;0;3;1;0;75;;25;0;0;0;1;1;0;0;2;50;80;101");
+  assert(!invalid.enabled&&!invalid.auto_area_catch_m&&!invalid.auto_area_spin_m);
+ }
  for(const std::string &bad:{"10;1;2;0;1;1500;30;3;1;0;75;;;0;0;0;0;0;1","10;1;2;707;1;1500;30;3;1;0;75;;;0;0;0;0;0;1","10;1;2;701,701;1;1500;30;3;1;0;75;;;0;0;0;0;0;1",
    "10;1;2;701,703,705,706;1;1500;30;3;1;0;75;;;0;0;0;0;0;1","10;1;2;701,;1;1500;30;3;1;0;75;;;0;0;0;0;0;1","9;1;2;701,703;1;1500;30;3;1;0;75;;;0;0;0;0;0;1",
    "10;1;2;701;1;1500;30;3;1;0;75;;;0;0;0;0;0","10;1;2;701;1;1500;30;3;1;0;75;;;0;0;6;0;0;1"})assert(!parse(bad).enabled);
@@ -275,6 +283,10 @@ int main(){
  // Regression: confirmed response has 13/14/15, while preview data has 0/0/0.
  config="9;1;1;0;0;0;0;3;1;0;75;;;0;0;0;0;0;1";
  atk=13;def=14;sta=15;stock[706]=5;
+ assert(pgr_smart_known_iv_sum(&wild,tid)==42&&roots.empty());
+ encounter_ptr=nullptr;
+ assert(pgr_smart_known_iv_sum(&wild,tid)==-1&&roots.empty());
+ encounter_ptr=&encounter_response;
  assert(pgr_smart_plan(&wild,&bag,tid,&d)==0&&d.ball==3&&d.berry==706);assert(roots.empty());
  stock[706]=0;assert(pgr_smart_plan(&wild,&bag,tid,&d)==0&&d.ball==3&&d.berry==0);stock[706]=5;
  pokemon_ptr=&preview;assert(pgr_smart_plan(&wild,&bag,tid,&d)==0&&d.ball==1&&d.berry==0);pokemon_ptr=&pokemon;

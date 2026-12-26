@@ -37,6 +37,17 @@ import java.util.List;
 public final class AutomationManagerDialog {
     private AutomationManagerDialog() {}
 
+    /** Handles a start request whenever Multi-Account mode is enabled. */
+    static boolean startMultiAccountIfEnabled(Context ui) {
+        if (!AutomationManagerMultiAccount.enabled()) return false;
+        try {
+            AutomationManagerMultiAccount.start();
+        } catch (IllegalStateException error) {
+            android.widget.Toast.makeText(ui, error.getMessage(), android.widget.Toast.LENGTH_LONG).show();
+        }
+        return true;
+    }
+
     /** Helper for a clean slider header: left label + optional range hint + right teal readout. */
     private static String randomizeRadiusLabel(int catchM, int spinM) {
         return "Roll a new radius per attempt (Catch "
@@ -2582,12 +2593,7 @@ public final class AutomationManagerDialog {
                 return;
             }
             boolean checked = !AutomationManager.active();
-            if (checked && AutomationManagerMultiAccount.enabled()) {
-                try {
-                    AutomationManagerMultiAccount.start();
-                } catch (IllegalStateException error) {
-                    android.widget.Toast.makeText(ui, error.getMessage(), android.widget.Toast.LENGTH_LONG).show();
-                }
+            if (checked && startMultiAccountIfEnabled(ui)) {
                 update.run();
                 return;
             }

@@ -15,7 +15,7 @@ public final class AutomationManagerPlanCyclesTest {
         if (!value) throw new AssertionError(message);
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws ReflectiveOperationException {
         Step route = new Step("walk-route", Kind.WALK, 0, 50, 3,
             -1, -1, -1, -1, -1, -1, 0);
         Properties saved = new Properties();
@@ -199,6 +199,7 @@ public final class AutomationManagerPlanCyclesTest {
         requireBoostsForCatchAndClaimGating();
         timedRotationFinishesOnlyCurrentActivity();
         beginnerRepeatsAndFinishesAtLevelCutoff();
+        beginnerRestocksBeforeCatchingAgain();
 
         System.out.println("PASS: AM plan cycles and activity dashboard accounting");
     }
@@ -231,6 +232,42 @@ public final class AutomationManagerPlanCyclesTest {
             AccountProfiles.trainerLevel = 0;
             AutomationManager.stop();
             AutomationManager.read(original);
+        }
+    }
+
+    private static void beginnerRestocksBeforeCatchingAgain() throws ReflectiveOperationException {
+        Properties original = new Properties();
+        AutomationManager.write(original);
+        Properties plan = new Properties();
+        plan.setProperty(AutomationManagerPreferences.KEY_BEGINNER_LEVEL_CUTOFF, "40");
+        plan.setProperty(AutomationManagerPreferences.KEY_AUTO_AREA_CATCH_M, "50");
+        plan.setProperty(AutomationManagerPreferences.KEY_AUTO_AREA_SPIN_M, "80");
+        plan.setProperty(AutomationManagerPreferences.KEY_PRIO_CATCH_ENABLED, "false");
+        AutomationManagerPlan.write(plan, List.of(Step.walk("beginner-restock-test", 8, 2, false)));
+        long start = SystemClock.now;
+        java.lang.reflect.Field stock = Control.class.getDeclaredField("bagStock");
+        stock.setAccessible(true);
+        Object savedStock = stock.get(null);
+        try {
+            check(AutomationManager.startManagedSnapshot(plan, null, 45), "Beginner starts its walk");
+            stock.set(null, new Control.BagStock(50, 100, start, 8, 2, 0, start));
+            check(AutomationManager.effectiveAutoAreaCatchRadiusM() == 0
+                && AutomationManager.effectiveAutoAreaSpinRadiusM() == 80, "Low regular ball stock holds catch only");
+            stock.set(null, new Control.BagStock(55, 100, start, 13, 2, 0, start));
+            check(AutomationManager.effectiveAutoAreaCatchRadiusM() == 0, "Continue restocking at 15 balls");
+            stock.set(null, new Control.BagStock(60, 100, start, 18, 2, 0, start));
+            check(AutomationManager.effectiveAutoAreaCatchRadiusM() == 50, "Resume ordinary catching at 20 balls");
+            stock.set(null, new Control.BagStock(100, 100, start, 8, 2, 0, start));
+            check(AutomationManager.effectiveAutoAreaCatchRadiusM() == 50, "A full item bag can't restock by spinning");
+            stock.set(null, new Control.BagStock(50, 100, start, 8, 2, 0, start));
+            check(AutomationManager.effectiveAutoAreaCatchRadiusM() == 0, "Re-enter restock when there is room");
+            SystemClock.now += 16_000L;
+            check(AutomationManager.effectiveAutoAreaCatchRadiusM() == 50, "A stale count cannot hold the catch lane");
+        } finally {
+            AutomationManager.stop();
+            AutomationManager.read(original);
+            stock.set(null, savedStock);
+            SystemClock.now = start;
         }
     }
 

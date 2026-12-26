@@ -14,6 +14,11 @@ int desired_berry=705;
 int berry_result=PGR_SMART_ISSUED;
 int encounter_accepted=1;
 int plan_status=0;
+void *last_encounter_target=nullptr;
+int record_encounter(const PgrVgpActionsTarget *request, uintptr_t *handle) {
+ last_encounter_target=request->target;
+ return act_encounter(request,handle);
+}
 // Ludicrous fixtures: several distinct Pokemon, each with its own key.
 bool any_target=false;
 Obj extraObj[4]={Obj(&otherClass),Obj(&otherClass),Obj(&otherClass),Obj(&otherClass)};
@@ -86,11 +91,18 @@ extern "C" int pgr_smart_parse_settings(const char *text,size_t len,PgrSmartSett
      : std::string(text,len) == "managed spin 10" ? 10 : -1;
  if (std::string(text,len) == "managed catch 25") out->auto_area_catch_m = 25;
  if (std::string(text,len) == "managed catch 12") out->auto_area_catch_m = 12;
+ if (std::string(text,len) == "1;1;beginner") out->preferred_iv = 80;
  return 0;
 }
 extern "C" int pgr_smart_ensure_bound(uint64_t owner){assert(owner==tid);return 0;}
 extern "C" int pgr_smart_spawn_fresh(void *target,uint64_t owner){assert((any_target||target==candObj.p())&&owner==tid);return 1;}
 extern "C" int pgr_smart_map_species(void *target,uint64_t owner){assert((any_target||target==candObj.p())&&owner==tid);return 0;}
+extern "C" int pgr_smart_known_iv_sum(void *target,uint64_t owner){
+ assert(owner==tid);
+ if(target==multi_object(1))return 35;
+ if(target==multi_object(2))return 36;
+ return -1;
+}
 extern "C" int pgr_smart_encounter_success(void *target,void *response,uint64_t){assert((any_target||target==candObj.p())&&response==respObj.p());return encounter_accepted;}
 extern "C" int pgr_smart_plan(void *target,void *bag,uint64_t owner,PgrSmartDecision *out){
  assert((any_target||target==candObj.p())&&bag==ibagObj.p()&&owner==tid);++plans;*out={};if(plan_status)return plan_status;out->enabled=true;out->ball=3;out->grade=3;out->curve=true;out->berry=desired_berry;return 0;
@@ -168,6 +180,37 @@ int main(){
   next_poll();assert(step().phase==PGR_VGC_PH_CATCH && berry_calls==5 && selected_calls==5);
   berry_result=PGR_SMART_ISSUED;g_due=false;g_pollRc=PGR_VR_DONE;g_statusKnown=true;g_catchStatus=1;g_success=true;
   next_poll();step();assert_clean();}
+ // Beginner selects a known 80% candidate before earlier ordinary and unknown candidates.
+ {
+  resetScenario();
+  smart_text="1;1;beginner";
+  any_target=true;
+  DSC.at=multi_at;
+  CND.inspect=multi_inspect;
+  ACT.encounter=record_encounter;
+  g_count=3;
+  g_pollRc=PGR_VR_PENDING;
+  assert(step().phase==PGR_VGC_PH_ENCOUNTER && last_encounter_target==multi_object(2));
+  auto disabled=smart_tick();
+  disabled.mask=0;
+  g_pollRc=PGR_VR_DONE;
+  next_poll();
+  run(disabled);
+  assert_clean();
+  resetScenario();
+  g_count=2;
+  g_pollRc=PGR_VR_PENDING;
+  assert(step().phase==PGR_VGC_PH_ENCOUNTER && last_encounter_target==multi_object(0));
+  g_pollRc=PGR_VR_DONE;
+  next_poll();
+  run(disabled);
+  assert_clean();
+  resetScenario();
+  ACT.encounter=act_encounter;
+  DSC.at=dsc_at;
+  CND.inspect=cnd_inspect;
+  any_target=false;
+ }
  // Ludicrous: five Pokemon from one scan are encountered together, each lane waits Fastest's time, then
  // the five balls go out one at a time (never two unanswered) and all resolve well inside the 3 s or
  // more five Fastest catches in a row would take.
