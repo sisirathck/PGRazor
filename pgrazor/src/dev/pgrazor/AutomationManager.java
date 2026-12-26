@@ -96,7 +96,9 @@ public final class AutomationManager {
     private static volatile long walkGeneration;
     private static volatile String lastResult = "";
     private static boolean endedWithCleanupFailure;
-    private static Properties multiAccountRestoreBackup;
+    static final String PLAY_TIME_COMPLETE = "Play time reached · activity finished";
+    private static volatile Properties multiAccountRestoreBackup;
+    private static long managedPlayDeadline;
     private static long lastAutoResumeAttemptAt;
 
     private static volatile long pausedAt;
@@ -251,7 +253,7 @@ public final class AutomationManager {
         draining=ownedController;
         clearRouteDiscovery();
         stopController();
-        if(dailyOwner!=null)EzDailies.stopManaged(dailyOwner);
+        stopDailyForAdvance();
         cancelPendingPresetWalk();
         if(managerStartedWalk && Control.engine.routeGeneration()==walkGeneration)Control.stopManagedWalk();
         managerStartedWalk=false;
@@ -259,6 +261,15 @@ public final class AutomationManager {
         incenseBirdPaused=false;
         incenseBirdMapAt=0;
         activityDeadline=gymReadDeadline=0;
+    }
+
+    private static void stopDailyForAdvance() {
+        if (dailyOwner == null) return;
+        EzDailies.stopManaged(dailyOwner);
+        if (GiftBatchSettings.running() && prefs.activity != null
+                && (prefs.activity.dailyMask & EzDailies.Step.GIFTS.bit()) != 0) {
+            draining = AutomationManagerPlan.Kind.GIFTS;
+        }
     }
 
     private static void recordSkip(String reason){
@@ -402,6 +413,11 @@ public final class AutomationManager {
     }
 
     public static void write(Properties p) {
+        Properties saved = multiAccountRestoreBackup;
+        if (saved != null) {
+            if (p != null) p.putAll(saved);
+            return;
+        }
         prefs.write(p);
         autoTag.write(p);
         if (p != null) AutomationManagerPlan.write(p, plan);
@@ -704,7 +720,7 @@ public final class AutomationManager {
      * Runs a frozen Automation Manager snapshot (used by Multi-Account) without overwriting the
      * target account's own saved AM settings or activities.
      */
-    static synchronized boolean startManagedSnapshot(Properties snapshot, double[][] poiPoints) {
+    static synchronized boolean startManagedSnapshot(Properties snapshot, double[][] poiPoints, int playMinutes) {
         if (prefs.active() || snapshot == null) return false;
         Properties backup = new Properties();
         write(backup);
@@ -712,15 +728,37 @@ public final class AutomationManager {
         endedWithCleanupFailure = false;
         deferredAtElapsed = 0L;
         lastStepSkippedNoMove = false;
-        read(snapshot);
-        setPresetEnabled(true, poiPoints);
-        if (!prefs.active()) {
-            Properties restore = multiAccountRestoreBackup;
-            multiAccountRestoreBackup = null;
-            read(restore);
-            return false;
+        managedPlayDeadline = playMinutes > 0 ? android.os.SystemClock.elapsedRealtime() + playMinutes * 60_000L : 0L;
+        try {
+            read(snapshot);
+            prefs.clearResumeSnapshot();
+            if (managedPlayDeadline != 0 && plan.isEmpty()) plan = activities();
+            setPresetEnabled(true, poiPoints);
+            return prefs.active();
+        } catch (RuntimeException failed) {
+            if (prefs.active()) setActive(false);
+            throw failed;
+        } finally {
+            if (!prefs.active()) restoreManagedSnapshot();
         }
-        return true;
+    }
+
+    private static void restoreManagedSnapshot() {
+        managedPlayDeadline = 0L;
+        Properties restore = multiAccountRestoreBackup;
+        if (restore == null) return;
+        String result = lastResult;
+        ActivityDashboard dashboard = finishedDashboard;
+        read(restore);
+        lastResult = result;
+        finishedDashboard = dashboard;
+        multiAccountRestoreBackup = null;
+    }
+
+    // Negative means disabled. Zero means the current activity is the last one for this account.
+    static synchronized long managedPlayRemainingMs() {
+        return managedPlayDeadline == 0 ? -1L
+            : Math.max(0L, managedPlayDeadline - android.os.SystemClock.elapsedRealtime());
     }
 
     private static String controllerStatus(AutomationManagerPlan.Kind kind) {
@@ -841,7 +879,8 @@ public final class AutomationManager {
     private static void checkDefenderMaintenance(long now) {
         SetRun set = cursor < 0 ? null : activitySets.get(cursor);
         AutoGymPreferences maintenance = set == null || set.maintenance == null ? gymMaintenance : set.maintenance;
-        if (maintenance == null || now < nextMaintenanceCheck || !Control.engine.walking) return;
+        if (maintenance == null || now < nextMaintenanceCheck || !Control.engine.walking
+                || managedPlayRemainingMs() == 0L) return;
         nextMaintenanceCheck = now + 5000L;
         AutoGym.requestToday();
         if (now < nextMaintenanceVisit || Cooldown.remaining() > 0 || AutoGym.running()
@@ -1183,6 +1222,10 @@ public final class AutomationManager {
             while (true) {
                 // A rejected start can advance again within this same call.
                 finishActivityTiming();
+                if (managedPlayRemainingMs() == 0L) {
+                    endPlan(PLAY_TIME_COMPLETE);
+                    return;
+                }
                 if (!runningRetry && retryReady()) {
                     resumeAfterRetryCursor = cursor;
                     cursor = pendingRetryIndex;
@@ -1449,7 +1492,7 @@ public final class AutomationManager {
             clearRouteDiscovery();
             draining = ownedController;
             stopController();
-            if (dailyOwner != null) EzDailies.stopManaged(dailyOwner);
+            stopDailyForAdvance();
             cancelPendingPresetWalk();
             if (managerStartedWalk && walkGeneration == Control.engine.routeGeneration()) Control.stopManagedWalk();
             managerStartedWalk = false;
@@ -2068,11 +2111,7 @@ public final class AutomationManager {
                 Control.applyManagedWalkSpeedKmh(savedStandaloneWalkSpeedKmh);
                 savedStandaloneWalkSpeedKmh = null;
             }
-            if (multiAccountRestoreBackup != null) {
-                Properties restore = multiAccountRestoreBackup;
-                multiAccountRestoreBackup = null;
-                read(restore);
-            }
+            restoreManagedSnapshot();
         }
         Control.event("automation-manager", on
             ? "ON; autoAreaCatch=" + prefs.savedAutoAreaCatchRadiusM() + " m; autoAreaSpin=" + prefs.savedAutoAreaSpinRadiusM() + " m; walkSpeed=" + prefs.resolveWalkSpeedKmh() + " km/h"
@@ -2304,7 +2343,7 @@ public final class AutomationManager {
     }
 
     private static boolean resumeFromSnapshot(double[][] poiPoints, boolean automatic) {
-        if (automatic && !prefs.autoResume()) return false;
+        if (automatic && (!prefs.autoResume() || AutomationManagerMultiAccount.running())) return false;
         if (!prefs.resumePending() || prefs.active()) return false;
         if (EzDailies.running()) return false;
         long now = android.os.SystemClock.elapsedRealtime();

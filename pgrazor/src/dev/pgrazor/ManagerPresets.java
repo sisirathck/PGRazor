@@ -33,6 +33,7 @@ final class ManagerPresets {
     static final String PRESET_BALANCED = "Balanced Automation";
     static final String PRESET_CATCH = "Catch Priority";
     static final String PRESET_SPIN = "Spin Priority";
+    static final String PRESET_BEGINNER = "Beginner";
     static final String PRESET_ZERO_TOUCH = "complete";
     static final String PRESET_CUSTOM = "Custom Sequence";
 
@@ -89,11 +90,30 @@ final class ManagerPresets {
                 // Damaged entry must not hide other saved presets.
             }
         }
+
+        String beginnerName = PRESET_BEGINNER;
+        for (int copy = 1; plans.containsKey(beginnerName); copy++) {
+            beginnerName = PRESET_BEGINNER + (copy == 1 ? " (built-in)" : " (built-in " + copy + ")");
+        }
+        plans.put(beginnerName, buildBeginnerPlan());
+        builtIn.add(beginnerName);
     }
 
     private Properties copyOf(Properties src) {
         Properties out = new Properties();
         out.putAll(src);
+        return out;
+    }
+
+    private Properties buildBeginnerPlan() {
+        Properties out = copyOf(defaults);
+        out.setProperty(AutomationManagerPreferences.KEY_AUTO_AREA_CATCH_M, "50");
+        out.setProperty(AutomationManagerPreferences.KEY_PLAN_CYCLES, "1");
+        AutomationManagerPlan.write(out, java.util.Arrays.asList(
+            AutomationManagerPlan.Step.walk("beginner-walk-first", 30, 1, false).withTimeLimit(10),
+            AutomationManagerPlan.Step.daily("beginner-gifts", EzDailies.Step.GIFTS.bit(), true).withTimeLimit(3),
+            AutomationManagerPlan.Step.walk("beginner-walk-resupply", 150, 1, false).withTimeLimit(45)
+        ));
         return out;
     }
 

@@ -1,7 +1,11 @@
 package dev.pgrazor;
 
+import android.content.SharedPreferences;
+import android.os.SystemClock;
+import java.lang.reflect.Field;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Properties;
 
 /** Host unit tests for AutomationManagerMultiAccount lifecycle state machine and logging. */
 public final class AutomationManagerMultiAccountTest {
@@ -230,13 +234,94 @@ public final class AutomationManagerMultiAccountTest {
         assertTrue(rot.log.stream().anyMatch(l -> l.startsWith(AutomationManagerMultiAccount.EV_CYCLE_DONE)), "logs cycle done");
     }
 
-    public static void main(String[] args) {
+    private static void setRuntimeFlag(String field, boolean value) throws ReflectiveOperationException {
+        Field flag = AutomationManagerMultiAccount.class.getDeclaredField(field);
+        flag.setAccessible(true);
+        flag.setBoolean(null, value);
+    }
+
+    private static SharedPreferences loadRunningAccount(long elapsedMs) throws ReflectiveOperationException {
+        SharedPreferences saved = new SharedPreferences();
+        AccountSwitcher.runPrefs = saved;
+        saved.edit().putBoolean("running", true)
+            .putString("phase", AutomationManagerMultiAccount.PHASE_RUNNING)
+            .putString("homeId", AccountSwitcher.current())
+            .putString("order", AccountSwitcher.current() + ",acct-next")
+            .putInt("playMinutesPerAccountRun", 45)
+            .putLong("accountStartedWall", System.currentTimeMillis() - elapsedMs)
+            .commit();
+        setRuntimeFlag("loaded", false);
+        AutomationManagerMultiAccount.reset();
+        return saved;
+    }
+
+    private static void testPlayTimeConfigAndRuntimeHandoff() throws Exception {
+        AccountSwitcher.runPrefs = new SharedPreferences();
+        assertEq(0, AutomationManagerMultiAccount.playMinutesPerAccount(), "old settings leave play time off");
+        AutomationManagerMultiAccount.setPlayMinutesPerAccount(45);
+        org.json.JSONObject backup = AutomationManagerMultiAccount.exportConfig();
+        assertEq(45, backup.getInt("playMinutesPerAccount"), "backup includes play time");
+        assertEq(60, backup.getInt("maxMinutesPerAccount"), "watchdog keeps its independent default");
+        AccountSwitcher.runPrefs = new SharedPreferences();
+        AutomationManagerMultiAccount.importConfig(backup);
+        assertEq(45, AutomationManagerMultiAccount.playMinutesPerAccount(), "backup restores quick choice");
+        AutomationManagerMultiAccount.setPlayMinutesPerAccount(73);
+        backup = AutomationManagerMultiAccount.exportConfig();
+        AccountSwitcher.runPrefs = new SharedPreferences();
+        AutomationManagerMultiAccount.importConfig(backup);
+        assertEq(73, AutomationManagerMultiAccount.playMinutesPerAccount(), "a custom duration survives backup and restore");
+        AutomationManagerMultiAccount.setPlayMinutesPerAccount(1440);
+        assertEq(1440, AutomationManagerMultiAccount.playMinutesPerAccount(), "maximum custom duration is accepted");
+
+        Properties plan = new Properties();
+        AutomationManagerPlan.write(plan, List.of(
+            AutomationManagerPlan.Step.presetStep("rest", AutomationManagerPlan.Kind.BREAK, 60, false, null)));
+        try {
+            SharedPreferences saved = loadRunningAccount(0L);
+            setRuntimeFlag("startedHere", true);
+            assertTrue(AutomationManager.startManagedSnapshot(plan, null, 45), "timed account starts");
+            SystemClock.now += 45 * 60_000L;
+            AutomationManager.tickPlan(false);
+            AutomationManagerMultiAccount.tick();
+            assertEq(AutomationManagerMultiAccount.PHASE_RUNNING, saved.getString("phase", ""), "expiry alone does not start switching");
+            assertTrue(AutomationManagerMultiAccount.status().contains("Switching after this activity"), "pending switch is shown");
+
+            SystemClock.now += 15 * 60_000L;
+            AutomationManager.tickPlan(false);
+            AutomationManagerMultiAccount.tick();
+            assertEq(AutomationManagerMultiAccount.PHASE_SWITCHING, saved.getString("phase", ""), "activity completion schedules the next account");
+            assertEq(1, saved.getInt("index", -1), "rotation advances to the next profile");
+            assertTrue(saved.getString("events", "").contains(AutomationManagerMultiAccount.EV_PLAY_TIME_DONE),
+                "timed completion has a distinct switch-log entry");
+
+            saved = loadRunningAccount(61 * 60_000L);
+            setRuntimeFlag("startedHere", true);
+            assertTrue(AutomationManager.startManagedSnapshot(plan, null, 45), "second managed plan starts");
+            AutomationManagerMultiAccount.tick();
+            assertTrue(!AutomationManager.active(), "watchdog can still stop a running activity");
+            assertTrue(saved.getString("events", "").contains(AutomationManagerMultiAccount.EV_WATCHDOG),
+                "hard stop is recorded as a watchdog stop");
+
+            saved = loadRunningAccount(46 * 60_000L);
+            AutomationManagerMultiAccount.tick();
+            assertTrue(saved.getString("results", "").contains("interrupted"), "restart during play advances as interrupted");
+            assertTrue(!saved.getString("events", "").contains(AutomationManagerMultiAccount.EV_PLAY_TIME_DONE),
+                "restart is not reported as graceful activity completion");
+        } finally {
+            AutomationManagerMultiAccount.stop();
+            AutomationManager.stop();
+            AccountSwitcher.runPrefs = null;
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
         testHappyPathReturnsToFirst();
         testSwitchFailureAndTimeoutSkipAndReturn();
         testCooldownWaitVsSkip();
         testStuckLoadingAndReadyTimeout();
         testCleanupFailureAndRestartInterruption();
         testCircuitBreakerWatchdogRotationAndSniperGuard();
+        testPlayTimeConfigAndRuntimeHandoff();
         System.out.println("PASS: AutomationManagerMultiAccount lifecycle tests");
     }
 }

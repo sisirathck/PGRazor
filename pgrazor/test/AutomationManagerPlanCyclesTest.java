@@ -197,8 +197,56 @@ public final class AutomationManagerPlanCyclesTest {
         amFloatingBarAndAutoResumePreferencesAndLifecycle();
         prioritizeCatchWhenBagFullAndReserves();
         requireBoostsForCatchAndClaimGating();
+        timedRotationFinishesOnlyCurrentActivity();
 
         System.out.println("PASS: AM plan cycles and activity dashboard accounting");
+    }
+
+    private static void timedRotationFinishesOnlyCurrentActivity() {
+        Properties original = new Properties();
+        AutomationManager.write(original);
+        Step rest = Step.presetStep("long-break", Kind.BREAK, 60, false, null);
+        Step another = Step.presetStep("next-break", Kind.BREAK, 60, false, null);
+        List<List<Step>> queues = List.of(
+            List.of(rest, another),
+            List.of(Step.set("two-steps", 2, List.of(rest, another))),
+            List.of(Step.set("repeated-step", 2, List.of(rest)), another),
+            List.of(rest)
+        );
+
+        try {
+            for (List<Step> queue : queues) {
+                Properties snapshot = new Properties();
+                snapshot.setProperty(AutomationManagerPreferences.KEY_PLAN_CYCLES, "0");
+                AutomationManagerPlan.write(snapshot, queue);
+                check(AutomationManager.startManagedSnapshot(snapshot, null, 45), "managed plan starts");
+                SystemClock.now += 45 * 60_000L;
+                AutomationManager.tickPlan(false);
+                check(AutomationManager.active() && AutomationManager.breaking(), "45m leaves the current activity running");
+                check(AutomationManager.managedPlayRemainingMs() == 0L, "pending handoff is visible");
+                Properties savedDuringRun = new Properties();
+                AutomationManager.write(savedDuringRun);
+                check(original.equals(savedDuringRun), "managed settings and cursor never replace profile settings");
+
+                SystemClock.now += 15 * 60_000L;
+                AutomationManager.tickPlan(false);
+                check(!AutomationManager.active(), "no next activity, set pass, or plan cycle starts at the boundary");
+                check(AutomationManager.PLAY_TIME_COMPLETE.equals(AutomationManager.lastResult()), "timed completion survives restoring settings");
+            }
+
+            Properties shortPlan = new Properties();
+            shortPlan.setProperty(AutomationManagerPreferences.KEY_PLAN_CYCLES, "1");
+            AutomationManagerPlan.write(shortPlan, List.of(Step.create(Kind.BREAK)));
+            check(AutomationManager.startManagedSnapshot(shortPlan, null, 45), "short plan starts with a fresh deadline");
+            check(AutomationManager.managedPlayRemainingMs() == 45 * 60_000L, "each account gets its own play window");
+            SystemClock.now += Kind.BREAK.defaultCount * 60_000L;
+            AutomationManager.tickPlan(false);
+            check(!AutomationManager.active() && AutomationManager.lastResult().startsWith("Plan complete"),
+                "a plan that completes early keeps its regular result");
+        } finally {
+            AutomationManager.stop();
+            AutomationManager.read(original);
+        }
     }
 
     private static Step activity(Kind kind, int dailyMask) {

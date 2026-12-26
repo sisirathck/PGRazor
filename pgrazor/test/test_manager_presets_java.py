@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 
-from test_control_java import java_tools
+from test_control_java import STUBS as CONTROL_STUBS, java_tools
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -61,6 +61,9 @@ public final class AutomationManager {
  static void write(Properties p){prefs.write(p);AutomationManagerPlan.write(p,plan);}
 }""",
     "dev/pgrazor/Control.java": "package dev.pgrazor; final class Control { static void saveSettings(){} }",
+    "dev/pgrazor/EzDailies.java": "package dev.pgrazor; final class EzDailies { enum Step { GIFTS; int bit(){return 2;} } }",
+    "dev/pgrazor/MultiAccount.java": CONTROL_STUBS["dev/pgrazor/MultiAccount.java"],
+    "dev/pgrazor/TrainerTeam.java": CONTROL_STUBS["dev/pgrazor/TrainerTeam.java"],
     "dev/pgrazor/AodBoosts.java": "package dev.pgrazor; final class AodBoosts { static final int DAILY_INCENSE=3; static final String[] NAMES={\"Lucky Egg\",\"Star Piece\",\"Incense\",\"Daily Adventure Incense\"}; }",
     "dev/pgrazor/AutoWalkPlanner.java": "package dev.pgrazor; final class AutoWalkPlanner { static final int MAX_STOPS=5000; }",
 }

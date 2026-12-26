@@ -39,6 +39,7 @@ public final class AutomationManagerMultiAccount {
     static final int DEFAULT_MAX_CONSECUTIVE_FAILURES = 3;
     static final int DEFAULT_MAX_MINUTES_PER_ACCOUNT = 60;
     static final int DEFAULT_ROTATION_CYCLES = 1;
+    static final int MAX_PLAY_MINUTES = 1440;
     static final int MAX_LOG_LINES = 60;
 
     static final String PREFS = "pgrazor-am-multi-v1";
@@ -67,6 +68,7 @@ public final class AutomationManagerMultiAccount {
     static final String EV_PLAN_DONE = "PLAN_DONE";
     static final String EV_PLAN_FAILED = "PLAN_FAILED";
     static final String EV_CLEANUP_RETRY = "CLEANUP_RETRY";
+    static final String EV_PLAY_TIME_DONE = "PLAY_TIME_DONE";
     static final String EV_WATCHDOG = "WATCHDOG";
     static final String EV_CIRCUIT_BREAKER = "CIRCUIT_BREAKER";
     static final String EV_SNIPER_RETURN_WAIT = "SNIPER_RETURN_WAIT";
@@ -95,6 +97,7 @@ public final class AutomationManagerMultiAccount {
     private static int rotationCyclesTarget = DEFAULT_ROTATION_CYCLES;
     private static int maxConsecutiveFailuresCfg = DEFAULT_MAX_CONSECUTIVE_FAILURES;
     private static int maxMinutesPerAccountCfg = DEFAULT_MAX_MINUTES_PER_ACCOUNT;
+    private static int playMinutesPerAccountCfg;
     private static long phaseWall;
     private static long accountStartedWall;
     private static final List<String> order = new ArrayList<>();
@@ -134,6 +137,7 @@ public final class AutomationManagerMultiAccount {
         rotationCyclesTarget = Math.max(0, p.getInt("rotationCyclesTarget", DEFAULT_ROTATION_CYCLES));
         maxConsecutiveFailuresCfg = Math.max(0, p.getInt("maxConsecutiveFailuresRun", DEFAULT_MAX_CONSECUTIVE_FAILURES));
         maxMinutesPerAccountCfg = Math.max(0, p.getInt("maxMinutesPerAccountRun", DEFAULT_MAX_MINUTES_PER_ACCOUNT));
+        playMinutesPerAccountCfg = validPlayMinutes(p.getInt("playMinutesPerAccountRun", 0));
         phaseWall = p.getLong("phaseWall", 0L);
         accountStartedWall = p.getLong("accountStartedWall", 0L);
         order.clear();
@@ -169,6 +173,7 @@ public final class AutomationManagerMultiAccount {
             .putInt("rotationCyclesTarget", rotationCyclesTarget)
             .putInt("maxConsecutiveFailuresRun", maxConsecutiveFailuresCfg)
             .putInt("maxMinutesPerAccountRun", maxMinutesPerAccountCfg)
+            .putInt("playMinutesPerAccountRun", playMinutesPerAccountCfg)
             .putLong("phaseWall", phaseWall)
             .putLong("accountStartedWall", accountStartedWall)
             .putString("order", String.join(",", order))
@@ -253,6 +258,20 @@ public final class AutomationManagerMultiAccount {
         if (p != null) p.edit().putInt("maxMinutesPerAccount", Math.max(0, Math.min(480, minutes))).commit();
     }
 
+    private static int validPlayMinutes(int minutes) {
+        return minutes >= 0 && minutes <= MAX_PLAY_MINUTES ? minutes : 0;
+    }
+
+    public static int playMinutesPerAccount() {
+        SharedPreferences p = prefs();
+        return p == null ? 0 : validPlayMinutes(p.getInt("playMinutesPerAccount", 0));
+    }
+
+    public static void setPlayMinutesPerAccount(int minutes) {
+        SharedPreferences p = prefs();
+        if (p != null) p.edit().putInt("playMinutesPerAccount", validPlayMinutes(minutes)).commit();
+    }
+
     public static int rotationCycles() {
         SharedPreferences p = prefs();
         return p == null ? DEFAULT_ROTATION_CYCLES
@@ -334,6 +353,7 @@ public final class AutomationManagerMultiAccount {
         obj.put("requireFiniteCycles", requireFiniteCycles());
         obj.put("maxConsecutiveFailures", maxConsecutiveFailures());
         obj.put("maxMinutesPerAccount", maxMinutesPerAccount());
+        obj.put("playMinutesPerAccount", playMinutesPerAccount());
         obj.put("rotationCycles", rotationCycles());
         org.json.JSONArray arr = new org.json.JSONArray();
         for (String id : selectedIds()) arr.put(id);
@@ -359,6 +379,7 @@ public final class AutomationManagerMultiAccount {
             .putBoolean("requireFiniteCycles", obj.optBoolean("requireFiniteCycles", true))
             .putInt("maxConsecutiveFailures", Math.max(0, Math.min(20, obj.optInt("maxConsecutiveFailures", DEFAULT_MAX_CONSECUTIVE_FAILURES))))
             .putInt("maxMinutesPerAccount", Math.max(0, Math.min(480, obj.optInt("maxMinutesPerAccount", DEFAULT_MAX_MINUTES_PER_ACCOUNT))))
+            .putInt("playMinutesPerAccount", validPlayMinutes(obj.optInt("playMinutesPerAccount", 0)))
             .putInt("rotationCycles", Math.max(0, Math.min(99, obj.optInt("rotationCycles", DEFAULT_ROTATION_CYCLES))))
             .putString("selectedIds", String.join(",", ids))
             .commit();
@@ -411,7 +432,9 @@ public final class AutomationManagerMultiAccount {
             }
             List<String> sel = selectedIds();
             if (!enabled()) return sel.isEmpty() ? "Off" : "Off · " + sel.size() + " saved";
+            int playMinutes = playMinutesPerAccount();
             return sel.size() + (sel.size() == 1 ? " account" : " accounts")
+                + (playMinutes > 0 ? " · " + playMinutes + " min each" : "")
                 + (cooldownMode() == COOLDOWN_SKIP ? " · Skip CD" : " · Wait CD");
         }
     }
@@ -464,8 +487,9 @@ public final class AutomationManagerMultiAccount {
         }
         Properties frozen = new Properties();
         AutomationManager.write(frozen);
-        if (cycles <= 0) {
-            // Optional checkbox unchecked: run 1 full cycle per account so the queue advances safely.
+        int playMinutes = playMinutesPerAccount();
+        if (cycles <= 0 && playMinutes == 0) {
+            // Keep the one-cycle fallback for untimed rotations with the finite-plan check off.
             frozen.setProperty(AutomationManagerPreferences.KEY_PLAN_CYCLES, "1");
         }
         synchronized (LOCK) {
@@ -482,6 +506,7 @@ public final class AutomationManagerMultiAccount {
             rotationCyclesTarget = rotationCycles();
             maxConsecutiveFailuresCfg = maxConsecutiveFailures();
             maxMinutesPerAccountCfg = maxMinutesPerAccount();
+            playMinutesPerAccountCfg = playMinutes;
             consecutiveFailures = 0;
             index = 0;
             running = true;
@@ -489,7 +514,8 @@ public final class AutomationManagerMultiAccount {
             String first = order.get(0);
             recordEvent(EV_START, 0, order.size(),
                 "accounts=" + order.size() + " first=" + profileLabel(first)
-                    + " cycles=" + (cycles <= 0 ? "1(from-∞)" : cycles)
+                    + " cycles=" + frozen.getProperty(AutomationManagerPreferences.KEY_PLAN_CYCLES)
+                    + " play=" + playMinutesPerAccountCfg + "m"
                     + " rot=" + (rotationCyclesTarget == 0 ? "∞" : rotationCyclesTarget)
                     + " wd=" + maxMinutesPerAccountCfg + "m"
                     + " cb=" + maxConsecutiveFailuresCfg
@@ -520,6 +546,7 @@ public final class AutomationManagerMultiAccount {
 
     public static void reset() {
         synchronized (LOCK) {
+            load();
             lastTick = 0L;
             readyAt = 0L;
             mapShownAt = 0L;
@@ -619,6 +646,7 @@ public final class AutomationManagerMultiAccount {
         lastTick = now;
 
         Properties startProps = null;
+        int startPlayMinutes = 0;
         boolean doRestart = false;
         boolean doSwitch = false;
         String switchTarget = "";
@@ -762,19 +790,26 @@ public final class AutomationManagerMultiAccount {
                         return;
                     }
                     startProps = readProperties(planSnapshot);
+                    startPlayMinutes = playMinutesPerAccountCfg;
                     break;
                 }
                 case PHASE_RUNNING: {
-                    if (maxMinutesPerAccountCfg > 0 && accountStartedWall > 0L
+                    boolean active = AutomationManager.active();
+                    if ((active || cleanupRetryUntil > 0L) && maxMinutesPerAccountCfg > 0 && accountStartedWall > 0L
                             && wall - accountStartedWall > maxMinutesPerAccountCfg * 60_000L) {
                         recordEvent(EV_WATCHDOG, index, order.size(),
                             "cap=" + maxMinutesPerAccountCfg + "m exceeded");
-                        if (AutomationManager.active()) AutomationManager.stop();
+                        if (active) AutomationManager.stop();
                         advance("watchdog (" + maxMinutesPerAccountCfg + "m cap)");
                         return;
                     }
-                    if (AutomationManager.active()) {
+                    if (active) {
+                        long remaining = AutomationManager.managedPlayRemainingMs();
                         lastMessage = profileLabel(cur) + ": " + AutomationManager.liveAction();
+                        if (remaining >= 0L) {
+                            lastMessage += remaining == 0L ? " · Switching after this activity"
+                                : " · Play time left " + formatClock(remaining);
+                        }
                         return;
                     }
                     if (cleanupRetryUntil > 0L) {
@@ -813,7 +848,11 @@ public final class AutomationManagerMultiAccount {
                         advance("failed: " + (result.isEmpty() ? "cleanup error" : result));
                     } else {
                         consecutiveFailures = 0;
-                        recordEvent(EV_PLAN_DONE, index, order.size(), result.isEmpty() ? "completed" : result);
+                        if (AutomationManager.PLAY_TIME_COMPLETE.equals(result)) {
+                            recordEvent(EV_PLAY_TIME_DONE, index, order.size(), playMinutesPerAccountCfg + "m · activity finished");
+                        } else {
+                            recordEvent(EV_PLAN_DONE, index, order.size(), result.isEmpty() ? "completed" : result);
+                        }
                         advance(result.isEmpty() ? "done" : result);
                     }
                     return;
@@ -863,7 +902,7 @@ public final class AutomationManagerMultiAccount {
             String startErr = null;
             boolean started = false;
             try {
-                started = AutomationManager.startManagedSnapshot(startProps, ManagerPois.current().points);
+                started = AutomationManager.startManagedSnapshot(startProps, ManagerPois.current().points, startPlayMinutes);
             } catch (RuntimeException e) {
                 startErr = e.getMessage() == null ? "could not start plan" : e.getMessage();
             }

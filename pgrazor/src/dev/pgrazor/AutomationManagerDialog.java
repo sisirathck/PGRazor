@@ -295,7 +295,7 @@ public final class AutomationManagerDialog {
                 AutomationDesign.subRow(ui, body, "Reserve in bag", resVal, false, true, v -> {
                     SmartItemsDialog.reserve(activity, ui, item, refreshRef[0], () -> {
                     int cur = AutomationManager.boostReserve(item);
-                    promptBoostNumber(activity, ui, item.label + " · Reserve",
+                    promptBoundedNumber(activity, ui, item.label + " · Reserve",
                         "Only use when you have MORE than this many in your bag (0 = use all, max " + AutomationManagerPreferences.BOOST_MAX_RESERVE + ").",
                         cur, 0, AutomationManagerPreferences.BOOST_MAX_RESERVE, n -> {
                             SmartItems copy = Control.inventory.copy();
@@ -476,7 +476,7 @@ public final class AutomationManagerDialog {
         container.addView(requireFinite);
 
         final TextView finiteHint = new TextView(ui);
-        finiteHint.setText("When checked, Start is blocked while Plan cycles is ∞. When unchecked, ∞ runs as 1 full cycle per account.");
+        finiteHint.setText("When off, an unlimited plan uses Play time per account if set, or runs one plan cycle.");
         finiteHint.setTextSize(11f);
         finiteHint.setPadding(Theme.dp(ui, 8), 0, Theme.dp(ui, 4), Theme.dp(ui, 6));
         container.addView(finiteHint);
@@ -519,6 +519,37 @@ public final class AutomationManagerDialog {
             if (refreshRef[0] != null) refreshRef[0].run();
         });
         container.addView(rotSeg, new LinearLayout.LayoutParams(-1, -2));
+
+        final TextView playEyebrow = AutomationDesign.eyebrow(ui, "Play time per account");
+        LinearLayout.LayoutParams playLp = new LinearLayout.LayoutParams(-1, -2);
+        playLp.topMargin = Theme.dp(ui, 8);
+        playLp.bottomMargin = Theme.dp(ui, 4);
+        container.addView(playEyebrow, playLp);
+        final int[] playValues = {0, 30, 45, 60, 90};
+        final String[] playLabels = {"Off", "30m", "45m", "60m", "90m"};
+        final LinearLayout playSeg = AutomationDesign.segmentedControl(ui, playLabels, 0, idx -> {
+            if (syncing[0] || AutomationManagerMultiAccount.running()) return;
+            AutomationManagerMultiAccount.setPlayMinutesPerAccount(playValues[idx]);
+            if (refreshRef[0] != null) refreshRef[0].run();
+        });
+        container.addView(playSeg, new LinearLayout.LayoutParams(-1, -2));
+        final TextView[] customPlayValue = new TextView[1];
+        final LinearLayout customPlay = AutomationDesign.subRow(ui, container, "Custom play time…",
+            customPlayValue, false, false, v -> {
+                if (AutomationManagerMultiAccount.running()) return;
+                int max = AutomationManagerMultiAccount.MAX_PLAY_MINUTES;
+                promptBoundedNumber(activity, ui, "Play time per account", "Enter 1–" + max + " minutes.",
+                    Math.max(1, AutomationManagerMultiAccount.playMinutesPerAccount()), 1, max, minutes -> {
+                        if (AutomationManagerMultiAccount.running()) return;
+                        AutomationManagerMultiAccount.setPlayMinutesPerAccount(minutes);
+                        if (refreshRef[0] != null) refreshRef[0].run();
+                    });
+            });
+        final TextView playHint = new TextView(ui);
+        playHint.setText("Switches after the current activity finishes. The watchdog can still stop a running activity.");
+        playHint.setTextSize(11f);
+        playHint.setPadding(Theme.dp(ui, 8), Theme.dp(ui, 4), Theme.dp(ui, 4), 0);
+        container.addView(playHint);
 
         final TextView wdEyebrow = AutomationDesign.eyebrow(ui, "Watchdog per account");
         LinearLayout.LayoutParams wdLp = new LinearLayout.LayoutParams(-1, -2);
@@ -727,6 +758,20 @@ public final class AutomationManagerDialog {
                 for (int i = 0; i < rotSeg.getChildCount(); i++) {
                     TextView tv = (TextView) rotSeg.getChildAt(i);
                     boolean active = i == rotSel;
+                    tv.setTextColor(active ? AutomationDesign.teal() : AutomationDesign.textMuted());
+                    tv.setTypeface(active ? Theme.medium() : android.graphics.Typeface.DEFAULT);
+                    tv.setBackground(active ? AutomationDesign.card(ui, AutomationDesign.tealSoft(), AutomationDesign.tealSoftStroke(), 6f) : null);
+                }
+
+                playEyebrow.setTextColor(AutomationDesign.textEyebrow());
+                playHint.setTextColor(AutomationDesign.textMuted());
+                int curPlay = AutomationManagerMultiAccount.playMinutesPerAccount();
+                customPlay.setEnabled(!multiRunning);
+                customPlayValue[0].setText(curPlay == 0 ? "Off" : curPlay + " min");
+                for (int i = 0; i < playSeg.getChildCount(); i++) {
+                    TextView tv = (TextView) playSeg.getChildAt(i);
+                    boolean active = playValues[i] == curPlay;
+                    tv.setEnabled(!multiRunning);
                     tv.setTextColor(active ? AutomationDesign.teal() : AutomationDesign.textMuted());
                     tv.setTypeface(active ? Theme.medium() : android.graphics.Typeface.DEFAULT);
                     tv.setBackground(active ? AutomationDesign.card(ui, AutomationDesign.tealSoft(), AutomationDesign.tealSoftStroke(), 6f) : null);
@@ -1540,7 +1585,7 @@ public final class AutomationManagerDialog {
 
         final TextView[] gymCpVal = new TextView[1];
         AutomationDesign.subRow(ui, container, "Gym min CP", gymCpVal, false, true, v ->
-            promptBoostNumber(activity, ui, "Gym minimum CP",
+            promptBoundedNumber(activity, ui, "Gym minimum CP",
                 "Tag kept Pokémon at or above this CP with Gym (" + AutoTagPreferences.MIN_GYM_CP
                     + "–" + AutoTagPreferences.MAX_GYM_CP + ").",
                 AutomationManager.autoTagGymMinCp(),
@@ -1656,7 +1701,7 @@ public final class AutomationManagerDialog {
         });
     }
 
-    private static void promptBoostNumber(Activity activity, Context ui, String title, String message,
+    private static void promptBoundedNumber(Activity activity, Context ui, String title, String message,
             int current, final int min, final int max, final IntConsumerCompat onSave) {
         final EditText input = new EditText(ui);
         input.setSingleLine(true);
@@ -1944,7 +1989,7 @@ public final class AutomationManagerDialog {
                     android.widget.Toast.makeText(ui, "Stop the active session to change plan cycles.", android.widget.Toast.LENGTH_SHORT).show();
                     return;
                 }
-                promptBoostNumber(activity, ui, "Repeat full plan",
+                promptBoundedNumber(activity, ui, "Repeat full plan",
                     "Enter how many times to run the full plan. 0 means repeat until stopped.",
                     AutomationManager.planCycles(), 0, 999, n -> {
                         AutomationManager.setPlanCycles(n);
@@ -1954,13 +1999,13 @@ public final class AutomationManagerDialog {
         final ManagerActivities editor = new ManagerActivities(activity, rules.activities.content, phone);
         editorRef[0] = editor;
 
-        rules.multiAccount.addSearchKeywords("multi account profile switch order cooldown return first");
+        rules.multiAccount.addSearchKeywords("multi account profile switch order cooldown return first play time watchdog");
         rules.multiAccount.buildContentOnOpen(() -> buildMultiAccountSection(activity, ui, rules.multiAccount.content, refreshRef, rules.multiAccount));
 
         rules.spinManager.addSearchKeywords("pokestop spin limit cap rolling 24 hours 7 days weekly remaining manual usage enable disable toggle pause");
         final TextView[] spinCap = {null};
         AutomationDesign.subRow(ui, rules.spinManager.content, "Rolling 24-hour limit", spinCap, true, false,
-            v -> promptBoostNumber(activity, ui, "Rolling 24-hour limit",
+            v -> promptBoundedNumber(activity, ui, "Rolling 24-hour limit",
                 "Set the per-account rolling 24-hour PokéStop spin cap (" + SpinManager.MIN_LIMIT
                     + "–" + String.format(java.util.Locale.US, "%,d", SpinManager.MAX_DAILY_LIMIT) + "). Default is 1,200.",
                 SpinManager.dailyLimit(), SpinManager.MIN_LIMIT, SpinManager.MAX_DAILY_LIMIT, limit -> {
@@ -1971,7 +2016,7 @@ public final class AutomationManagerDialog {
         AutomationDesign.subRow(ui, rules.spinManager.content, "Spins already used (24h)", manualSpins, true, false,
             v -> {
                 int cap = SpinManager.dailyLimit();
-                promptBoostNumber(activity, ui, "Spins already used (24h)",
+                promptBoundedNumber(activity, ui, "Spins already used (24h)",
                     "Enter your actual rolling 24-hour total (0–" + String.format(java.util.Locale.US, "%,d", cap)
                         + "). This replaces the current count instead of adding to it. Future spins count on top, and this entry expires 24 hours after you save it.",
                     Math.min(SpinManager.manualCount(), cap), 0, cap, count -> {
@@ -1981,7 +2026,7 @@ public final class AutomationManagerDialog {
             });
         final TextView[] spinWeeklyCap = {null};
         AutomationDesign.subRow(ui, rules.spinManager.content, "Rolling 7-day limit", spinWeeklyCap, true, false,
-            v -> promptBoostNumber(activity, ui, "Rolling 7-day limit",
+            v -> promptBoundedNumber(activity, ui, "Rolling 7-day limit",
                 "Set the per-account rolling 7-day (168h) PokéStop spin cap (" + SpinManager.MIN_LIMIT
                     + "–" + String.format(java.util.Locale.US, "%,d", SpinManager.MAX_WEEKLY_LIMIT) + "). Default is 7,000.",
                 SpinManager.weeklyLimit(), SpinManager.MIN_LIMIT, SpinManager.MAX_WEEKLY_LIMIT, limit -> {
@@ -1992,7 +2037,7 @@ public final class AutomationManagerDialog {
         AutomationDesign.subRow(ui, rules.spinManager.content, "Spins already used (7d)", manualWeeklySpins, true, false,
             v -> {
                 int cap = SpinManager.weeklyLimit();
-                promptBoostNumber(activity, ui, "Spins already used (7d)",
+                promptBoundedNumber(activity, ui, "Spins already used (7d)",
                     "Enter your actual rolling 7-day total (0–" + String.format(java.util.Locale.US, "%,d", cap)
                         + "). This replaces the current 7-day count instead of adding to it. Future spins count on top, and this entry expires 7 days after you save it.",
                     Math.min(SpinManager.weeklyManualCount(), cap), 0, cap, count -> {

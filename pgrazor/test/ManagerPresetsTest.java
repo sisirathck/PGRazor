@@ -85,6 +85,32 @@ public final class ManagerPresetsTest {
         assertFalse(presets.replacePreset(ManagerPresets.PRESET_BALANCED, customProps), "built-in name refused");
         assertFalse(presets.replacePreset("NonExistent", customProps), "unknown name refused");
 
+        SharedPreferences beginnerStore = new SharedPreferences();
+        beginnerStore.edit().putString("zeroTouchDefaultV1", "1")
+            .putString("selected", ManagerPresets.PRESET_BEGINNER).commit();
+        ManagerPresets beginner = new ManagerPresets(beginnerStore);
+        assertFalse(beginner.canModifySelected(), "Beginner is protected");
+        assertTrue(beginner.revertSelected(), "Beginner loads through the preset store");
+        Properties beginnerSettings = new Properties();
+        AutomationManager.write(beginnerSettings);
+        assertEq(50, AutomationManager.autoAreaCatchRadiusM(), "Beginner prioritizes catching");
+        assertTrue(AutomationManager.prefs.savedAutoAreaSpinRadiusM() > 0, "PokéStop resupply is enabled");
+        java.util.List<AutomationManagerPlan.Step> beginnerSteps = AutomationManagerPlan.read(beginnerSettings);
+        assertEq(3, beginnerSteps.size(), "Beginner has two walks and a gift pass");
+        assertEq(AutomationManagerPlan.Kind.WALK, beginnerSteps.get(0).kind, "first activity catches and spins");
+        AutomationManagerPlan.Step gifts = beginnerSteps.get(1);
+        assertEq(EzDailies.Step.GIFTS.bit(), gifts.dailyMask, "daily eligibility is checked for gifts only");
+        assertTrue(gifts.runOnce && gifts.durationMinutes() == 3, "gift pass is short and runs once");
+        assertEq(AutomationManagerPlan.Kind.WALK, beginnerSteps.get(2).kind, "walk resumes after gifts");
+        assertEq(1, AutomationManager.prefs.planCycles(), "Beginner runs one plan cycle");
+
+        beginnerStore.edit().putString("plan/Beginner", "{\"automationManagerAutoAreaCatchM\":\"25\"}").commit();
+        ManagerPresets collision = new ManagerPresets(beginnerStore);
+        assertTrue(collision.canModifySelected(), "an existing custom Beginner remains editable");
+        assertTrue(collision.isBuiltIn("Beginner (built-in)"), "the built-in stays available after a name collision");
+        assertTrue(collision.revertSelected(), "the custom Beginner still loads");
+        assertEq(25, AutomationManager.autoAreaCatchRadiusM(), "custom Beginner settings are preserved");
+
         // Zero-Touch A-to-Z built-in preset protections and structure.
         assertTrue(presets.isBuiltIn(ManagerPresets.PRESET_ZERO_TOUCH), "Zero-Touch is built-in");
         assertTrue(presets.isBuiltInConflict(ManagerPresets.PRESET_ZERO_TOUCH), "Zero-Touch name protected");
