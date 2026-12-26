@@ -121,6 +121,15 @@ int main() {
         w[1].slots = 1;
         w[1].raid_battle_ms = wall - 1; w[1].raid_end_ms = wall + 1000;
         assert(select_target(w, 1, 1, cmd, {}, 0, wall, 1, 1, true, &k) == 0 && k == Kind::Battle);
+        // Only wait if the gym can be filled when its later lock expires.
+        w[1].raid_battle_ms = w[1].deploy_lockout_end_ms;
+        w[1].raid_end_ms = wall + 300000;
+        assert(select_target(w, 1, 1, cmd, {}, 0, wall, 1, 1, true, &k) == 0 && k == Kind::Battle);
+        ++w[1].raid_battle_ms;
+        assert(select_target(w, 1, 1, cmd, {}, 0, wall, 1, 1, true, &k) == 1 && k == Kind::WaitDeploy);
+        w[1].raid_battle_ms = wall + 1000;
+        w[1].raid_end_ms = w[1].deploy_lockout_end_ms;
+        assert(select_target(w, 1, 1, cmd, {}, 0, wall, 1, 1, true, &k) == 1 && k == Kind::WaitDeploy);
         w[1].raid_battle_ms = w[1].raid_end_ms = 0;
         assert(select_target(w, 1, 1, cmd, {}, 0, wall + 179999, 1, 1, true, &k) == 1 && k == Kind::Deploy);
         assert(select_target(w, 1, 1, cmd, {{"waiting", 100}}, 0, wall, 1, 1, true, &k) == 0 && k == Kind::Battle);

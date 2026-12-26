@@ -127,7 +127,8 @@ constexpr double kDefenderCostM = 100.0;
 
 // Actionable, not-quarantined gym within the radius of the anchor. Any Deploy gym (friendly open slot
 // or neutral) within the radius always takes priority over Battle gyms; among Deploy gyms pick the
-// nearest. Otherwise wait on the map for an eligible deployment locked for under three minutes.
+// nearest. Otherwise wait on the map for an eligible deployment locked for under three minutes
+// if no raid will block placement when the lock expires.
 // If none qualifies, fall back to Battle gyms (distance,
 // plus kDefenderCostM per defender). Returns -1 when none. `deploy` is whether a defender can be placed
 // at all right now.
@@ -144,12 +145,9 @@ inline int select_target(const std::vector<Gym>& gyms, double lat, double lon, c
         if (q != quarantine.end() && q->second > now_ms) continue;
         Kind k = classify(g, wall_ms, cmd.deploy && deploy);
         const int64_t lock_end = std::max(g.deploy_lockout_end_ms, g.same_team_lockout_end_ms);
-        if (k == Kind::Skip && lock_end > wall_ms && lock_end - wall_ms < 180000) {
-            Gym unlocked = g;
-            unlocked.deploy_lockout_end_ms = unlocked.same_team_lockout_end_ms = 0;
-            if (classify(unlocked, wall_ms, cmd.deploy && deploy) == Kind::Deploy)
-                k = Kind::WaitDeploy;
-        }
+        if (k == Kind::Skip && lock_end > wall_ms && lock_end - wall_ms < 180000 &&
+            !raid_boss_active(g, wall_ms) && classify(g, lock_end, cmd.deploy && deploy) == Kind::Deploy)
+            k = Kind::WaitDeploy;
         if (k == Kind::Skip) continue;
         const double dist = distance_m(lat, lon, g.lat, g.lon);
         if (k == Kind::Deploy) {
