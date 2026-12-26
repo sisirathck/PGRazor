@@ -103,7 +103,8 @@ public class SharedPreferences {
   public Editor putLong(String k,long v){writes.put(k,v);return this;}
   public Editor putBoolean(String k,boolean v){writes.put(k,v);return this;}
   public Editor putString(String k,String v){writes.put(k,v);return this;}
-  public void apply(){values.putAll(writes);}
+  public Editor remove(String k){writes.put(k,null);return this;}
+  public void apply(){for(java.util.Map.Entry<String,Object> e:writes.entrySet()){if(e.getValue()==null)values.remove(e.getKey());else values.put(e.getKey(),e.getValue());}}
   public boolean commit(){apply();return true;}
  }
 }''',
@@ -212,12 +213,17 @@ public class NotificationManager {
  public void createNotificationChannel(NotificationChannel channel){}
  public void notify(int id,Notification notification){}
 }''',
+    'dev/pgrazor/PokemonSpeciesDialog.java': """package dev.pgrazor;
+public class PokemonSpeciesDialog {
+ static org.json.JSONObject readNames(android.content.Context context){return null;}
+}""",
     'dev/pgrazor/AccountProfiles.java': """package dev.pgrazor;
 public class AccountProfiles {
  static String profile="default";
  static boolean confirmed=true;
  static boolean verified(){return confirmed;}
  static String currentId(){return profile;}
+ static String status(){return "";}
  static AccountProfileStore store(){return null;}
  static boolean globalLocation(){return true;}
  static boolean globalSettings(){return false;}
@@ -432,13 +438,13 @@ class ControlJavaTests(unittest.TestCase):
                 'CameraHeadingState.java', 'CameraSteering.java', 'JoystickVisibilityState.java',
                 'BerryPriority.java', 'MapTapSequence.java', 'CooldownState.java',
                 'VgpController.java', 'CatchOutcomeController.java', 'OverlayLayerState.java', 'SettingsWriter.java', 'SmartCatchPreferences.java', 'AutoWalkPlanner.java', 'AutomationManagerPlan.java', 'AutomationStepRegistry.java', 'AutomationManagerPreferences.java', 'AutoTagPreferences.java', 'AutomationManager.java', 'SmartItems.java', 'VgpTriggerPreferences.java', 'SessionStatsHistory.java', 'GymAutomationPreferences.java', 'BuddyEmotionPreferences.java', 'ResearchPreferences.java',
-                'AutoRaidPreferences.java', 'AutoRocketPreferences.java', 'AutoGymPreferences.java', 'AutoMaxPreferences.java', 'PokemonLevel.java', 'AodCatches.java', 'AodArchive.java', 'AodBoosts.java', 'BattleFeed.java', 'DefenderGoal.java',
+                'AutoRaidPreferences.java', 'AutoRocketPreferences.java', 'AutoGymPreferences.java', 'AutoMaxPreferences.java', 'PokemonLevel.java', 'AodCatches.java', 'AodArchive.java', 'AodBoosts.java', 'AodSessionSnapshots.java', 'BattleFeed.java', 'DefenderGoal.java',
                 'AccountProfileStore.java', 'AutomationManagerMultiAccount.java',
                 'NearbyController.java', 'NearbyData.java', 'NearbyMerger.java', 'NearbyItem.java', 'NearbyCombiner.java', 'PokemonTypes.java'))
             sources.extend([ROOT / 'test/ControlWildEventTest.java', ROOT / 'test/ControlEggInventoryTest.java', ROOT / 'test/ControlAdventureSyncTest.java', ROOT / 'test/ControlLogRetentionTest.java', ROOT / 'test/ControlQuickSummaryTest.java',ROOT / 'test/ControlQuickBallTest.java',
                             ROOT / 'test/ControlQuickBallOutcomeTest.java',ROOT / 'test/ControlSettingsTest.java',
                             ROOT / 'test/VgpControllerTest.java',ROOT / 'test/CooldownTest.java',ROOT / 'test/ControlCooldownTest.java',
-                            ROOT / 'test/ControlSettingsReloadTest.java',ROOT / 'test/ControlItemCatalogTest.java',ROOT / 'test/AutomationManagerPlanCyclesTest.java',ROOT / 'test/AutomationManagerMultiAccountTest.java',ROOT / 'test/DefenderGoalTest.java',ROOT / 'test/AodBoostsTest.java',ROOT / 'test/AodCatchesTest.java',ROOT / 'test/ControlIdleWalkingTest.java',ROOT / 'test/ControlJoystickVisibilityTest.java',ROOT / 'test/ControlHiddenOverlayTest.java'])
+                            ROOT / 'test/ControlSettingsReloadTest.java',ROOT / 'test/ControlItemCatalogTest.java',ROOT / 'test/AutomationManagerPlanCyclesTest.java',ROOT / 'test/AutomationManagerMultiAccountTest.java',ROOT / 'test/DefenderGoalTest.java',ROOT / 'test/AodBoostsTest.java',ROOT / 'test/AodCatchesTest.java',ROOT / 'test/AodSessionSnapshotsTest.java',ROOT / 'test/ControlIdleWalkingTest.java',ROOT / 'test/ControlJoystickVisibilityTest.java',ROOT / 'test/ControlHiddenOverlayTest.java'])
             sources.append(ROOT / 'test/ControlMapTapTest.java')
             sources.append(ROOT / 'test/ControlScreenResumeTest.java')
             sources.append(ROOT / 'test/SpinManagerTest.java')
@@ -512,6 +518,9 @@ class ControlJavaTests(unittest.TestCase):
             tested = subprocess.run([str(runtime), '-cp', str(classes), 'dev.pgrazor.ControlJoystickVisibilityTest'], capture_output=True, text=True, timeout=15)
             self.assertEqual(tested.returncode, 0, tested.stdout + tested.stderr)
             tested = subprocess.run([str(runtime), '-ea', '-cp', str(classes), 'dev.pgrazor.AodCatchesTest'],
+                                    capture_output=True, text=True, timeout=15)
+            self.assertEqual(tested.returncode, 0, tested.stdout + tested.stderr)
+            tested = subprocess.run([str(runtime), '-ea', '-cp', str(classes), 'dev.pgrazor.AodSessionSnapshotsTest'],
                                     capture_output=True, text=True, timeout=15)
             self.assertEqual(tested.returncode, 0, tested.stdout + tested.stderr)
             tested = subprocess.run([str(runtime), '-ea', '-cp', str(classes), 'dev.pgrazor.AodBoostsTest'],

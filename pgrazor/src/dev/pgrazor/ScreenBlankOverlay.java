@@ -93,7 +93,7 @@ final class ScreenBlankOverlay {
 
     private Dialog dialog;
     private LinearLayout content;
-    private TextView sessionVal, xpVal, dustVal, caughtVal, stopsVal, kmVal;
+    private TextView sessionAccountLabel, sessionVal, xpVal, dustVal, caughtVal, stopsVal, kmVal;
     private TextView spinCount, slotLabel, countdown, slotTime, cycle, action, planned, completed, pilot, restart;
     private TextView levelTitle, levelNumbers, xpGain;
     private XpBar levelBar;
@@ -298,6 +298,24 @@ final class ScreenBlankOverlay {
         }
         int gap=dp(3);
         LinearLayout statsBox=section(center,"Session gains",0,1);
+        LinearLayout statsHeader=(LinearLayout)((LinearLayout)statsBox.getParent()).getChildAt(0);
+        TextView snapshotBtn=new TextView(activity);
+        snapshotBtn.setText("Snapshot");
+        snapshotBtn.setTextColor(MINT);
+        size(snapshotBtn,12);
+        snapshotBtn.setGravity(Gravity.CENTER);
+        snapshotBtn.setPadding(dp(10),dp(4),dp(10),dp(4));
+        snapshotBtn.setBackground(Theme.shape(activity,0xff101514,0xff202927,10));
+        snapshotBtn.setContentDescription("Open per-account session snapshot");
+        snapshotBtn.setOnClickListener(v->showSessionSnapshots(root));
+        LinearLayout.LayoutParams snapBtnLp=new LinearLayout.LayoutParams(-2,dp(28));
+        snapBtnLp.rightMargin=dp(10);
+        statsHeader.addView(snapshotBtn,statsHeader.getChildCount()-1,snapBtnLp);
+        sessionAccountLabel=line(statsBox,12,WHITE,0);
+        sessionAccountLabel.setTypeface(Theme.medium());
+        sessionAccountLabel.setSingleLine(true);
+        sessionAccountLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        sessionAccountLabel.setPadding(0,0,0,dp(2));
         LinearLayout first=metricRow(statsBox),second=metricRow(statsBox);
         TextView xVal=metric(first,"XP gained",MINT);
         TextView dVal=metric(first,"Stardust",MINT);
@@ -587,14 +605,98 @@ final class ScreenBlankOverlay {
     }
 
     private LinearLayout archivePage;
+    private LinearLayout snapshotPage;
     private AodCatches archivedRows;
     private String archivedSummary;
 
     private void closeHistoryPages(){
         closeCatchHistory();
+        if(snapshotPage!=null&&snapshotPage.getParent() instanceof ViewGroup)
+            ((ViewGroup)snapshotPage.getParent()).removeView(snapshotPage);
+        snapshotPage=null;
         if(archivePage!=null&&archivePage.getParent() instanceof ViewGroup)
             ((ViewGroup)archivePage.getParent()).removeView(archivePage);
         archivePage=null;
+    }
+
+    private void showSessionSnapshots(FrameLayout root){
+        closeHistoryPages();
+        final LinearLayout page=snapshotPage=new LinearLayout(activity);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setBackgroundColor(Color.BLACK);
+        page.setClickable(true);
+        page.setPadding(dp(16),dp(8),dp(16),dp(12));
+        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-1,-1);
+        lp.topMargin=dp(60);
+        root.addView(page,lp);
+        LinearLayout header=new LinearLayout(activity);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        page.addView(header,new LinearLayout.LayoutParams(-1,-2));
+        Button back=historyButton("‹ Back");
+        back.setOnClickListener(v->closeHistoryPages());
+        header.addView(back,new LinearLayout.LayoutParams(dp(80),dp(44)));
+        TextView title=line(header,16,MINT,0);
+        title.setText("Session snapshot");
+        title.setPadding(dp(12),0,0,0);
+        title.setTypeface(Theme.medium());
+        title.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+        Button refresh=historyButton("Refresh");
+        refresh.setOnClickListener(v->showSessionSnapshots(root));
+        header.addView(refresh,new LinearLayout.LayoutParams(-2,dp(40)));
+        TextView note=line(page,11,SOFT,8);
+        note.setText(AutomationManagerMultiAccount.running()
+            ?"Temporary snapshot for this Multi-Account run (cleared on next start)."
+            :"Temporary in-memory snapshot for this session.");
+        divide(page);
+        android.widget.ScrollView scroller=new android.widget.ScrollView(activity);
+        LinearLayout listBox=new LinearLayout(activity);
+        listBox.setOrientation(LinearLayout.VERTICAL);
+        scroller.addView(listBox,new FrameLayout.LayoutParams(-1,-2));
+        page.addView(scroller,new LinearLayout.LayoutParams(-1,0,1));
+
+        long nowMs=System.currentTimeMillis();
+        AodSessionSnapshots.Entry live=AodSessionSnapshots.captureCurrent(sessionActivatedAtMs,baselineValues,null,nowMs);
+        AodSessionSnapshots.recordLive(live,false);
+        List<AodSessionSnapshots.Entry> entries=AodSessionSnapshots.list(live);
+        if(entries.isEmpty()){
+            line(listBox,13,SOFT,12).setText("No account snapshots recorded yet.");
+            return;
+        }
+        for(AodSessionSnapshots.Entry entry:entries){
+            LinearLayout itemCard=new LinearLayout(activity);
+            itemCard.setOrientation(LinearLayout.VERTICAL);
+            itemCard.setPadding(dp(12),dp(10),dp(12),dp(10));
+            boolean isCurrent=entry.accountId.equals(sessionAccount);
+            itemCard.setBackground(Theme.shape(activity,isCurrent?0xff10241f:0xff101514,isCurrent?MINT:0xff202927,10));
+            LinearLayout.LayoutParams cardLp=new LinearLayout.LayoutParams(-1,-2);
+            cardLp.topMargin=dp(8);
+            listBox.addView(itemCard,cardLp);
+            LinearLayout top=new LinearLayout(activity);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            itemCard.addView(top,new LinearLayout.LayoutParams(-1,-2));
+            TextView acct=line(top,14,WHITE,0);
+            acct.setTypeface(Theme.medium());
+            acct.setText(entry.accountName+(isCurrent?" (current)":""));
+            acct.setSingleLine(true);
+            acct.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            acct.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+            TextView status=line(top,11,MINT,0);
+            status.setText(entry.status);
+            status.setPadding(dp(8),0,0,0);
+            String stLower=entry.status.toLowerCase(Locale.US);
+            if(stLower.contains("skip")||stLower.contains("fail")||stLower.contains("watchdog")||stLower.contains("interrupt"))
+                status.setTextColor(0xffffca81);
+            TextView summary=line(itemCard,12,SOFT,6);
+            summary.setText(AodSessionSnapshots.formatStatsSummary(entry));
+            summary.setLineSpacing(dp(2),1f);
+            if(!entry.catches.isEmpty()){
+                TextView catchesLabel=line(itemCard,11,MINT,6);
+                catchesLabel.setText("Recent catches ("+entry.catches.size()+(entry.caught>entry.catches.size()?" of "+entry.caught:"")+"):");
+                TextView catchLines=line(itemCard,11,WHITE,2);
+                catchLines.setLineSpacing(dp(2),1f);
+                catchLines.setText(android.text.TextUtils.join("\n",entry.catches));
+            }
+        }
     }
 
     private Button historyButton(String text){
@@ -756,7 +858,7 @@ final class ScreenBlankOverlay {
 
     private void dpadBackForHistory(){
         dialog.setOnKeyListener((d,key,event)->{
-            if(key!=android.view.KeyEvent.KEYCODE_BACK||(catchPage==null&&archivePage==null))return false;
+            if(key!=android.view.KeyEvent.KEYCODE_BACK||(catchPage==null&&archivePage==null&&snapshotPage==null))return false;
             if(event.getAction()==android.view.KeyEvent.ACTION_UP){
                 if(catchPage!=null)closeCatchHistory();else closeHistoryPages();
             }
@@ -1559,13 +1661,20 @@ final class ScreenBlankOverlay {
 
     private void updateSessionStatsRows(long nowMs) {
         if (sessionVal == null) return;
+        if (sessionAccountLabel != null) {
+            textIfChanged(sessionAccountLabel, "Account · " + AodSessionSnapshots.accountDisplayName(sessionAccount));
+        }
         String elapsed = formatElapsed(Math.max(0L, nowMs - sessionActivatedAtMs));
         textIfChanged(sessionVal, elapsed);
         if(baselineValues==null)
             baselineValues=!detachedBaseline && run!=null && sessionAccount.equals(run.account) && run.baseline!=null
                 ?run.baseline:SessionStats.snapshotLatest();
         SessionStatsHistory.Change change=SessionStats.since(baselineValues);
-        if(change==null){setStatValues("—","—","—","—","—");return;}
+        if(change==null){
+            sessionCatchTotal=0;
+            setStatValues("—","—","—","—","—");
+            return;
+        }
         long xp = Math.max(0L, Math.round(change.get(SessionStatsHistory.XP)));
         // The wallet can still be settling catches from the previous session.
         long dust = Math.round(change.get(SessionStatsHistory.DUST));
@@ -1579,6 +1688,10 @@ final class ScreenBlankOverlay {
                 String.format(Locale.US, "%,d", caught),
                 String.format(Locale.US, "%,d", stops),
                 String.format(Locale.US, "%.1f km", km));
+        if (AutomationManagerMultiAccount.running()) {
+            AodSessionSnapshots.recordLive(
+                AodSessionSnapshots.captureCurrent(sessionActivatedAtMs, baselineValues, null, nowMs), false);
+        }
     }
 
     private void setStatValues(String xp, String dust, String caught, String stops, String km) {
@@ -1761,6 +1874,7 @@ final class ScreenBlankOverlay {
         Dialog d = dialog;
         dialog = null;
         content = null;
+        sessionAccountLabel = null;
         sessionVal = null;
         xpVal = null;
         dustVal = null;

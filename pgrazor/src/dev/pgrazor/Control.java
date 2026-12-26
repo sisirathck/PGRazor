@@ -42,6 +42,7 @@ public final class Control {
     static Activity accountActivity(){return pad==null?null:pad.activity;}
     static void quiesceAccounts() throws IOException {
         setPowerMode(0);
+        AodSessionSnapshots.flushForMultiAccount(AccountProfiles.currentId(), null);
         AodArchive.save(true);
         aodCatches.reset();
         aodBoosts.reset();

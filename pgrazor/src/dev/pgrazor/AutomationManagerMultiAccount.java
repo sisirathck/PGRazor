@@ -474,6 +474,7 @@ public final class AutomationManagerMultiAccount {
             order.clear();
             order.addAll(chosen);
             results.clear();
+            AodSessionSnapshots.clearRunStore();
             homeId = order.get(0);
             planSnapshot = writeProperties(frozen);
             cooldownMode = cooldownMode();
@@ -581,7 +582,9 @@ public final class AutomationManagerMultiAccount {
     }
 
     private static void advance(String result) {
-        String label = index >= 0 && index < order.size() ? profileLabel(order.get(index)) : "Account";
+        String acctId = index >= 0 && index < order.size() ? order.get(index) : "";
+        String label = !acctId.isEmpty() ? profileLabel(acctId) : "Account";
+        AodSessionSnapshots.flushForMultiAccount(acctId, result);
         results.add(label + ": " + result);
         index++;
         if (index >= order.size()) {
