@@ -139,7 +139,7 @@ constexpr uint64_t kRaidStepMs=250,kRaidWatchMs=30000,kRaidRecoveryMs=60000;
 enum class PopupScope { Cutscenes, CutscenesOrAutomation, Automation, GymOrRaid };
 struct DismissKind{
  const char *ns,*name,*event;bool step;void *klass;PopupScope scope=PopupScope::Cutscenes;
- // Weekly reward screens require their own button callbacks during a gym or raid session.
+ // Some prompts require their own button callback to finish the flow.
  const char *button=nullptr;void *action=nullptr;
 };
 void *weekly_buttons=nullptr,*weekly_alpha=nullptr,*weekly_interactable=nullptr;
@@ -159,6 +159,8 @@ DismissKind dismiss_kinds[]={{"Niantic.Holoholo.Map","SpeedModal","speed-warning
  {"Niantic.Holoholo.Tutorial","ComposableTutorialGuiController","unlock-card",false,nullptr,PopupScope::CutscenesOrAutomation},
  // Only the unsolicited prompts. The news reader, player profile and group picker belong to the player.
  {"Niantic.Holoholo.UI.News","NewsStartupEntryGuiController","startup-news",false,nullptr,PopupScope::Automation},
+ // Initial referral reward ("friend joined" / "friend returned"). Run its own Continue action.
+ {"Niantic.Holoholo.Referral","ReferralInitialRewardGuiController","referral-initial-reward",false,nullptr,PopupScope::Automation,"ContinuePressed"},
  {"","NewChallengeModal","weekly-challenge",false,nullptr,PopupScope::Automation},
  // The weekly progress card ("Let's Go!") can cover the map after the group was chosen.
  {"Niantic.Holoholo.Parties","ChallengeMilestoneGuiController","weekly-challenge-progress",false,nullptr,PopupScope::Automation},
@@ -910,7 +912,7 @@ bool advance_popup(PendingPopup &p){
   try{if(gui)state=int_field(gui,gui_state);}catch(...){}
   if(!gui||state==0){event(std::string("{\"phase\":\"closed\",\"kind\":\"")+k.event+"\",\"ms\":"+std::to_string(waited)+",\"collected\":"+(gui?"false":"true")+"}");return true;}
   if(waited>kClosingWatchMs){
-   // Keep a stalled weekly claim visible for manual recovery without submitting it again.
+   // Keep a stalled button prompt visible for manual recovery without pressing it again.
    if(k.button&&state==2&&gui==pgr_menu_open_top_gui())return false;
    status("warning",std::string(k.event)+" still open "+std::to_string(waited)+" ms after it was dismissed (state "+std::to_string(state)+")");return true;
   }

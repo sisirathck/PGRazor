@@ -20,7 +20,7 @@ Obj gui,canvas,base,anim,action,confirm,rowroot,button;
 int ids[40];
 enum{ALIVE,ROOT,ALPHA,RAY_GET,RAY_SET,SPEED_GET,SPEED_SET,TAP,LEADER,METHOD,TARGET,INVOKE,
  STATE,RESULT,CANVAS,ANIM,ACTION,CONFIRM,ROWROOT,ACTIVE,COMPONENT,BUTTON_ACTIVE,INTERACTABLE,PRESS,TYPE,
- SUMMARY,REWARDS,VISIBILITY,ALPHA_GET,CLAIM,REWARD_CLICK,GUI_DISMISS,WEEKLY_CLAIM,WEEKLY_CONTINUE};
+ SUMMARY,REWARDS,VISIBILITY,ALPHA_GET,CLAIM,REWARD_CLICK,GUI_DISMISS,WEEKLY_CLAIM,WEEKLY_CONTINUE,REFERRAL_CONTINUE};
 std::map<uintptr_t,void*> roots;uintptr_t serial=0;int allocations=0,frees=0;
 std::vector<std::string> events;
 std::string policy_text;
@@ -93,7 +93,7 @@ void *call(void *m,void *o,void **args,void **ex){
  if(m==&ids[PRESS]){assert(x->active&&x->interactable);++x->taps;return nullptr;}
  if(m==&ids[ALPHA_GET])return &x->alpha;
  if(m==&ids[CLAIM]||m==&ids[REWARD_CLICK]){++x->taps;return nullptr;}
- if(m==&ids[WEEKLY_CLAIM]||m==&ids[WEEKLY_CONTINUE]){x->method=m;++x->taps;return nullptr;}
+ if(m==&ids[WEEKLY_CLAIM]||m==&ids[WEEKLY_CONTINUE]||m==&ids[REFERRAL_CONTINUE]){x->method=m;++x->taps;return nullptr;}
  if(m==&ids[GUI_DISMISS]){++x->taps;return nullptr;}  // base GuiController.Dismiss()
  if(m==&egg_ids[E_CONTEXT])return &x->context;
  if(m==&egg_ids[E_TOP])return &x->top;
@@ -392,18 +392,20 @@ int main(){
  std::puts("PASS read-only popups (medals, badges, warnings, unlock cards, Stamp Rally intro): general Skip cutscenes, automation, late enable, disabled manual play and one dismissal across both paths");
  // A startup or lobby prompt may already be open. Only an active automation
  // may dismiss it, even if Skip cutscenes is on when it first opens.
- int prompts=0,weekly_actions=0;
+ int prompts=0,button_actions=0;
  for(auto &kind:dismiss_kinds){
   if(kind.scope==PopupScope::Cutscenes||kind.scope==PopupScope::CutscenesOrAutomation)continue;
   ++prompts;
   assert(!kind.step);
   const bool claim=std::string(kind.name)=="ChallengeCompleteGuiController";
   const bool friends=std::string(kind.name)=="AddFriendFromRewardsGuiController";
+  const bool referral=std::string(kind.name)=="ReferralInitialRewardGuiController";
   assert((kind.scope==PopupScope::GymOrRaid)==(claim||friends));
-  assert(bool(kind.button)==(claim||friends));
+  assert(bool(kind.button)==(claim||friends||referral));
   assert((std::string(kind.ns)=="Niantic.Holoholo.UI.News"&&std::string(kind.name)=="NewsStartupEntryGuiController")||
          (claim&&std::string(kind.ns)=="Niantic.Holoholo.Parties"&&std::string(kind.button)=="ClaimRewards")||
          (friends&&std::string(kind.ns)=="Niantic.Holoholo.Social.UI"&&std::string(kind.button)=="SkipButtonPressed")||
+         (referral&&std::string(kind.ns)=="Niantic.Holoholo.Referral"&&std::string(kind.button)=="ContinuePressed")||
          (std::string(kind.ns).empty()&&std::string(kind.name)=="NewChallengeModal")||
          (std::string(kind.ns)=="Niantic.Holoholo.Parties"&&std::string(kind.name)=="ChallengeMilestoneGuiController"&&
           std::string(kind.event)=="weekly-challenge-progress")||
@@ -426,9 +428,9 @@ int main(){
   tick(true);assert(!pending_popup_count&&!prompt.taps);
   prompt.state=2;
   if(kind.button){
-   ++weekly_actions;
+   ++button_actions;
    tick(true);assert(!pending_popup_count&&!prompt.taps); // missing callback never falls back to Dismiss
-   kind.action=&ids[claim?WEEKLY_CLAIM:WEEKLY_CONTINUE];
+   kind.action=&ids[referral?REFERRAL_CONTINUE:claim?WEEKLY_CLAIM:WEEKLY_CONTINUE];
    if(claim){
     weekly_buttons=&ids[CANVAS];weekly_alpha=&ids[ALPHA_GET];weekly_interactable=&ids[INTERACTABLE];
     tick(true);assert(!pending_popup_count&&!prompt.taps);
@@ -448,7 +450,7 @@ int main(){
    session_tick("K6|1|0|0|0|1",true);
    assert(pending_popup_count==1&&prompt.taps==1);
   }
-  tick(true);tick(true);
+  tick(true,false);tick(true,false);
   assert(pending_popup_count==1&&prompt.taps==1&&contains(kind.event));
   if(kind.button){
    assert(prompt.method==kind.action);
@@ -459,7 +461,7 @@ int main(){
   top_prompt=nullptr;prompt.state=0;tick(false);
   assert(!pending_popup_count&&prompt.taps==1);kind.klass=nullptr;cleared();
  }
- assert(prompts==7&&weekly_actions==2);enabled.store(true);
+ assert(prompts==8&&button_actions==3);enabled.store(true);
  // Automation can finish an already-open level-up without enabling general cutscene skipping.
  {
   setup();advance_raid(false);cleared();
@@ -477,7 +479,7 @@ int main(){
   top_prompt=nullptr;lv.state=0;pending_popups[0].opened=true;advance_popups();
   assert(pending_popup_count==0);dismiss_kinds[lv_idx].klass=nullptr;levelup_top=nullptr;cleared();
  }
- std::puts("PASS automation prompts: news, weekly invitation and progress, gym/raid-only weekly claim and friend skip, readiness, no repeated claim, incense recap and raid courtesy, manual screens preserved");
+ std::puts("PASS automation prompts: referral reward Continue, news, weekly invitation and progress, gym/raid-only weekly claim and friend skip, incense recap and raid courtesy, readiness, one button press, manual screens preserved");
  // Either setting enables hatch cleanup, never a blanket inventory dismiss.
  assert(parse_policy("K1|1",4).cutscenes&&parse_policy("K1|1",4).inventory);
  assert(!parse_policy("K2|0|1",6).cutscenes&&parse_policy("K2|0|1",6).inventory);
