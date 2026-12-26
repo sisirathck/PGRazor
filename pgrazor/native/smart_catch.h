@@ -154,7 +154,11 @@ struct PgrSmartSettings {
   int32_t  max_ball;       // version 12: 1..3, highest ball for an ordinary catch (default 3)
   int32_t  auto_area_catch_m; // version 13/14: -1 unmanaged (v1..v12), 0 off in manager scope, 1..50 max catch radius (m)
   int32_t  auto_area_spin_m;  // version 14: -1 unmanaged (v1..v13), 0 off in manager scope, 1..80 max spin radius (m)
+  int32_t  preferred_iv;      // version 15: 0 off, otherwise prefer confirmed IV at or above this percent
 };
+
+// Reads an already-confirmed encounter only. Unknown or unavailable data returns -1.
+int pgr_smart_known_iv_sum(void *target, uint64_t owner);
 
 // Legendary, mythical and Ultra Beast National Dex numbers (regional forms share their species number, so the
 // Galarian birds count). Meltan (808) is left out: Mystery Box spawns it in bulk. Ascending, for binary search;

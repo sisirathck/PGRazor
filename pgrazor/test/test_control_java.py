@@ -228,7 +228,8 @@ public class AccountProfiles {
  static boolean globalLocation(){return true;}
  static boolean globalSettings(){return false;}
  static boolean globalAm(){return false;}
- static int currentLevel(){return 0;}
+ static int trainerLevel;
+ static int currentLevel(){return trainerLevel;}
  static String amOwnerId(){return profile;}
  static java.io.File amSettingsFile(android.app.Application app){return new java.io.File(app.getFilesDir(),"pgrazor-am-settings-v1.properties");}
  static boolean canSwitch(){return true;}

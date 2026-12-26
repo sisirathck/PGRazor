@@ -45,6 +45,9 @@ public final class AutomationManagerPreferences {
     static final String KEY_AUTO_WALK_POI_COUNT = "automationManagerAutoWalkPoiCount";
     static final String KEY_AUTO_WALK_LOOP = "automationManagerAutoWalkLoop";
     static final String KEY_PLAN_CYCLES = "automationManagerPlanCycles";
+    static final String KEY_BEGINNER_LEVEL_CUTOFF = "automationManagerBeginnerLevelCutoff";
+    static final int BEGINNER_LEVEL_DEFAULT = 40;
+    static final int BEGINNER_LEVEL_MAX = 50;
     static final String KEY_SHOW_ACTION_BUTTON = "automationManagerShowActionButton";
     static final String KEY_PAUSE_DURING_COOLDOWN = "automationManagerPauseDuringCooldown";
     static final String KEY_AUTO_TEAM_MODE = "automationManagerAutoTeamMode";
@@ -118,6 +121,7 @@ public final class AutomationManagerPreferences {
     private int autoWalkPoiCount = AUTO_WALK_POI_DEFAULT;
     private boolean autoWalkLoop = true;
     private int planCycles = 0; // 0 = unlimited
+    private int beginnerLevelCutoff;
     private boolean showActionButton = true;
     private boolean pauseDuringCooldown = true;
     private TrainerTeam.Mode autoTeamMode = TrainerTeam.Mode.RANDOM;
@@ -358,6 +362,7 @@ public final class AutomationManagerPreferences {
     }
 
     public synchronized void read(Properties p) {
+        beginnerLevelCutoff = readBeginnerLevelCutoff(p);
         luckyEggTiming = p == null ? 0 : readBounded(p, "automationManagerLuckyEggTiming", 0, 3, 0);
         starPieceTiming = p == null ? 0 : readBounded(p, "automationManagerStarPieceTiming", 0, 3, 0);
         for (BoostItem item : BoostItem.values()) {
@@ -477,6 +482,12 @@ public final class AutomationManagerPreferences {
         smartCatchSpeed = readBounded(p, "automationManagerSmartCatchSpeed", 0, 4, -1);
     }
 
+    static int readBeginnerLevelCutoff(Properties p) {
+        return p == null ? 0 : readBounded(p, KEY_BEGINNER_LEVEL_CUTOFF, 0, BEGINNER_LEVEL_MAX, 0);
+    }
+
+    synchronized int beginnerLevelCutoff() { return beginnerLevelCutoff; }
+
     private static int readBounded(Properties p, String key, int min, int max, int fallback) {
         String raw = p.getProperty(key);
         if (raw == null) return fallback;
@@ -514,6 +525,7 @@ public final class AutomationManagerPreferences {
         p.setProperty(KEY_AUTO_WALK_POI_COUNT, String.valueOf(autoWalkPoiCount));
         p.setProperty(KEY_AUTO_WALK_LOOP, String.valueOf(autoWalkLoop));
         p.setProperty(KEY_PLAN_CYCLES, String.valueOf(planCycles));
+        p.setProperty(KEY_BEGINNER_LEVEL_CUTOFF, String.valueOf(beginnerLevelCutoff));
         p.setProperty(KEY_SHOW_ACTION_BUTTON, String.valueOf(showActionButton));
         p.setProperty(KEY_PAUSE_DURING_COOLDOWN, String.valueOf(pauseDuringCooldown));
         p.setProperty(KEY_AUTO_TEAM_MODE, autoTeamMode.name());

@@ -144,14 +144,15 @@ extern "C" int pgr_smart_parse_settings(const char *text,size_t len,PgrSmartSett
  if(!out)return PGR_SMART_ERR_NULL_ARG;
  // Fail closed for malformed manager-scoped v13/v14 payloads instead of reverting to unmanaged lanes.
  const bool managed_v13=text&&len>=3&&text[0]=='1'&&text[1]=='3'&&text[2]==';';
- const bool managed_v14=text&&len>=3&&text[0]=='1'&&text[1]=='4'&&text[2]==';';
+ const bool managed_v14=text&&len>=3&&text[0]=='1'&&(text[1]=='4'||text[1]=='5')&&text[2]==';';
  *out={};out->ball=1;out->premium=1;out->high_cp=1500;out->high_level=30;out->grade=3;out->curve=1;out->auto_target=75;
  out->auto_area_catch_m=(managed_v13||managed_v14)?0:-1;
  out->auto_area_spin_m=managed_v14?0:-1;
  if(!text||len>PGR_SMART_CONFIG_MAX)return 0;
  std::vector<std::string> parts;size_t start=0;
- for(size_t i=0;i<=len;++i)if(i==len||text[i]==';'){parts.emplace_back(text+start,i-start);start=i+1;if(parts.size()>23)return 0;}
- const bool v14=parts.size()==23&&parts[0]=="14";
+ for(size_t i=0;i<=len;++i)if(i==len||text[i]==';'){parts.emplace_back(text+start,i-start);start=i+1;if(parts.size()>24)return 0;}
+ const bool v15=parts.size()==24&&parts[0]=="15";
+ const bool v14=v15||(parts.size()==23&&parts[0]=="14");
  const bool v13=v14||(parts.size()==22&&parts[0]=="13");
  const bool v12=v13||(parts.size()==21&&parts[0]=="12");
  const bool v11=v12||(parts.size()==20&&parts[0]=="11");
@@ -187,6 +188,12 @@ extern "C" int pgr_smart_parse_settings(const char *text,size_t len,PgrSmartSett
  if(v12&&!number(parts[20],1,3,s.max_ball))return 0;
  if(v13&&!number(parts[21],0,50,s.auto_area_catch_m))return 0;
  if(v14&&!number(parts[22],0,80,s.auto_area_spin_m))return 0;
+ if(v15){
+  if(!number(parts[23],1,100,s.preferred_iv))return 0;
+  s.catch_count=0;
+  s.shiny_only=0;
+  s.background_only=0;
+ }
  *out=s;return 0;
 }
 extern "C" int pgr_smart_ball_cap(const PgrSmartSettings *s,int planned){
@@ -254,6 +261,26 @@ extern "C" void pgr_research_wild_seen(void *map_pokemon) __attribute__((weak));
 // What open research tasks need from a catch (research.cpp): bits 0-1 the lowest throw rating that counts,
 // bit 2 a curveball, bits 8+ a berry (1 any standard berry, else its item id). 0 when nothing is needed.
 extern "C" int pgr_research_catch_needs() __attribute__((weak));
+
+extern "C" int pgr_smart_known_iv_sum(void *target,uint64_t owner){
+ Operation op(owner);
+ if(!op.ok)return -1;
+ const PgrVgpIncense *incense=pgr_vgp_kind(klass(target));
+ if(!incense&&!exact(target,b.class_wildmap))return -1;
+ Root response(field<void*>(target,incense?incense->f_response:b.f_map_response));
+ if(!exact(response.get(),incense?incense->class_response:b.class_encounter))return -1;
+ if(field<int>(response.get(),incense?incense->f_result:b.f_encounter_status)
+    !=(incense?incense->success:b.encounter_success))return -1;
+ Root wild(incense?nullptr:field<void*>(response.get(),b.f_encounter_pokemon));
+ if(!incense&&!exact(wild.get(),b.class_wild_proto))return -1;
+ Root pokemon(incense?field<void*>(response.get(),incense->f_pokemon):field<void*>(wild.get(),b.f_wild_pokemon));
+ if(!exact(pokemon.get(),b.class_pokemon_proto))return -1;
+ const int atk=field<int>(pokemon.get(),b.f_proto_atk);
+ const int def=field<int>(pokemon.get(),b.f_proto_def);
+ const int sta=field<int>(pokemon.get(),b.f_proto_sta);
+ return atk>=0&&atk<=15&&def>=0&&def<=15&&sta>=0&&sta<=15 ? atk+def+sta : -1;
+}
+
 extern "C" int pgr_smart_plan(void *target,void *itemBag,uint64_t owner,PgrSmartDecision *out){
  if(!out)return PGR_SMART_ERR_NULL_ARG;*out={};Operation op(owner);if(!op.ok)return 0;
  PgrSmartSettings settings{};std::string config;if(!read_config(config,settings)||settings.auto_area_catch_m==0)return 0;

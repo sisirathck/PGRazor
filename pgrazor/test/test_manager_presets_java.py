@@ -33,7 +33,7 @@ public class SharedPreferences {
  }
 }""",
     "android/text/InputFilter.java": "package android.text; public interface InputFilter { class LengthFilter implements InputFilter { public LengthFilter(int n){} } }",
-    "android/text/InputType.java": "package android.text; public class InputType { public static final int TYPE_CLASS_TEXT=1, TYPE_TEXT_FLAG_MULTI_LINE=131072; }",
+    "android/text/InputType.java": "package android.text; public class InputType { public static final int TYPE_CLASS_TEXT=1, TYPE_CLASS_NUMBER=2, TYPE_TEXT_FLAG_MULTI_LINE=131072; }",
     "android/text/TextUtils.java": "package android.text; public class TextUtils { public static boolean equals(CharSequence a,CharSequence b){return java.util.Objects.equals(a,b);} }",
     "android/view/View.java": "package android.view; public class View { public interface OnClickListener { void onClick(View v); } public void setOnClickListener(OnClickListener l){} public android.content.Context getContext(){return new android.content.Context();} }",
     "android/widget/Button.java": "package android.widget; public class Button extends android.view.View { public CharSequence getText(){return \"\";} public void setText(CharSequence s){} public void setEnabled(boolean b){} }",

@@ -96,13 +96,23 @@ public final class ManagerPresetsTest {
         assertEq(50, AutomationManager.autoAreaCatchRadiusM(), "Beginner prioritizes catching");
         assertTrue(AutomationManager.prefs.savedAutoAreaSpinRadiusM() > 0, "PokéStop resupply is enabled");
         java.util.List<AutomationManagerPlan.Step> beginnerSteps = AutomationManagerPlan.read(beginnerSettings);
-        assertEq(3, beginnerSteps.size(), "Beginner has two walks and a gift pass");
-        assertEq(AutomationManagerPlan.Kind.WALK, beginnerSteps.get(0).kind, "first activity catches and spins");
-        AutomationManagerPlan.Step gifts = beginnerSteps.get(1);
-        assertEq(EzDailies.Step.GIFTS.bit(), gifts.dailyMask, "daily eligibility is checked for gifts only");
+        assertEq(1, beginnerSteps.size(), "Beginner defaults to a walk with Gifts off");
+        AutomationManagerPlan.Step walk = beginnerSteps.get(0);
+        assertEq(AutomationManagerPlan.Kind.WALK, walk.kind, "the walk catches and spins");
+        assertTrue(walk.routeCycles > 1 && walk.durationMinutes() == 3, "short walk has a loop and bounded activity");
+        assertEq(0, AutomationManager.prefs.planCycles(), "Beginner repeats until the cutoff or play time");
+        assertEq(40, AutomationManager.prefs.beginnerLevelCutoff(), "Beginner stops at level 40 by default");
+
+        beginnerStore.edit().putString("beginnerLevelCutoff", "50").putString("beginnerGifts", "true").commit();
+        ManagerPresets customizedBeginner = new ManagerPresets(beginnerStore);
+        assertTrue(customizedBeginner.revertSelected(), "Beginner options reload");
+        AutomationManager.write(beginnerSettings);
+        beginnerSteps = AutomationManagerPlan.read(beginnerSettings);
+        assertEq(50, AutomationManager.prefs.beginnerLevelCutoff(), "custom cutoff round trips");
+        assertEq(2, beginnerSteps.size(), "Gifts can be opted in");
+        AutomationManagerPlan.Step gifts = beginnerSteps.get(0);
+        assertEq(EzDailies.Step.GIFTS.bit(), gifts.dailyMask, "daily eligibility checks gifts only");
         assertTrue(gifts.runOnce && gifts.durationMinutes() == 3, "gift pass is short and runs once");
-        assertEq(AutomationManagerPlan.Kind.WALK, beginnerSteps.get(2).kind, "walk resumes after gifts");
-        assertEq(1, AutomationManager.prefs.planCycles(), "Beginner runs one plan cycle");
 
         beginnerStore.edit().putString("plan/Beginner", "{\"automationManagerAutoAreaCatchM\":\"25\"}").commit();
         ManagerPresets collision = new ManagerPresets(beginnerStore);

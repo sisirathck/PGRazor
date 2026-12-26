@@ -84,6 +84,7 @@ public final class AutomationManager {
     private static volatile int cursor = -1;
     private static volatile int planCycle = 1;
     private static volatile boolean cycleMadeProgress = false;
+    private static boolean cycleYielded;
     private static volatile int walkPasses = 0;
     private static volatile double[][] managerWalkRoute;
     private static volatile long incenseGuardToken = Math.max(1L, System.currentTimeMillis());
@@ -99,6 +100,10 @@ public final class AutomationManager {
     static final String PLAY_TIME_COMPLETE = "Play time reached · activity finished";
     private static volatile Properties multiAccountRestoreBackup;
     private static long managedPlayDeadline;
+    private static volatile boolean beginnerRestocking;
+    private static final int BEGINNER_RESTOCK_START = 10;
+    private static final int BEGINNER_RESTOCK_TARGET = 20;
+    static final String BEGINNER_LEVEL_COMPLETE = "Beginner level cutoff reached";
     private static long lastAutoResumeAttemptAt;
 
     private static volatile long pausedAt;
@@ -1218,12 +1223,15 @@ public final class AutomationManager {
         managerStartedWalk = false;
         autoWalkNote = "";
         while (true) {
-            boolean cycleYielded = false;
             while (true) {
                 // A rejected start can advance again within this same call.
                 finishActivityTiming();
                 if (managedPlayRemainingMs() == 0L) {
                     endPlan(PLAY_TIME_COMPLETE);
+                    return;
+                }
+                if (beginnerLevelReached(AccountProfiles.currentLevel(), prefs.beginnerLevelCutoff())) {
+                    endPlan(BEGINNER_LEVEL_COMPLETE);
                     return;
                 }
                 if (!runningRetry && retryReady()) {
@@ -1406,6 +1414,7 @@ public final class AutomationManager {
                 planCycle++;
                 cursor = -1;
                 cycleMadeProgress = false;
+                cycleYielded = false;
                 continue;
             }
             endPlan("Plan complete · " + planCycle + (planCycle == 1 ? " cycle" : " cycles"));
@@ -2004,6 +2013,7 @@ public final class AutomationManager {
         pausedAt=0;
         pausedByBackground=false;
         prefs.resetPrioritizeCatchState();
+        beginnerRestocking = false;
         skipping=false;
         draining=null;
         if(on){
@@ -2066,6 +2076,7 @@ public final class AutomationManager {
             nextMaintenanceCheck = nextMaintenanceVisit = 0;
             planCycle = 1;
             cycleMadeProgress = false;
+            cycleYielded = false;
             applyCurrentWalkSpeed();
             rescheduleWalkSpeedTimer();
         } else {
@@ -2087,6 +2098,7 @@ public final class AutomationManager {
             cursor = -1;
             planCycle = 1;
             cycleMadeProgress = false;
+            cycleYielded = false;
             bagCleanAttemptedSteps.clear();
             freeRaidPassExhausted = false;
             activeRaidFreePassOnly = false;
@@ -2155,6 +2167,10 @@ public final class AutomationManager {
             return;
         }
         lastResult = "";
+        if (beginnerLevelReached(AccountProfiles.currentLevel(), prefs.beginnerLevelCutoff())) {
+            lastResult = BEGINNER_LEVEL_COMPLETE;
+            return;
+        }
         prepareRunPlan();
         if (!runPlan.isEmpty() && EzDailies.running()) {
             lastResult = "Finish the current EZ Button session first";
@@ -2173,6 +2189,7 @@ public final class AutomationManager {
         setActive(true, true, null);
         planCycle = 1;
         cycleMadeProgress = false;
+        cycleYielded = false;
         if (!runPlan.isEmpty()) {
             nextActivity(poiPoints);
         } else if (prefs.autoWalkEnabled()) {
@@ -2187,7 +2204,9 @@ public final class AutomationManager {
     static synchronized boolean awaitingPresetPois() { return awaitingPresetPois; }
 
     static synchronized void onPresetPois(double[][] points) {
-        if (!pauseRequested() && awaitingPresetPois && points != null && points.length > 0) {
+        if (!awaitingPresetPois) return;
+        if (beginnerActive()) points = ManagerPois.current().stops;
+        if (!pauseRequested() && points != null && points.length > 0) {
             String result = startAutoWalkFromPoints(points);
             if (cursor >= 0 && !managerStartedWalk) endPlan(result);
         }
@@ -2363,6 +2382,7 @@ public final class AutomationManager {
         setActive(true, presetMode, null, true);
         planCycle = Math.max(1, targetCycle);
         cycleMadeProgress = false;
+        cycleYielded = false;
         if (!runPlan.isEmpty()) {
             int clamped = Math.max(0, Math.min(runPlan.size() - 1, targetCursor < 0 ? 0 : targetCursor));
             cursor = clamped - 1;
@@ -2640,7 +2660,28 @@ public final class AutomationManager {
      */
     public static int effectiveAutoAreaCatchRadiusM() {
         if (cooldownPaused()) return 0;
+        if (beginnerRestocking()) return 0;
         return prefs.resolveAutoAreaCatchRadiusM(ShinyScanner.managed(), traveling());
+    }
+
+    static boolean beginnerActive() { return prefs.presetActive() && prefs.beginnerLevelCutoff() > 0; }
+
+    static boolean beginnerLevelReached(int level, int cutoff) { return cutoff > 0 && level >= cutoff; }
+
+    private static boolean beginnerRestocking() {
+        if (!beginnerActive()) return false;
+        Control.BagStock bag = Control.bagStock();
+        long ballAge = bag.ballsAgeSeconds();
+        if (ballAge < 0 || ballAge > 15 || bag.poke < 0 || bag.great < 0 || bag.ultra < 0) {
+            beginnerRestocking = false;
+        } else if (bag.capacity > 0 && bag.total >= bag.capacity) {
+            beginnerRestocking = false;
+        } else {
+            long balls = (long) bag.poke + bag.great + bag.ultra;
+            beginnerRestocking = beginnerRestocking ? balls < BEGINNER_RESTOCK_TARGET
+                : balls <= BEGINNER_RESTOCK_START;
+        }
+        return beginnerRestocking;
     }
 
     /** Resolved Auto Area Catch radius in metres (0..50 m); 0 when inactive, Off, or suspended. */
@@ -2662,7 +2703,7 @@ public final class AutomationManager {
     }
     static boolean prioritizeCatchActive() { return prefs.isPrioritizeCatchActive(); }
     static boolean needsBallCatalog() {
-        return prefs.prioritizeCatchEnabled() && prioritizeCatchScopeActive();
+        return beginnerActive() || (prefs.prioritizeCatchEnabled() && prioritizeCatchScopeActive());
     }
     public static synchronized void setPrioritizeCatchEnabled(boolean enabled) {
         prefs.setPrioritizeCatchEnabled(enabled);
@@ -2787,6 +2828,7 @@ public final class AutomationManager {
     public static boolean catchLaneHeld() {
         boolean walking = traveling();
         return pauseRequested() || cooldownPaused()
+            || beginnerRestocking()
             || (walking && (!prefs.catchWhileTraveling() || Control.engine.speedKmh <= 0))
             || prefs.isCatchLaneHeld(ShinyScanner.managed(), walking);
     }
@@ -2805,6 +2847,7 @@ public final class AutomationManager {
         if (cooldownPaused()) {
             return "Paused: Catch & Spin paused during cooldown";
         }
+        if (beginnerRestocking()) return "Spinning to restock Poké Balls";
         boolean walking = traveling();
         if (prefs.activityBlocksCatchSpin(walking)) {
             Step step = prefs.activity;

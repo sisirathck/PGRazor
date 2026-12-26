@@ -198,8 +198,40 @@ public final class AutomationManagerPlanCyclesTest {
         prioritizeCatchWhenBagFullAndReserves();
         requireBoostsForCatchAndClaimGating();
         timedRotationFinishesOnlyCurrentActivity();
+        beginnerRepeatsAndFinishesAtLevelCutoff();
 
         System.out.println("PASS: AM plan cycles and activity dashboard accounting");
+    }
+
+    private static void beginnerRepeatsAndFinishesAtLevelCutoff() {
+        Properties original = new Properties();
+        AutomationManager.write(original);
+        Properties plan = new Properties();
+        plan.setProperty(AutomationManagerPreferences.KEY_BEGINNER_LEVEL_CUTOFF, "40");
+        Step rest = Step.presetStep("beginner-boundary-test", Kind.BREAK, 1, false, null);
+        AutomationManagerPlan.write(plan, List.of(rest));
+        try {
+            AccountProfiles.trainerLevel = 39;
+            check(AutomationManager.startManagedSnapshot(plan, null, 45), "Beginner starts below cutoff");
+            check(Control.smartCatchConfig().startsWith("15;") && Control.smartCatchConfig().endsWith(";80"),
+                "Beginner publishes its scoped IV preference");
+            SystemClock.now += 60_000L;
+            AutomationManager.tickPlan(false);
+            check(AutomationManager.active() && AutomationManager.breaking(), "Beginner repeats a completed cycle");
+            AccountProfiles.trainerLevel = 40;
+            AutomationManager.tickPlan(false);
+            check(AutomationManager.active(), "Reaching the cutoff leaves the activity running");
+            SystemClock.now += 60_000L;
+            AutomationManager.tickPlan(false);
+            check(!AutomationManager.active() && AutomationManager.BEGINNER_LEVEL_COMPLETE.equals(AutomationManager.lastResult()),
+                "At the activity boundary the level cutoff ends the plan");
+            check(!AutomationManager.startManagedSnapshot(plan, null, 45), "Already graduated accounts cannot start Beginner");
+            check(!Control.smartCatchConfig().startsWith("15;"), "Stopping releases Beginner's catch policy");
+        } finally {
+            AccountProfiles.trainerLevel = 0;
+            AutomationManager.stop();
+            AutomationManager.read(original);
+        }
     }
 
     private static void timedRotationFinishesOnlyCurrentActivity() {

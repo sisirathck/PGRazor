@@ -98,6 +98,7 @@ public final class AutomationManagerMultiAccount {
     private static int maxConsecutiveFailuresCfg = DEFAULT_MAX_CONSECUTIVE_FAILURES;
     private static int maxMinutesPerAccountCfg = DEFAULT_MAX_MINUTES_PER_ACCOUNT;
     private static int playMinutesPerAccountCfg;
+    private static int beginnerLevelCutoffCfg;
     private static long phaseWall;
     private static long accountStartedWall;
     private static final List<String> order = new ArrayList<>();
@@ -128,6 +129,7 @@ public final class AutomationManagerMultiAccount {
         phase = p.getString("phase", PHASE_IDLE);
         homeId = p.getString("homeId", "");
         planSnapshot = p.getString("planSnapshot", "");
+        beginnerLevelCutoffCfg = AutomationManagerPreferences.readBeginnerLevelCutoff(readProperties(planSnapshot));
         lastMessage = p.getString("lastMessage", "");
         index = p.getInt("index", 0);
         cooldownMode = p.getInt("cooldownMode", COOLDOWN_WAIT);
@@ -487,6 +489,10 @@ public final class AutomationManagerMultiAccount {
         }
         Properties frozen = new Properties();
         AutomationManager.write(frozen);
+        int cutoff = AutomationManagerPreferences.readBeginnerLevelCutoff(frozen);
+        if (cutoff > 0 && chosen.stream().allMatch(id -> reachedBeginnerCutoff(id, cutoff))) {
+            throw new IllegalStateException("All selected accounts have reached the Beginner level cutoff.");
+        }
         int playMinutes = playMinutesPerAccount();
         if (cycles <= 0 && playMinutes == 0) {
             // Keep the one-cycle fallback for untimed rotations with the finite-plan check off.
@@ -501,6 +507,7 @@ public final class AutomationManagerMultiAccount {
             AodSessionSnapshots.clearRunStore();
             homeId = order.get(0);
             planSnapshot = writeProperties(frozen);
+            beginnerLevelCutoffCfg = cutoff;
             cooldownMode = cooldownMode();
             rotationCycle = 1;
             rotationCyclesTarget = rotationCycles();
@@ -608,6 +615,23 @@ public final class AutomationManagerMultiAccount {
         save();
     }
 
+    private static boolean reachedBeginnerCutoff(String id, int cutoff) {
+        if (cutoff == 0) return false;
+        if (id.equals(AccountSwitcher.current())) {
+            return AutomationManager.beginnerLevelReached(AccountProfiles.currentLevel(), cutoff);
+        }
+        AccountProfileStore store = AccountProfiles.store();
+        AccountProfileStore.Profile profile = store == null ? null : store.get(id);
+        return profile != null && AutomationManager.beginnerLevelReached(profile.level, cutoff);
+    }
+
+    private static boolean skipAtBeginnerCutoff(String id) {
+        if (!reachedBeginnerCutoff(id, beginnerLevelCutoffCfg)) return false;
+        recordEvent(EV_SKIP, index, order.size(), "Skipping " + profileLabel(id) + " (Beginner level cutoff)");
+        advance("skipped (Beginner level cutoff)");
+        return true;
+    }
+
     private static void advance(String result) {
         String acctId = index >= 0 && index < order.size() ? order.get(index) : "";
         String label = !acctId.isEmpty() ? profileLabel(acctId) : "Account";
@@ -617,7 +641,9 @@ public final class AutomationManagerMultiAccount {
         if (index >= order.size()) {
             recordEvent(EV_CYCLE_DONE, -1, order.size(), "cycle=" + rotationCycle
                 + "/" + (rotationCyclesTarget == 0 ? "∞" : rotationCyclesTarget));
-            if (rotationCyclesTarget == 0 || rotationCycle < rotationCyclesTarget) {
+            boolean beginnerComplete = beginnerLevelCutoffCfg > 0
+                && order.stream().allMatch(id -> reachedBeginnerCutoff(id, beginnerLevelCutoffCfg));
+            if (!beginnerComplete && (rotationCyclesTarget == 0 || rotationCycle < rotationCyclesTarget)) {
                 rotationCycle++;
                 index = 0;
                 enter(PHASE_SWITCHING, "Cycle " + rotationCycle + ": " + profileLabel(order.get(0)));
@@ -679,6 +705,7 @@ public final class AutomationManagerMultiAccount {
                         return;
                     }
                     String target = order.get(index);
+                    if (skipAtBeginnerCutoff(target)) return;
                     if (cur.equals(target)) {
                         consecutiveFailures = 0;
                         recordEvent(EV_SWITCH_SUCCESS, index, order.size(), "Active " + profileLabel(target));
@@ -789,6 +816,7 @@ public final class AutomationManagerMultiAccount {
                         lastMessage = "Waiting for active automation to drain";
                         return;
                     }
+                    if (skipAtBeginnerCutoff(target)) return;
                     startProps = readProperties(planSnapshot);
                     startPlayMinutes = playMinutesPerAccountCfg;
                     break;

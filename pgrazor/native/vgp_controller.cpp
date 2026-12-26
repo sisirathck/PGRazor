@@ -31,6 +31,7 @@ extern "C" void pgr_map_area_seed(void *target, int radius, int base_radius) __a
 extern "C" void pgr_encounter_record_map(void *target, void *pokemon) __attribute__((weak));
 #include <map>
 #include <algorithm>
+#include <tuple>
 #include <time.h>
 #include <unistd.h>
 
@@ -1225,7 +1226,7 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
     PgrSmartSettings catchList{};
     if(isCatch)pgr_smart_parse_settings(catchCfg.data(),catchCfg.size(),&catchList);
     if(smart){
-      std::vector<std::pair<uint64_t,uint32_t>> ordered;
+      std::vector<std::tuple<bool,uint64_t,uint32_t>> ordered;
       std::map<std::string,uint64_t> current;
       // Bound bookkeeping and work per scan. Later candidates enter as earlier ones finish.
       for(uint32_t i=0;i<en.count&&i<2048;++i){
@@ -1235,7 +1236,11 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
         PgrVgpCandidateRequest q{PGR_VC_REQUEST_VERSION,sizeof(q)};
         q.action=PGR_VC_ACTION_SMART_CATCH;q.owner_tid=owner;q.lease_ms=remaining(in->lease_ms);
         q.lat=in->lat;q.lon=in->lon;q.target=rootGet(candidate);
-        PgrVgpCandidateResult r{};rc=inspectCandidate(q,catchRadiusM,&r);rootFree(candidate);
+        PgrVgpCandidateResult r{};rc=inspectCandidate(q,catchRadiusM,&r);
+        const int knownIv = rc==PGR_VC_ELIGIBLE&&catchList.preferred_iv
+            ? pgr_smart_known_iv_sum(rootGet(candidate),owner) : -1;
+        const bool preferred = knownIv>=0 && knownIv*100>=catchList.preferred_iv*45;
+        rootFree(candidate);
         if(r.fort_handle){uint64_t f=r.fort_handle;rootCount.fetch_add(1);rootFree(f);}
         if(rc<0){cleanup();pauseError(o,rc);return false;}
         if(rc!=PGR_VC_ELIGIBLE||r.key_len>=PGR_VC_KEY_CAPACITY){
@@ -1253,10 +1258,10 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
         const int was=POL->seen(owner,r.key,r.key_len);
         if(was<0){cleanup();pauseError(o,was);return false;}
         if(was==PGR_VP_YES){++discoveryTrace.recent;recent++;continue;}
-        ordered.emplace_back(arrival,i);
+        ordered.emplace_back(!preferred,arrival,i);
       }
       smartArrival.swap(current);std::sort(ordered.begin(),ordered.end());
-      for(const auto &entry:ordered)indices.push_back(entry.second);
+      for(const auto &entry:ordered)indices.push_back(std::get<2>(entry));
     }else if(!drain){for(uint32_t i=0;i<en.count;++i)indices.push_back(i);}
     PGR_LAP(scanLap, "vgp_order");
     struct PassLap{pgr_perf::Lap &lap;bool isCatch;~PassLap(){if(isCatch)PGR_LAP(lap,"vgp_pass_catch");else PGR_LAP(lap,"vgp_pass_spin");}} passLap{scanLap,isCatch};

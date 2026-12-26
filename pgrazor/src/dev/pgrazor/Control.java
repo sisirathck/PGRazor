@@ -503,12 +503,17 @@ public final class Control {
         int autoAreaSpin=AutomationManager.effectiveAutoAreaSpinRadiusM();
         boolean managed=autoAreaCatch>=0&&autoAreaSpin>=0&&base.startsWith("5;");
         boolean batch = managed && AutomationManager.batchCatchActive();
-        if(base.startsWith("5;"))base=batch?"14;1;"+base.substring(4):(managed?"14;":"12;")+base.substring(2);
+        boolean beginner = managed && AutomationManager.beginnerActive();
+        if(base.startsWith("5;")){
+            String version = beginner ? "15;" : managed ? "14;" : "12;";
+            base = version + (batch ? "1;" + base.substring(4) : base.substring(2));
+        }
         Application app=hostApplication;
         int speed = AutomationManager.presetActive()
             ? AutomationManager.smartCatchSpeed() : SmartCatchSettings.speed();
         String config=base+";"+(app!=null&&dev.pgrazor.events.EventSettings.wildVgpSafari(app)?1:0)+";"+speed+";"+(SmartCatchSettings.shinyOnly()?1:0)+";"+(SmartCatchSettings.backgroundOnly()?1:0)+";"+(SmartCatchSettings.premiumIv()?1:0)+";"+(SmartCatchSettings.premiumRare()?1:0)+";"+SmartCatchSettings.maxBall();
-        return managed?config+";"+autoAreaCatch+";"+autoAreaSpin:config;
+        if (!managed) return config;
+        return config+";"+autoAreaCatch+";"+autoAreaSpin+(beginner?";80":"");
     }
     /** Auto Gym places defenders through Gym automation, only while no cooldown is running. */
     public static String gymAutomationConfig(){boolean deploy=AutoGym.deploys(),feed=AutoGym.feeds();return (deploy||feed)&&Cooldown.remaining()<=0?GymAutomationSettings.autoGymConfig(deploy,feed):GymAutomationSettings.config();}
@@ -530,7 +535,7 @@ public final class Control {
         return AutomationManager.incenseGuardConfig();}
     public static String batchEvolutionConfig(){return BatchEvolutionSettings.config();}
     public static String pokemonDumpConfig(){return PokemonDumpSettings.config();}
-    public static String researchConfig(){return ResearchSettings.config(!boostGateHolding());}
+    public static String researchConfig(){return AutomationManager.beginnerActive()?"R3|0|0|0|0|0|":ResearchSettings.config(!boostGateHolding());}
     public static String shundoConfig(){return ShundoSniper.config();}
     public static String shinyScanConfig(){return ShinyScanner.config();}
     /** Where the found shiny is on the screen (0..1 each way), from the native scanner ten times a second. */

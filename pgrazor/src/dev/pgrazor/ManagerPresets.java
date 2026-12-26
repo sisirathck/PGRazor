@@ -47,6 +47,9 @@ final class ManagerPresets {
     private final LinkedHashMap<String, Properties> plans = new LinkedHashMap<>();
     private final Set<String> builtIn = new TreeSet<>();
     private final Properties defaults = new Properties();
+    private final String beginnerName;
+    private static final String BEGINNER_OPTIONS_LEVEL = "beginnerLevelCutoff";
+    private static final String BEGINNER_OPTIONS_GIFTS = "beginnerGifts";
     private String selected;
 
     ManagerPresets(Context context) {
@@ -91,10 +94,11 @@ final class ManagerPresets {
             }
         }
 
-        String beginnerName = PRESET_BEGINNER;
-        for (int copy = 1; plans.containsKey(beginnerName); copy++) {
-            beginnerName = PRESET_BEGINNER + (copy == 1 ? " (built-in)" : " (built-in " + copy + ")");
+        String name = PRESET_BEGINNER;
+        for (int copy = 1; plans.containsKey(name); copy++) {
+            name = PRESET_BEGINNER + (copy == 1 ? " (built-in)" : " (built-in " + copy + ")");
         }
+        beginnerName = name;
         plans.put(beginnerName, buildBeginnerPlan());
         builtIn.add(beginnerName);
     }
@@ -107,13 +111,19 @@ final class ManagerPresets {
 
     private Properties buildBeginnerPlan() {
         Properties out = copyOf(defaults);
+        out.setProperty(AutomationManagerPreferences.KEY_BEGINNER_LEVEL_CUTOFF,
+            store.getString(BEGINNER_OPTIONS_LEVEL,
+                String.valueOf(AutomationManagerPreferences.BEGINNER_LEVEL_DEFAULT)));
         out.setProperty(AutomationManagerPreferences.KEY_AUTO_AREA_CATCH_M, "50");
-        out.setProperty(AutomationManagerPreferences.KEY_PLAN_CYCLES, "1");
-        AutomationManagerPlan.write(out, java.util.Arrays.asList(
-            AutomationManagerPlan.Step.walk("beginner-walk-first", 30, 1, false).withTimeLimit(10),
-            AutomationManagerPlan.Step.daily("beginner-gifts", EzDailies.Step.GIFTS.bit(), true).withTimeLimit(3),
-            AutomationManagerPlan.Step.walk("beginner-walk-resupply", 150, 1, false).withTimeLimit(45)
-        ));
+        out.setProperty(AutomationManagerPreferences.KEY_AUTO_AREA_SPIN_M, "80");
+        out.setProperty(AutomationManagerPreferences.KEY_PRIO_CATCH_ENABLED, "false");
+        java.util.List<AutomationManagerPlan.Step> steps = new java.util.ArrayList<>();
+        if (Boolean.parseBoolean(store.getString(BEGINNER_OPTIONS_GIFTS, "false"))) {
+            steps.add(AutomationManagerPlan.Step.daily("beginner-gifts", EzDailies.Step.GIFTS.bit(), true)
+                .withTimeLimit(3));
+        }
+        steps.add(AutomationManagerPlan.Step.walk("beginner-walk", 8, 2, false).withTimeLimit(3));
+        AutomationManagerPlan.write(out, steps);
         return out;
     }
 
@@ -311,6 +321,21 @@ final class ManagerPresets {
         boolean canModify = canModifySelected();
         boolean dirty = isDirty();
 
+        if (beginnerName.equals(selected)) {
+            int cutoff = AutomationManagerPreferences.readBeginnerLevelCutoff(plans.get(beginnerName));
+            boolean gifts = Boolean.parseBoolean(store.getString(BEGINNER_OPTIONS_GIFTS, "false"));
+            menu.getMenu().add("Beginner level cutoff · " + cutoff).setEnabled(!locked)
+                .setOnMenuItemClickListener(item -> {
+                    editBeginnerCutoff(activity, ui, cutoff, update);
+                    return true;
+                });
+            menu.getMenu().add("Beginner Gifts · " + (gifts ? "On" : "Off")).setEnabled(!locked)
+                .setOnMenuItemClickListener(item -> {
+                    updateBeginner(BEGINNER_OPTIONS_GIFTS, String.valueOf(!gifts), update);
+                    return true;
+                });
+        }
+
         menu.getMenu().add("Save named copy…").setOnMenuItemClickListener(item -> {
             saveAs(activity, ui, update);
             return true;
@@ -390,6 +415,55 @@ final class ManagerPresets {
         DialogLifecycle.bind(activity, dialog, () -> {});
         dialog.show();
         Theme.chrome(dialog);
+    }
+
+    private void editBeginnerCutoff(Activity activity, Context ui, int cutoff, Runnable update) {
+        EditText input = new EditText(ui);
+        input.setSingleLine();
+        input.setInputType(InputType.TYPE_CLASS_NUMBER);
+        input.setText(String.valueOf(cutoff));
+        AlertDialog dialog = new AlertDialog.Builder(ui)
+            .setTitle("Beginner level cutoff")
+            .setMessage("Enter a trainer level from 1 to 50. Accounts at or above this level are skipped.")
+            .setView(input)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save", null)
+            .create();
+        DialogLifecycle.bind(activity, dialog, () -> {});
+        dialog.show();
+        Theme.chrome(dialog);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            Properties level = new Properties();
+            level.setProperty(AutomationManagerPreferences.KEY_BEGINNER_LEVEL_CUTOFF, input.getText().toString());
+            int value = AutomationManagerPreferences.readBeginnerLevelCutoff(level);
+            if (value == 0) {
+                input.setError("Enter a level from 1 to 50");
+                return;
+            }
+            updateBeginner(BEGINNER_OPTIONS_LEVEL, String.valueOf(value), update);
+            dialog.dismiss();
+        });
+    }
+
+    private void updateBeginner(String key, String value, Runnable update) {
+        synchronized (AutomationManager.class) {
+            if (AutomationManager.active() || !beginnerName.equals(selected)) return;
+            Properties live = current();
+            store.edit().putString(key, value).apply();
+            Properties builtInPlan = buildBeginnerPlan();
+            plans.put(beginnerName, builtInPlan);
+            if (BEGINNER_OPTIONS_LEVEL.equals(key)) {
+                live.setProperty(AutomationManagerPreferences.KEY_BEGINNER_LEVEL_CUTOFF, value);
+            } else {
+                java.util.List<AutomationManagerPlan.Step> steps = AutomationManagerPlan.read(live);
+                steps.removeIf(step -> "beginner-gifts".equals(step.id));
+                if (Boolean.parseBoolean(value)) steps.add(0, AutomationManagerPlan.read(builtInPlan).get(0));
+                AutomationManagerPlan.write(live, steps);
+            }
+            AutomationManager.read(live);
+        }
+        Control.saveSettings();
+        if (update != null) update.run();
     }
 
     void saveAs(Activity activity, Context ui, Runnable update) {
