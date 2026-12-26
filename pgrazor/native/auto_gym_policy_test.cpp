@@ -101,6 +101,25 @@ int main() {
         assert(defenders_of(full) == 6 && defenders_of(weak) == 6 - 5);
         Gym unknown = enemy; unknown.slots = -1; assert(defenders_of(unknown) == 6);
     }
+    // Any open-spot (Deploy) gym within the radius strictly beats any Battle gym, even a much closer 1-defender one.
+    {
+        Command r5;
+        assert(parse("A1|1|1|0|5000|0|1|1", r5));
+        std::vector<Gym> w;
+        Gym close_weak = enemy; close_weak.fort_id = "cw"; close_weak.lon = 1.0005; close_weak.slots = 5;  // ~56 m, 1 defender
+        Gym far_open = own; far_open.fort_id = "fo"; far_open.lon = 1.04; far_open.slots = 1;               // ~4.45 km, open slot
+        Gym near_open = own; near_open.fort_id = "no"; near_open.lon = 1.02; near_open.slots = 2;           // ~2.22 km, open slot
+        w.push_back(close_weak); w.push_back(far_open); w.push_back(near_open);
+        Kind pk = Kind::Skip;
+        assert(select_target(w, 1.0, 1.0, r5, {}, 0, wall, 1.0, 1.0, true, &pk) == 2 && pk == Kind::Deploy);
+        // Once open-spot gyms are quarantined/filled, fall back to the enemy gym.
+        std::map<std::string, int64_t> q2;
+        q2["no"] = 5000; q2["fo"] = 5000;
+        assert(select_target(w, 1.0, 1.0, r5, q2, 0, wall, 1.0, 1.0, true, &pk) == 0 && pk == Kind::Battle);
+        // Outside 5 km radius, open-spot gym is ignored and enemy gym is selected.
+        w[1].lon = 1.06; w[2].lon = 1.06;
+        assert(select_target(w, 1.0, 1.0, r5, {}, 0, wall, 1.0, 1.0, true, &pk) == 0 && pk == Kind::Battle);
+    }
     // Bad coordinates are never chosen.
     std::vector<Gym> zero(1, enemy); zero[0].lat = 0.0; zero[0].lon = 0.0;
     assert(select_target(zero, 0.0, 0.0, cmd, {}, 0, wall, 0.0, 0.0, true) == -1);

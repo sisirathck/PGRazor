@@ -125,15 +125,16 @@ inline int defenders_of(const Gym& g) { return g.slots >= 0 && g.slots <= 5 ? 6 
 // over a full one next door.
 constexpr double kDefenderCostM = 100.0;
 
-// Cheapest actionable, not-quarantined gym within the radius of the anchor (distance, plus
-// kDefenderCostM per defender for a battle); -1 when none. `deploy` is the command's deploy flag and
-// whether a defender can be placed at all right now.
+// Actionable, not-quarantined gym within the radius of the anchor. Any Deploy gym (friendly open slot
+// or neutral) within the radius always takes priority over Battle gyms; among Deploy gyms pick the
+// nearest. Only when no Deploy gym is available within the radius fall back to Battle gyms (distance,
+// plus kDefenderCostM per defender). Returns -1 when none. `deploy` is whether a defender can be placed
+// at all right now.
 inline int select_target(const std::vector<Gym>& gyms, double lat, double lon, const Command& cmd,
                          const std::map<std::string, int64_t>& quarantine, int64_t now_ms, int64_t wall_ms,
                          double anchor_lat, double anchor_lon, bool deploy, Kind* kind_out = nullptr) {
-    int best = -1;
-    double best_d = 0.0;
-    Kind best_kind = Kind::Skip;
+    int best_deploy = -1, best_battle = -1;
+    double best_deploy_d = 0.0, best_battle_d = 0.0;
     for (size_t i = 0; i < gyms.size(); ++i) {
         const Gym& g = gyms[i];
         if (!valid_coordinates(g.lat, g.lon)) continue;
@@ -142,15 +143,26 @@ inline int select_target(const std::vector<Gym>& gyms, double lat, double lon, c
         if (q != quarantine.end() && q->second > now_ms) continue;
         const Kind k = classify(g, wall_ms, cmd.deploy && deploy);
         if (k == Kind::Skip) continue;
-        const double d = distance_m(lat, lon, g.lat, g.lon) + (k == Kind::Battle ? kDefenderCostM * defenders_of(g) : 0.0);
-        if (best < 0 || d < best_d) {
-            best = static_cast<int>(i);
-            best_d = d;
-            best_kind = k;
+        const double dist = distance_m(lat, lon, g.lat, g.lon);
+        if (k == Kind::Deploy) {
+            if (best_deploy < 0 || dist < best_deploy_d) {
+                best_deploy = static_cast<int>(i);
+                best_deploy_d = dist;
+            }
+        } else {
+            const double d = dist + kDefenderCostM * defenders_of(g);
+            if (best_battle < 0 || d < best_battle_d) {
+                best_battle = static_cast<int>(i);
+                best_battle_d = d;
+            }
         }
     }
-    if (kind_out) *kind_out = best_kind;
-    return best;
+    if (best_deploy >= 0) {
+        if (kind_out) *kind_out = Kind::Deploy;
+        return best_deploy;
+    }
+    if (kind_out) *kind_out = best_battle >= 0 ? Kind::Battle : Kind::Skip;
+    return best_battle;
 }
 
 // How long a gym is skipped after each kind of failure (boot clock).
