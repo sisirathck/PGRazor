@@ -350,15 +350,18 @@ void step(const SetupConfig &cfg){
  }
  if(m.over&&m.contacts&&!acted&&now-done_at>5000){done_at=now;event("done");}
 }
-bool first_screens(const std::string &name,const std::string &referral,bool full){
- // The contacts prompt, should it be up: its Cancel.
+bool dismiss_contacts_prompt(){
+ // This prompt can appear after onboarding has finished.
  if(void *k=cls("Niantic.Platform.AddressBookImport.Internal","NewUserInitialOnboardingGuiController")){
   Root arr=all_of(k);const size_t n=array_length(arr.get());
   for(size_t i=0;i<n&&i<4;++i){
    void *o=element(arr.get(),i);if(!o||!alive(o)||!unbox<bool>(call(o,"get_isActiveAndEnabled")))continue;
-   call(o,"OnCancel");event("contacts-prompt-cancelled");wait(2000);return true;
+   call(o,"OnCancel");event("contacts-prompt-cancelled");return true;
   }
  }
+ return false;
+}
+bool first_screens(const std::string &name,const std::string &referral,bool full){
  if(Root gui=screen(cls("Niantic.Holoholo.Orientation","FirstTimePokestopGuiController"))){call(gui.get(),"OnLetsGoPressed");event("tip");wait(2000);return true;}
  // A notice or question on top of everything: its main (first) button - OK, Accept, Yes.
  if(!full){}else if(Root modal=screen(cls("Niantic.Holoholo.UI","ModalDialog"))){
@@ -508,6 +511,15 @@ void pgr_onboarding_tick(uint64_t tid){
    if(!ready){auto api=static_cast<const PgrBootApi*>(pgrazor_runtime_bootstrap_api(1));boot.version=1;boot.size=sizeof(boot);require(api&&api->snapshot(&boot)==0,"Runtime unavailable");ready=true;}
    step_notice_after_dialogue();
   }catch(const Failure &f){dialogue_at=0;event("notice-left","failed: "+f.where);}catch(...){dialogue_at=0;}
+ }
+ // Contacts can appear on existing accounts when no setup name is configured.
+ static int64_t contacts_next=0;
+ if(now>=contacts_next){
+  contacts_next=now+2000;
+  try{
+   if(!ready){auto api=static_cast<const PgrBootApi*>(pgrazor_runtime_bootstrap_api(1));boot.version=1;boot.size=sizeof(boot);require(api&&api->snapshot(&boot)==0,"Runtime unavailable");ready=true;}
+   if(dismiss_contacts_prompt())return;
+  }catch(const Failure &f){note("contacts failed: "+f.where);}catch(...){}
  }
  if(cfg.name.empty()){tried_name.clear();reset_referral();next_at=0;return;}
  if(now<next_at)return;
