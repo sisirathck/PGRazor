@@ -381,6 +381,27 @@ public final class AutomationManagerMultiAccount {
         }
     }
 
+    /** Snapshot for the AOD; outcomes retain skips and failures rather than calling them completed. */
+    static String activityAccounts() {
+        synchronized (LOCK) {
+            load();
+            if (!running || order.size() < 2) return "";
+            String current = AccountSwitcher.current();
+            String next = "—";
+            if (!PHASE_RETURNING.equals(phase) && index >= 0 && index < order.size()) {
+                int nextIndex = order.get(index).equals(current) ? index + 1 : index;
+                if (nextIndex >= order.size() && (rotationCyclesTarget == 0 || rotationCycle < rotationCyclesTarget)) nextIndex = 0;
+                if (nextIndex < order.size()) next = profileLabel(order.get(nextIndex));
+            }
+            StringBuilder text = new StringBuilder("Current account: ")
+                .append(current == null || current.isEmpty() ? "—" : profileLabel(current))
+                .append("\nNext account: ").append(next)
+                .append("\nAccount results: ");
+            text.append(results.isEmpty() ? "None yet" : String.join(" · ", results));
+            return text.toString();
+        }
+    }
+
     public static String summaryLine() {
         synchronized (LOCK) {
             load();

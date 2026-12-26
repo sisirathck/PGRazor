@@ -58,6 +58,7 @@ final class ScreenBlankOverlay {
     private TextView recent;
     private LinearLayout planActivity, activityRows, currentActivityCard;
     private TextView pendingMetric, retryMetric, activityCycle, currentActivityTitle, currentActivityMeta;
+    private TextView activityAccounts;
     private View shinyCard, sniperBox, sniperDot, sniperDivider;
     private TextView sniperStep, sniperToggle, sniperScope, shinyNote;
     private boolean sniperCumulative;
@@ -390,6 +391,7 @@ final class ScreenBlankOverlay {
         catchValue=statRow(collection,"Catching",WHITE,false,gap);
         spinValue=statRow(collection,"Spinning",WHITE,false,gap);
         LinearLayout history=section(center,"Activity",10,16);
+        activityAccounts = line(history, 12, SOFT, 4);
         planActivity = new LinearLayout(activity);
         planActivity.setOrientation(LinearLayout.VERTICAL);
         history.addView(planActivity, new LinearLayout.LayoutParams(-1, -2));
@@ -1208,6 +1210,9 @@ final class ScreenBlankOverlay {
         updateBoosts();
         updateStock();
         updateActivityRows(dashboard);
+        String accounts = AutomationManagerMultiAccount.activityAccounts();
+        textIfChanged(activityAccounts, accounts);
+        activityAccounts.setVisibility(accounts.isEmpty() ? View.GONE : View.VISIBLE);
         textIfChanged(recent, AutomationManager.recentActivity());
         String summary="";
         boolean showScanner=AutomationManager.active()?ShinyScanner.managed():ShinyScanner.enabled();
