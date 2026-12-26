@@ -192,16 +192,28 @@ int main(){
  session.target=b;record_completed_rounds(1);after_clear(now+10,true);
  assert(session.completed_rounds==1&&session.activity_completed_rounds==3);
  assert(session.stage==Stage::Deploy&&session.tally.defeated==1);
+ // Recording a placement can start the location cooldown before Auto Gym reads the result.
+ session.command.cooldown_ms=120000;
  reported={"A",1,now+11};step_deploy(Permission{},now+11);
- assert(session.stage==Stage::Deploy&&session.tally.deployed==0);
+ assert(session.stage==Stage::Deploy&&session.tally.deployed==0&&session.deploy_started==0);
  reported={"B",1,now+12};step_deploy(Permission{},now+12);
- assert(session.tally.deployed==1&&defenders.forts.count("B"));
+ assert(session.stage==Stage::Settle&&session.tally.deployed==1&&defenders.forts.count("B"));
+ session.command.cooldown_ms=0;
 
  // A server refusal still uses the longer deployment retry interval.
  session.target=a;after_clear(now+20,false);
  reported={"A",-1,now+21};step_deploy(Permission{},now+21);
  assert(session.stage==Stage::Settle&&quarantine.at("A")==now+21+kDeployDeclinedSkipMs);
  assert(session.tally.deployed==1&&deploy_possible());
+
+ // A refusal read in the same clock millisecond must not be handled twice.
+ session.target=b;after_clear(now+30,true);
+ session.winner_lock=wall_ms()+60000;
+ reported={"B",-1,now+31};step_deploy(Permission{},now+31);
+ assert(session.stage==Stage::Deploy&&!session.won&&session.lockout_end==session.winner_lock);
+ step_deploy(Permission{},now+31+kStepMs);
+ assert(session.stage==Stage::Deploy&&session.deploy_started==0&&!quarantine.count("B"));
+
  session.command.deploy=false;assert(!deploy_possible());
  finish("done","Done");
  assert(session.completed_rounds==0&&session.activity_completed_rounds==0);

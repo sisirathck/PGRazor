@@ -1062,23 +1062,8 @@ void step_leave(const Permission &p,int64_t now){
  }
 }
 void step_deploy(const Permission &p,int64_t now){
- // Java turns Gym automation's deploy on only while there is no cooldown to wait for.
- if(session.command.cooldown_ms>0){session.deploy_started=0;if(session.message!="Waiting for cooldown")status("waiting","Waiting for cooldown");return;}
- // A just-beaten gym is locked for placing a while (DeployLockoutEndMs). That lock is the winner's own
- // window, so a gym this session won is placed in at once; for any other gym (or if the server refuses
- // the winner) wait there for a short lock, come back later for a long one. The 45 s wait starts after.
  const int64_t wall=wall_ms();
- if(session.lockout_end>wall){
-  const int64_t left=session.lockout_end-wall;
-  if(left>kMaxLockoutWaitMs){
-   skip(session.target.fort_id,now+left);
-   diag("deploy","locked "+std::to_string(left/1000)+" s; coming back");
-   next(now,"Gym locked; coming back later");return;
-  }
-  session.deploy_started=0;
-  const std::string m="Gym locked; placing in "+std::to_string((left+999)/1000)+" s";
-  if(now-session.last_heartbeat>=kHeartbeatMs||session.message.rfind("Gym locked",0)!=0)status("deploying",m);
- }else if(!session.deploy_started){session.deploy_started=now;if(session.message!="Placing a defender")status("deploying","Placing a defender");}
+ // A placement can start the location cooldown before Auto Gym reads the result.
  const PgrGymDeployNote note=pgr_gym_last_deploy();
  // The slotter may have inspected a different nearby gym during this window.
  if(note.outcome!=0&&note.fort==session.target.fort_id&&int64_t(note.at)>=session.deploy_from){
@@ -1091,11 +1076,29 @@ void step_deploy(const Permission &p,int64_t now){
   if(note.outcome!=1&&session.won&&session.winner_lock>wall){
    // Refused inside the winner window: it is a lock for this player too after all; wait it out.
    session.won=false;pgr_gym_battle_won("");session.lockout_end=std::max(session.lockout_end,session.winner_lock);
-   session.deploy_from=now;session.deploy_started=0;diag("deploy","refused during the winner lock; waiting for it");return;
+   // Exclude the consumed refusal even when it arrived in this tick's clock millisecond.
+   session.deploy_from=std::max(now,int64_t(note.at)+1);session.deploy_started=0;
+   diag("deploy","refused during the winner lock; waiting for it");return;
   }
   if(note.outcome==1){++session.tally.deployed;defenders.forts.insert(id);next(now,"Defender placed ("+std::to_string(session.tally.deployed)+")");return;}
   skip(id,now+kDeployDeclinedSkipMs);next(now,"Defender not accepted; moving on");return;
  }
+ // Java turns Gym automation's deploy on only while there is no cooldown to wait for.
+ if(session.command.cooldown_ms>0){session.deploy_started=0;if(session.message!="Waiting for cooldown")status("waiting","Waiting for cooldown");return;}
+ // A just-beaten gym is locked for placing a while (DeployLockoutEndMs). That lock is the winner's own
+ // window, so a gym this session won is placed in at once; for any other gym (or if the server refuses
+ // the winner) wait there for a short lock, come back later for a long one. The 45 s wait starts after.
+ if(session.lockout_end>wall){
+  const int64_t left=session.lockout_end-wall;
+  if(left>kMaxLockoutWaitMs){
+   skip(session.target.fort_id,now+left);
+   diag("deploy","locked "+std::to_string(left/1000)+" s; coming back");
+   next(now,"Gym locked; coming back later");return;
+  }
+  session.deploy_started=0;
+  const std::string m="Gym locked; placing in "+std::to_string((left+999)/1000)+" s";
+  if(now-session.last_heartbeat>=kHeartbeatMs||session.message.rfind("Gym locked",0)!=0)status("deploying",m);
+ }else if(!session.deploy_started){session.deploy_started=now;if(session.message!="Placing a defender")status("deploying","Placing a defender");}
  if(session.deploy_started&&now-session.deploy_started>=kDeployWaitMs){
   // A gym won here is still empty: come back once its lock is over rather than in 30 minutes.
   skip(session.target.fort_id,now+(session.won&&session.winner_lock>wall?session.winner_lock-wall+5000:kDeployDeclinedSkipMs));
