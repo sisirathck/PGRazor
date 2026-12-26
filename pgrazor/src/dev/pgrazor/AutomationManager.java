@@ -91,6 +91,10 @@ public final class AutomationManager {
     private static volatile boolean incenseBirdPaused;
     private static volatile long incenseBirdMapAt;
     private static int walkSpunCount;
+    private static int restoredWalkArrivals, restoredCatchOnlyVisits;
+    private static long nextWalkCheckpoint;
+    private static boolean resumedPassFinished;
+    private static AutomationWalkCheckpoint walkToResume;
     private static int spinCallbacks, cooldownTransitions;
     private static ManagerPois lastSpinSnapshot;
     private static volatile Object dailyOwner;
@@ -172,6 +176,7 @@ public final class AutomationManager {
 
     static synchronized void pauseForBackground() {
         if (!active()) return;
+        checkpointWalk(true);
         if (prefs.autoResume()) {
             prefs.saveResumeSnapshot(prefs.presetActive(), cursor, planCycle);
             Control.saveSettings();
@@ -378,9 +383,10 @@ public final class AutomationManager {
             int target = finished || i != countedStep ? 0 : step.count;
             if (!finished && i == timedActivity && managerStartedWalk && step.walk()) {
                 MotionEngine.RouteProgress p = Control.engine.routeProgress();
-                if (p.total > 0) {
-                    current = Math.min(p.visited, p.total);
-                    target = p.total;
+                int routeSize = managerWalkRoute == null ? p.total : managerWalkRoute.length;
+                if (routeSize > 0) {
+                    current = restoredWalkArrivals + p.arrived;
+                    target = routeSize;
                     total = 0;
                 }
             }
@@ -678,11 +684,14 @@ public final class AutomationManager {
         if (awaitingPresetPois) return prefix + "Looking for nearby stops";
         if (managerStartedWalk) {
             MotionEngine.RouteProgress p = Control.engine.routeProgress();
-            String stops = p.total > 0 ? " · Stop " + Math.min(p.visited, p.total) + "/" + p.total : "";
+            int routeSize = managerWalkRoute == null ? p.total : managerWalkRoute.length;
+            String stops = routeSize > 0 ? " · Stop " + (restoredWalkArrivals + p.arrived) + "/" + routeSize : "";
             String spinNote = prioritizeCatchActive() ? " (bag full)" : "";
+            int visits = restoredCatchOnlyVisits + p.catchOnlyVisits;
             return prefix + (pauseRequested() || effectiveWalkSpeedKmh() == 0 ? "Walk paused" : "Walking")
                 + stops
-                + " · " + walkSpunCount + "/" + spinTarget() + " spun" + spinNote
+                + " · " + walkSpunCount + "/" + spinTarget() + " spun"
+                + (visits > 0 ? " · " + visits + (visits == 1 ? " visit credited" : " visits credited") : "") + spinNote
                 + (step == null ? "" : " · Pass " + walkPasses + "/" + step.routeCycles)
                 + " · " + effectiveWalkSpeedKmh() + " km/h";
         }
@@ -726,6 +735,11 @@ public final class AutomationManager {
      * target account's own saved AM settings or activities.
      */
     static synchronized boolean startManagedSnapshot(Properties snapshot, double[][] poiPoints, long playBudgetMs) {
+        return startManagedSnapshot(snapshot, poiPoints, playBudgetMs, false);
+    }
+
+    static synchronized boolean startManagedSnapshot(Properties snapshot, double[][] poiPoints, long playBudgetMs,
+                                                     boolean continuingVisit) {
         if (prefs.active() || snapshot == null) return false;
         Properties backup = new Properties();
         write(backup);
@@ -738,6 +752,9 @@ public final class AutomationManager {
             read(snapshot);
             prefs.clearResumeSnapshot();
             if (managedPlayDeadline != 0 && plan.isEmpty()) plan = activities();
+            AutomationWalkCheckpoint saved = continuingVisit ? AutomationWalkCheckpoint.load(true) : null;
+            if (saved != null) prefs.saveResumeSnapshot(true, saved.cursor, saved.cycle);
+            else AutomationWalkCheckpoint.clear(true);
             setPresetEnabled(true, poiPoints);
             return prefs.active();
         } catch (RuntimeException failed) {
@@ -892,12 +909,18 @@ public final class AutomationManager {
                 || AutoGym.goalBlock(maintenance) != null || !AutoGym.goalReady(maintenance)) return;
         if (activityDeadline != 0 && activityDeadline - now < 15_000L) return;
 
-        MotionEngine.RouteSnapshot route = Control.engine.routeSnapshot();
-        if (route == null || route.generation != walkGeneration || route.visited >= route.points.length) return;
-        double distance = Control.engine.routeDistanceRemaining();
-        if (!Control.engine.stopRoute(route.generation)) return;
-        maintenanceWalk = route;
-        maintenanceDistance = distance;
+        checkpointWalk(true);
+        synchronized (Control.engine) {
+            MotionEngine.RouteSnapshot route = Control.engine.routeSnapshot();
+            if (route == null || route.generation != walkGeneration || route.visited >= route.points.length) return;
+            double distance = Control.engine.routeDistanceRemaining();
+            MotionEngine.RouteProgress progress = Control.engine.routeProgress();
+            if (!Control.engine.stopRoute(route.generation)) return;
+            restoredWalkArrivals += progress.arrived;
+            restoredCatchOnlyVisits += progress.catchOnlyVisits;
+            maintenanceWalk = route;
+            maintenanceDistance = distance;
+        }
         managerStartedWalk = false;
         prefs.maintenanceActive = true;
         syncManagerVgp();
@@ -920,11 +943,13 @@ public final class AutomationManager {
             return;
         }
         try {
+            prioritizeCatchHoldingSpin();
             Control.startAutoWalk(java.util.Arrays.copyOfRange(route.points, route.visited, route.points.length), false);
             walkGeneration = Control.engine.routeGeneration();
             if (Double.isFinite(maintenanceDistance)) Control.engine.limitRouteDistance(walkGeneration, maintenanceDistance);
             lastSpinSnapshot = null;
             managerStartedWalk = true;
+            checkpointWalk(true);
             syncManagerVgp();
         } catch (IllegalArgumentException unavailable) {
             endPlan(unavailable.getMessage());
@@ -1185,6 +1210,10 @@ public final class AutomationManager {
             endPlanForRecovery("Plan stopped · " + freeze);
             return;
         }
+        resumedPassFinished = false;
+        if (walkToResume == null && managedPlayDeadline == 0) {
+            AutomationWalkCheckpoint.clear(multiAccountRestoreBackup != null);
+        }
         long completedStepElapsed = timedActivity >= 0 ? Math.max(0L, activityClock() - activityStarted) : 0L;
         boolean prevWasDeferred = cursor >= 0 && cursor < runPlan.size() && outcomes.get(cursor) == ActivityState.DEFERRED;
         finishActivityTiming();
@@ -1268,6 +1297,9 @@ public final class AutomationManager {
                 if (cursor >= 0) {
                     prefs.saveResumeSnapshot(prefs.presetActive(), cursor, planCycle);
                     Control.saveSettings();
+                    if (managedPlayDeadline != 0 && !matchesWalkCheckpoint(walkToResume, step)) {
+                        AutomationWalkCheckpoint.saveActivity(step, cursor, planCycle);
+                    }
                 }
                 prefs.dailyRouteActive = false;
                 prefs.dailyIncenseActive = false;
@@ -1377,10 +1409,12 @@ public final class AutomationManager {
                     }
                 } else {
                     cycleMadeProgress = true;
-                    awaitingPresetPois = true;
-                    awaitingPresetPoisDeadline = android.os.SystemClock.elapsedRealtime() + AWAITING_POIS_TIMEOUT_MS;
-                    autoWalkNote = "Waiting for nearby POIs…";
-                    onPresetPois(points);
+                    if (!restoreWalkPass(step)) {
+                        awaitingPresetPois = true;
+                        awaitingPresetPoisDeadline = android.os.SystemClock.elapsedRealtime() + AWAITING_POIS_TIMEOUT_MS;
+                        autoWalkNote = "Waiting for nearby POIs…";
+                        onPresetPois(points);
+                    }
                 }
                 cycleYielded = true;
                 syncManagerVgp();
@@ -1435,6 +1469,7 @@ public final class AutomationManager {
             syncManagerVgp();
             return;
         }
+        checkpointWalk(false);
         String freeze = nativeRuntimeFreezeReason(Control.nativeHealthState(), Control.nativePulseAgeMs());
         if (freeze != null) {
             endPlanForRecovery("Plan stopped · " + freeze);
@@ -1665,10 +1700,14 @@ public final class AutomationManager {
             cancelPendingPresetWalk();
             skipCurrent("no nearby stops loaded");
             nextActivity(null);
+        } else if (resumedPassFinished) {
+            resumedPassFinished = false;
+            finishWalkPass();
         } else if (managerStartedWalk) {
             if (Control.engine.routeGeneration() != walkGeneration) {
                 endPlanForRecovery("Walk interrupted");
-            } else if (walkSpunCount >= spinTarget() || Control.engine.routeDistanceLimitReached()) {
+            } else if (walkSpunCount + restoredCatchOnlyVisits + Control.engine.routeProgress().catchOnlyVisits >= spinTarget()
+                    || Control.engine.routeDistanceLimitReached()) {
                 Control.stopManagedWalk();
                 finishWalkPass();
             } else if (!Control.engine.walking) {
@@ -1687,6 +1726,8 @@ public final class AutomationManager {
         if ((walkPasses < target || extendingForIncense) && managerWalkRoute != null) {
             try {
                 startWalkPass(managerWalkRoute, step == null ? 0 : step.walkDistanceM);
+                managerStartedWalk = true;
+                checkpointWalk(true);
                 if (extendingForIncense) lastResult = "Continuing Auto-walk until Daily Adventure Incense ends";
                 return;
             } catch (IllegalArgumentException refused) {
@@ -1997,11 +2038,13 @@ public final class AutomationManager {
     private static void setActive(boolean on, boolean actionPreset, String result, boolean preserveResume) {
         if (prefs.active() == on) return;
         if (!on && preserveResume) {
+            checkpointWalk(true);
             if (cursor >= 0) {
                 prefs.saveResumeSnapshot(prefs.presetActive(), cursor, planCycle);
                 Control.saveSettings();
             }
         } else if (!on) {
+            AutomationWalkCheckpoint.clear(multiAccountRestoreBackup != null);
             if (prefs.resumePending()) {
                 prefs.clearResumeSnapshot();
                 Control.saveSettings();
@@ -2085,6 +2128,7 @@ public final class AutomationManager {
             rescheduleWalkSpeedTimer();
         } else {
             activityDeadline = 0;
+            resumedPassFinished = false;
             gymReadDeadline = 0;
             if (teamCheck != null) { teamCheck.release(); teamCheck = null; }
             pendingTeamStep = null;
@@ -2170,6 +2214,7 @@ public final class AutomationManager {
         if (prefs.resumePending() && resumeFromSnapshot(poiPoints, false)) {
             return;
         }
+        AutomationWalkCheckpoint.clear(multiAccountRestoreBackup != null);
         lastResult = "";
         if (beginnerLevelReached(AccountProfiles.currentLevel(), prefs.beginnerLevelCutoff())) {
             lastResult = BEGINNER_LEVEL_COMPLETE;
@@ -2394,7 +2439,12 @@ public final class AutomationManager {
         if (!runPlan.isEmpty()) {
             int clamped = Math.max(0, Math.min(runPlan.size() - 1, targetCursor < 0 ? 0 : targetCursor));
             cursor = clamped - 1;
-            nextActivity(poiPoints);
+            walkToResume = AutomationWalkCheckpoint.load(multiAccountRestoreBackup != null);
+            try {
+                nextActivity(poiPoints);
+            } finally {
+                walkToResume = null;
+            }
         } else if (prefs.autoWalkEnabled()) {
             awaitingPresetPois = true;
             awaitingPresetPoisDeadline = android.os.SystemClock.elapsedRealtime() + AWAITING_POIS_TIMEOUT_MS;
@@ -2546,7 +2596,7 @@ public final class AutomationManager {
         Step activity = prefs.activity;
         int count = activity == null ? prefs.autoWalkPoiCount() : activity.count;
         boolean loop = activity == null ? prefs.autoWalkLoop() : activity.routeCycles > 1;
-        double coverM = prefs.resolveAutoAreaSpinRadiusM() > 0 ? prefs.resolveAutoAreaSpinRadiusM() : 0;
+        double coverM = prioritizeCatchHoldingSpin() ? 0 : Math.max(0, prefs.resolveAutoAreaSpinRadiusM());
         AutoWalkPlanner.Plan plan;
         try {
             plan = AutoWalkPlanner.planOptimized(
@@ -2569,6 +2619,7 @@ public final class AutomationManager {
             return autoWalkNote;
         }
         managerStartedWalk = true;
+        checkpointWalk(true);
         autoWalkNote = "Walking " + plan.selected() + " POIs"
             + (plan.fewerThanRequested() ? " (of " + plan.available + " loaded)" : "")
             + " · " + (activity == null ? (prefs.autoWalkLoop() ? 100 : 1) : activity.routeCycles)
@@ -2578,13 +2629,70 @@ public final class AutomationManager {
     }
 
     private static void startWalkPass(double[][] route, int distanceM) {
+        prioritizeCatchHoldingSpin();
         Control.startAutoWalk(route, false);
         walkGeneration = Control.engine.routeGeneration();
         walkSpunCount = 0;
+        restoredWalkArrivals = restoredCatchOnlyVisits = 0;
+        nextWalkCheckpoint = 0L;
         spinCallbacks = cooldownTransitions = 0;
         lastSpinSnapshot = ManagerPois.current();
         walkPasses++;
         if (distanceM > 0) Control.engine.limitRouteDistance(walkGeneration, distanceM);
+    }
+
+    private static void checkpointWalk(boolean flush) {
+        Step step = prefs.activity;
+        if (!managerStartedWalk || managerWalkRoute == null || step == null || !step.walk() || cursor < 0) return;
+        if (multiAccountRestoreBackup != null && managedPlayDeadline == 0L) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (!flush && now < nextWalkCheckpoint) return;
+        nextWalkCheckpoint = now + 2_000L;
+        AutomationWalkCheckpoint checkpoint;
+        synchronized (Control.engine) {
+            double[][] remaining = Control.engine.remainingRoute(walkGeneration);
+            if (remaining == null) return;
+            MotionEngine.RouteProgress progress = Control.engine.routeProgress();
+            checkpoint = new AutomationWalkCheckpoint(step.encode(), cursor, planCycle, walkPasses,
+                walkSpunCount, restoredWalkArrivals + progress.arrived, restoredCatchOnlyVisits + progress.catchOnlyVisits,
+                activityDeadline == 0 ? -1L : Math.max(0L, activityDeadline - activityClock()),
+                Control.engine.routeDistanceRemaining(), managerWalkRoute, remaining);
+        }
+        checkpoint.save(multiAccountRestoreBackup != null, flush);
+    }
+
+    private static boolean matchesWalkCheckpoint(AutomationWalkCheckpoint saved, Step step) {
+        return saved != null && cursor == saved.cursor && planCycle == saved.cycle && step.encode().equals(saved.step);
+    }
+
+    private static boolean restoreWalkPass(Step step) {
+        AutomationWalkCheckpoint saved = walkToResume;
+        walkToResume = null;
+        if (!matchesWalkCheckpoint(saved, step) || saved.route.length == 0 || saved.pass < 1) return false;
+        boolean done = saved.remaining.length == 0 || saved.distanceRemaining <= 1e-6
+            || saved.timeRemaining == 0 || saved.spun + saved.catchOnlyVisits >= spinTarget();
+        if (!done) {
+            try {
+                prioritizeCatchHoldingSpin();
+                Control.startAutoWalk(saved.remaining, false);
+            } catch (IllegalArgumentException | IllegalStateException unavailable) {
+                return false;
+            }
+            walkGeneration = Control.engine.routeGeneration();
+            if (Double.isFinite(saved.distanceRemaining))
+                Control.engine.limitRouteDistance(walkGeneration, saved.distanceRemaining);
+        }
+        managerWalkRoute = saved.route;
+        managerStartedWalk = !done;
+        resumedPassFinished = done;
+        walkPasses = saved.pass;
+        walkSpunCount = spinCallbacks = cooldownTransitions = saved.spun;
+        restoredWalkArrivals = saved.arrived;
+        restoredCatchOnlyVisits = saved.catchOnlyVisits;
+        lastSpinSnapshot = ManagerPois.current();
+        if (saved.timeRemaining >= 0) activityDeadline = activityClock() + saved.timeRemaining;
+        checkpointWalk(true);
+        return true;
     }
 
     private static int spinTarget() {
@@ -2594,7 +2702,7 @@ public final class AutomationManager {
     static synchronized void recordSpin() {
         lastSpinTime=System.currentTimeMillis();
         if (managerStartedWalk && active() && walkGeneration == Control.engine.routeGeneration()
-                && walkSpunCount < spinTarget()) {
+                && !prioritizeCatchActive() && walkSpunCount < spinTarget()) {
             walkSpunCount = Math.max(++spinCallbacks, cooldownTransitions);
         }
     }
@@ -2604,7 +2712,7 @@ public final class AutomationManager {
     static synchronized void observeSpins(ManagerPois snapshot) {
         if (!managerStartedWalk || !active() || snapshot == lastSpinSnapshot
                 || walkGeneration != Control.engine.routeGeneration()) return;
-        if (lastSpinSnapshot != null) {
+        if (lastSpinSnapshot != null && !prioritizeCatchActive()) {
             for (java.util.Map.Entry<String, Boolean> stop : snapshot.stopCooldowns.entrySet()) {
                 if (stop.getValue() && Boolean.FALSE.equals(lastSpinSnapshot.stopCooldowns.get(stop.getKey())))
                     cooldownTransitions++;
@@ -2616,7 +2724,8 @@ public final class AutomationManager {
 
     // Only prune the current pass. Later passes reuse the complete route.
     public static synchronized int advancePastCoolingStops(double[][] coolingPoints, int maxSkips) {
-        if (!active() || pauseRequested() || !managerStartedWalk || maxSkips <= 0) return 0;
+        if (!active() || pauseRequested() || !managerStartedWalk || maxSkips <= 0
+                || prioritizeCatchHoldingSpin()) return 0;
         synchronized (Control.engine) {
             if (walkGeneration != Control.engine.routeGeneration()) return 0;
             return Control.engine.pruneCoolingStops(coolingPoints);
@@ -2754,6 +2863,7 @@ public final class AutomationManager {
     static boolean prioritizeCatchHoldingSpin() {
         if (!prioritizeCatchScopeActive() || !prefs.prioritizeCatchEnabled()) {
             prefs.resetPrioritizeCatchState();
+            Control.engine.creditCatchOnlyVisits(false);
             return false;
         }
         int used = Control.itemBagOccupiedCount();
@@ -2765,6 +2875,7 @@ public final class AutomationManager {
         int ultra = ballsKnown ? counts.getOrDefault(SmartItems.ID_ULTRA_BALL, 0) : 0;
         boolean wasActive = prefs.isPrioritizeCatchActive();
         boolean nowActive = prefs.updatePrioritizeCatch(used, max, ballsKnown, poke, great, ultra);
+        Control.engine.creditCatchOnlyVisits(nowActive);
         if (wasActive != nowActive) {
             int pct = (used >= 0 && max > 0) ? (int) Math.min(100L, (used * 100L) / max) : -1;
             Control.event("automation-manager-bag-catch", nowActive

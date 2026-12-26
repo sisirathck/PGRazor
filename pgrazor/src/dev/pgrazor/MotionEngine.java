@@ -65,6 +65,8 @@ public final class MotionEngine {
     private double[][] route = new double[0][];
     private double[] remainingLegMeters = new double[0];
     private int visitedStops;
+    private int arrivedStops, catchOnlyVisits;
+    private volatile boolean creditCatchOnlyVisits;
     /** When set, the chosen route repeats from its first stop after the last; cleared by any cancellation. */
     private boolean looping;
     private boolean plannedRoute;
@@ -79,6 +81,13 @@ public final class MotionEngine {
     synchronized double routeDistanceRemaining() { return routeDistanceRemaining; }
 
     synchronized boolean routeDistanceLimitReached() { return routeDistanceRemaining <= 1e-6; }
+
+    void creditCatchOnlyVisits(boolean on) { creditCatchOnlyVisits = on; }
+
+    synchronized double[][] remainingRoute(long generation) {
+        if (generation != routeGeneration || !plannedRoute) return null;
+        return java.util.Arrays.copyOfRange(route, visitedStops, route.length);
+    }
 
     /** Freeze only the caller's planned walk. Keep the active leg and the user's chosen speed. */
     synchronized void holdRoute(long token, boolean hold) {
@@ -112,11 +121,12 @@ public final class MotionEngine {
 
     /** One coherent progress snapshot, without exposing the mutable route. */
     public static final class RouteProgress {
-        public final int total, visited;
+        public final int total, visited, arrived, catchOnlyVisits;
         public final boolean active;
         public final double remainingMeters;
-        RouteProgress(int total, int visited, boolean active, double remainingMeters) {
-            this.total=total; this.visited=visited; this.active=active; this.remainingMeters=remainingMeters;
+        RouteProgress(int total, int visited, int arrived, int catchOnlyVisits, boolean active, double remainingMeters) {
+            this.total=total; this.visited=visited; this.arrived=arrived; this.catchOnlyVisits=catchOnlyVisits;
+            this.active=active; this.remainingMeters=remainingMeters;
         }
     }
     public synchronized RouteProgress routeProgress() {
@@ -124,7 +134,7 @@ public final class MotionEngine {
         double remaining=0;
         if(visitedStops<route.length)remaining=remainingLegMeters[visitedStops]
             +angle(unit(latitude,longitude),unit(route[visitedStops][0],route[visitedStops][1]))*EARTH_RADIUS_METERS;
-        return new RouteProgress(route.length,visitedStops,walking,remaining);
+        return new RouteProgress(route.length,visitedStops,arrivedStops,catchOnlyVisits,walking,remaining);
     }
     private static void validatePosition(double lat, double lon) {
         if (!Double.isFinite(lat) || !Double.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180)
@@ -164,6 +174,7 @@ public final class MotionEngine {
         for(int i=copy.length-2;i>=0;i--)legs[i]=legs[i+1]
             +angle(unit(copy[i][0],copy[i][1]),unit(copy[i+1][0],copy[i+1][1]))*EARTH_RADIUS_METERS;
         resetIdle();routeDistanceRemaining=Double.POSITIVE_INFINITY;routeHeld=false;route=copy; remainingLegMeters=legs; visitedStops=0; looping=loop;plannedRoute=true;routeGeneration++;
+        arrivedStops = catchOnlyVisits = 0;
         targetLatitude=route[0][0]; targetLongitude=route[0][1];
         east = north = 0;
         enabled = true;
@@ -246,7 +257,7 @@ public final class MotionEngine {
         if (Math.hypot(east, north) > 0.05)
             bearing = (Math.toDegrees(Math.atan2(east, north)) + 360) % 360;
     }
-    private void clearRoute() { routeDistanceRemaining=Double.POSITIVE_INFINITY;routeHeld=false;plannedRoute=false;routeGeneration++;walking=false; route=new double[0][]; remainingLegMeters=new double[0]; visitedStops=0; looping=false; }
+    private void clearRoute() { routeDistanceRemaining=Double.POSITIVE_INFINITY;routeHeld=false;plannedRoute=false;routeGeneration++;walking=false; route=new double[0][]; remainingLegMeters=new double[0]; visitedStops=0; arrivedStops=catchOnlyVisits=0; looping=false; }
     public synchronized void stop() { resetIdle();clearRoute(); east = north = 0; }
     /** Camera invalidation stops manual velocity without cancelling a walk or its arrival ownership. */
     public synchronized void stopManualMotion() { east = north = 0; }
@@ -294,6 +305,10 @@ public final class MotionEngine {
 
     private void arrive() {
         latitude = targetLatitude; longitude = targetLongitude;
+        if (plannedRoute) {
+            arrivedStops++;
+            if (creditCatchOnlyVisits) catchOnlyVisits++;
+        }
         visitedStops++;
         if (visitedStops>=route.length) visitedStops = looping ? 0 : route.length;
         walking = looping ? route.length>0 : visitedStops<route.length;

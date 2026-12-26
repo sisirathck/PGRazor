@@ -705,6 +705,7 @@ public final class AutomationManagerMultiAccount {
 
         Properties startProps = null;
         long startPlayBudgetMs = 0L;
+        boolean continuingVisit = false;
         boolean doRestart = false;
         boolean doSwitch = false;
         String switchTarget = "";
@@ -873,6 +874,7 @@ public final class AutomationManagerMultiAccount {
                     }
                     if (skipAtBeginnerCutoff(target)) return;
                     startProps = readProperties(planSnapshot);
+                    continuingVisit = resuming;
                     break;
                 }
                 case PHASE_RUNNING: {
@@ -997,7 +999,8 @@ public final class AutomationManagerMultiAccount {
             long launchedAt = System.currentTimeMillis();
             long launchedElapsed = SystemClock.elapsedRealtime();
             try {
-                started = AutomationManager.startManagedSnapshot(startProps, ManagerPois.current().points, startPlayBudgetMs);
+                started = AutomationManager.startManagedSnapshot(startProps, ManagerPois.current().points,
+                    startPlayBudgetMs, continuingVisit);
             } catch (RuntimeException e) {
                 startErr = e.getMessage() == null ? "could not start plan" : e.getMessage();
             }

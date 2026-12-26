@@ -275,6 +275,74 @@ public final class AutomationManagerMultiAccountTest {
         AutomationManagerMultiAccount.tick();
     }
 
+    private static void testInterruptedWalkProgress() throws Exception {
+        readyHost();
+        Field bag = Control.class.getDeclaredField("bagStock");
+        bag.setAccessible(true);
+        Object initialBag = bag.get(null);
+        double[][] stops = {{0.0001, 0}, {0.0002, 0}, {0.0003, 0}, {0.0004, 0}, {0.0005, 0}};
+        AutomationManagerPlan.Step walk = new AutomationManagerPlan.Step("resume-walk",
+            AutomationManagerPlan.Kind.WALK, 0, 5, 2, -1, 0, 30, -1, -1, -1, 0);
+        Properties plan = new Properties();
+        AutomationManagerPlan.write(plan, List.of(
+            AutomationManagerPlan.Step.presetStep("before-walk", AutomationManagerPlan.Kind.BREAK, 5, false, null),
+            walk));
+        try {
+            AutomationManager.replaceActivities(List.of(walk));
+            AutomationManager.setPrioritizeCatchEnabled(true);
+            Control.engine.position(0, 0);
+            AutomationManager.setPresetEnabled(true, stops);
+            AutomationManager.recordSpin();
+            AutomationManager.recordSpin();
+            assertTrue(AutomationManager.liveAction().contains("2/5 spun"), "starts with two real spins");
+            bag.set(null, new Control.BagStock(390, 400, SystemClock.now, 80, 40, 60, SystemClock.now));
+            Control.setItemCatalog("1|Poke Ball|80\n2|Great Ball|40\n3|Ultra Ball|60");
+            assertTrue(AutomationManager.prioritizeCatchHoldingSpin(), "full bag puts the current walk in catch-only mode");
+            assertEq(0, AutomationManager.advancePastCoolingStops(new double[][]{stops[0]}, 1),
+                "catch-only walks can visit stops already on cooldown");
+            for (int i = 0; i < 6; i++) Control.engine.step(0.25);
+            assertTrue(Control.engine.skipCurrentStop(), "skip advances to a later waypoint");
+            assertTrue(AutomationManager.liveAction().contains("1 visit credited"), "only arriving at the stop credits a visit");
+            double[] next = Control.currentRouteTarget();
+            AutomationManager.onConnectionLost();
+            assertTrue(AutomationManager.resumePlan(null), "ordinary Resume continues the interrupted walk");
+            assertTrue(Arrays.equals(next, Control.currentRouteTarget()), "ordinary Resume keeps the next waypoint");
+            assertTrue(AutomationManager.liveAction().contains("2/5 spun · 1 visit credited"), "both progress counts survive Resume");
+            for (int i = 0; i < 16; i++) Control.engine.step(0.25);
+            AutomationManager.tickPlan(false);
+            assertTrue(AutomationManager.liveAction().contains("Pass 2/2"), "new arrivals and real spins finish the first pass together");
+            assertTrue(AutomationManager.liveAction().contains("0/5 spun"), "the next pass begins with fresh counts");
+            AutomationManager.stop();
+
+            bag.set(null, initialBag);
+            Control.engine.position(0, 0);
+            assertTrue(AutomationManager.startManagedSnapshot(plan, stops, 45 * 60_000L), "timed rotation starts");
+            AutomationManager.skipActivity();
+            AutomationManager.tickPlan(false);
+            AutomationManager.onPresetPois(stops);
+            assertEq(1, AutomationManager.currentActivity(), "timed rotation reaches its second activity");
+            AutomationManager.recordSpin();
+            for (int i = 0; i < 6; i++) Control.engine.step(0.25);
+            AutomationManager.pauseForBackground();
+            AutomationWalkCheckpoint saved = AutomationWalkCheckpoint.load(true);
+            assertTrue(saved != null && saved.spun == 1, "a timed visit persists its current spin count");
+            String key = AccountProfiles.currentId() + ":rotation";
+            String persisted = AccountSwitcher.walkPrefs.getString(key, "");
+            next = Control.currentRouteTarget();
+            AutomationManager.stop();
+            AccountSwitcher.walkPrefs.edit().putString(key, persisted).commit();
+            assertTrue(AutomationManager.startManagedSnapshot(plan, null, 30 * 60_000L, true),
+                "a restarted timed visit resumes its saved walk without rediscovering POIs");
+            assertEq(1, AutomationManager.currentActivity(), "timed restart skips the preceding activity");
+            assertTrue(Arrays.equals(next, Control.currentRouteTarget()), "timed restart preserves the next waypoint");
+            assertTrue(AutomationManager.liveAction().contains("1/5 spun"), "timed restart preserves the outgoing process's spin count");
+        } finally {
+            AutomationManager.stop();
+            bag.set(null, initialBag);
+            AccountSwitcher.ready = false;
+        }
+    }
+
     private static void testPlayTimeConfigAndRuntimeHandoff() throws Exception {
         AccountSwitcher.runPrefs = new SharedPreferences();
         assertEq(0, AutomationManagerMultiAccount.playMinutesPerAccount(), "old settings leave play time off");
@@ -444,6 +512,7 @@ public final class AutomationManagerMultiAccountTest {
         testCleanupFailureAndRestartInterruption();
         testCircuitBreakerWatchdogRotationAndSniperGuard();
         testPlayTimeConfigAndRuntimeHandoff();
+        testInterruptedWalkProgress();
         System.out.println("PASS: AutomationManagerMultiAccount lifecycle tests");
     }
 }
