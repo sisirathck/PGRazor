@@ -1356,7 +1356,7 @@ final class ScreenBlankOverlay {
         }
         StringBuilder keyBuilder=new StringBuilder(stale?"S|":"F|");
         for(Control.BagItem item:source){
-            if(item.id<=3||item.count<=0)continue;
+            if(!isDisplayableBagItem(item))continue;
             keyBuilder.append(item.id).append(':').append(item.count).append(';');
         }
         String key=keyBuilder.toString();
@@ -1371,7 +1371,7 @@ final class ScreenBlankOverlay {
         java.util.List<java.util.List<Control.BagItem>> grouped=new java.util.ArrayList<>(SmartItems.GROUP_NAMES.length);
         for(int g=0;g<SmartItems.GROUP_NAMES.length;g++)grouped.add(new java.util.ArrayList<>());
         for(Control.BagItem item:source){
-            if(item.id<=3||item.count<=0)continue;
+            if(!isDisplayableBagItem(item))continue;
             int g=SmartItems.groupOf(item.id);
             if(g<0||g>=grouped.size())g=SmartItems.GROUP_OTHER;
             grouped.get(g).add(item);
@@ -1393,6 +1393,20 @@ final class ScreenBlankOverlay {
                 row.setText(String.valueOf(item.count));
             }
         }
+    }
+
+    private static boolean isDisplayableBagItem(Control.BagItem item){
+        if(item==null||item.id<=3||item.count<=0)return false;
+        switch(item.id){
+            case 801:  // Special Camera
+            case 804:  // Soft Sfida (internal GO Plus+ flag)
+            case 901:  // Incubator Basic Unlimited
+            case 1506: // Max Particles (Mp)
+                return false;
+            default:
+                break;
+        }
+        return !item.name.startsWith("Event Pass Point");
     }
 
     private static java.util.List<Control.BagItem> parseCatalogItems(String catalog){

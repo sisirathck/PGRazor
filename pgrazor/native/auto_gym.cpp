@@ -415,6 +415,16 @@ bool press_modal_ok(void *modal){
  if(read<bool>(modal,clicked))return false;
  int32_t e=ok;void *args[]={&e};invoke(pressed,modal,args);return true;
 }
+// Informational modals with only an OK button that can safely be acknowledged anywhere on the map.
+bool harmless_info_modal(const std::string &title){
+ return title=="Route was paused.";
+}
+bool dismiss_harmless_modal(){
+ std::string title;int32_t state=0;Root modal=open_modal(&title,&state);
+ if(!modal||state!=2||!is_top(modal.get())||!harmless_info_modal(title))return false;
+ if(press_modal_ok(modal.get()))diag("modal-dismissed",title);
+ return true;
+}
 // Records each new modal once, so a dialog the flow does not expect shows up in the log.
 void note_modal(){
  std::string title;Root m=open_modal(&title);
@@ -706,6 +716,7 @@ void step_open(const Permission &p,int64_t now){
    status("opening","At the gym");enter(Stage::Approach,now);return;
   }
  }
+ if(dismiss_harmless_modal())return;
  note_modal();
  if(now-session.stage_ms>kOpenTimeoutMs){skip(session.target.fort_id,now+kFailSkipMs);begin_leave(now,Why::Failed,"The gym did not open; trying another");return;}
  if(r.active||session.taps>=3||now-session.last_tap<kTapRetryMs||!p.map_ready||!p.coords)return;
@@ -752,6 +763,7 @@ void step_approach(int64_t now){
   std::string title;
   if(Root modal=open_modal(&title)){
    if(session.presses==0){
+    if(dismiss_harmless_modal())return;
     note_modal();
     if(now-session.stage_ms>kApproachTimeoutMs)leave_failed_gym(now,"A dialog blocked the gym; leaving");
     return;
@@ -1014,8 +1026,9 @@ void step_leave(const Permission &p,int64_t now){
  }
  if(now-session.last_tap<kActionMs||session.presses>=12)return;
  auto pressed=[&](const std::string &what){++session.presses;session.last_tap=now;diag("leave",what);};
- // Answer the foreground confirmation only while still in the target gym or after our surrender.
- if(leave_modal_blocks(bool(modal),modal_top,modal_state,r.active||session.surrenders>0)){
+ // Answer the foreground confirmation while in the target gym, after our surrender,
+ // or for known informational notices (such as "Route was paused.").
+ if(leave_modal_blocks(bool(modal),modal_top,modal_state,r.active||session.surrenders>0||harmless_info_modal(title))){
   if(press_modal_ok(modal.get()))pressed(title.empty()?std::string("pressed OK"):"pressed OK: "+title);
   return;
  }

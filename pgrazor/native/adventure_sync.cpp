@@ -94,6 +94,9 @@ uint64_t boottime_ns() {
 inline void logw(const char *msg) {
     __android_log_write(ANDROID_LOG_WARN, "PGRazorAdvSync", msg);
 }
+inline const char *kind_name(DialogKind kind) {
+    return kind == DLG_INITIAL ? "initial" : kind == DLG_INSTRUCTION ? "instruction" : "result";
+}
 
 // ---------------------------------------------------------------------------
 // Validated config + lifetime/policy state.
@@ -207,9 +210,10 @@ void tag_dialog(void *self, DialogKind kind) {
         g_slots[i].is_confirm = dialog_is_confirm(kind);
         g_slots[i].callback = 0;
         g_slots[i].captured_ns = boottime_ns();
+        __android_log_print(ANDROID_LOG_INFO, "PGRazorAdvSync", "captured %s dialog", kind_name(kind));
         return;
     }
-    // Queue full: leave the dialog to the game's own flow (bounded, no growth).
+    logw("queue full; leaving Adventure Sync dialog to game");
 }
 
 // Drop our pending entry for a controller whose button was pressed (by the user or by
@@ -243,19 +247,25 @@ void process_updates(void *self) {
                 void *obj = gc_target(g_slots[i].handle);
                 if (obj != self) continue;
 
-                if (!policy_active_now() || now <= g_slots[i].captured_ns ||
-                    now - g_slots[i].captured_ns > kExpiryNs) {
+                if (!policy_active_now()) {
+                    logw("dropped Adventure Sync dialog: policy inactive");
+                    drop_locked(i);
+                    continue;
+                }
+                if (now <= g_slots[i].captured_ns || now - g_slots[i].captured_ns > kExpiryNs) {
+                    logw("dropped Adventure Sync dialog: expired");
                     drop_locked(i);
                     continue;
                 }
                 uint64_t current_cb = read_field_ptr(obj, slot_offset(g_slots[i]));
                 if (g_slots[i].callback == 0) {
-                    if (current_cb == 0) { drop_locked(i); continue; } // no wired button
+                    if (current_cb == 0) continue;                     // callback not wired yet; wait until expiry
                     g_slots[i].callback = current_cb;                  // snapshot once
                 }
                 if (now - g_slots[i].captured_ns < kDelayNs) continue;  // settle delay
                 if (obj_class(obj) != g_config.controller_class ||
                     current_cb != g_slots[i].callback) {
+                    logw("dropped Adventure Sync dialog: identity or callback changed");
                     drop_locked(i);                                     // identity changed
                     continue;
                 }
