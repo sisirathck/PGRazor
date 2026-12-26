@@ -46,6 +46,7 @@ const auto account=as<PgrAccountHostApi>(pgrazor_account_host_api(1));
 const auto interaction=as<PgrInteractionHostApi>(pgrazor_interaction_host_api(1));
 const auto encounter=as<PgrEncounterHostApi>(pgrazor_encounter_host_api(1));
 constexpr uint32_t pending_mask=0;
+constexpr uint32_t host_feature(unsigned i){return i<10?60+i:i==10?58u:71u;}
 struct Slot {std::atomic<uint32_t> state{PGR_RTH_WAITING},caps{0},owned{0};std::atomic<int32_t> error{0};std::atomic<bool> configured{false};uint64_t retry=0;uint32_t attempts=0;bool retry_pending=false;};
 Slot slots[12];
 uint32_t reported_states[12]{},reported_caps[12]{};
@@ -54,6 +55,19 @@ std::atomic_flag setup_busy=ATOMIC_FLAG_INIT,pulse_busy=ATOMIC_FLAG_INIT;
 std::atomic<bool> installed{false},stopping{false};
 std::atomic<int32_t> fault{0};
 std::atomic<uint64_t> owner{0},generation{0},pulses{0};
+// Pack each pulse number and stage ID into one word so readers never see a torn marker.
+constexpr unsigned stage_bits=8;
+constexpr uint64_t stage_mask=(1u<<stage_bits)-1;
+static_assert(host_feature(11)<=stage_mask);
+static_assert(std::atomic<uint64_t>::is_always_lock_free);
+std::atomic<uint64_t> entered_stage{0},completed_stage{0};
+struct PulseStage {
+ const uint64_t marker;
+ PulseStage(uint64_t pulse_id,uint32_t stage):marker((pulse_id<<stage_bits)|stage){
+  entered_stage.store(marker,std::memory_order_release);
+ }
+ ~PulseStage(){completed_stage.store(marker,std::memory_order_release);}
+};
 PgrBootBinding binding{};
 PgrUnitySchedulerConfig scheduler_config{};
 PgrSharedMetaExtraExports spin_extra{};
@@ -104,7 +118,7 @@ void report_host(unsigned i){
  static const char *names[]={"routes","shared","quick-ball","encounter","camera","inventory","combat","spin","account","interaction","catch-wait","spawn"};
  static const char *states[]={"waiting","configured","ready","failed","stopped","pending"};
  char json[320];std::snprintf(json,sizeof(json),"{\"feature\":%u,\"name\":\"%s\",\"state\":%u,\"stateName\":\"%s\",\"previousState\":%u,\"error\":%d,\"capabilities\":%u,\"owned\":%u}",
-  i<10?60+i:i==10?58u:71u,names[i],state,state<6?states[state]:"unknown",reported_states[i],error,caps,slots[i].owned.load());
+  host_feature(i),names[i],state,state<6?states[state]:"unknown",reported_states[i],error,caps,slots[i].owned.load());
  const char channel[]="native-runtime";
  PgrRuntimeTransportString strings[]={{channel,sizeof(channel)-1},{json,uint32_t(std::strlen(json))}};
  if(as<PgrRuntimeTransportApi>(pgrazor_runtime_transport_api(1))->emit(19,nullptr,0,strings,2)==0){reported_states[i]=state;reported_errors[i]=error;reported_caps[i]=caps;}
@@ -180,15 +194,21 @@ void collector_status_key(const PgrEventCollectorState &s,bool stopped,char *jso
     (unsigned long long)s.attempted,(unsigned long long)s.completed,(unsigned long long)s.failed,
     (unsigned long long)s.skipped_encounters,(unsigned long long)s.candy,(unsigned long long)s.rare_candy);
 }
-void pulse(void*,const PgrUnityPulse *p){
- if(!p||p->reserved||p->tid!=gettid()||!attached()||p->generation!=generation.load()||scheduler->valid(p->generation)!=1)return;
- if(pulse_busy.test_and_set(std::memory_order_acquire))return;
- struct Clear{~Clear(){pulse_busy.clear(std::memory_order_release);}} clear;
- ++pulses;const uint64_t time=clock_ms();if(!time){fault=-8;stopping=true;}
- pgr_perf::frame(time);
- struct PerfFlush{~PerfFlush(){pgr_perf::flush();}} perf_flush;  // declared first: runs after the whole-pulse probe
+bool run_pulse(const PgrUnityPulse *p,uint64_t pulse_id){
+ uint64_t time;
+ {
+  const PulseStage stage(pulse_id,PGR_RTH_STAGE_SETUP);
+  time=clock_ms();if(!time){fault=-8;stopping=true;}
+  pgr_perf::frame(time);
+ }
+ // Flush after the whole-pulse probe, including on early return.
+ struct PerfFlush {
+  uint64_t pulse_id;
+  ~PerfFlush(){const PulseStage stage(pulse_id,PGR_RTH_STAGE_PERF_FLUSH);pgr_perf::flush();}
+ } perf_flush{pulse_id};
  pgr_perf::Probe perf_pulse(&pgr_perf::g_window.pulse);
  {
+  const PulseStage stage(pulse_id,PGR_RTH_STAGE_COLLECTOR);
   pgr_perf::Probe perf_collector(&pgr_perf::g_window.bucket[pgr_perf::kCollector]);
   const auto tr=as<PgrRuntimeTransportApi>(pgrazor_runtime_transport_api(1));
   PgrRuntimeTransportSample before{},after{};int enabled=0,has_lat=0,has_lng=0;
@@ -218,7 +238,9 @@ void pulse(void*,const PgrUnityPulse *p){
  }
  // Dependency order is stable; interaction observers follow their hook owners.
  for(unsigned i:{1u,2u,3u,0u,5u,7u,10u,11u,4u,6u,8u,9u}){
-  if(scheduler->valid(p->generation)!=1)return;auto &s=slots[i];
+  if(scheduler->valid(p->generation)!=1)return false;
+  const PulseStage stage(pulse_id,host_feature(i));
+  auto &s=slots[i];
   if((!s.configured.load(std::memory_order_acquire)||s.retry_pending)&&s.state.load()!=PGR_RTH_FAILED&&!stopping.load()&&time>=s.retry){
    s.retry=time+(i==10?1000:2000);++s.attempts;const int rc=configure_host(i);if(rc<0){failed(i,rc);continue;}
    s.retry_pending=rc>0;
@@ -246,7 +268,20 @@ void pulse(void*,const PgrUnityPulse *p){
   observe(i);
   report_host(i);
  }
- report_hook_failures();
+ {
+  const PulseStage stage(pulse_id,PGR_RTH_STAGE_HOOK_REPORT);
+  report_hook_failures();
+ }
+ return true;
+}
+void pulse(void*,const PgrUnityPulse *p){
+ if(!p||p->reserved||p->tid!=gettid()||!attached()||p->generation!=generation.load()||scheduler->valid(p->generation)!=1)return;
+ if(pulse_busy.test_and_set(std::memory_order_acquire))return;
+ struct Clear{~Clear(){pulse_busy.clear(std::memory_order_release);}} clear;
+ const uint64_t pulse_id=++pulses;
+ if(run_pulse(p,pulse_id)){
+  const PulseStage end(pulse_id,PGR_RTH_STAGE_PULSE_END);
+ }
 }
 // Build one startup-diagnostic event and best-effort emit it. Assumes
 // startup_mutex is held. Makes no managed/il2cpp call and never aborts a
@@ -362,7 +397,13 @@ int stop(){if(stopping.exchange(true,std::memory_order_acq_rel))return 0;
  pgr_event_collector_stop();
 for(unsigned i:{1u,2u,3u,0u,5u,7u,10u,11u,4u,6u,8u,9u})stop_host(i);return 0;}
 int sample(PgrRuntimeHostSample *out){if(!out)return -1;*out={};out->version=1;out->size=sizeof(*out);out->installed=installed;out->stopping=stopping;out->fault=fault;out->pending_mask=pending_mask;out->owner_tid=owner;out->generation=generation;out->pulses=pulses;
- for(unsigned i=0;i<12;++i){const auto state=pending_mask&(1u<<i)?PGR_RTH_PENDING:slots[i].state.load();out->hosts[i]={i<10?60+i:i==10?58u:71u,state,slots[i].error.load(),slots[i].caps.load(),slots[i].owned.load(),0};if(state==PGR_RTH_READY)out->ready_mask|=1u<<i;}return 0;}
+ for(unsigned i=0;i<12;++i){const auto state=pending_mask&(1u<<i)?PGR_RTH_PENDING:slots[i].state.load();out->hosts[i]={host_feature(i),state,slots[i].error.load(),slots[i].caps.load(),slots[i].owned.load(),0};if(state==PGR_RTH_READY)out->ready_mask|=1u<<i;}return 0;}
 const PgrRuntimeHostApi api{1,sizeof(api),configure,stop,sample};
 }
 extern "C" const void *pgrazor_runtime_host_api(uint32_t version){return version==1?&api:nullptr;}
+PgrRuntimeHostPulseProgress pgr_runtime_host_pulse_progress(){
+ // Seeing a completion also makes its earlier entry visible. Sample entry second.
+ const uint64_t completed=completed_stage.load(std::memory_order_acquire);
+ const uint64_t entered=entered_stage.load(std::memory_order_acquire);
+ return {entered>>stage_bits,completed>>stage_bits,uint32_t(entered&stage_mask),uint32_t(completed&stage_mask)};
+}

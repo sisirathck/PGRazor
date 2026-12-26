@@ -17,6 +17,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** Module interface shared by the standalone preview and an instrumented host. */
 public final class Control {
@@ -334,16 +335,31 @@ public final class Control {
      * stay here and feed the controller through the accessors below, so the runtime state is owned
      * in one place only. These flags remain at the bridge boundary with the other readiness gates.
      */
+    private static final AtomicReference<Object> pendingVgpCleanup = new AtomicReference<>();
     private static final VgpController vgp = new VgpController(
-        () -> vgpEnabled, value -> {
-            vgpEnabled = value;
-            if (!value) AutomationManager.releaseTemporaryOverrides();
-        },
+        () -> vgpEnabled, Control::writeVgpEnabled,
         Control::vgpControlAvailable, value -> vgpOverlay=value,
         () -> vgpStopOnCooldown, value -> vgpStopOnCooldown=value,
         () -> foreground, () -> vgpOptions,
         () -> Cooldown.remaining(), Control::cooldownAction,
         Control::event, Control::saveSettings);
+    private static void writeVgpEnabled(boolean enabled) {
+        vgpEnabled = enabled;
+        if (enabled) {
+            pendingVgpCleanup.set(null);
+        } else if (pendingVgpCleanup.getAndSet(autoAreaCatchSession()) == null) {
+            // The VGP monitor is held here. Let the UI owner acquire the manager monitor later.
+            main.post(Control::releaseVgpOverrides);
+        }
+    }
+    private static void releaseVgpOverrides() {
+        synchronized (AutomationManager.class) {
+            Object session = pendingVgpCleanup.getAndSet(null);
+            if (session != null && session == autoAreaCatchSession() && !vgpEnabled) {
+                AutomationManager.releaseTemporaryOverrides();
+            }
+        }
+    }
     // A running AM preset supplies its own start/stop control even when the standalone button is hidden.
     private static boolean vgpControlAvailable(){return vgpOverlay || AutomationManager.presetActive();}
     public static boolean vgpEnabled(){guardVgpCooldown();return vgpControlAvailable() && vgpEnabled;}
@@ -777,6 +793,8 @@ public final class Control {
         () -> catchPreview() && mapCatchFeedbackEnabled() && hostLive(), () -> false,
         detail -> event("map-throw-toast",detail));
     private static final Object stateLock = new Object();
+    // Serializes explicit settings file operations across the unlocked runtime reset during import.
+    private static final Object settingsTransaction = new Object();
     private static final Object logLock = new Object();
     private static AtomicFile stateFile, settingsFile;
     private static String lastSaved;
@@ -792,6 +810,7 @@ public final class Control {
         Thread thread = new Thread(task, "pgrazor-settings-writer"); thread.setDaemon(true); thread.start();
     };
     private static SettingsWriter settingsWriter;
+    private static boolean importingSettings, settingsSaveDeferred; // guarded by stateLock
     // Explicit export/import block until durable; a shorter bound keeps a background flush from stalling.
     private static final long SETTINGS_FLUSH_MS = 5000, SETTINGS_BACKGROUND_FLUSH_MS = 1000;
     public static void embedded(String status) {
@@ -2393,48 +2412,64 @@ public final class Control {
     }
     /** Constructed preference snapshot only: no account stores, saved places or location state. */
     static Properties diagnosticSettings() {
-        synchronized(stateLock) {
-            Properties result=settingsSnapshot();
-            result.remove("itemCatalog"); // Derived inventory catalog, not a user preference.
-            result.remove("researchCatalog");
-            result.remove("researchCatalogFormat");
-            return result;
+        synchronized(settingsTransaction) {
+            synchronized(stateLock) {
+                Properties result=settingsSnapshot();
+                result.remove("itemCatalog"); // Derived inventory catalog, not a user preference.
+                result.remove("researchCatalog");
+                result.remove("researchCatalogFormat");
+                return result;
+            }
         }
     }
     static Properties exportSettings() throws IOException {
-        synchronized(stateLock) {
-            if(settingsFile==null)throw new IOException("Settings are not ready");
-            // Persist the live snapshot and wait for it so the read reflects current choices; a failed
-            // write surfaces synchronously here rather than silently returning stale settings.
-            settingsWriter.submit(settingsSnapshot());
-            settingsWriter.flush(SETTINGS_FLUSH_MS);
-            Properties p=new Properties();
-            try(FileInputStream in=settingsFile.openRead()){p.load(in);}
-            return p;
+        synchronized(settingsTransaction) {
+            synchronized(stateLock) { return exportSettingsLocked(); }
         }
     }
+    private static Properties exportSettingsLocked() throws IOException {
+        if(settingsFile==null)throw new IOException("Settings are not ready");
+        // A failed write surfaces synchronously instead of returning a stale snapshot.
+        settingsWriter.submit(settingsSnapshot());
+        settingsWriter.flush(SETTINGS_FLUSH_MS);
+        Properties p=new Properties();
+        try(FileInputStream in=settingsFile.openRead()){p.load(in);}
+        return p;
+    }
     static void importSettings(Application app,Properties incoming,double speed) throws IOException {
-        synchronized(stateLock) {
-            // exportSettings drained every queued write; holding stateLock blocks new submissions, so the
-            // atomic replacement below cannot race the background writer for this destination.
-            Properties merged=exportSettings();merged.putAll(incoming);
-            if(incoming.containsKey("autoBerry")&&!incoming.containsKey("berryPriority"))merged.remove("berryPriority");
-            // A backup from before costume had its own option carries it inside "event / costume".
-            if(incoming.containsKey("transferProtect")&&!incoming.containsKey("transferProtectSplit"))merged.remove("transferProtectSplit");
-            if(incoming.containsKey("transferProtect")&&!incoming.containsKey("transferProtectShadow"))merged.remove("transferProtectShadow");
-            if(incoming.containsKey("transferProtect")&&!incoming.containsKey("transferProtectMax"))merged.remove("transferProtectMax");
-            VgpTriggerPreferences.prepareImport(incoming,merged);
-            FileOutputStream out=null;
-            try{out=settingsFile.startWrite();merged.store(out,"PGRazor settings");settingsFile.finishWrite(out);out=null;}
-            finally{if(out!=null)settingsFile.failWrite(out);}
-            loadSettings(app); // Restores preferences and explicitly leaves VGP off.
-            engine.stop();engine.speed(speed);mapTapEpoch++;restoreRuntime("settings-import");saveState(); // Keep current coordinates; never resume a route.
+        synchronized(settingsTransaction) {
+            synchronized(stateLock) {
+                // Drain the writer before replacing its target. Defer saves until live state is reloaded.
+                Properties merged=exportSettingsLocked();merged.putAll(incoming);
+                if(incoming.containsKey("autoBerry")&&!incoming.containsKey("berryPriority"))merged.remove("berryPriority");
+                // A backup from before costume had its own option carries it inside "event / costume".
+                if(incoming.containsKey("transferProtect")&&!incoming.containsKey("transferProtectSplit"))merged.remove("transferProtectSplit");
+                if(incoming.containsKey("transferProtect")&&!incoming.containsKey("transferProtectShadow"))merged.remove("transferProtectShadow");
+                if(incoming.containsKey("transferProtect")&&!incoming.containsKey("transferProtectMax"))merged.remove("transferProtectMax");
+                VgpTriggerPreferences.prepareImport(incoming,merged);
+                writeSettings(settingsFile,merged);
+                importingSettings=true;
+            }
+            try {
+                // Reset and restore can enter the manager, which can itself call saveSettings/saveState.
+                loadSettings(app);
+                engine.stop();engine.speed(speed);mapTapEpoch++;restoreRuntime("settings-import");saveState();
+            } finally {
+                boolean saveDeferred;
+                synchronized(stateLock) {
+                    importingSettings=false;
+                    saveDeferred=settingsSaveDeferred;
+                    settingsSaveDeferred=false;
+                }
+                if(saveDeferred)saveSettings();
+            }
         }
     }
     // Capture current preferences under stateLock; serialization and AtomicFile IO run off the main thread.
     static void saveSettings() {
         synchronized(stateLock) {
             if(settingsFile==null)return;
+            if(importingSettings){settingsSaveDeferred=true;return;}
             settingsWriter.submit(settingsSnapshot());
         }
         if (AccountProfiles.globalAm() && !AccountProfiles.globalSettings()) {
@@ -2537,14 +2572,16 @@ public final class Control {
      * settings in use, and later saves stop going to the deleted account's folder.
      */
     static void retargetSettings(File file) throws IOException {
-        synchronized(stateLock) {
-            if(settingsFile==null)throw new IOException("Settings are not ready");
-            settingsWriter.flush(SETTINGS_FLUSH_MS);
-            final AtomicFile next=new AtomicFile(file);
-            writeSettings(next,settingsSnapshot());
-            settingsFile=next;
-            settingsWriter=new SettingsWriter(settingsIo,snapshot->writeSettings(next,snapshot),
-                                              error->event("settings-save-error",error.toString()));
+        synchronized(settingsTransaction) {
+            synchronized(stateLock) {
+                if(settingsFile==null)throw new IOException("Settings are not ready");
+                settingsWriter.flush(SETTINGS_FLUSH_MS);
+                final AtomicFile next=new AtomicFile(file);
+                writeSettings(next,settingsSnapshot());
+                settingsFile=next;
+                settingsWriter=new SettingsWriter(settingsIo,snapshot->writeSettings(next,snapshot),
+                                                  error->event("settings-save-error",error.toString()));
+            }
         }
     }
     /**

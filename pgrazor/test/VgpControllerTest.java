@@ -15,6 +15,40 @@ public final class VgpControllerTest {
     private static boolean logged(String kind,String detail) {
         return android.util.Log.lines.stream().anyMatch(line->line.contains("["+kind+"] "+detail));
     }
+    private static void verifyExpiryDuringManagerTransition() throws Exception {
+        Cooldown.remaining=0;
+        Control.setVgpTimerMinutes(15);
+        Control.setVgpEnabled(true);
+        AutomationManager.setActive(true);
+        AutomationManager.setRuntimeAutoAreaCatchOverrideM(23);
+        android.os.SystemClock.now+=15*60_000L;
+
+        java.util.concurrent.FutureTask<Boolean> read=new java.util.concurrent.FutureTask<>(Control::vgpEnabled);
+        Thread transport=new Thread(read,"test-vgp-transport");
+        transport.setDaemon(true);
+        synchronized(AutomationManager.class) {
+            transport.start();
+            check(!read.get(2,java.util.concurrent.TimeUnit.SECONDS), "Timer must turn VGP off while the manager monitor is held");
+            check(Control.vgpStatus().equals("Timer ended; tap Autopilot to start"), "Expiry publishes its off reason immediately");
+        }
+        android.os.Handler.drain();
+        check(AutomationManager.runtimeAutoAreaCatchOverrideM()==null, "Off-session cleanup releases overrides");
+
+        Control.setVgpEnabled(true);
+        Control.setVgpEnabled(false);
+        Control.setVgpEnabled(true);
+        AutomationManager.setRuntimeAutoAreaCatchOverrideM(31);
+        android.os.Handler.drain();
+        check(AutomationManager.runtimeAutoAreaCatchOverrideM()==31, "Queued cleanup cannot clear a replacement enable's override");
+
+        Control.setVgpEnabled(false);
+        AutomationManager.setActive(false);
+        AutomationManager.setActive(true);
+        AutomationManager.setRuntimeAutoAreaCatchOverrideM(17);
+        android.os.Handler.drain();
+        check(AutomationManager.runtimeAutoAreaCatchOverrideM()==17, "Queued cleanup cannot clear a replacement manager session's override");
+        AutomationManager.setActive(false);
+    }
     public static void main(String[] args) throws Exception {
         // Overlay off: the feature cannot be active regardless of an enable request.
         check(!Control.vgpOverlay() && !Control.vgpEnabled(),"Default overlay/active off");
@@ -163,6 +197,7 @@ public final class VgpControllerTest {
         Control.setVgpStopOnCooldown(true); Cooldown.remaining=5000;
         check(!Control.vgpAllowed() && !Control.vgpEnabled(),"Cooldown revokes permission and active state");
 
+        verifyExpiryDuringManagerTransition();
         AutomationManager.setRequireBoostsForCatchAndClaim(true);
         System.out.println("PASS: real Control VGP enable, cooldown refusal/trip, no auto-resume, background off, overlay off, marker bounds");
     }

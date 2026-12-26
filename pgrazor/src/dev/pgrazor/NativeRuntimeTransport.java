@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit;
  *
  * <p>No JSON, no JS interpreter and no file are involved. Construction is inert: it resolves every Control
  * signature once and allocates nothing native, with no timer, no Control invocation and no exchange. Call
- * {@link #start()} once to begin a single daemon ticking every 50 ms. The native method is bound by the
+ * {@link #start()} once to begin the 50 ms exchange loop and the independent health poll. The native method is bound by the
  * library with {@code RegisterNatives} from {@code JNI_OnLoad}; this class only declares it, so there is no
  * name-mangled JNI export. Tests inject a pure-Java {@link Exchange} through {@link #createForTest} and never
  * touch the native library.
@@ -115,6 +115,9 @@ public final class NativeRuntimeTransport {
     private final RuntimeHealth runtimeHealth=new RuntimeHealth();
     private long lastNativeHealthNanos;
     private boolean nativeHealthStarted, nativeHealthUnavailable;
+    private volatile Boolean nativeHealthForeground;
+    private volatile HealthObservation nativeHealthObservation;
+    private HealthObservation appliedNativeHealth;
     // Event-frame replay/restart guards. The native drain stamps every frame with the session generation and
     // the base seq of its first event. We latch the generation once and reject any later change (a native
     // restart without revival), and we require each non-empty batch to carry the next contiguous seq so a
@@ -122,9 +125,16 @@ public final class NativeRuntimeTransport {
     private long lastGeneration;
     private boolean generationLatched;
     private long lastEventSeq;
-    private boolean stopped, ticking, started, ownsLifecycle;
+    private volatile boolean stopped;
+    private boolean ticking, started, ownsLifecycle;
     private ScheduledExecutorService executor;
-    private ScheduledFuture<?> scheduled;
+    private ScheduledFuture<?> scheduled, healthScheduled;
+
+    private static final class HealthObservation {
+        final String state;
+        final long pulseAgeMs;
+        HealthObservation(String state,long pulseAgeMs){this.state=state;this.pulseAgeMs=pulseAgeMs;}
+    }
 
     private NativeRuntimeTransport(Exchange exchange) throws Exception {
         if (exchange == null) throw invalid();
@@ -222,13 +232,17 @@ public final class NativeRuntimeTransport {
         started = true;
         try {
             ensureBuffers();
-            executor = Executors.newSingleThreadScheduledExecutor(task -> {
+            executor = Executors.newScheduledThreadPool(2, task -> {
                 Thread thread = new Thread(task, "PGRazor-NativeRuntimeTransport");
                 thread.setDaemon(true);
                 return thread;
             });
             scheduled = executor.scheduleWithFixedDelay(this::tick, 0, 50, TimeUnit.MILLISECONDS);
-        } catch (Exception error) { fail("timer-start", error); }
+        } catch (Exception error) { fail("timer-start", error); return; }
+        // A native producer can hold the transport lock while the exchange waits for it.
+        // Health only reads atomics and must be able to run during that wait.
+        try { healthScheduled=executor.scheduleWithFixedDelay(this::reportNativeHealth,0,5,TimeUnit.SECONDS); }
+        catch (RuntimeException ignored) { /* Successful ticks can still report health. */ }
     }
 
     /** Called only after compiled Location and DEX bridges are ready. */
@@ -241,6 +255,7 @@ public final class NativeRuntimeTransport {
 
     private void cancelTimer() {
         if (scheduled != null) { scheduled.cancel(false); scheduled = null; }
+        if (healthScheduled != null) { healthScheduled.cancel(false); healthScheduled = null; }
         if (executor != null) { executor.shutdown(); executor = null; }
     }
 
@@ -261,6 +276,7 @@ public final class NativeRuntimeTransport {
             diagnosticStage="snapshot";
             buildSnapshot();
             if (stopped) return;
+            nativeHealthForeground=snapshotBuffer.get(OFF_BOOLS)!=0;
             diagnosticStage="native-exchange";diagnosticMethod="none";
             int written = exchange.exchange(snapshotBuffer, snapshotBuffer.limit(), eventBuffer);
             nativeStatus=written<0?written:0;
@@ -284,7 +300,12 @@ public final class NativeRuntimeTransport {
 
     // This is Java transport health, not proof of an installed or executing gameplay hook.
     private void reportHealth() {
-        reportNativeHealth();
+        if(healthScheduled==null)reportNativeHealth();
+        HealthObservation health=nativeHealthObservation;
+        if(health!=null&&health!=appliedNativeHealth){
+            Control.observeNativeHealth(health.state,health.pulseAgeMs);
+            appliedNativeHealth=health;
+        }
         int bits=0;
         for(int i=0;i<HEALTH_FIELDS.length;i++)if(snapshotBuffer.get(OFF_BOOLS+HEALTH_FIELDS[i])!=0)bits|=1<<i;
         long now=System.nanoTime();
@@ -303,13 +324,15 @@ public final class NativeRuntimeTransport {
     }
 
     private void reportNativeHealth() {
-        if(nativeHealthUnavailable)return;
+        Boolean foreground=nativeHealthForeground;
+        if(stopped||foreground==null||nativeHealthUnavailable)return;
         long now=System.nanoTime();
         if(nativeHealthStarted&&now-lastNativeHealthNanos<5_000_000_000L)return;
         nativeHealthStarted=true;lastNativeHealthNanos=now;
         try {
-            String report=runtimeHealth.sample(now/1_000_000L,snapshotBuffer.get(OFF_BOOLS)!=0,exchange.health());
-            Control.observeNativeHealth(runtimeHealth.state(),runtimeHealth.pulseAgeMs());
+            String report=runtimeHealth.sample(now/1_000_000L,foreground,exchange.health());
+            if(stopped)return;
+            nativeHealthObservation=new HealthObservation(runtimeHealth.state(),runtimeHealth.pulseAgeMs());
             if(report!=null)eventAction.invoke(null,"native-runtime-health",report);
         }catch(Throwable failure){
             // Optional observation cannot revoke gameplay. Log once if the diagnostic seam is unavailable.
@@ -546,6 +569,7 @@ public final class NativeRuntimeTransport {
     private static final class NativeExchange implements Exchange {
         private final int leaseMs, maxEvents, maxStringBytes, queueBudget;
         private long handle;
+        private boolean legacyHealth;
         NativeExchange(int leaseMs, int maxEvents, int maxStringBytes, int queueBudget) {
             this.leaseMs = leaseMs; this.maxEvents = maxEvents;
             this.maxStringBytes = maxStringBytes; this.queueBudget = queueBudget;
@@ -555,6 +579,12 @@ public final class NativeRuntimeTransport {
             return nativeExchange(handle, snapshot, length, events, events.capacity());
         }
         public void stop() { if (handle != 0) nativeStop(handle); }
-        public long[] health(){return NativeCore.runtimeHealth();}
+        public long[] health(){
+            if(!legacyHealth){
+                try{return NativeCore.runtimeHealthWithStages();}
+                catch(UnsatisfiedLinkError absent){legacyHealth=true;}
+            }
+            return NativeCore.runtimeHealth();
+        }
     }
 }

@@ -121,17 +121,28 @@ public final class OverlayDragTest {
         drag.onTouch(handle, event(MotionEvent.ACTION_UP, 160, 260));
         check(handle.clicks == 2, "up after cancel must not fire click");
 
-        // 8. Non-opt-in OverlayDrag never schedules long press even if view reports isLongClickable.
+        // 8. The screenshot-style long press fires once and suppresses the tap on release.
         View other = new View(ctx);
         other.width = 54;
         other.height = 54;
         other.setLongClickable(true);
         other.shown = true;
+        other.longClickResult = true;
         OverlayDrag otherDrag = OverlayDrag.attach(parent, other, "other");
         otherDrag.onTouch(other, event(MotionEvent.ACTION_DOWN, 10, 10));
-        check(other.delayed == null, "non-opt-in drag must not schedule long press");
+        check(other.delayed != null, "one-shot long press scheduled");
+        other.fireDelayed();
+        check(other.longClicks == 1 && other.delayed == null, "one-shot long press does not repeat");
+        otherDrag.onTouch(other, event(MotionEvent.ACTION_UP, 10, 10));
+        check(other.clicks == 0, "one-shot long press suppresses tap");
 
+        drag.onTouch(handle, event(MotionEvent.ACTION_DOWN, 160, 260));
+        handle.fireDelayed();
+        Runnable queuedBeforeDetach = handle.delayed;
+        check(queuedBeforeDetach != null, "mid-hold repeat scheduled before detach");
         drag.detach();
+        queuedBeforeDetach.run();
+        check(handle.delayed == null && handle.longClicks == 6, "detach cancels repeat and ignores late callback");
         otherDrag.detach();
         check(handle.touchListener == null, "detach clears touch listener");
 

@@ -6,9 +6,8 @@
 // diagnostic through the transport event queue EVEN THOUGH the scheduler never
 // pulses -- the path that previously latched `fault` and returned silently.
 //
-// Every dependency is a local stub, so this runs with no device, no real core,
-// no Dobby. Gameplay host tables are never called (configure() touches only
-// bootstrap/transport/scheduler); only the scheduler is forced to fail.
+// Also checks the real pulse callback's stage markers during and after a tick.
+// Every dependency is a local stub, so this runs without a device, core or Dobby.
 #include "runtime_host.h"
 #include "shared_host.h"
 #include "quickball_host.h"
@@ -31,6 +30,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 #include <unistd.h>
 
@@ -39,6 +39,7 @@ namespace diagfix {
 std::vector<std::pair<std::string,std::string>> events;
 int g_install_rc = PGR_US_HOOK_FAILED;          // -3: Dobby patch on runtime_invoke failed
 int g_transport_fault = 0, g_transport_fresh = 1; // make the pre-scheduler gates pass
+uint64_t g_active_generation=0;
 int token, dummy_exec, dummy_invoke, dummy_convert;
 void *thread_current_stub(){ return &token; }
 
@@ -81,7 +82,7 @@ PgrBootApi boot{PGR_BOOT_API_VERSION,sizeof(PgrBootApi),bt_probe,bt_snapshot};
 int sc_install(const PgrUnitySchedulerConfig*){ return g_install_rc; }
 uint64_t sc_activate(){ return 1; }
 int sc_revoke(uint64_t){ return PGR_US_OK; }
-int sc_valid(uint64_t){ return 0; }         // never a live generation: no pulse can run
+int sc_valid(uint64_t gen){ return gen&&gen==g_active_generation; }
 int sc_snapshot(PgrUnitySchedulerSnapshot *o){ if(o)*o={}; return PGR_US_OK; }
 uint64_t sc_exec_gen(uint64_t){ return 0; }
 int sc_diag(PgrUnitySchedulerDiag *o){
@@ -122,9 +123,21 @@ const void *host_stub(uint32_t){ return &g_unused; }
 #define pgrazor_encounter_host_api    diagfix::host_stub
 #include "runtime_host.cpp"
 
-// Collector boundary: never exercised (no pulse). Present for linkage only.
+// Hold the owner in the collector until a separate reader samples its progress.
 void pgr_event_collector_location(double,double,uint64_t){}
-int pgr_event_collector_tick(bool,uint64_t){ return 0; }
+int pgr_event_collector_tick(bool,uint64_t tid){
+  std::thread reader([tid]{
+    assert(uint64_t(gettid())!=tid);
+    const auto *host=static_cast<const PgrRuntimeHostApi*>(pgrazor_runtime_host_api(1));
+    PgrRuntimeHostSample s{};
+    assert(host->sample(&s)==0&&s.owner_tid==tid&&s.pulses==1);
+    const auto stage=pgr_runtime_host_pulse_progress();
+    assert(stage.entered_pulse==1&&stage.entered_stage==PGR_RTH_STAGE_COLLECTOR);
+    assert(stage.completed_pulse==1&&stage.completed_stage==PGR_RTH_STAGE_SETUP);
+  });
+  reader.join();
+  return 0;
+}
 void pgr_event_collector_stop(){}
 PgrEventCollectorState pgr_event_collector_state(){ return {}; }
 
@@ -132,6 +145,25 @@ namespace {
 bool has(const std::string &hay,const char *needle){ return hay.find(needle)!=std::string::npos; }
 unsigned startup_events(){
   unsigned c=0; for(auto &e:diagfix::events) if(e.first=="native-runtime-start") ++c; return c;
+}
+
+void check_pulse_stages(){
+  const auto before=pgr_runtime_host_pulse_progress();
+  assert(!before.entered_pulse&&!before.completed_pulse);
+  assert(before.entered_stage==PGR_RTH_STAGE_NONE&&before.completed_stage==PGR_RTH_STAGE_NONE);
+
+  // Drive the real callback with stub scheduler ownership and no configured leaf hosts.
+  binding.runtime.thread_current=reinterpret_cast<void*>(&diagfix::thread_current_stub);
+  const int32_t tid=gettid();
+  owner=tid;
+  generation=diagfix::g_active_generation=1;
+  stopping=true;
+  const PgrUnityPulse frame{1,1,tid,0};
+  pulse(nullptr,&frame);
+
+  const auto after=pgr_runtime_host_pulse_progress();
+  assert(after.entered_pulse==1&&after.completed_pulse==1);
+  assert(after.entered_stage==PGR_RTH_STAGE_PULSE_END&&after.completed_stage==PGR_RTH_STAGE_PULSE_END);
 }
 }
 
@@ -167,6 +199,7 @@ int main(){
   assert(host->configure(&cfg)==PGR_US_HOOK_FAILED);
   assert(startup_events()==1);
 
-  std::puts("PASS feature70 startup diagnostics: scheduler hook -3 delivered through transport without a pulse, method/hook identity, latched-fault dedup");
+  check_pulse_stages();
+  std::puts("PASS feature70 diagnostics: startup fault delivery and dedup, independent in-pulse sampling, pulse completion");
   return 0;
 }

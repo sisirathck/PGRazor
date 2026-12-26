@@ -3,9 +3,69 @@ package dev.pgrazor;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadInfo;
+import java.util.Properties;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 
 /** A failed pending save must never make reload replace live choices with an older disk snapshot. */
 public final class ControlSettingsReloadTest {
+    private static void verifyImportDuringManagerSave(android.app.Application app) throws Exception {
+        CountDownLatch managerLocked = new CountDownLatch(1);
+        CountDownLatch allowSave = new CountDownLatch(1);
+        FutureTask<Void> save = new FutureTask<>(() -> {
+            synchronized (AutomationManager.class) {
+                managerLocked.countDown();
+                if (!allowSave.await(2, TimeUnit.SECONDS)) throw new AssertionError("Import did not reach manager reset");
+                AutomationManager.setAutoAreaCatchRadiusM(27);
+            }
+            return null;
+        });
+        Thread manager = new Thread(save, "test-manager-save");
+        manager.setDaemon(true);
+        FutureTask<Void> restore = new FutureTask<>(() -> {
+            Properties incoming = new Properties();
+            incoming.setProperty(AutomationManagerPreferences.KEY_AUTO_AREA_CATCH_M, "39");
+            Control.importSettings(app, incoming, 9.3);
+            return null;
+        });
+        Thread importer = new Thread(restore, "test-settings-import");
+        importer.setDaemon(true);
+
+        manager.start();
+        try {
+            if (!managerLocked.await(2, TimeUnit.SECONDS)) throw new AssertionError("Manager did not enter monitor");
+            importer.start();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            ThreadInfo blocked;
+            do {
+                blocked = ManagementFactory.getThreadMXBean().getThreadInfo(importer.getId());
+                if (blocked != null && blocked.getLockOwnerId() == manager.getId()) break;
+                Thread.yield();
+            } while (System.nanoTime() < deadline && !restore.isDone());
+            if (blocked == null || blocked.getLockOwnerId() != manager.getId()) {
+                if (restore.isDone()) restore.get();
+                throw new AssertionError("Import did not reach the manager reset while the monitor was held");
+            }
+        } finally {
+            allowSave.countDown();
+        }
+        save.get(2, TimeUnit.SECONDS);
+        restore.get(2, TimeUnit.SECONDS);
+        Control.flushSettings(5000);
+
+        Properties saved = new Properties();
+        try (java.io.FileInputStream in = new java.io.FileInputStream(new java.io.File(app.getFilesDir(), "pgrazor-settings-v1.properties"))) {
+            saved.load(in);
+        }
+        if (AutomationManager.savedAutoAreaCatchRadiusM() != 39
+                || !"39".equals(saved.getProperty(AutomationManagerPreferences.KEY_AUTO_AREA_CATCH_M))) {
+            throw new AssertionError("A save during reload must preserve the imported setting in memory and on disk");
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         android.app.Application app=new android.app.Application() {
             public java.io.File getFilesDir(){return new java.io.File(args[0]);}
@@ -132,6 +192,7 @@ public final class ControlSettingsReloadTest {
             load.invoke(null,app);
             if(!Control.darkTheme())throw new AssertionError("Failed save allowed stale settings reload");
         } finally { writer.set(null,original); }
+        verifyImportDuringManagerSave(app);
         System.out.println("PASS: export/import ordering, migration, evolve-transfer corrupt-config fail-safe and failed-save reload isolation");
     }
 }

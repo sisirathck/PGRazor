@@ -3,6 +3,8 @@ package dev.pgrazor;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Host-side fixture for {@link NativeRuntimeTransport}. It drives the real class through an injected pure-Java
@@ -341,11 +343,40 @@ public final class NativeRuntimeTransportTest {
         t.tick();
         require(t.isStopped() && Control.disconnects == 2);
 
+        checkHealthWhileExchangeBlocked();
         System.out.println("PASS NativeRuntimeTransport: inert factory, typed binary snapshot (bool/int/NaN-coord/"
             + "pulse/command-pair), valid batch dispatch + no replay, exact 64-bit scalars (incl. Long.MAX_VALUE), "
             + "type/domain/arity rejection, malformed-frame + negative-status fault, reentry guard, stop during "
             + "dispatch, snapshot shape, Java-owned start/stop cadence, event-frame generation-mismatch + "
-            + "replay-seq fault, strict UTF-8 encode fault");
+            + "replay-seq fault, strict UTF-8 encode fault, independent health poll");
+    }
+
+    private static void checkHealthWhileExchangeBlocked() throws Exception {
+        Control.reset();
+        CountDownLatch insideExchange=new CountDownLatch(1);
+        CountDownLatch releaseExchange=new CountDownLatch(1);
+        CountDownLatch healthSampled=new CountDownLatch(1);
+        Fake delegate=new Fake();
+        NativeRuntimeTransport transport=NativeRuntimeTransport.createForTest(new NativeRuntimeTransport.Exchange(){
+            public int exchange(ByteBuffer snapshot,int length,ByteBuffer events) throws Exception {
+                insideExchange.countDown();
+                require(releaseExchange.await(10,TimeUnit.SECONDS));
+                return delegate.exchange(snapshot,length,events);
+            }
+            public long[] health(){
+                if(insideExchange.getCount()==0&&releaseExchange.getCount()==1)healthSampled.countDown();
+                return new long[]{1,0,0,1,1,2589,0,1,2,1,1};
+            }
+            public void stop(){delegate.stop();}
+        });
+        transport.start();
+        try {
+            require(insideExchange.await(2,TimeUnit.SECONDS));
+            require(healthSampled.await(8,TimeUnit.SECONDS));
+        } finally {
+            releaseExchange.countDown();
+            transport.stop();
+        }
     }
 
     private static void requireFault(int opcode, long[] scalars, String[] strings) throws Exception {

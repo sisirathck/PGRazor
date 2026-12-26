@@ -35,3 +35,18 @@ static_assert(sizeof(PgrRuntimeHostStatus)==24,"runtime manager host status");
 static_assert(sizeof(PgrRuntimeHostSample)==344,"runtime manager sample");
 static_assert(sizeof(PgrRuntimeHostApi)==32,"runtime manager API");
 extern "C" const void *pgrazor_runtime_host_api(uint32_t version);
+
+// Internal health diagnostics. Host stages use their existing feature IDs (58, 60–69, 71).
+enum PgrRuntimeHostPulseStage : uint32_t {
+ PGR_RTH_STAGE_NONE=0,
+ PGR_RTH_STAGE_SETUP=1,
+ PGR_RTH_STAGE_COLLECTOR=2,
+ PGR_RTH_STAGE_HOOK_REPORT=3,
+ PGR_RTH_STAGE_PERF_FLUSH=4,
+ PGR_RTH_STAGE_PULSE_END=5
+};
+struct PgrRuntimeHostPulseProgress {
+ uint64_t entered_pulse,completed_pulse;
+ uint32_t entered_stage,completed_stage;
+};
+PgrRuntimeHostPulseProgress pgr_runtime_host_pulse_progress();

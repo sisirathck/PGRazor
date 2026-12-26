@@ -105,7 +105,6 @@ public final class OverlayDrag implements View.OnTouchListener {
             }
             return true;
         }
-        if(longPressed)return true;
         if(!dragging)return true;
         if(action==MotionEvent.ACTION_CANCEL||e.getPointerCount()!=1||e.getPointerId(0)!=pointer){
             endGesture();

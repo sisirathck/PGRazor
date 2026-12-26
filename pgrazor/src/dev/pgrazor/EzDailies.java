@@ -360,6 +360,7 @@ public final class EzDailies {
     public static void tick(boolean manual) {
         saveProgress();
         Step step; boolean begin;
+        String completed = null;
         synchronized (LOCK) {
             if (!running) return;
             if (current < 0) {
@@ -374,25 +375,31 @@ public final class EzDailies {
                     }
                     managerFinished = bad.length() == 0;
                     running = false; statusDay = today(); message = bad.length() == 0 ? "Done" : "Done; didn't finish: " + bad;
-                    Control.saveSettings(); Control.event("ez-dailies-session", message); return;
+                    completed = message;
+                } else {
+                    queue &= ~(1 << next); current = next; started = false; since = SystemClock.elapsedRealtime();
+                    Step s = Step.values()[next];
+                    message = s.label + ": starting";
+                    String day = today();
+                    // A buddy cycle spends the game's daily buddy swaps, so a second run waits for tomorrow too.
+                    if (!again && (managerOwner != null || s == Step.GIFTS || s == Step.ROUTE || s == Step.LEADER || (s == Step.BUDDY && buddyCycle)) && progress.isDone(AccountProfiles.currentId(), day, s.bit())) { record(s, "Done earlier today", day); current = -1; return; }
+                    if ((s == Step.ROUTE || s == Step.INCENSE) && !Control.desiredEnabled()) { record(s, "Skipped: needs Location spoofing", day); current = -1; return; }
+                    incenseUntil = 0; incenseWalkStarted = false;
+                    if (s == Step.RAID) passWalk.begin(Control.engine);
                 }
-                queue &= ~(1 << next); current = next; started = false; since = SystemClock.elapsedRealtime();
-                Step s = Step.values()[next];
-                message = s.label + ": starting";
-                String day = today();
-                // A buddy cycle spends the game's daily buddy swaps, so a second run waits for tomorrow too.
-                if (!again && (managerOwner != null || s == Step.GIFTS || s == Step.ROUTE || s == Step.LEADER || (s == Step.BUDDY && buddyCycle)) && progress.isDone(AccountProfiles.currentId(), day, s.bit())) { record(s, "Done earlier today", day); current = -1; return; }
-                if ((s == Step.ROUTE || s == Step.INCENSE) && !Control.desiredEnabled()) { record(s, "Skipped: needs Location spoofing", day); current = -1; return; }
-                incenseUntil = 0; incenseWalkStarted = false;
-                if (s == Step.RAID) passWalk.begin(Control.engine);
             }
-            step = Step.values()[current]; begin = !started;
+            step = running ? Step.values()[current] : null; begin = !started;
             if (step == Step.INCENSE && incenseUntil > 0) begin = !incenseWalkStarted;
-            else if (step.nativeStep != 0 && !(step == Step.RAID && passWalk.pending())) {
+            else if (step != null && step.nativeStep != 0 && !(step == Step.RAID && passWalk.pending())) {
                 started = true;
                 if (SystemClock.elapsedRealtime() - since > (step == Step.LEADER ? LEADER_LIMIT_MS : NATIVE_LIMIT_MS)) finishStep(step, "Error: no answer from the game", false);
                 return;
             }
+        }
+        if (completed != null) {
+            Control.saveSettings();
+            Control.event("ez-dailies-session", completed);
+            return;
         }
         // Java-side steps run outside LOCK: they call into other automations' locks.
         if (step == Step.GIFTS) tickGifts(begin);

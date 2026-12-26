@@ -27,6 +27,9 @@ public final class NativeCore {
     /** Atomic runtime counters only; safe off the Unity thread, never invokes game methods. */
     public static native long[] runtimeHealth();
 
+    /** Same counters followed by entered pulse/stage and completed pulse/stage. */
+    static native long[] runtimeHealthWithStages();
+
     /** Stores a finger-down time (uptimeMillis) in one atomic; never invokes game methods. */
     private static native void touchDown(long uptimeMs);
 

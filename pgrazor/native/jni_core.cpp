@@ -40,16 +40,26 @@ jint JNICALL jni_runtime_start(JNIEnv *,jclass,jint exclusive_owner){
 }
 
 // Read-only atomic host counters; no IL2CPP/managed calls from Java's transport thread.
-jlongArray JNICALL jni_runtime_health(JNIEnv *env,jclass){
+jlongArray runtime_health(JNIEnv *env,bool with_stages){
     const auto *api=static_cast<const PgrRuntimeHostApi *>(pgrazor_runtime_host_api(1));
     PgrRuntimeHostSample sample{};
     if(!api||api->sample(&sample))return nullptr;
-    const jlong values[]={jlong(sample.installed),jlong(sample.stopping),jlong(sample.fault),
+    jlong values[11]={jlong(sample.installed),jlong(sample.stopping),jlong(sample.fault),
         jlong(sample.pulses),jlong(sample.generation),jlong(sample.owner_tid),jlong(sample.ready_mask)};
-    jlongArray result=env->NewLongArray(7);
-    if(result)env->SetLongArrayRegion(result,0,7,values);
+    if(with_stages){
+        const auto stage=pgr_runtime_host_pulse_progress();
+        values[7]=jlong(stage.entered_pulse);
+        values[8]=jlong(stage.entered_stage);
+        values[9]=jlong(stage.completed_pulse);
+        values[10]=jlong(stage.completed_stage);
+    }
+    const jsize length=with_stages?11:7;
+    jlongArray result=env->NewLongArray(length);
+    if(result)env->SetLongArrayRegion(result,0,length,values);
     return result;
 }
+jlongArray JNICALL jni_runtime_health(JNIEnv *env,jclass){return runtime_health(env,false);}
+jlongArray JNICALL jni_runtime_health_with_stages(JNIEnv *env,jclass){return runtime_health(env,true);}
 
 // Finger-down time (CLOCK_MONOTONIC ms, Android's uptimeMillis) of the player's latest touch, stored by Pad's
 // touch watcher before Unity sees the touch. Map catch reads it when the game reports the tap (on lift).
@@ -65,6 +75,10 @@ const JNINativeMethod kMethods[] = {
     {const_cast<char *>("runtimeStart"),const_cast<char *>("(I)I"),reinterpret_cast<void *>(&jni_runtime_start)},
     {const_cast<char *>("runtimeHealth"),const_cast<char *>("()[J"),reinterpret_cast<void *>(&jni_runtime_health)},
     {const_cast<char *>("touchDown"),const_cast<char *>("(J)V"),reinterpret_cast<void *>(&jni_touch_down)},
+};
+const JNINativeMethod kHealthWithStages = {
+    const_cast<char *>("runtimeHealthWithStages"),const_cast<char *>("()[J"),
+    reinterpret_cast<void *>(&jni_runtime_health_with_stages),
 };
 
 } // namespace
@@ -92,6 +106,13 @@ jint JNI_OnLoad(JavaVM *vm, void *) {
     if (env->RegisterNatives(clazz, kMethods,
                              static_cast<jint>(sizeof(kMethods) / sizeof(kMethods[0]))) != 0) {
         return JNI_ERR;
+    }
+
+    // Older controls declare only the seven-field health method.
+    if (env->GetStaticMethodID(clazz,kHealthWithStages.name,kHealthWithStages.signature)) {
+        if (env->RegisterNatives(clazz,&kHealthWithStages,1) != 0) return JNI_ERR;
+    } else {
+        env->ExceptionClear();
     }
 
     env->DeleteLocalRef(clazz);
