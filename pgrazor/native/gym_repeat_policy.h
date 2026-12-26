@@ -145,9 +145,11 @@ public:
     }
     // interrupted: the adapter found the game's own error dialog open when the battle closed with no
     // result. That is neither a loss nor the player leaving, so the same gym is entered again (bounded).
-    void on_scope_exit(uint64_t now, const Timing &t, bool interrupted = false) {
+    // defeated: the adapter observed the game's defeat/timeout screen (GymBattleDefeatGuiController),
+    // which can transition back to the map without setting AllPlayerPokemonFainted.
+    void on_scope_exit(uint64_t now, const Timing &t, bool interrupted = false, bool defeated = false) {
         if (state != ST_IN_ROUND) return;
-        if (last_fainted) { end_session(END_LOSS); return; }
+        if (last_fainted || defeated) { end_session(END_LOSS); return; }
         if (!last_complete) {
             if (!interrupted || recoveries >= t.max_recoveries) { end_session(END_MANUAL_CANCEL); return; }
             ++recoveries;

@@ -103,6 +103,7 @@ struct Event {
     bool     hostile = false;               // EV_ARM
     bool     victorious_terminal = false;   // EV_RESULTS
     bool     fainted = false;               // EV_RESULTS
+    bool     defeat_open = false;           // EV_SCOPE_EXIT
     uint64_t gym = 0;                       // EV_ARM / EV_SCOPE_ENTER identity hash
     uint64_t account = 0;                   // EV_ARM
     char     fort[48] = {0};                // EV_ARM FortId string
@@ -552,6 +553,30 @@ bool install() {
     return true;
 }
 
+// --- Game defeat / timeout screen --------------------------------------------------
+// Gym battles that hit the 100 s timer (or lose without AllPlayerPokemonFainted) open
+// GymBattleDefeatGuiController for several seconds before ScreenFlashGuiController closes
+// the battle scope without a Victory result. Track it during the round and on scope exit so
+// gym_repeat reports END_LOSS instead of END_MANUAL_CANCEL.
+bool g_defeat_seen = false;
+uint64_t g_defeat_scan = 0;
+bool defeat_screen_open() {
+    try {
+        if (!h(H_VGP_M_FIND_ALL)) return false;
+        void *defeat_class = cls("Niantic.Holoholo.Gym.Battle", "GymBattleDefeatGuiController");
+        Root type = type_object(defeat_class); void *args[] = {type.get()};
+        Root list(invoke(h(H_VGP_M_FIND_ALL), nullptr, args)); if (!list) return false;
+        const size_t n = fn<size_t(*)(void*)>(exp("array_length"))(list.get()); if (n > 32) return false;
+        for (size_t i = 0; i < n; ++i) {
+            Root candidate(*reinterpret_cast<void**>(static_cast<char*>(list.get()) + 32 + i * 8));
+            if (!candidate || klass(candidate.get()) != defeat_class || !alive(candidate.get())) continue;
+            if (call_bool0(candidate.get(), "get_IsFullyDismissed")) continue;
+            return true;
+        }
+    } catch (...) {}
+    return false;
+}
+
 // --- Game error dialog -------------------------------------------------------------
 // The game sometimes closes a gym battle with its own error dialog (GlobalErrorController). Found
 // when a round closes without a result; its text goes to the run log. Never throws: any doubt
@@ -593,16 +618,25 @@ void drain_events(uint64_t now, const Gate &g) {
                     if (policy.state == ST_ARMED) {
                         g_gym_fort_id.assign(e.fort);
                         g_account_hash = e.account;
+                        g_defeat_seen = false; g_defeat_scan = 0;
                         PgrRuntimeTransportSample snap{}; transport()->sample(&snap); g_generation = snap.generation;
                         ++g_sessions;
                     }
                 }
                 break;
-            case EV_SCOPE_ENTER:  policy.on_scope_enter(e.gym, now, timing); break;
+            case EV_SCOPE_ENTER:
+                policy.on_scope_enter(e.gym, now, timing);
+                if (policy.state == ST_IN_ROUND) { g_defeat_seen = false; g_defeat_scan = 0; }
+                break;
             case EV_SCOPE_EXIT: {
-                const bool interrupted = policy.state == ST_IN_ROUND && !policy.last_complete && !policy.last_fainted && capture_error_dialog();
-                policy.on_scope_exit(now, timing, interrupted);
+                const bool defeated = policy.state == ST_IN_ROUND && !policy.last_complete && !policy.last_fainted &&
+                                      (e.defeat_open || g_defeat_seen || defeat_screen_open());
+                const bool interrupted = !defeated && policy.state == ST_IN_ROUND && !policy.last_complete &&
+                                         !policy.last_fainted && capture_error_dialog();
+                if (defeated) status("Gym repeat: round lost or timed out");
+                policy.on_scope_exit(now, timing, interrupted, defeated);
                 if (interrupted) status(policy.armed() ? "Gym repeat: battle interrupted by a game error; re-entering" : "Gym repeat: battle interrupted by a game error again");
+                g_defeat_seen = false; g_defeat_scan = 0;
                 break;
             }
             case EV_RESULTS:      policy.on_results(e.victorious_terminal, e.fainted); break;
@@ -805,6 +839,7 @@ void report_end() {
     g_approach_root.reset();
     g_prep_root.reset();
     g_badge_root.reset();g_badge_sent=g_badge_retry=false;g_badge_scan=0;g_error_root.reset();g_error_sent=false;
+    g_defeat_seen=false;g_defeat_scan=0;
     clear_events();
     g_gym_fort_id.clear();
     g_account_hash = 0;
@@ -822,6 +857,7 @@ void end_session_local(EndReason r) {
     g_approach_root.reset();
     g_prep_root.reset();
     g_badge_root.reset();g_badge_sent=g_badge_retry=false;g_badge_scan=0;g_error_root.reset();g_error_sent=false;
+    g_defeat_seen=false;g_defeat_scan=0;
     clear_events();
     g_gym_fort_id.clear();
     g_account_hash = 0;
@@ -858,7 +894,9 @@ void api_observe_scope(int entered, uint64_t tid) {
         } catch (...) { e.gym = 0; }
         push_ev(e);
     } else {
-        Event e{}; e.type = EV_SCOPE_EXIT; push_ev(e);
+        Event e{}; e.type = EV_SCOPE_EXIT;
+        if (policy.armed()) e.defeat_open = g_defeat_seen || defeat_screen_open();
+        push_ev(e);
     }
 }
 void api_observe_leave(uint64_t tid) {
@@ -890,6 +928,13 @@ int api_tick(uint64_t proven_tid) {
         }
         policy.observe_map(visible, now);
         if (!policy.armed()) { cleanup_roots(); report_end(); clear_events(); return PGR_GR_OK; }
+        if (policy.state == ST_IN_ROUND && !g_defeat_seen && now >= g_defeat_scan) {
+            g_defeat_scan = now + 500;
+            if (defeat_screen_open()) {
+                g_defeat_seen = true;
+                status("Gym repeat: defeat/timeout screen observed");
+            }
+        }
 
         // Account binding: a confirmed different player id ends the session; a transient
         // resolution failure (id == 0) is ordinary world state and is left alone.
@@ -932,13 +977,13 @@ int api_tick(uint64_t proven_tid) {
         // re-arm. The existing combat hooks are untouched.
         g_last_end = END_ERROR;
         __android_log_print(ANDROID_LOG_WARN, "PGRazorGymRepeat", "session ended: %s", f.where);
-        g_approach_root.reset(); g_prep_root.reset(); g_badge_root.reset();g_badge_sent=g_badge_retry=false;g_badge_scan=0;g_error_root.reset();g_error_sent=false; clear_events();
+        g_approach_root.reset(); g_prep_root.reset(); g_badge_root.reset();g_badge_sent=g_badge_retry=false;g_badge_scan=0;g_error_root.reset();g_error_sent=false;g_defeat_seen=false;g_defeat_scan=0; clear_events();
         g_gym_fort_id.clear(); g_account_hash = 0;
         policy.reset();
     } catch (...) {
         // Unexpected fault: go inert without disturbing combat.
         g_faulted.store(true, std::memory_order_release);
-        g_approach_root.reset(); g_prep_root.reset(); g_badge_root.reset();g_badge_sent=g_badge_retry=false;g_badge_scan=0;g_error_root.reset();g_error_sent=false; clear_events(); policy.reset();
+        g_approach_root.reset(); g_prep_root.reset(); g_badge_root.reset();g_badge_sent=g_badge_retry=false;g_badge_scan=0;g_error_root.reset();g_error_sent=false;g_defeat_seen=false;g_defeat_scan=0; clear_events(); policy.reset();
     }
     return PGR_GR_OK;
 }

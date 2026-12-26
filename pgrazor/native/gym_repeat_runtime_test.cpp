@@ -62,8 +62,9 @@ int gym_heal_result=0, gym_heal_calls=0, baseline_calls=0;
 int click_calls = 0, battle_invoke_calls = 0, tapped_calls = 0;
 
 O *g_map, *g_container, *g_root_ctrl, *player, *approach_ui, *prep_ui, *button_ui, *mapgym, *fortobj;
-struct Array {char header[32]{}; void *items[1]{};} gym_array, badge_array;
+struct Array {char header[32]{}; void *items[1]{};} gym_array, badge_array, defeat_array;
 O *badge_ui; bool badge_present=false, badge_closed=true; int badge_dismissals=0;
+O *defeat_ui; bool defeat_present=false, defeat_closed=true;
 
 // Recorded hooks: code sentinel -> replacement.
 std::map<void *, void *> hooks;
@@ -122,9 +123,9 @@ void *fx_invoke(void *method, void *obj, void **args, void **ex) {
     if(n=="get_IsOpen"||n=="get_IsTopGui")return box_bool(static_cast<O*>(obj)->data["open"]!=0);
     if(n=="get_interactable")return box_bool(button_ready);
     if(n=="op_Implicit")return box_bool(args[0]!=nullptr);
-    if(n=="get_IsFullyDismissed")return box_bool(obj==badge_ui?badge_closed:false);
+    if(n=="get_IsFullyDismissed")return box_bool(obj==badge_ui?badge_closed:obj==defeat_ui?defeat_closed:false);
     if(n=="Dismiss"){assert(obj==badge_ui);++badge_dismissals;badge_ui->data["open"]=0;return nullptr;}
-    if(n=="find_all")return static_cast<K*>(args[0])->name=="Niantic.Holoholo.GymBadges.GymBadgeAwardGuiController"? &badge_array:&gym_array;
+    if(n=="find_all"){const std::string kn=static_cast<K*>(args[0])->name;return kn=="Niantic.Holoholo.GymBadges.GymBadgeAwardGuiController"?&badge_array:kn=="Niantic.Holoholo.Gym.Battle.GymBattleDefeatGuiController"?&defeat_array:&gym_array;}
     if(n=="fort")return fortobj;
     if(n=="OnBackButtonPressed"){++back_calls;hook_approach_back(obj,nullptr);static_cast<O*>(obj)->data["open"]=0;tr_map=1;return nullptr;}
     if(n=="OnTapped"){++tapped_calls;if(sync_screens){tr_map=0;approach_ui->data["open"]=!delay_open;hook_capture_root<HK_APPROACH_OPEN>(approach_ui,nullptr);}return nullptr;}
@@ -143,7 +144,7 @@ void *field_lookup(void *, const char *name) {
     if (n == "Enabled") t = "System.Boolean";
     if (n == "Latitude" || n == "Longitude") t = "System.Double";
     if (n == "RaidInfo") t = "Holoholo.Rpc.RaidInfoProto";
-    if(n=="dyka"||n=="dzdt")t="Niantic.Holoholo.Gym.IGymRootController";
+    if(n=="ebmv"||n=="easx")t="Niantic.Holoholo.Gym.IGymRootController";
     if(n=="battleButton")t="UnityEngine.UI.Button";
     if(n=="BattleStatus")t="Niantic.Holoholo.Battle.BattleStatus";
     auto it = fields.find(n);
@@ -196,7 +197,7 @@ int boot_snapshot(PgrBootBinding *out) { *out = fixture_boot; return 0; }
 void *type_get_object(void *k) { return k; }
 int string_length(void *o) { return int(static_cast<O *>(o)->text.size()); }
 void *object_get_virtual_method(void *, void *m) { return m; }
-size_t array_length(void *o) { return o==&badge_array ? (badge_present?1:0) : 1; }
+size_t array_length(void *o) { return o==&badge_array ? (badge_present?1:0) : o==&defeat_array ? (defeat_present?1:0) : 1; }
 
 const PgrGymRepeatApi *api = nullptr;
 
@@ -222,8 +223,9 @@ void reset_world() {
     fixture_md.opt_handles[H_VGP_M_FIND_ALL]=method_of("find_all",1);
     fixture_md.opt_handles[H_VGP_M_FORT]=method_of("fort",0);
     badge_ui=object("Niantic.Holoholo.GymBadges.GymBadgeAwardGuiController");badge_array.items[0]=badge_ui;
+    defeat_ui=object("Niantic.Holoholo.Gym.Battle.GymBattleDefeatGuiController");defeat_array.items[0]=defeat_ui;
     player=object("Player");approach_ui=object("Niantic.Holoholo.Gym.Approach.GymApproachGuiController");prep_ui=object("Niantic.Holoholo.Gym.GymBattlePrepUIController");button_ui=object("UnityEngine.UI.Button");
-    approach_ui->data["dzdt"]=reinterpret_cast<uintptr_t>(g_root_ctrl);prep_ui->data["dyka"]=reinterpret_cast<uintptr_t>(g_root_ctrl);prep_ui->data["battleButton"]=reinterpret_cast<uintptr_t>(button_ui);
+    approach_ui->data["ebmv"]=reinterpret_cast<uintptr_t>(g_root_ctrl);prep_ui->data["easx"]=reinterpret_cast<uintptr_t>(g_root_ctrl);prep_ui->data["battleButton"]=reinterpret_cast<uintptr_t>(button_ui);
     mapgym=object("Niantic.Holoholo.Gym.MapGym");fortobj=object("Holoholo.Rpc.PokemonFortProto");fortobj->data["FortId"]=reinterpret_cast<uintptr_t>(string_obj("GYM_A"));fortobj->data["Enabled"]=1;gym_array.items[0]=mapgym;
 
     fixture_boot = {};
@@ -284,6 +286,7 @@ void reset_session(){
  api->stop(self_tid());assert(live_handles==0);fixture_now+=100000;tr_enabled=tr_active=tr_battles=1;tr_fresh=true;tr_map=0;friendly=neutral=battle_disabled=false;in_range=button_ready=true;sync_screens=true;delay_open=false;g_complete=true;g_fainted=false;g_heal=0;player_id="ACCOUNT_A";g_fort_id="GYM_A";on_player_read={};
  gym_heal_result=0;gym_heal_calls=baseline_calls=0;
  badge_present=false;badge_closed=true;badge_dismissals=0;badge_ui->data["open"]=0;
+ defeat_present=false;defeat_closed=true;
  approach_ui->data["open"]=prep_ui->data["open"]=0;click_calls=battle_invoke_calls=tapped_calls=back_calls=0;
 }
 void start_round(){prep_ui->data["open"]=1;fire2(&code_pb,prep_ui);api->observe_scope(1,self_tid());tick();assert(state()==ST_IN_ROUND);}
@@ -363,6 +366,13 @@ int main(){
  fixture_now+=300000;tick();assert(state()==ST_IN_ROUND); // no 60-second active battle cutoff
  reset_session();start_round();O *st=object("State"),*fr=object("Niantic.Holoholo.Battle.BattleFrame");fr->data["BattleStatus"]=2;fire_results(st,fr,2);tick();assert(state()==ST_IN_ROUND&&back_calls==0);api->observe_scope(0,self_tid());tick();assert(state()==ST_IDLE&&g_last_end==END_MANUAL_CANCEL);
  reset_session();start_round();g_fainted=true;fire_results(st,fr,1);api->observe_scope(0,self_tid());tick();assert(g_last_end==END_LOSS&&live_handles==0);
+ // Timeout/defeat screen observed during the round still reports END_LOSS even if dismissed before scope exit.
+ reset_session();start_round();defeat_present=true;defeat_closed=false;fixture_now+=600;tick();assert(g_defeat_seen);
+ defeat_closed=true;api->observe_scope(0,self_tid());tick();assert(state()==ST_IDLE&&g_last_end==END_LOSS&&!g_defeat_seen&&live_handles==0);
+ // Timeout/defeat screen still open at scope exit also reports END_LOSS without waiting for a tick scan.
+ reset_session();start_round();defeat_present=true;defeat_closed=false;api->observe_scope(0,self_tid());tick();assert(state()==ST_IDLE&&g_last_end==END_LOSS&&live_handles==0);
+ // A subsequent round starts clean (no stale defeat flag).
+ reset_session();start_round();defeat_present=false;defeat_closed=true;api->observe_scope(0,self_tid());tick();assert(state()==ST_IDLE&&g_last_end==END_MANUAL_CANCEL&&live_handles==0);
  reset_session();start_round();fr->data["BattleStatus"]=4;fire_results(st,fr,1);api->observe_scope(0,self_tid());tick();assert(state()==ST_IDLE&&back_calls==0);fr->data["BattleStatus"]=2;
  reset_session();win_round();neutral=true;fixture_now+=4500;tick();assert(g_last_end==END_DEFEATED&&tapped_calls==0&&live_handles==0);
  reset_session();win_round();fixture_now+=4500;tr_enabled=0;tick();assert(state()==ST_IDLE&&tapped_calls==0);

@@ -9,8 +9,8 @@ import java.util.Properties;
  */
 public final class AutoGymPreferences {
     /** Allowed area sizes in metres around where the session starts. */
-    public static final int[] RADIUS_CHOICES_M = {250, 500, 1000, 2000, 5000};
-    public static final int RADIUS_DEFAULT_M = 1000;
+    public static final int[] RADIUS_CHOICES_M = {250, 500, 1000, 2000, 5000, 10000};
+    public static final int RADIUS_DEFAULT_M = 10000;
     /** Gyms to take down before stopping; 0 runs until stopped. */
     public static final int MAX_GYMS_MIN = 0, MAX_GYMS_MAX = 1000;
 
@@ -44,7 +44,7 @@ public final class AutoGymPreferences {
 
     /** Throws {@link IllegalArgumentException} describing the first field that cannot be launched. */
     public synchronized void validate() {
-        if (!validRadius(radiusM)) throw new IllegalArgumentException("Choose an area of 250 m to 5 km.");
+        if (!validRadius(radiusM)) throw new IllegalArgumentException("Choose an area of 250 m to 10 km.");
         if (maxGyms < MAX_GYMS_MIN || maxGyms > MAX_GYMS_MAX)
             throw new IllegalArgumentException("Gyms to take down must be 0-" + MAX_GYMS_MAX + ".");
     }

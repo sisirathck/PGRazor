@@ -80,7 +80,10 @@ void test_live_gym_changes(){
    e.on_scope_exit(1000,tm,true);assert(e.state==ST_WON&&e.phase==PH_RETURN&&e.rounds==0&&e.recoveries==i+1);
    e.on_approach_open(A,tm);assert(e.tick(1100,good(),tm,false,GYM_UNKNOWN)==ACT_CLICK_BATTLE);e.on_prep_open(A,true,tm);assert(e.tick(1200,good(),tm,false,GYM_UNKNOWN)==ACT_PREP_BATTLE&&e.state==ST_ARMED);}
   e.on_scope_enter(A,1300,tm);e.on_scope_exit(2000,tm,true);assert(e.end==END_MANUAL_CANCEL);
-  Policy q;q.arm(A,0,good(),tm);q.on_scope_enter(A,100,tm);q.on_scope_exit(1000,tm,false);assert(q.end==END_MANUAL_CANCEL);}
+  Policy q;q.arm(A,0,good(),tm);q.on_scope_enter(A,100,tm);q.on_scope_exit(1000,tm,false);assert(q.end==END_MANUAL_CANCEL);
+  // Defeat/timeout screen closes a round as END_LOSS even without AllPlayerPokemonFainted, and takes precedence over error recovery.
+  Policy d;d.arm(A,0,good(),tm);d.on_scope_enter(A,100,tm);d.on_scope_exit(1000,tm,false,true);assert(d.end==END_LOSS);
+  Policy d2;d2.arm(A,0,good(),tm);d2.on_scope_enter(A,100,tm);d2.on_scope_exit(1000,tm,true,true);assert(d2.end==END_LOSS);}
  // A briefly late snapshot (hold) pauses without ending, in a round and between rounds; a stale one still ends.
  {Policy h;h.arm(A,0,good(),tm);Gate late=good();late.hold=true;assert(!h.gate_ok(late)&&h.armed());
   h.on_scope_enter(A,100,tm);assert(h.tick(200,late,tm,false,GYM_UNKNOWN)==ACT_NONE&&h.state==ST_IN_ROUND);

@@ -16,13 +16,15 @@ public final class AutoGymPreferencesTest {
 
     public static void main(String[] args) {
         AutoGymPreferences p = new AutoGymPreferences();
-        eq(1000, p.radiusM); eq(0, p.maxGyms); eq(true, p.walk); eq(true, p.deploy);
+        eq(10000, p.radiusM); eq(0, p.maxGyms); eq(true, p.walk); eq(true, p.deploy);
         eq(false, p.maintainFiveDefenders); eq(false, p.skipAtCoinCap);
         p.validate();
         eq("250 m", AutoGymPreferences.radiusSummary(250)); eq("2 km", AutoGymPreferences.radiusSummary(2000));
+        eq("10 km", AutoGymPreferences.radiusSummary(10000));
 
         AutoGymPreferences bad = new AutoGymPreferences();
         bad.radiusM = 300; reject(bad::validate); bad.radiusM = 500; bad.validate();
+        bad.radiusM = 10000; bad.validate();
         bad.maxGyms = -1; reject(bad::validate); bad.maxGyms = 1001; reject(bad::validate); bad.maxGyms = 1000; bad.validate();
 
         AutoGymPreferences set = new AutoGymPreferences();
@@ -40,7 +42,7 @@ public final class AutoGymPreferencesTest {
         corrupt.setProperty("autoGymRadiusM", "300"); corrupt.setProperty("autoGymMaxGyms", "x");
         corrupt.setProperty("autoGymWalk", "maybe"); corrupt.setProperty("autoGymDeploy", "false");
         AutoGymPreferences repaired = new AutoGymPreferences(); repaired.read(corrupt);
-        eq(1000, repaired.radiusM); eq(0, repaired.maxGyms); eq(true, repaired.walk); eq(false, repaired.deploy);
+        eq(10000, repaired.radiusM); eq(0, repaired.maxGyms); eq(true, repaired.walk); eq(false, repaired.deploy);
         System.out.println("AutoGymPreferences: " + checks + " checks passed");
     }
 }
