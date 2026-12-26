@@ -636,15 +636,31 @@ public final class Control {
     public static boolean rocketAllowed(){return rocketReady&&quickSummaryReady()&&hostLive();}
     private static volatile boolean itemTransferEnabled,itemTransferReady;
     private static volatile String itemRules="",itemLimits="",itemCatalog="",itemStatus="Waiting for item bag";
+    static final class BagItem {
+        final int id;
+        final String name;
+        final int count;
+        BagItem(int id,String name,int count){
+            this.id=id;
+            this.name=name==null?"":name;
+            this.count=count;
+        }
+    }
     static final class BagStock {
         final int total, capacity;
         final long sampledAt;
         final int poke, great, ultra;
         final long ballsSampledAt;
+        final java.util.List<BagItem> items;
+        final long itemsSampledAt;
         BagStock(int total,int capacity,long sampledAt){
-            this(total,capacity,sampledAt,-1,-1,-1,0);
+            this(total,capacity,sampledAt,-1,-1,-1,0,java.util.Collections.emptyList(),0);
         }
         BagStock(int total,int capacity,long sampledAt,int poke,int great,int ultra,long ballsSampledAt){
+            this(total,capacity,sampledAt,poke,great,ultra,ballsSampledAt,java.util.Collections.emptyList(),0);
+        }
+        BagStock(int total,int capacity,long sampledAt,int poke,int great,int ultra,long ballsSampledAt,
+                java.util.List<BagItem> items,long itemsSampledAt){
             this.total=total;
             this.capacity=capacity;
             this.sampledAt=sampledAt;
@@ -652,9 +668,12 @@ public final class Control {
             this.great=great;
             this.ultra=ultra;
             this.ballsSampledAt=ballsSampledAt;
+            this.items=items==null?java.util.Collections.emptyList():items;
+            this.itemsSampledAt=itemsSampledAt;
         }
         long ageSeconds(){return inventorySampleAge(sampledAt);}
         long ballsAgeSeconds(){return inventorySampleAge(ballsSampledAt);}
+        long itemsAgeSeconds(){return inventorySampleAge(itemsSampledAt);}
         int ballCount(int index){return index==0?poke:index==1?great:index==2?ultra:-1;}
     }
     private static final BagStock UNKNOWN_BAG=new BagStock(-1,-1,0);
@@ -2784,8 +2803,35 @@ public final class Control {
                         validBalls?poke:prev.poke,
                         validBalls?great:prev.great,
                         validBalls?ultra:prev.ultra,
-                        validBalls?now:prev.ballsSampledAt);
+                        validBalls?now:prev.ballsSampledAt,
+                        prev.items,
+                        prev.itemsSampledAt);
                 }
+            }catch(Exception ignored){}
+        }
+        if("item-bag-items".equals(kind)){
+            if(!hostLive()||detail==null)return;
+            try{
+                org.json.JSONObject o=new org.json.JSONObject(detail);
+                if(!o.has("rows"))return;
+                String rows=o.optString("rows","");
+                java.util.List<BagItem> parsed=new java.util.ArrayList<>();
+                if(!rows.isEmpty()){
+                    for(String row:rows.split("\n")){
+                        String[] bits=row.split("\\|",-1);
+                        if(bits.length!=3)continue;
+                        try{
+                            int id=Integer.parseInt(bits[0].trim());
+                            int count=Integer.parseInt(bits[2].trim());
+                            if(id>0&&count>0)parsed.add(new BagItem(id,bits[1].trim(),count));
+                        }catch(NumberFormatException ignored){}
+                    }
+                }
+                BagStock prev=bagStock;
+                long now=SystemClock.elapsedRealtime();
+                bagStock=new BagStock(prev.total,prev.capacity,prev.sampledAt,
+                    prev.poke,prev.great,prev.ultra,prev.ballsSampledAt,
+                    java.util.Collections.unmodifiableList(parsed),now);
             }catch(Exception ignored){}
         }
         if("auto-boost".equals(kind)&&detail.startsWith("{")){

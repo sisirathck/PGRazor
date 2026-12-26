@@ -323,6 +323,25 @@ public final class ControlItemCatalogTest {
             "A total-only item-bag update does not falsely refresh stale ball counts");
         Control.event("item-bag", "{\"total\":42}");
         check(Control.bagStock().total == 301 && Control.bagStock().capacity == 625, "Partial readings preserve the last complete bag");
+        Control.event("item-bag-items", "{\"rows\":\"1|Poke Ball|40\\n701|Razz Berry|15\\n1301|Rare Candy|8\\n999|Ignored|0\"}");
+        bag = Control.bagStock();
+        check(bag.total == 301 && bag.capacity == 625 && bag.poke == 40
+            && bag.items.size() == 3 && bag.itemsAgeSeconds() == 0 && bag.ballsAgeSeconds() == 13,
+            "item-bag-items updates full bag list without resetting totals or ball timestamps");
+        check(bag.items.get(1).id == 701 && bag.items.get(1).count == 15
+            && "Golden Razz Berry".equals(SmartItems.displayName(706, "Golden Razz"))
+            && SmartItems.groupOf(701) == SmartItems.GROUP_BERRIES
+            && SmartItems.groupOf(9999) == SmartItems.GROUP_OTHER,
+            "SmartItems helpers resolve canonical names and groups");
+        android.os.SystemClock.now += 13000;
+        Control.renewLease();
+        Control.event("item-bag", "{\"total\":302,\"max\":625}");
+        bag = Control.bagStock();
+        check(bag.total == 302 && bag.items.size() == 3 && bag.itemsAgeSeconds() == 13,
+            "Total-only item-bag update preserves previous items without falsely refreshing itemsAgeSeconds");
+        Control.event("item-bag-items", "{\"rows\":\"\"}");
+        check(Control.bagStock().items.isEmpty() && Control.bagStock().itemsAgeSeconds() == 0,
+            "Empty item-bag-items clears the held items list cleanly");
         Control.requestItemCatalog();
         flag("foreground", false);
         check(Control.itemCatalogMode() == 0, "Background cannot request a catalog");
