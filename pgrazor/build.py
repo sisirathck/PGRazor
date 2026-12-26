@@ -1,6 +1,8 @@
 """Offline build using the installed Android SDK and JDK; no Gradle download."""
 from pathlib import Path
 import argparse
+from contextlib import contextmanager
+import errno
 import re
 import os
 import shutil
@@ -65,6 +67,28 @@ BUILD = ROOT / 'build'
 def run(*args):
     subprocess.run([str(a) for a in args], cwd=ROOT, check=True)
 
+@contextmanager
+def controls_build_lock():
+    """Protect the shared fixture, DEX and preview outputs across processes."""
+    BUILD.mkdir(parents=True, exist_ok=True)
+    # Keep the lock file in place so every process locks the same file.
+    with (BUILD / 'controls-build.lock').open('a+b') as lock:
+        try:
+            if os.name == 'nt':
+                import msvcrt
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            if error.errno not in (errno.EACCES, errno.EAGAIN):
+                raise
+            raise SystemExit(
+                'Another PGRazor controls build is running. Wait for it to finish and retry.'
+            ) from error
+        yield
+
 def signing_args():
     key = Path(os.environ.get('PGRAZOR_KEYSTORE', str(BUILD/'pgrazor-development.jks')))
     if 'PGRAZOR_KEYSTORE' in os.environ:
@@ -81,6 +105,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--test-only', action='store_true', help='Test coordinates and native ABI validation without the Android SDK')
     args = parser.parse_args()
+    with controls_build_lock():
+        build_controls(test_only=args.test_only)
+
+def build_controls(*, test_only):
     for folder in ['classes','dex','tests','input']:
         (BUILD / folder).mkdir(parents=True,exist_ok=True)
     (ROOT / 'input').mkdir(exist_ok=True)
@@ -108,7 +136,7 @@ def main():
     run('java','-cp',BUILD/'tests','dev.pgrazor.FeedSpotsTest')
     run('javac','-encoding','UTF-8','-d',BUILD/'tests',ROOT/'src/dev/pgrazor/UpdateRules.java',ROOT/'test/UpdateRulesTest.java')
     run('java','-cp',BUILD/'tests','dev.pgrazor.UpdateRulesTest')
-    if args.test_only: return
+    if test_only: return
     version = release_version(ROOT)
     # Fresh outputs prevent a failed compiler from silently reusing old classes.
     classes=BUILD/('compile-'+uuid.uuid4().hex[:12]); classes.mkdir()
@@ -126,7 +154,7 @@ def main():
     run(TOOLS/'d8.bat','--min-api','28','--lib',ANDROID,'--output',BUILD/'dex',jar)
     unsigned=BUILD/'preview-unsigned.apk'
     run(TOOLS/'aapt.exe','package','-f','-M',ROOT/'AndroidManifest.xml','-I',ANDROID,'-F',unsigned)
-    with zipfile.ZipFile(unsigned,'a',zipfile.ZIP_DEFLATED) as out:
+    with unsigned.open('r+b') as packaged, zipfile.ZipFile(packaged,'a',zipfile.ZIP_DEFLATED) as out:
         out.write(BUILD/'dex/classes.dex','classes.dex')
         for name,path in map_icon_assets().items(): out.write(path,'assets/pgrazor/map-icons/'+name)
         for name,path in feed_icon_assets().items(): out.write(path,'assets/pgrazor/feed-icons/pokemon/'+name)
