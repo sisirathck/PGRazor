@@ -94,6 +94,13 @@ public final class SessionStats {
     static double[] snapshotLatest() {
         synchronized (LOCK) { follow(System.currentTimeMillis()); return history.snapshot(); }
     }
+    /** The current profile needs a fresh game reading before starting a rotation baseline. */
+    static double[] snapshotObserved() {
+        synchronized (LOCK) {
+            follow(System.currentTimeMillis());
+            return trainer == null ? null : history.snapshot();
+        }
+    }
     static SessionStatsHistory.Change since(double[] start) {
         synchronized (LOCK) { follow(System.currentTimeMillis()); return history.since(start); }
     }

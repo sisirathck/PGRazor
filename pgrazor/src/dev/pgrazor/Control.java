@@ -41,8 +41,8 @@ public final class Control {
     public static void accountSessionSaved(){AccountProfiles.sessionSaved();}
     static Activity accountActivity(){return pad==null?null:pad.activity;}
     static void quiesceAccounts() throws IOException {
+        AodSessionSnapshots.finish(AutomationManager.dashboardSession(), "Interrupted");
         setPowerMode(0);
-        AodSessionSnapshots.flushForMultiAccount(AccountProfiles.currentId(), null);
         AodArchive.save(true);
         aodCatches.reset();
         aodBoosts.reset();
@@ -2865,6 +2865,7 @@ public final class Control {
         if("session-stats".equals(kind)){
             if(!AccountProfiles.allowed())return;
             SessionStats.publish(detail);
+            AodSessionSnapshots.captureFirstReading();
             AodArchive.captureFirstReading();
             AutomationManager.DashboardSession run=AutomationManager.dashboardSession();
             if(run!=null)run.captureFirstReading();

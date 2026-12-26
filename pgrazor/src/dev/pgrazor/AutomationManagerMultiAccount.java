@@ -543,6 +543,13 @@ public final class AutomationManagerMultiAccount {
             load();
             if (!running) return;
             stopPlan = PHASE_RUNNING.equals(phase);
+            if (stopPlan && index >= 0 && index < order.size()) {
+                AodSessionSnapshots.finish(AutomationManager.dashboardSession(), "Stopped");
+                String accountId = order.get(index);
+                if ("interrupted".equals(AodSessionSnapshots.outcomeAfterRestart(accountId))) {
+                    AodSessionSnapshots.updateOutcome(accountId, "Stopped");
+                }
+            }
             recordEvent(EV_STOP, index, order.size(), "Stopped by user");
             finish("Stopped");
         }
@@ -635,7 +642,7 @@ public final class AutomationManagerMultiAccount {
     private static void advance(String result) {
         String acctId = index >= 0 && index < order.size() ? order.get(index) : "";
         String label = !acctId.isEmpty() ? profileLabel(acctId) : "Account";
-        AodSessionSnapshots.flushForMultiAccount(acctId, result);
+        AodSessionSnapshots.updateOutcome(acctId, result);
         results.add(label + ": " + result);
         index++;
         if (index >= order.size()) {
@@ -832,6 +839,7 @@ public final class AutomationManagerMultiAccount {
                         return;
                     }
                     if (active) {
+                        AodSessionSnapshots.checkpoint();
                         long remaining = AutomationManager.managedPlayRemainingMs();
                         lastMessage = profileLabel(cur) + ": " + AutomationManager.liveAction();
                         if (remaining >= 0L) {
@@ -853,8 +861,12 @@ public final class AutomationManagerMultiAccount {
                     }
                     String result = AutomationManager.lastResult();
                     if (!startedHere) {
-                        recordEvent(EV_PLAN_FAILED, index, order.size(), "Interrupted by restart");
-                        advance("interrupted");
+                        String outcome = index >= 0 && index < order.size()
+                            ? AodSessionSnapshots.outcomeAfterRestart(order.get(index)) : "interrupted";
+                        if ("interrupted".equalsIgnoreCase(outcome)) {
+                            recordEvent(EV_PLAN_FAILED, index, order.size(), "Interrupted by restart");
+                        }
+                        advance(outcome);
                     } else if (AutomationManager.endedWithCleanupFailure()) {
                         if (!cleanupRetried) {
                             cleanupRetried = true;

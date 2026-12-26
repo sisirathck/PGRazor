@@ -245,7 +245,7 @@ final class ScreenBlankOverlay {
         LinearLayout clockRow=new LinearLayout(activity);
         clockRow.setGravity(Gravity.CENTER_VERTICAL);
         FrameLayout.LayoutParams clockParams=new FrameLayout.LayoutParams(-1,dp(60),Gravity.TOP|Gravity.START);
-        clockParams.setMarginStart(dp(16));clockParams.setMarginEnd(dp(188));
+        clockParams.setMarginStart(dp(16));clockParams.setMarginEnd(dp(232));
         root.addView(clockRow,clockParams);
         clocks=clockCell(clockRow,0xffd4d8dc);
         clocks.setTypeface(Typeface.create("sans-serif-light",0));
@@ -268,9 +268,19 @@ final class ScreenBlankOverlay {
         batteryIcon.setOnClickListener(v->showPureBlack(root));
         View historyIcon=new AodIcon(activity,AodIcon.Symbol.HISTORY,"Saved session history");
         historyIcon.setOnClickListener(v->openArchive(root));
+        FrameLayout managerIcon=new FrameLayout(activity);
+        managerIcon.setContentDescription("Open Automation Manager");
+        managerIcon.setFocusable(true);
+        managerIcon.setBackground(new android.graphics.drawable.RippleDrawable(
+            android.content.res.ColorStateList.valueOf(0x335ed6ae),null,Theme.shape(activity,0xffffffff,0,24)));
+        MenuIcon managerGlyph=new MenuIcon(activity,MenuIcon.AUTOMATION);
+        managerGlyph.accent=true;
+        managerIcon.addView(managerGlyph,new FrameLayout.LayoutParams(dp(22),dp(22),Gravity.CENTER));
+        managerIcon.setOnClickListener(v->AutomationManagerDialog.show(activity));
         tools.addView(batteryIcon,new LinearLayout.LayoutParams(dp(44),dp(48)));
         tools.addView(historyIcon,new LinearLayout.LayoutParams(dp(44),dp(48)));
         tools.addView(switchView,new LinearLayout.LayoutParams(dp(44),dp(48)));
+        tools.addView(managerIcon,new LinearLayout.LayoutParams(dp(44),dp(48)));
         tools.addView(gear,new LinearLayout.LayoutParams(dp(44),dp(48)));
         activeBoosts=new LinearLayout(activity);
         activeBoosts.setGravity(Gravity.CENTER);
@@ -643,10 +653,6 @@ final class ScreenBlankOverlay {
         Button refresh=historyButton("Refresh");
         refresh.setOnClickListener(v->showSessionSnapshots(root));
         header.addView(refresh,new LinearLayout.LayoutParams(-2,dp(40)));
-        TextView note=line(page,11,SOFT,8);
-        note.setText(AutomationManagerMultiAccount.running()
-            ?"Temporary snapshot for this Multi-Account run (cleared on next start)."
-            :"Temporary in-memory snapshot for this session.");
         divide(page);
         android.widget.ScrollView scroller=new android.widget.ScrollView(activity);
         LinearLayout listBox=new LinearLayout(activity);
@@ -654,10 +660,12 @@ final class ScreenBlankOverlay {
         scroller.addView(listBox,new FrameLayout.LayoutParams(-1,-2));
         page.addView(scroller,new LinearLayout.LayoutParams(-1,0,1));
 
-        long nowMs=System.currentTimeMillis();
-        AodSessionSnapshots.Entry live=AodSessionSnapshots.captureCurrent(sessionActivatedAtMs,baselineValues,null,nowMs);
-        AodSessionSnapshots.recordLive(live,false);
-        List<AodSessionSnapshots.Entry> entries=AodSessionSnapshots.list(live);
+        List<AodSessionSnapshots.Entry> entries=AodSessionSnapshots.list();
+        if(entries.isEmpty()&&!AutomationManagerMultiAccount.running()){
+            entries=java.util.Collections.singletonList(AodSessionSnapshots.captureCurrent(sessionAccount,
+                System.currentTimeMillis()-sessionActivatedAtMs,baselineValues,
+                AutomationManager.active()?"Running":"AMOLED active"));
+        }
         if(entries.isEmpty()){
             line(listBox,13,SOFT,12).setText("No account snapshots recorded yet.");
             return;
@@ -686,16 +694,16 @@ final class ScreenBlankOverlay {
             String stLower=entry.status.toLowerCase(Locale.US);
             if(stLower.contains("skip")||stLower.contains("fail")||stLower.contains("watchdog")||stLower.contains("interrupt"))
                 status.setTextColor(0xffffca81);
-            TextView summary=line(itemCard,12,SOFT,6);
-            summary.setText(AodSessionSnapshots.formatStatsSummary(entry));
-            summary.setLineSpacing(dp(2),1f);
-            if(!entry.catches.isEmpty()){
-                TextView catchesLabel=line(itemCard,11,MINT,6);
-                catchesLabel.setText("Recent catches ("+entry.catches.size()+(entry.caught>entry.catches.size()?" of "+entry.caught:"")+"):");
-                TextView catchLines=line(itemCard,11,WHITE,2);
-                catchLines.setLineSpacing(dp(2),1f);
-                catchLines.setText(android.text.TextUtils.join("\n",entry.catches));
-            }
+            status.setMaxWidth(dp(164));
+            status.setMaxLines(2);
+            status.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            LinearLayout first=metricRow(itemCard),second=metricRow(itemCard);
+            metric(first,"XP gained",MINT).setText(entry.hasStats?String.format(Locale.US,"+%,d",entry.xp):"—");
+            metric(first,"Stardust",MINT).setText(entry.hasStats?String.format(Locale.US,"+%,d",entry.dust):"—");
+            metric(first,"Elapsed",WHITE).setText(AodSessionSnapshots.formatElapsed(entry.elapsedMs));
+            metric(second,"Caught",MINT).setText(String.format(Locale.US,"%,d",entry.caught));
+            metric(second,"Stops spun",WHITE).setText(entry.hasStats?String.format(Locale.US,"%,d",entry.stops):"—");
+            metric(second,"Walked",WHITE).setText(entry.hasStats?String.format(Locale.US,"%.1f km",entry.km):"—");
         }
     }
 
@@ -1688,10 +1696,7 @@ final class ScreenBlankOverlay {
                 String.format(Locale.US, "%,d", caught),
                 String.format(Locale.US, "%,d", stops),
                 String.format(Locale.US, "%.1f km", km));
-        if (AutomationManagerMultiAccount.running()) {
-            AodSessionSnapshots.recordLive(
-                AodSessionSnapshots.captureCurrent(sessionActivatedAtMs, baselineValues, null, nowMs), false);
-        }
+
     }
 
     private void setStatValues(String xp, String dust, String caught, String stops, String km) {

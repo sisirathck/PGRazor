@@ -303,11 +303,13 @@ public final class CatchChance {
     'dev/pgrazor/SessionStats.java': '''package dev.pgrazor;
 public final class SessionStats {
  static SessionStatsHistory.Change spinChange, weeklySpinChange;
+ static SessionStatsHistory snapshotHistory=new SessionStatsHistory();
  static SessionStatsHistory.Change spinUsage(){return spinChange;}
  static SessionStatsHistory.Change spinUsage(long windowMs){return windowMs>SessionStatsHistory.DAY_MS?weeklySpinChange:spinChange;}
  static void flush(){}
- static double[] snapshotLatest(){return null;}
- static SessionStatsHistory.Change since(double[] start){return null;}
+ static double[] snapshotLatest(){return snapshotHistory.snapshot();}
+ static double[] snapshotObserved(){return snapshotLatest();}
+ static SessionStatsHistory.Change since(double[] start){return snapshotHistory.since(start);}
  public static void publish(String detail){}
 }''',
     'dev/pgrazor/ResearchSettings.java': '''package dev.pgrazor;

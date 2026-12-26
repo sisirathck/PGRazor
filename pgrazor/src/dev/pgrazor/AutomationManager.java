@@ -2022,6 +2022,9 @@ public final class AutomationManager {
             Control.aodCatches.reset();
             lastCatchTime=lastSpinTime=0;
             dashboardSession=new DashboardSession();
+            if (multiAccountRestoreBackup != null && AutomationManagerMultiAccount.running()) {
+                AodSessionSnapshots.begin(dashboardSession);
+            }
             AodArchive.begin(dashboardSession.started,true,dashboardSession.baseline);
             cycleStarted=android.os.SystemClock.elapsedRealtime();
             previousCycleMs=0;
@@ -2048,6 +2051,7 @@ public final class AutomationManager {
             consumableDeadline = 0;
             timedActivity = -1;
             countedStep = -1;
+            AodSessionSnapshots.finish(dashboardSession, result == null || result.isEmpty() ? "Stopped" : result);
             AodArchive.finish(true);
             dashboardSession=null;
             pendingRetryIndex = -1;

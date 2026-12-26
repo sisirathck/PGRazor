@@ -1,108 +1,125 @@
 package dev.pgrazor;
 
-import java.util.ArrayList;
-import java.util.Arrays;
+import android.content.SharedPreferences;
+import android.os.SystemClock;
+import dev.pgrazor.AutomationManagerPlan.Kind;
+import dev.pgrazor.AutomationManagerPlan.Step;
 import java.util.List;
+import java.util.Properties;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
-/** Pure-Java checks for {@link AodSessionSnapshots}. */
 public final class AodSessionSnapshotsTest {
-    public static void main(String[] args) {
-        roundTripAndCap();
-        updateStatusAndMerge();
-        formattingChecks();
-        malformedJsonIgnored();
+    public static void main(String[] args) throws Exception {
+        rotationKeepsFinalAndLiveGainsSeparate();
         System.out.println("AodSessionSnapshotsTest OK");
     }
 
-    private static void roundTripAndCap() {
-        AodSessionSnapshots.Store store = new AodSessionSnapshots.Store();
-        List<String> manyCatches = new ArrayList<>();
-        for (int i = 0; i < AodSessionSnapshots.MAX_CATCH_DETAILS + 10; i++) {
-            manyCatches.add("Mon#" + i + " · 80.0% IV");
-        }
-        AodSessionSnapshots.Entry a = new AodSessionSnapshots.Entry(
-            "id-a", "TrainerA", "done", 125_000L, true,
-            15_000L, 4_200L, 12L, 2L, 1L, 8L, 1.4, 1000L, manyCatches);
-        AodSessionSnapshots.Entry b = new AodSessionSnapshots.Entry(
-            "id-b", "TrainerB", "skipped (cooldown)", 0L, false,
-            0L, 0L, 0L, 0L, 0L, 0L, 0.0, 2000L, null);
-        store.put(a);
-        store.put(b);
+    private static void rotationKeepsFinalAndLiveGainsSeparate() throws Exception {
+        SharedPreferences prefs = new SharedPreferences();
+        AccountSwitcher.runPrefs = prefs;
+        prefs.edit().putBoolean("running", true).putString("order", "first,next")
+            .putString("phase", AutomationManagerMultiAccount.PHASE_RUNNING).commit();
+        AutomationManagerMultiAccount.status();
 
-        String encoded = store.encode();
-        AodSessionSnapshots.Store decoded = new AodSessionSnapshots.Store();
-        decoded.load(encoded);
-        List<AodSessionSnapshots.Entry> list = decoded.entries();
-        assertEq(2, list.size(), "count");
-        assertEq("id-a", list.get(0).accountId, "order[0]");
-        assertEq("TrainerA", list.get(0).accountName, "name");
-        assertEq("done", list.get(0).status, "status");
-        assertEq(125_000L, list.get(0).elapsedMs, "elapsed");
-        assertEq(15_000L, list.get(0).xp, "xp");
-        assertEq(4_200L, list.get(0).dust, "dust");
-        assertEq(12L, list.get(0).caught, "caught");
-        assertEq(2L, list.get(0).fled, "fled");
-        assertEq(1L, list.get(0).shiny, "shiny");
-        assertEq(8L, list.get(0).stops, "stops");
-        assertTrue(Math.abs(1.4 - list.get(0).km) < 1e-6, "km");
-        assertEq(AodSessionSnapshots.MAX_CATCH_DETAILS, list.get(0).catches.size(), "catches capped");
-        assertEq("id-b", list.get(1).accountId, "order[1]");
-        assertTrue(!list.get(1).hasStats, "b hasStats false");
+        AccountProfiles.profile = "first";
+        sample(50_000, 1000, 50, 20, 5.0);
+        startPlan();
+        sample(65_000, 5200, 62, 28, 6.4);
+        Control.aodCatches.add("{\"caughtId\":\"1\",\"dex\":25,\"iv\":[15,14,13],\"shiny\":true}", 1L);
+        Control.aodCatches.addFled("{\"eid\":\"2\",\"dex\":4}", 1L);
+        SystemClock.now += 30_000L;
+        AutomationManagerMultiAccount.tick();
+        checkEntry(AodSessionSnapshots.list().get(0), "first", "Running", 30_000L,
+            15_000, 4200, 12, 8, 1.4);
+        assertEq(30_000L, persisted(prefs).getJSONObject(0).getLong("elapsedMs"), "live checkpoint");
+        assertEq("interrupted", AodSessionSnapshots.outcomeAfterRestart("first"),
+            "an unfinished checkpoint has an interrupted outcome after restart");
+
+        sample(71_000, 6000, 71, 30, 6.5);
+        SystemClock.now += 30_000L;
+        AutomationManager.tickPlan(false);
+        assertEq(null, AutomationManager.dashboardSession(), "dashboard torn down before rotation advances");
+        Control.quiesceAccounts();
+        AutomationManagerMultiAccount.tick();
+        String result = AutomationManager.PLAY_TIME_COMPLETE;
+        AodSessionSnapshots.Entry first = AodSessionSnapshots.list().get(0);
+        checkEntry(first, "first", result, 60_000L, 21_000, 5000, 21, 10, 1.5);
+        assertEq(1L, first.fled, "fled preserved");
+        assertEq(1L, first.shiny, "shiny preserved");
+        assertEq(result, AodSessionSnapshots.outcomeAfterRestart("first"), "terminal outcome survives restart");
+        assertEq(false, persisted(prefs).getJSONObject(0).has("catches"), "only aggregate data stored");
+
+        // Use a new preference instance and a fresh profile history, as on a cold account handoff.
+        AccountSwitcher.runPrefs = new SharedPreferences();
+        AccountSwitcher.runPrefs.edit()
+            .putString(AodSessionSnapshots.PREFS_KEY, persisted(prefs).toString()).commit();
+        AccountProfiles.profile = "next";
+        SessionStats.snapshotHistory = new SessionStatsHistory();
+        startPlan();
+        AodSessionSnapshots.Entry waiting = AodSessionSnapshots.list().get(1);
+        assertEq(false, waiting.hasStats, "next account starts without a verified reading");
+        sample(100_000, 200, 18, 2, 0.0);
+        AodSessionSnapshots.captureFirstReading();
+        sample(123_200, 200, 28, 7, 0.0);
+        SystemClock.now += 20_000L;
+        List<AodSessionSnapshots.Entry> entries = AodSessionSnapshots.list();
+        checkEntry(entries.get(0), "first", result, 60_000L, 21_000, 5000, 21, 10, 1.5);
+        checkEntry(entries.get(1), "next", "Running", 20_000L, 23_200, 0, 10, 5, 0.0);
+
+        AutomationManager.stop();
+        AccountProfiles.profile = "first";
+        SessionStats.snapshotHistory = new SessionStatsHistory();
+        sample(80_000, 7000, 74, 35, 7.0);
+        startPlan();
+        sample(82_500, 7500, 75, 37, 7.2);
+        SystemClock.now += 10_000L;
+        checkEntry(AodSessionSnapshots.list().get(0), "first", "Running", 70_000L,
+            23_500, 5500, 22, 12, 1.7);
+        AutomationManager.stop();
+        checkEntry(AodSessionSnapshots.list().get(0), "first", "Plan stopped", 70_000L,
+            23_500, 5500, 22, 12, 1.7);
+        assertEq(23_200L, AodSessionSnapshots.list().get(1).xp, "next profile stays separate");
+        AodSessionSnapshots.clearRunStore();
+        assertEq(0, AodSessionSnapshots.list().size(), "new run clears the prior rotation");
     }
 
-    private static void updateStatusAndMerge() {
-        AodSessionSnapshots.Store store = new AodSessionSnapshots.Store();
-        store.put(new AodSessionSnapshots.Entry(
-            "id-a", "TrainerA", "Running", 60_000L, true,
-            5_000L, 1_000L, 3L, 0L, 0L, 4L, 0.5, 100L,
-            Arrays.asList("Pikachu · 91.1% IV")));
-        store.updateStatus("id-a", "done", 200L);
-        assertEq("done", store.get("id-a").status, "status updated");
-        assertEq(5_000L, store.get("id-a").xp, "xp preserved");
-
-        AodSessionSnapshots.Entry liveB = new AodSessionSnapshots.Entry(
-            "id-b", "TrainerB", "Running", 15_000L, true,
-            2_500L, 500L, 1L, 0L, 0L, 2L, 0.2, 300L, null);
-        List<AodSessionSnapshots.Entry> merged = AodSessionSnapshots.Store.merge(store.entries(), liveB);
-        assertEq(2, merged.size(), "merged size");
-        assertEq("id-b", merged.get(1).accountId, "live appended");
-
-        AodSessionSnapshots.Entry liveA = new AodSessionSnapshots.Entry(
-            "id-a", "TrainerA", "Running", 90_000L, true,
-            9_000L, 2_000L, 5L, 1L, 0L, 6L, 0.9, 400L, null);
-        List<AodSessionSnapshots.Entry> overridden = AodSessionSnapshots.Store.merge(merged, liveA);
-        assertEq(2, overridden.size(), "override keeps size");
-        assertEq(9_000L, overridden.get(0).xp, "live overrides stored");
+    private static void startPlan() {
+        Properties snapshot = new Properties();
+        AutomationManagerPlan.write(snapshot, List.of(Step.presetStep("pause", Kind.BREAK, 1, false, null)));
+        assertEq(true, AutomationManager.startManagedSnapshot(snapshot, null, 1), "managed plan starts");
     }
 
-    private static void formattingChecks() {
-        assertEq("45s", AodSessionSnapshots.formatElapsed(45_000L), "45s");
-        assertEq("2m 5s", AodSessionSnapshots.formatElapsed(125_000L), "2m 5s");
-        assertEq("1h 2m", AodSessionSnapshots.formatElapsed(3_720_000L), "1h 2m");
-
-        AodSessionSnapshots.Entry withShiny = new AodSessionSnapshots.Entry(
-            "id-a", "TrainerA", "done", 125_000L, true,
-            1000L, 500L, 4L, 1L, 1L, 3L, 1.2, 100L, null);
-        String s = AodSessionSnapshots.formatStatsSummary(withShiny);
-        assertTrue(s.contains("+1,000 XP"), "summary xp");
-        assertTrue(s.contains("+500 Stardust"), "summary dust");
-        assertTrue(s.contains("2m 5s"), "summary elapsed");
-        assertTrue(s.contains("★ 1"), "summary shiny");
+    private static void sample(long xp, long dust, long caught, long stops, double km) {
+        double[] reading = new double[SessionStatsHistory.READ_COUNT];
+        reading[SessionStatsHistory.XP] = xp;
+        reading[SessionStatsHistory.CAUGHT] = caught;
+        reading[SessionStatsHistory.STOPS] = stops;
+        reading[SessionStatsHistory.KM] = km;
+        reading[SessionStatsHistory.READ_BALANCE] = dust;
+        assertEq(true, SessionStats.snapshotHistory.record(System.currentTimeMillis(), reading), "sample recorded");
     }
 
-    private static void malformedJsonIgnored() {
-        AodSessionSnapshots.Store store = new AodSessionSnapshots.Store();
-        store.load("{not-an-array");
-        assertEq(0, store.entries().size(), "bad json cleared");
+    private static JSONArray persisted(SharedPreferences prefs) throws Exception {
+        return new JSONArray(prefs.getString(AodSessionSnapshots.PREFS_KEY, "[]"));
+    }
+
+    private static void checkEntry(AodSessionSnapshots.Entry entry, String id, String status,
+                                  long elapsed, long xp, long dust, long caught, long stops, double km) {
+        assertEq(id, entry.accountId, "account");
+        assertEq(status, entry.status, id + " status");
+        assertEq(elapsed, entry.elapsedMs, id + " elapsed");
+        assertEq(true, entry.hasStats, id + " statistics available");
+        assertEq(xp, entry.xp, id + " XP");
+        assertEq(dust, entry.dust, id + " dust");
+        assertEq(caught, entry.caught, id + " caught");
+        assertEq(stops, entry.stops, id + " stops");
+        assertEq(Math.round(km * 10), Math.round(entry.km * 10), id + " km");
     }
 
     private static void assertEq(Object expected, Object actual, String label) {
-        if (!expected.equals(actual)) {
+        if (!java.util.Objects.equals(expected, actual)) {
             throw new AssertionError(label + ": expected " + expected + " got " + actual);
         }
-    }
-
-    private static void assertTrue(boolean cond, String label) {
-        if (!cond) throw new AssertionError(label + ": expected true");
     }
 }
