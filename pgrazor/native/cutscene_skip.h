@@ -14,5 +14,7 @@ struct PgrSharedMetadataOutput;
 // The Rocket screen with the BATTLE button still appears; battles start only when it is pressed.
 void pgr_cutscene_skip_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata,bool gym_or_raid=false);
 void pgr_cutscene_skip_stop(uint64_t tid);
+// Unity-thread query for the foreground automatic prompts that can interrupt map actions.
+bool pgr_cutscene_map_prompt_open();
 // Counts the taps Skip cutscenes has made on characters' speech boxes (see onboarding.cpp).
 uint32_t pgr_cutscene_dialogue_taps();

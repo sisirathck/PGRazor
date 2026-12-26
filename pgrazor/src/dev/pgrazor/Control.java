@@ -1289,7 +1289,7 @@ public final class Control {
     // Keep this independent of map readiness and the user's general cutscene preference.
     private static boolean automationPrompts(boolean battle) {
         if (MultiAccount.raidPaused()) return false;
-        return battle || TrainerTeam.pending()!=null || MultiAccount.running() || EzDailies.running() || AutoGym.running()
+        return battle || AutomationManager.active() || TrainerTeam.pending()!=null || MultiAccount.running() || EzDailies.running() || AutoGym.running()
             || StampRally.running() || OneShotAutomation.enabled() || GiftBatchSettings.running()
             || Friends.running() || Trade.running() || BatchEvolutionSettings.enabled()
             || ShundoSniper.active() || ShinyScanner.enabled() || GymAutomationSettings.enabled()

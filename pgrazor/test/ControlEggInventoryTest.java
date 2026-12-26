@@ -17,6 +17,12 @@ public final class ControlEggInventoryTest {
             if(Control.incubatorAllowed())throw new AssertionError("Fixture must not be map-ready");
         }
         set("skipCutscenes",false);set("autoIncubate",false);set("friendLevelUpLuckyEgg",false);
+        java.lang.reflect.Field managerPrefs=AutomationManager.class.getDeclaredField("prefs");
+        managerPrefs.setAccessible(true);
+        AutomationManagerPreferences prefs=(AutomationManagerPreferences)managerPrefs.get(null);
+        prefs.setActive(true);prompts(true);
+        if(Control.skipCutscenes())throw new AssertionError("Automation changed the saved setting");
+        prefs.setActive(false);prompts(false);
         MultiAccount.busy=true;prompts(true);
         MultiAccount.paused=true;prompts(false);
         MultiAccount.busy=MultiAccount.paused=false;

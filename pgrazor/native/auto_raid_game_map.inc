@@ -261,6 +261,7 @@ int64_t real_read_game_time_ms() {
 }
 
 bool real_map_ready(){
+    if(pgr_menu_map_clear_ms()==0 || pgr_cutscene_map_prompt_open())return false;
     Root gym=resolve_di_service("Niantic.Holoholo.Gym","IGymRootController");
     if(!gym || unbox_val<bool>(call_obj(gym.get(),"get_IsActive",0)))return false;
     Root encounter=find_live_unity_object(resolve_class("Niantic.Holoholo.Encounter","EncounterGuiController"));

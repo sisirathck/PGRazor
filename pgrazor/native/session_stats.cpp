@@ -79,7 +79,7 @@ int32_t item_count(void *getter, void *self, void **args = nullptr) {
  std::memcpy(&count, value, sizeof(count));
  return count;
 }
-int32_t read_ball_count(Root &bag, int32_t item_id) {
+int32_t read_item_count(Root &bag, int32_t item_id) {
  void *getter = h(H_IT_QUANTITY_M);
  if (!getter) return -1;
  try {
@@ -91,6 +91,52 @@ int32_t read_ball_count(Root &bag, int32_t item_id) {
  } catch (...) {
   return -1;
  }
+}
+std::string json_escape(const std::string &s) {
+ std::string out;
+ out.reserve(s.size() + 8);
+ for (unsigned char ch : s) {
+  if (ch == '"' || ch == '\\') { out += '\\'; out += char(ch); }
+  else if (ch < 32) { char b[7]; std::snprintf(b, sizeof(b), "\\u%04x", unsigned(ch)); out += b; }
+  else out += char(ch);
+ }
+ return out;
+}
+void sample_all_bag_items(Root &bag, uint64_t now, bool total_changed) {
+ constexpr uint64_t kAllRefreshMs = 3000, kHeartbeatMs = 5000;
+ static uint64_t last_scan_at = 0, last_sent_at = 0;
+ static std::string last_rows;
+ if (!total_changed && last_scan_at != 0 && now - last_scan_at < kAllRefreshMs) return;
+ if (!md || md->item_name_count == 0) return;
+ last_scan_at = now;
+ std::map<int32_t, std::pair<std::string, int32_t>> held;
+ const uint32_t count = md->item_name_count < kItemNameMax ? md->item_name_count : uint32_t(kItemNameMax);
+ for (uint32_t i = 0; i < count; ++i) {
+  const int32_t id = md->item_names[i].value;
+  if (id <= 0 || held.count(id) > 0) continue;
+  const int32_t qty = read_item_count(bag, id);
+  if (qty > 0) {
+   const char *raw_name = md->item_names[i].name;
+   std::string name = (raw_name && raw_name[0] != '\0') ? raw_name : ("Item " + std::to_string(id));
+   held.emplace(id, std::make_pair(std::move(name), qty));
+  }
+ }
+ std::string rows;
+ for (const auto &entry : held) {
+  if (!rows.empty()) rows += '\n';
+  rows += std::to_string(entry.first);
+  rows += '|';
+  rows += entry.second.first;
+  rows += '|';
+  rows += std::to_string(entry.second.second);
+ }
+ if (rows == last_rows && last_sent_at != 0 && now - last_sent_at < kHeartbeatMs) return;
+ last_rows = rows;
+ last_sent_at = now;
+ std::string payload = "{\"rows\":\"";
+ payload += json_escape(rows);
+ payload += "\"}";
+ if (payload.size() < 65536) event("item-bag-items", payload);
 }
 void sample_item_bag() {
  constexpr uint64_t kRetryMs = 1000, kRefreshMs = 5000;
@@ -106,7 +152,7 @@ void sample_item_bag() {
  if (klass(player.get()) != md->opt_classes[OC_VGP_PLAYER]) return;
 
  // Reuse the live inventory service and exact game getters used by VGP discovery.
- // Reading total/max and Poké/Great/Ultra Balls directly requires no bag-list filter delegates.
+ // Reading total/max and item counts directly requires no bag-list filter delegates.
  const auto *items = static_cast<const pgrazor_items_api_v1*>(pgrazor_items_api(PGRAZOR_ITEMS_API_VERSION));
  if (!items) return;
  Root service;
@@ -119,23 +165,26 @@ void sample_item_bag() {
  const int32_t total = item_count(h(H_VGP_M_TOTAL_ITEMS), bag.get());
  const int32_t max = item_count(h(H_VGP_M_MAX_ITEMS), player.get());
  if (total < 0 || max <= 0) return;
- const int32_t poke = read_ball_count(bag, 1);
- const int32_t great = read_ball_count(bag, 2);
- const int32_t ultra = read_ball_count(bag, 3);
- const bool changed = total != last_total || max != last_max
+ const int32_t poke = read_item_count(bag, 1);
+ const int32_t great = read_item_count(bag, 2);
+ const int32_t ultra = read_item_count(bag, 3);
+ const bool total_changed = total != last_total || max != last_max;
+ const bool changed = total_changed
      || poke != last_poke || great != last_great || ultra != last_ultra;
- if (!changed && sent_at != 0 && now - sent_at < kRefreshMs) return;
- last_total = total; last_max = max;
- last_poke = poke; last_great = great; last_ultra = ultra;
- sent_at = now;
- char json[128];
- if (poke >= 0 && great >= 0 && ultra >= 0) {
-  std::snprintf(json, sizeof(json), "{\"total\":%d,\"max\":%d,\"poke\":%d,\"great\":%d,\"ultra\":%d}",
-      total, max, poke, great, ultra);
- } else {
-  std::snprintf(json, sizeof(json), "{\"total\":%d,\"max\":%d}", total, max);
+ if (changed || sent_at == 0 || now - sent_at >= kRefreshMs) {
+  last_total = total; last_max = max;
+  last_poke = poke; last_great = great; last_ultra = ultra;
+  sent_at = now;
+  char json[128];
+  if (poke >= 0 && great >= 0 && ultra >= 0) {
+   std::snprintf(json, sizeof(json), "{\"total\":%d,\"max\":%d,\"poke\":%d,\"great\":%d,\"ultra\":%d}",
+       total, max, poke, great, ultra);
+  } else {
+   std::snprintf(json, sizeof(json), "{\"total\":%d,\"max\":%d}", total, max);
+  }
+  event("item-bag", json);
  }
- event("item-bag", json);
+ try { sample_all_bag_items(bag, now, total_changed); } catch (...) {}
 }
 void step(){
  if(!ready){auto api=static_cast<const PgrBootApi*>(pgrazor_runtime_bootstrap_api(1));boot.version=1;boot.size=sizeof(boot);require(md&&api&&api->snapshot(&boot)==0,"Runtime unavailable");ready=true;}

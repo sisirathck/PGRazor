@@ -362,7 +362,7 @@ int main(){
  };
  int rally_kinds=0;
  for(auto &kind:dismiss_kinds){
-  if(kind.scope!=PopupScope::CutscenesOrAutomation)continue;
+  if(kind.scope!=PopupScope::CutscenesOrAutomation||kind.step)continue;
   ++rally_kinds;
   assert(!kind.button&&!kind.step);
   int rally_class=0;kind.klass=&rally_class;
@@ -460,7 +460,7 @@ int main(){
   assert(!pending_popup_count&&prompt.taps==1);kind.klass=nullptr;cleared();
  }
  assert(prompts==7&&weekly_actions==2);enabled.store(true);
- // An already-open LevelUpV3GuiController is picked up by check_open_prompt when cutscenes are enabled (e.g. entering AMOLED).
+ // Automation can finish an already-open level-up without enabling general cutscene skipping.
  {
   setup();advance_raid(false);cleared();
   int lv_idx=-1;for(int i=0;i<kDismissKinds;++i)if(std::string(dismiss_kinds[i].event)=="level-up")lv_idx=i;
@@ -471,7 +471,7 @@ int main(){
   Obj lv,lv_canvas;lv.cls=&lv_class;lv.base=&lv_canvas;lv.state=2;lv.top=true;
   top_prompt=&lv;
   next_prompt_check=0;SkipPolicy off{};check_open_prompt(off,clock_ms(),false);assert(pending_popup_count==0);
-  next_prompt_check=0;SkipPolicy am_only{};am_only.automation=true;check_open_prompt(am_only,clock_ms(),false);assert(pending_popup_count==0);
+  next_prompt_check=0;SkipPolicy am_only{};am_only.automation=true;check_open_prompt(am_only,clock_ms(),false);assert(pending_popup_count==1);
   next_prompt_check=0;SkipPolicy on{};on.cutscenes=true;on.automation=true;check_open_prompt(on,clock_ms(),false);
   assert(pending_popup_count==1&&pending_popups[0].kind==lv_idx);
   top_prompt=nullptr;lv.state=0;pending_popups[0].opened=true;advance_popups();
@@ -545,6 +545,8 @@ int main(){
   Obj intro,reveal,dismiss;
   hook_egg_intro(&intro,nullptr,nullptr);assert(intro_calls==1&&bool(pending_egg)==c.eggs);
   pgr_cutscene_skip_tick(gettid(),nullptr);assert(!pending_egg&&intro.taps==int(c.eggs));
+  intro.active=false;
+  pgr_cutscene_skip_tick(gettid(),nullptr);assert(!clicked_egg);
   void *hatch=hook_hatch(nullptr,nullptr,1.f,&reveal,nullptr);
   assert(hatch==(c.eggs?&completed:&original_result));
   assert(hatch_calls==int(!c.eggs)&&reveal.taps==int(c.eggs));
@@ -563,6 +565,42 @@ int main(){
   hook_gui_open(&inv,nullptr);settle_inventory();assert(!pending_inventory&&inv.taps==int(c.eggs));
   cleared();
  }
+ {
+  setup();advance_raid(false);cleared();
+  int hatch_type=0;Obj intro;intro.cls=&hatch_type;
+  boot.runtime.object_get_class=reinterpret_cast<void*>(fixture_class);
+  egg_gui_class=&hatch_type;egg_click=&ids[TAP];egg_is_open=&ids[ACTIVE];
+  top_prompt=&intro;policy_text="K3|0|0|0";
+  pgr_cutscene_skip_tick(gettid(),nullptr);
+  assert(pgr_cutscene_map_prompt_open()&&!intro.taps);
+  policy_text="K6|0|0|0|0|1";
+  pgr_cutscene_skip_tick(gettid(),nullptr);
+  pgr_cutscene_skip_tick(gettid(),nullptr);
+  assert(!enabled.load()&&intro.taps==1&&pgr_cutscene_map_prompt_open());
+  intro.active=false;top_prompt=nullptr;
+  pgr_cutscene_skip_tick(gettid(),nullptr);
+  assert(!pgr_cutscene_map_prompt_open());
+  egg_gui_class=nullptr;cleared();
+ }
+ {
+  setup();advance_raid(false);cleared();
+  Obj xp,dialogue,unknown;int xp_type=0,dialogue_type=0,unknown_type=0;
+  xp.cls=&xp_type;dialogue.cls=&dialogue_type;unknown.cls=&unknown_type;
+  gui_dismiss=&ids[GUI_DISMISS];xp_award_class=&xp_type;
+  xp_award_skip=xp_award_tap=&ids[TAP];
+  tap_kinds[0].klass=&dialogue_type;tap_kinds[0].method=&ids[TAP];
+  top_prompt=&xp;session_tick("K3|0|0|0");assert(!pending_xp_award);
+  session_tick("K6|0|0|0|0|1");assert(pending_xp_award&&!enabled.load());
+  pending_xp_next=0;session_tick("K6|0|0|0|0|1");assert(xp.taps==1);
+  release_xp_award();session_tick("K6|0|0|0|0|1");assert(!pending_xp_award&&xp.taps==1);
+  xp.state=0;top_prompt=&dialogue;session_tick("K6|0|0|0|0|1");
+  assert(pending_tap_count==1&&pgr_cutscene_map_prompt_open());
+  pending_taps[0].next=0;session_tick("K6|0|0|0|0|1");assert(dialogue.taps==1);
+  dialogue.state=0;top_prompt=&unknown;session_tick("K6|0|0|0|0|1");
+  assert(!pending_tap_count&&!pending_popup_count&&!unknown.taps&&!pgr_cutscene_map_prompt_open());
+  top_prompt=nullptr;xp_award_class=nullptr;tap_kinds[0].klass=nullptr;tap_kinds[0].method=nullptr;cleared();
+ }
+ std::puts("PASS existing XP and dialogue screens recover during automation with general skipping off; unknown screens stay untouched");
  std::puts("PASS egg setting matrix: real policy tick, intro, hatch/reveal callback, result/dismiss callback, post-hatch close; both off and manual pages preserved; auto-only leaves evolution alone");
  // Completion is the primary path: no follow-up inventory is created or tapped at all.
  // The existing matrix above deliberately covers the fallback with its binding unavailable.

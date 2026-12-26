@@ -69,6 +69,8 @@ final class ScreenBlankOverlay {
     private TextView modeValue,catchValue,spinValue,skippedValue,bagValue;
     private TextView freeSpace,breakValue,estimateValue;
     private final TextView[] ballValues=new TextView[3];
+    private LinearLayout bagItemsContainer;
+    private String lastBagItemsKey="";
     private LinearLayout actionControls;
     private final Runnable openSettings;
     private boolean inSettings,deviceFirst;
@@ -418,6 +420,10 @@ final class ScreenBlankOverlay {
         freeSpace=statRow(bag,"Free space",SOFT,false,gap);
         String[] names={"Poké Balls","Great Balls","Ultra Balls"};
         for(int i=0;i<3;i++)ballValues[i]=statRow(bag,names[i],WHITE,false,gap);
+        lastBagItemsKey="";
+        bagItemsContainer=new LinearLayout(activity);
+        bagItemsContainer.setOrientation(LinearLayout.VERTICAL);
+        bag.addView(bagItemsContainer,new LinearLayout.LayoutParams(-1,-2));
         divide(bag);
         for(int i=0;i<4;i++)addBoost(bag,i);
         LinearLayout shiny=section(center,"Shiny hunting",10,128);
@@ -1329,6 +1335,79 @@ final class ScreenBlankOverlay {
             int live=ballsFresh?bag.ballCount(i):-1;
             textIfChanged(ballValues[i],live>=0?String.valueOf(live):catalogFresh?String.valueOf(Control.berryCount(i+1)):"—");
         }
+        updateBagItems(bag,catalogFresh);
+    }
+
+    private void updateBagItems(Control.BagStock bag,boolean catalogFresh){
+        if(bagItemsContainer==null)return;
+        long itemsAge=bag.itemsAgeSeconds();
+        boolean itemsFresh=itemsAge>=0&&itemsAge<STOCK_STALE_SECONDS;
+        java.util.List<Control.BagItem> source;
+        boolean stale=false;
+        if(itemsFresh){
+            source=bag.items;
+        }else if(catalogFresh){
+            source=parseCatalogItems(Control.itemCatalog());
+        }else if(!bag.items.isEmpty()){
+            source=bag.items;
+            stale=true;
+        }else{
+            source=java.util.Collections.emptyList();
+        }
+        StringBuilder keyBuilder=new StringBuilder(stale?"S|":"F|");
+        for(Control.BagItem item:source){
+            if(item.id<=3||item.count<=0)continue;
+            keyBuilder.append(item.id).append(':').append(item.count).append(';');
+        }
+        String key=keyBuilder.toString();
+        if(key.equals(lastBagItemsKey))return;
+        lastBagItemsKey=key;
+        bagItemsContainer.removeAllViews();
+        if(source.isEmpty()){
+            TextView waiting=line(bagItemsContainer,compact?11:12,SOFT,4);
+            waiting.setText("Waiting for full item list…");
+            return;
+        }
+        java.util.List<java.util.List<Control.BagItem>> grouped=new java.util.ArrayList<>(SmartItems.GROUP_NAMES.length);
+        for(int g=0;g<SmartItems.GROUP_NAMES.length;g++)grouped.add(new java.util.ArrayList<>());
+        for(Control.BagItem item:source){
+            if(item.id<=3||item.count<=0)continue;
+            int g=SmartItems.groupOf(item.id);
+            if(g<0||g>=grouped.size())g=SmartItems.GROUP_OTHER;
+            grouped.get(g).add(item);
+        }
+        int rowGap=dp(3);
+        int valueColor=stale?SOFT:WHITE;
+        for(int g=0;g<grouped.size();g++){
+            java.util.List<Control.BagItem> group=grouped.get(g);
+            if(group.isEmpty())continue;
+            group.sort((a,b)->Integer.compare(a.id,b.id));
+            int subtotal=0;
+            for(Control.BagItem item:group)subtotal+=item.count;
+            TextView heading=line(bagItemsContainer,10,MINT,8);
+            heading.setTypeface(Typeface.DEFAULT_BOLD);
+            heading.setLetterSpacing(.04f);
+            heading.setText(SmartItems.GROUP_NAMES[g].toUpperCase(Locale.US)+" · "+subtotal);
+            for(Control.BagItem item:group){
+                TextView row=statRow(bagItemsContainer,SmartItems.displayName(item.id,item.name),valueColor,false,rowGap);
+                row.setText(String.valueOf(item.count));
+            }
+        }
+    }
+
+    private static java.util.List<Control.BagItem> parseCatalogItems(String catalog){
+        if(catalog==null||catalog.isEmpty())return java.util.Collections.emptyList();
+        java.util.List<Control.BagItem> out=new java.util.ArrayList<>();
+        for(String row:catalog.split("\n")){
+            String[] bits=row.split("\\|",-1);
+            if(bits.length!=3)continue;
+            try{
+                int id=Integer.parseInt(bits[0].trim());
+                int count=Integer.parseInt(bits[2].trim());
+                if(id>0&&count>0)out.add(new Control.BagItem(id,bits[1].trim(),count));
+            }catch(NumberFormatException ignored){}
+        }
+        return out;
     }
 
     private TextView statRow(LinearLayout parent, String label, int valueColor, boolean boldLabel, int topMarginDp) {
@@ -1679,6 +1758,8 @@ final class ScreenBlankOverlay {
         battlePanel=null;
         map=null;
 
+        bagItemsContainer=null;
+        lastBagItemsKey="";
         levelTitle=levelNumbers=xpGain=null;levelBar=null;
         previousXp=-1;gain=gainUntil=0;xpAccount="";
         spinCount = slotLabel = countdown = slotTime = cycle = action = completed = pilot = restart = null;

@@ -10,6 +10,8 @@
 #include <vector>
 
 #include "auto_raid.cpp"
+bool pgr_cutscene_map_prompt_open(){return false;}
+int64_t pgr_menu_map_clear_ms(){return -1;}
 uint64_t pgr_incense_throw_id(uint64_t){return 0;}
 void pgr_incense_throw_finished(uint64_t,uint64_t){}
 
@@ -137,6 +139,7 @@ struct FakeWorld {
     std::vector<pgr_auto_raid::RaidCandidate> gyms;
     bool gym_alive = true;
     unsigned gym_clicks = 0;
+    bool map_prompt_open = false;
     bool approach_ready = true;
     bool approach_costs_ready = true;
     bool ticket_already_used = false;
@@ -372,6 +375,7 @@ RuntimeAdapter g_fake_adapter = {
     fake_clear_berry,
     fake_press_dialogue,
     fake_settle_join_refusal,
+    []{return world.map_prompt_open;},
 };
 
 pgr_auto_raid::RaidCandidate make_active_raid(const std::string& fort_id,
@@ -830,13 +834,25 @@ int main() {
             // A tap the game ignored is repeated while the map is still showing.
             const unsigned clicks = world.gym_clicks;
             world.approach_ready = false;
+            world.map_prompt_open = true;
+            test_clock_override_ms += 600;
+            assert(pgr_auto_raid_tick(tid, &metadata));
+            assert(world.gym_clicks == clicks && session.stage == RaidStage::Travel);
+            world.map_prompt_open = false;
             test_clock_override_ms += 600;
             assert(pgr_auto_raid_tick(tid, &metadata)); // Travel -> OpenGym (first tap)
             assert(world.gym_clicks == clicks + 1 && session.stage == RaidStage::OpenGym);
             test_clock_override_ms += 600;
             assert(pgr_auto_raid_tick(tid, &metadata));
             assert(world.gym_clicks == clicks + 1);
+            world.map_prompt_open = true;
             test_clock_override_ms += kGymRetapMs;
+            assert(pgr_auto_raid_tick(tid, &metadata));
+            test_clock_override_ms += kApproachTimeoutMs - 2000;
+            assert(pgr_auto_raid_tick(tid, &metadata));
+            assert(world.gym_clicks == clicks + 1 && session.stage == RaidStage::OpenGym);
+            world.map_prompt_open = false;
+            test_clock_override_ms += 600;
             assert(pgr_auto_raid_tick(tid, &metadata));
             assert(world.gym_clicks == clicks + 2 && session.stage == RaidStage::OpenGym);
             world.approach_ready = true;

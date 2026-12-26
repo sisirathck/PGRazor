@@ -65,8 +65,8 @@ uintptr_t pending_dialog=0;  // GC root of a bypassed dialogue state; Unity thre
 // The hatch screen ("Oh?" over the egg) hosts the hatch sequence and waits for a tap, whose Click
 // starts the game's own coroutine that awards XP and shows each hatched Pokemon. Its Click runs here
 // as soon as the screen reports open, so it never waits; the per-egg cutscenes are bypassed above.
-void *egg_click=nullptr,*egg_is_open=nullptr;
-uintptr_t pending_egg=0;uint64_t pending_egg_since=0;
+void *egg_gui_class=nullptr,*egg_click=nullptr,*egg_is_open=nullptr;
+uintptr_t pending_egg=0,clicked_egg=0;uint64_t pending_egg_since=0;
 constexpr uint64_t kEggOpenWaitMs=3000;
 // The hatched Pokemon's page. EggHatchState.bnai (obfuscated) opens it once per hatch through
 // PokemonInfoGuiService.ShowPokemonInfo with a dismiss callback that ends the hatch state. While bnai
@@ -144,7 +144,7 @@ struct DismissKind{
 };
 void *weekly_buttons=nullptr,*weekly_alpha=nullptr,*weekly_interactable=nullptr;
 DismissKind dismiss_kinds[]={{"Niantic.Holoholo.Map","SpeedModal","speed-warning",false,nullptr,PopupScope::CutscenesOrAutomation},
- {"Niantic.Holoholo.UI","LevelUpV3GuiController","level-up",true,nullptr},
+ {"Niantic.Holoholo.UI","LevelUpV3GuiController","level-up",true,nullptr,PopupScope::CutscenesOrAutomation},
  {"Niantic.Holoholo.UI","BadgeAwardGuiController","medal",false,nullptr,PopupScope::CutscenesOrAutomation},
  {"Niantic.Holoholo.UI","BadgeIncrementGuiController","medal-tier",false,nullptr,PopupScope::CutscenesOrAutomation},
  {"Niantic.Holoholo.GymBadges","GymBadgeAwardGuiController","gym-badge",false,nullptr,PopupScope::CutscenesOrAutomation},
@@ -219,7 +219,7 @@ PendingTap pending_taps[kPendingTaps]={};int pending_tap_count=0;
 //    doubled, egg count unchanged). The level is the notification's milestone
 //    (IFriendshipMilestoneRewardNotificationData.get_MilestoneRewardProto().FriendshipMilestone); the
 //    screen's own Int32 field is the XP reward, which let Great Friends use an egg too.
-//  - Skip cutscenes on, or an egg was just used: the screen is then closed through its own EndLevelUpFlow,
+//  - Skip cutscenes or automation on, or an egg was just used: the screen is then closed through its own EndLevelUpFlow,
 //    which is what its back button runs: it hands the friendship XP to the XP award display and
 //    dismisses the screen. With Skip cutscenes off and no egg used, it is left for the player.
 void *friend_class=nullptr,*friend_end=nullptr,*friend_egg=nullptr,*egg_visible=nullptr,*friend_use_egg=nullptr;
@@ -315,10 +315,11 @@ bool live_tick(){
  return tid&&tid==uint64_t(gettid())&&seen&&clock_ms()-seen<kTickAliveMs;
 }
 bool active(){return enabled.load(std::memory_order_acquire)&&live_tick();}
+bool presentation_recovery(){return active()||(automation_enabled.load(std::memory_order_acquire)&&live_tick());}
 bool egg_active(){return egg_inventory_enabled.load(std::memory_order_acquire)&&live_tick();}
 bool friend_egg_active(){return friend_egg_enabled.load(std::memory_order_acquire)&&live_tick();}
 int login_active(){return live_tick()?login_mode.load(std::memory_order_acquire):0;}
-bool wanted(const TapKind &k){return k.login?(k.login&login_active())!=0:active();}
+bool wanted(const TapKind &k){return k.login?(k.login&login_active())!=0:presentation_recovery();}
 void release_inventory(){
  if(pending_inventory)fn<void(*)(uintptr_t)>(boot.runtime.gchandle_free)(pending_inventory);
  pending_inventory=0;inventory_settled=inventory_clicked_at=0;
@@ -404,23 +405,54 @@ void hook_dialog(void *self,void *api,void *config,const void *m){
  orig<Enter>(K_DIALOG)(self,api,config,m);
 }
 
+void release_egg(uintptr_t &handle){
+ if(handle)fn<void(*)(uintptr_t)>(boot.runtime.gchandle_free)(handle);
+ handle=0;
+}
+void *egg_target(uintptr_t handle){
+ return handle?fn<void*(*)(uintptr_t)>(boot.runtime.gchandle_get_target)(handle):nullptr;
+}
+bool egg_open(void *gui){
+ if(!gui||!egg_is_open)return false;
+ void *boxed=invoke(egg_is_open,gui);
+ return boxed&&*static_cast<bool*>(fn<void*(*)(void*)>(boot.runtime.object_unbox)(boxed));
+}
+void *top_egg_intro(){
+ if(!egg_gui_class)return nullptr;
+ void *top=pgr_menu_open_top_gui();
+ return top&&klass(top)==egg_gui_class?top:nullptr;
+}
 using EggInit=void(*)(void*,void*,const void*);
 void hook_egg_intro(void *self,void *initializer,const void *m){
  orig<EggInit>(K_EGG_INTRO)(self,initializer,m);
- if(!egg_active()||!self||!egg_click||!egg_is_open)return;
- if(pending_egg)fn<void(*)(uintptr_t)>(boot.runtime.gchandle_free)(pending_egg);
+ if(!self||!live_tick())return;
+ if(egg_target(clicked_egg)==self)release_egg(clicked_egg);
+ if(!egg_active()||!egg_click||!egg_is_open)return;
+ release_egg(pending_egg);
  pending_egg=fn<uintptr_t(*)(void*,int)>(boot.runtime.gchandle_new)(self,0);pending_egg_since=clock_ms();
 }
 void advance_egg(){
- void *gui=fn<void*(*)(uintptr_t)>(boot.runtime.gchandle_get_target)(pending_egg);
- bool open=false;
- try{if(gui){void *boxed=invoke(egg_is_open,gui);open=boxed&&*static_cast<bool*>(fn<void*(*)(void*)>(boot.runtime.object_unbox)(boxed));}}
- catch(...){open=false;gui=nullptr;}
- if(gui&&!open&&clock_ms()-pending_egg_since<kEggOpenWaitMs)return;  // still opening
- fn<void(*)(uintptr_t)>(boot.runtime.gchandle_free)(pending_egg);pending_egg=0;
- if(!gui||!open)return;  // left for a tap, as without the setting
- try{invoke(egg_click,gui);skipped(K_EGG_INTRO);}
- catch(...){status("warning","Egg hatch screen could not be continued");}
+ try{
+  if(clicked_egg&&!egg_open(egg_target(clicked_egg)))release_egg(clicked_egg);
+  if(!egg_active()||!egg_click||!egg_is_open){release_egg(pending_egg);return;}
+  void *gui=egg_target(pending_egg);
+  if(pending_egg&&!egg_open(gui)){
+   if(gui&&clock_ms()-pending_egg_since<kEggOpenWaitMs)return;
+   release_egg(pending_egg);
+   gui=nullptr;
+  }
+  // The controller may already be open when automation starts. Recover it through Click,
+  // the same handler as a player tap. Keep the root until closure to avoid repeated taps.
+  if(!gui)gui=top_egg_intro();
+  if(!gui||!egg_open(gui)||gui==egg_target(clicked_egg))return;
+  void *top=pgr_menu_open_top_gui();
+  if(top&&top!=gui)return;
+  release_egg(clicked_egg);
+  if(pending_egg){clicked_egg=pending_egg;pending_egg=0;}
+  else clicked_egg=fn<uintptr_t(*)(void*,int)>(boot.runtime.gchandle_new)(gui,0);
+  if(!clicked_egg)return;
+  invoke(egg_click,gui);skipped(K_EGG_INTRO);
+ }catch(...){release_egg(pending_egg);status("warning","Egg hatch screen could not be continued");}
 }
 
 using HatchResult=void(*)(void*,void*,const void*);
@@ -631,6 +663,39 @@ bool appraisal_active(){
   return boxed&&*static_cast<bool*>(fn<void*(*)(void*)>(boot.runtime.object_unbox)(boxed));
  }catch(...){return false;}
 }
+bool queue_friend_prompt(void *gui,void *type,bool hide){
+ if(type!=friend_class||!friend_class||!friend_end||pending_friend)return false;
+ pending_friend=fn<uintptr_t(*)(void*,int)>(boot.runtime.gchandle_new)(gui,0);
+ if(!pending_friend)return false;
+ pending_friend_since=clock_ms();pending_friend_ended=pending_friend_egg=false;pending_friend_hidden=false;
+ if(hide&&root_canvas&&canvas_alpha){set_alpha(gui,0.f);pending_friend_hidden=true;}
+ return true;
+}
+bool queue_xp_award(void *gui,void *type){
+ if(type!=xp_award_class||!xp_award_class||!xp_award_skip||!xp_award_tap||pending_xp_award)return false;
+ pending_xp_award=fn<uintptr_t(*)(void*,int)>(boot.runtime.gchandle_new)(gui,0);
+ if(!pending_xp_award)return false;
+ pending_xp_since=clock_ms();pending_xp_next=pending_xp_since+kXpAwardStepMs;pending_xp_taps=pending_xp_egg_skips=0;
+ event("{\"phase\":\"opened\",\"kind\":\"xp-award\"}");
+ return true;
+}
+bool queue_dialogue_tap(void *gui,void *type,bool allow_login){
+ if(pending_tap_count>=kPendingTaps)return false;
+ for(int i=0;i<kTapKinds;++i){
+  const auto &kind=tap_kinds[i];
+  if((kind.login&&!allow_login)||!kind.klass||!kind.method||type!=kind.klass||!wanted(kind))continue;
+  if(!std::strcmp(kind.event,"dialogue")&&appraisal_active())return false;
+  for(int j=0;j<pending_tap_count;++j){
+   if(fn<void*(*)(uintptr_t)>(boot.runtime.gchandle_get_target)(pending_taps[j].handle)==gui)return false;
+  }
+  const uintptr_t h=fn<uintptr_t(*)(void*,int)>(boot.runtime.gchandle_new)(gui,0);
+  if(!h)return false;
+  const uint64_t now=clock_ms();
+  pending_taps[pending_tap_count++]={h,i,now,now+kTapStepMs,0};
+  return true;
+ }
+ return false;
+}
 std::atomic<void*> gui_open_original{nullptr};
 void *class_name_fn=nullptr,*class_namespace_fn=nullptr;
 using GuiOpen=void(*)(void*,const void*);
@@ -643,37 +708,23 @@ void hook_gui_open(void *self,const void *m){
   }catch(...){}
  }
  reinterpret_cast<GuiOpen>(gui_open_original.load(std::memory_order_acquire))(self,m);
- if((active()||friend_egg_active())&&self&&gui_state&&friend_class&&friend_end&&!pending_friend){
-  try{if(klass(self)==friend_class){pending_friend=fn<uintptr_t(*)(void*,int)>(boot.runtime.gchandle_new)(self,0);pending_friend_since=clock_ms();pending_friend_ended=pending_friend_egg=false;pending_friend_hidden=false;
-   if(active()&&root_canvas&&canvas_alpha){set_alpha(self,0.f);pending_friend_hidden=true;}}}catch(...){}
+ if((presentation_recovery()||friend_egg_active())&&self&&gui_state&&friend_class){
+  try{queue_friend_prompt(self,klass(self),active());}catch(...){}
  }
  // The Lucky Egg's Use screen, opened by the egg tap on a friend level-up (only then: the bag's own
  // Use screens are the player's).
  if(pending_friend&&pending_friend_egg&&!pending_buff&&self&&buff_class&&buff_use){
   try{if(klass(self)==buff_class)pending_buff=fn<uintptr_t(*)(void*,int)>(boot.runtime.gchandle_new)(self,0);}catch(...){}
  }
- if(active()&&self&&gui_state&&xp_award_class&&xp_award_skip&&xp_award_tap&&!pending_xp_award){
-  try{if(klass(self)==xp_award_class){
-   pending_xp_award=fn<uintptr_t(*)(void*,int)>(boot.runtime.gchandle_new)(self,0);
-   pending_xp_since=clock_ms();pending_xp_next=pending_xp_since+kXpAwardStepMs;pending_xp_taps=pending_xp_egg_skips=0;
-   event("{\"phase\":\"opened\",\"kind\":\"xp-award\"}");
-  }}catch(...){}
+ if(presentation_recovery()&&self&&gui_state&&xp_award_class){
+  try{queue_xp_award(self,klass(self));}catch(...){}
  }
  if(login_active()&&self&&modal_class){try{if(klass(self)==modal_class)event("{\"phase\":\"login-modal\"}");}catch(...){}}
  if(active()&&self&&pokemon_info_class&&appraisal_active_getter){
   try{if(klass(self)==pokemon_info_class){release_pokemon_info();pending_pokemon_info=fn<uintptr_t(*)(void*,int)>(boot.runtime.gchandle_new)(self,0);}}catch(...){}
  }
- if((active()||login_active())&&self&&gui_state&&pending_tap_count<kPendingTaps){
-  try{
-   void *k=klass(self);
-   for(int i=0;i<kTapKinds;++i){
-    if(!tap_kinds[i].klass||!tap_kinds[i].method||k!=tap_kinds[i].klass||!wanted(tap_kinds[i]))continue;
-    if(!std::strcmp(tap_kinds[i].event,"dialogue")&&appraisal_active())continue;
-    const uintptr_t h=fn<uintptr_t(*)(void*,int)>(boot.runtime.gchandle_new)(self,0);
-    if(h){const uint64_t now=clock_ms();pending_taps[pending_tap_count++]={h,i,now,now+kTapStepMs,0};}
-    break;
-   }
-  }catch(...){}
+ if((presentation_recovery()||login_active())&&self&&gui_state){
+  try{queue_dialogue_tap(self,klass(self),true);}catch(...){}
  }
  if(active()&&self&&gui_dismiss&&pending_popup_count<kPendingPopups){
   try{
@@ -956,7 +1007,7 @@ bool unboxed_bool(void *boxed){return boxed&&*static_cast<bool*>(fn<void*(*)(voi
 void advance_friend(){
  void *gui=fn<void*(*)(uintptr_t)>(boot.runtime.gchandle_get_target)(pending_friend);
  const uint64_t now=clock_ms(),waited=now-pending_friend_since;
- const bool skip=active(),use_egg=friend_egg_active();
+ const bool skip=presentation_recovery(),use_egg=friend_egg_active();
  try{
   const int32_t state=gui?int_field(gui,gui_state):0;
   if(pending_friend_egg)press_buff_use();
@@ -989,7 +1040,7 @@ void advance_friend(){
     if(eggs>0){friend_eggs_before=eggs;invoke(friend_use_egg,gui);pending_friend_egg=true;return;}
    }
   }
-  // With Skip cutscenes off the screen stays for the player, unless an egg was just used for it.
+  // Leave the screen for manual play unless recovery is enabled or an egg was used.
   if(!skip&&!pending_friend_egg){release_friend();return;}
   invoke(friend_end,gui);pending_friend_ended=true;pending_friend_since=now;
  }catch(const Failure &f){status("warning",std::string("friend level-up left for taps: ")+f.where);release_friend();}
@@ -1029,13 +1080,26 @@ void release_taps(){
 // Prompts can open before Skip cutscenes or automation starts. Check the live top GUI
 // and leave it visible so a failed dismissal can still be handled manually.
 uint64_t next_prompt_check=0;
+uintptr_t recovered_presentation=0;
 void check_open_prompt(const SkipPolicy &policy,uint64_t now,bool gym_or_raid){
  if((!policy.automation&&!policy.cutscenes)||!gui_dismiss||!gui_state||pending_popup_count>=kPendingPopups||now<next_prompt_check)return;
  next_prompt_check=now+250;
  void *gui=pgr_menu_open_top_gui();
- if(!gui)return;
  try{
+  void *recovered=recovered_presentation?
+      fn<void*(*)(uintptr_t)>(boot.runtime.gchandle_get_target)(recovered_presentation):nullptr;
+  if(recovered_presentation&&(!recovered||int_field(recovered,gui_state)!=2)){
+   fn<void(*)(uintptr_t)>(boot.runtime.gchandle_free)(recovered_presentation);
+   recovered_presentation=0;recovered=nullptr;
+  }
+  if(!gui)return;
   void *type=klass(gui);
+  if(gui!=recovered&&int_field(gui,gui_state)==2&&
+     (queue_xp_award(gui,type)||queue_friend_prompt(gui,type,false)||queue_dialogue_tap(gui,type,false))){
+   if(recovered_presentation)fn<void(*)(uintptr_t)>(boot.runtime.gchandle_free)(recovered_presentation);
+   recovered_presentation=fn<uintptr_t(*)(void*,int)>(boot.runtime.gchandle_new)(gui,0);
+   return;
+  }
   for(int i=0;i<kDismissKinds;++i){
    const auto &kind=dismiss_kinds[i];
    if(!kind.klass||kind.klass!=type)continue;
@@ -1393,10 +1457,10 @@ void install(){
 
  // The hatch screen's own Click and IsOpen; the hook is installed only when both resolve.
  try{
-  void *egg_gui=class_of(api,"Niantic.Holoholo.UI","EggHatchGuiController");
-  egg_click=method(egg_gui,"Click",0);egg_is_open=method(egg_gui,"get_IsOpen",0);
-  const Target t{K_EGG_INTRO,egg_gui,"Initialize",1,PGR_GAME_CUTSCENE_SKIP_CPP_EGG_INTRO_RVA,p_egg_intro,reinterpret_cast<void*>(hook_egg_intro),false};
-  if(!hook(api,t,missing))egg_click=egg_is_open=nullptr;else ++count;
+  egg_gui_class=class_of(api,"Niantic.Holoholo.UI","EggHatchGuiController");
+  egg_click=method(egg_gui_class,"Click",0);egg_is_open=method(egg_gui_class,"get_IsOpen",0);
+  const Target t{K_EGG_INTRO,egg_gui_class,"Initialize",1,PGR_GAME_CUTSCENE_SKIP_CPP_EGG_INTRO_RVA,p_egg_intro,reinterpret_cast<void*>(hook_egg_intro),false};
+  count+=hook(api,t,missing);
  }catch(const Failure &f){egg_click=egg_is_open=nullptr;missing+=std::string(missing.empty()?"":", ")+"egg-hatch-intro ("+f.where+")";}
 
  // The hatched Pokemon's page. The ShowPokemonInfo bypass only acts inside bnai, so it is inert if
@@ -1689,20 +1753,36 @@ void mark_safety_seen(){
 }  // namespace
 
 uint32_t pgr_cutscene_dialogue_taps(){return dialogue_taps;}
+bool pgr_cutscene_map_prompt_open(){
+ try{
+  void *gui=pgr_menu_open_top_gui();
+  if(!gui)return false;
+  void *type=klass(gui);
+  if(!type)return false;
+  if(type==egg_gui_class||type==xp_award_class||type==friend_class)return true;
+  for(const auto &kind:dismiss_kinds){
+   if(kind.klass==type)return true;
+  }
+  for(const auto &kind:tap_kinds){
+   if(!kind.login&&kind.klass==type)return true;
+  }
+ }catch(...){}
+ return false;
+}
 void pgr_cutscene_skip_tick(uint64_t tid,const PgrSharedMetadataOutput *,bool gym_or_raid){
  if(busy||!tid||tid!=uint64_t(gettid()))return;
  const uint64_t prior=owner.load(std::memory_order_acquire);if(prior&&prior!=tid)return;
  struct Guard{Guard(){busy=true;}~Guard(){busy=false;}}guard;
  owner.store(tid,std::memory_order_release);last_tick.store(clock_ms(),std::memory_order_release);
  const SkipPolicy policy=configured();const bool on=policy.cutscenes;
- enabled.store(on,std::memory_order_release);egg_inventory_enabled.store(policy.inventory,std::memory_order_release);
+ enabled.store(on,std::memory_order_release);egg_inventory_enabled.store(policy.inventory||policy.automation,std::memory_order_release);
  automation_enabled.store(policy.automation,std::memory_order_release);
  friend_egg_enabled.store(policy.friend_egg,std::memory_order_release);
  login_mode.store(policy.login,std::memory_order_release);
  if(!on)release_pokemon_info();
  else if(pending_pokemon_info)appraisal_active();
  if(pending_dialog)finish_dialog();
- if(pending_egg)advance_egg();
+ advance_egg();
  if(pending_dismiss)finish_dismiss();
  if(pending_radar)finish_radar();
  if(pending_rewards)advance_rewards();
@@ -1710,9 +1790,9 @@ void pgr_cutscene_skip_tick(uint64_t tid,const PgrSharedMetadataOutput *,bool gy
  if(pending_raid)advance_raid(on&&!faulted.load(std::memory_order_acquire));
  if(!faulted.load(std::memory_order_acquire))check_open_prompt(policy,clock_ms(),gym_or_raid);
  if(pending_popup_count)advance_popups();
- if(pending_tap_count){if(on||policy.login)advance_taps();else release_taps();}
- if(pending_friend){if(on||policy.friend_egg)advance_friend();else release_friend();}
- if(pending_xp_award){if(on)advance_xp_award();else release_xp_award();}
+ if(pending_tap_count){if(on||policy.automation||policy.login)advance_taps();else release_taps();}
+ if(pending_friend){if(on||policy.automation||policy.friend_egg)advance_friend();else release_friend();}
+ if(pending_xp_award){if(on||policy.automation)advance_xp_award();else release_xp_award();}
  if(pending_inventory){advance_inventory();if(am_inventory)release_am_inventory();}
  else advance_am_inventory();
  if(on&&ready&&!faulted.load(std::memory_order_acquire))mark_safety_seen();
@@ -1729,6 +1809,9 @@ void pgr_cutscene_skip_stop(uint64_t tid){
  automation_enabled.store(false,std::memory_order_release);last_tick.store(0,std::memory_order_release);
  // No more ticks: a dialogue already bypassed must not be left waiting for one.
  if(!busy&&tid&&tid==uint64_t(gettid())&&tid==owner.load(std::memory_order_acquire)){
+  release_egg(pending_egg);release_egg(clicked_egg);
+  if(recovered_presentation)fn<void(*)(uintptr_t)>(boot.runtime.gchandle_free)(recovered_presentation);
+  recovered_presentation=0;
   if(pending_dialog)finish_dialog();
   if(pending_dismiss)finish_dismiss();
   if(pending_radar)finish_radar();

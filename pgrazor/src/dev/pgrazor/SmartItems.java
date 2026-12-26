@@ -177,6 +177,16 @@ final class SmartItems {
         CATALOG_BY_ID = Collections.unmodifiableMap(byId);
     }
 
+    static String displayName(int id, String fallback) {
+        ItemDef def = CATALOG_BY_ID.get(id);
+        return def != null ? def.name : (fallback == null || fallback.isEmpty() ? "Item " + id : fallback);
+    }
+
+    static int groupOf(int id) {
+        ItemDef def = CATALOG_BY_ID.get(id);
+        return def != null ? def.group : GROUP_OTHER;
+    }
+
     static final class ItemDef {
         final int id;
         final String name;

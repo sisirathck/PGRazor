@@ -1,4 +1,6 @@
 #include "auto_raid.h"
+#include "cutscene_skip.h"
+#include "menu_visibility.h"
 #include "fled_record.h"
 #include "nearby_policy.h"
 #include "wild_sighting.h"
@@ -247,6 +249,7 @@ struct ActiveSession {
     int64_t last_dialogue_check_ms = 0;
     int64_t last_dialogue_tap_ms = 0;
     int64_t last_tap_ms = 0;
+    int64_t prompt_wait_started_ms = 0;
     int64_t last_heartbeat_ms = 0;
     int64_t last_raid_lobby_ms = 0;  // its own clock: the general heartbeat is also reset between lobby polls
     std::string raid_lobby_key;      // the raid (target_key) whose lobby size was last reported
@@ -464,6 +467,7 @@ struct RuntimeAdapter {
     bool (*press_invasion_dialogue)() = nullptr;
     // True while the matching join-refusal notice is open or closing.
     bool (*settle_join_refusal)(bool allow_capture) = nullptr;
+    bool (*map_prompt_open)() = nullptr;
 };
 
 RuntimeAdapter* g_test_adapter = nullptr;
@@ -559,6 +563,7 @@ RuntimeAdapter kRealAdapter = {
     real_clear_raid_berry,
     real_press_invasion_dialogue,
     real_settle_join_refusal,
+    pgr_cutscene_map_prompt_open,
 };
 
 RuntimeAdapter& adapter() {
@@ -830,7 +835,7 @@ void step_travel(const TransportPermission& perm, int64_t now_ms) {
         }
         return;
     }
-    if (!perm.item_access) {
+    if (!perm.item_access || !adapter().map_ready()) {
         maybe_emit_heartbeat(now_ms);
         return;
     }
@@ -1454,8 +1459,28 @@ bool step_controller(uint64_t tid) {
     if(!session.stop_requested && (session.stage==RaidStage::Scan || session.stage==RaidStage::Travel)
        && tr && tr->get_bool && tr->get_bool(41,&paused)==0 && paused){
         session.stage_started_ms=now_ms;
+        if(session.prompt_wait_started_ms)session.prompt_wait_started_ms=now_ms;
         maybe_emit_heartbeat(now_ms);
         return true;
+    }
+    const bool map_phase = session.stage == RaidStage::Scan || session.stage == RaidStage::Travel ||
+                           session.stage == RaidStage::OpenGym;
+    if (!session.stop_requested && map_phase && adapter().map_prompt_open()) {
+        if (!session.prompt_wait_started_ms) {
+            session.prompt_wait_started_ms = now_ms;
+            emit_status(session.command.token, session.stage == RaidStage::Scan ? "scanning" : "approaching",
+                        "Waiting for game prompt to clear", tracker.completed_raids);
+        } else if (now_ms - session.prompt_wait_started_ms >= kApproachTimeoutMs) {
+            finish_session("error", "Game prompt did not clear; check the game");
+            return false;
+        } else {
+            maybe_emit_heartbeat(now_ms);
+        }
+        return true;
+    }
+    if (session.prompt_wait_started_ms) {
+        session.stage_started_ms += now_ms - session.prompt_wait_started_ms;
+        session.prompt_wait_started_ms = 0;
     }
     switch (session.stage) {
         case RaidStage::Scan:
