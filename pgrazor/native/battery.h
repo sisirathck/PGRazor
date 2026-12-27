@@ -1,6 +1,8 @@
 #pragma once
 #include <stdint.h>
 #include "shared_metadata.h"
+// AOD Ultra-Low uses the fixed slot 20 preset B4|1|5|1|1|1 for a 5 FPS target,
+// quarter render scale, minimal graphics and a zero main-camera culling mask.
 // Battery usage. Transport string slot 20 carries "B3|<low resolution>|<20 fps>|<minimal graphics>|<black
 // screen>|<no 3D world>" (each 0 or 1). Minimal graphics also switches on the map detail cuts in
 // map_detail.inc. While a setting is on, this module keeps the game's Unity graphics at the lower

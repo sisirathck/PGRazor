@@ -89,7 +89,7 @@ final class SettingsPanel {
     private Switch skipTeleportSwitch;
     private Switch idleWalkSwitch, locationSwitch, vgpSwitch, joystickSwitch, cooldownSwitch, localTimeSwitch, encounterCounterSwitch, encounterOverlaySwitch, spawnSwitch, autoTransferSwitch, transferHatchedSwitch,
         quickSpinSwitch, bulkTransferSwitch, radiusSpinSwitch, showRewardsSwitch, berrySwitch, quickSummarySwitch, catchPreviewSwitch, luckyEggSwitch, starPieceSwitch, curveSwitch, alwaysHitSwitch, arSwitch, blockNonShinySwitch, transferOverlaySwitch, catchChanceSwitch, autoBallSwitch, autoThrowSwitch, autoThrowMapSwitch, skipCutscenesSwitch, friendEggSwitch, concealUsernameSwitch, routeGiftSwitch,
-        batteryResSwitch, batteryFpsSwitch, batteryQualitySwitch, batteryWorldSwitch, proximityPocketSwitch, amoledIconSwitch, amoledResetSwitch;
+        batteryResSwitch, batteryFpsSwitch, batteryQualitySwitch, batteryWorldSwitch, proximityPocketSwitch, amoledIconSwitch, amoledResetSwitch, ultraLowSwitch;
     private Button autoBallTarget, berryPriority, areaCatch;
     // Transfer keep-IV cutoff: a slider and a number field that mirror each other.
     private LinearLayout transferKeepIvRow;
@@ -1111,6 +1111,10 @@ final class SettingsPanel {
         amoledIconSwitch = switchRow(battery, "Display icon on screen"); amoledIconSwitch.setChecked(Control.amoledIconVisible());
         amoledIconSwitch.setOnCheckedChangeListener((v,checked) -> { if(checked!=Control.amoledIconVisible()){ Control.setAmoledIconVisible(checked); host.refresh(); } });
         caption(battery, "Shows the floating moon button on the map to open Minimal AMOLED.");
+        ultraLowSwitch = switchRow(battery, "Ultra-Low Resource mode (AOD)");
+        ultraLowSwitch.setChecked(Control.aodUltraLow());
+        ultraLowSwitch.setOnCheckedChangeListener((v, checked) -> Control.setAodUltraLow(checked));
+        caption(battery, "Target 5 FPS and hide the 3D world while AMOLED is open.");
         amoledResetSwitch = switchRow(battery, "Reset stats on Return to game"); amoledResetSwitch.setChecked(Control.amoledResetOnReturn());
         amoledResetSwitch.setOnCheckedChangeListener((v,checked) -> { if(checked!=Control.amoledResetOnReturn())Control.setAmoledResetOnReturn(checked); });
         caption(battery, "Starts AMOLED stats, catches, and elapsed time at zero after Return to game. Turn off to keep the session running until the app closes or Automation Manager starts/stops.");
@@ -1577,6 +1581,7 @@ final class SettingsPanel {
         skipCutscenesSwitch.setChecked(Control.skipCutscenes());friendEggSwitch.setChecked(Control.friendLevelUpLuckyEgg());concealUsernameSwitch.setChecked(Control.concealUsername());if(bulkTransferSwitch!=null)bulkTransferSwitch.setChecked(Control.bulkTransferSpecials());
         if(concealUsernameValue!=null)set(concealUsernameValue,"Replacement name: "+Control.concealUsernameText());if(concealUsernameValue!=null)concealUsernameValue.setEnabled(Control.concealUsername());
         routeGiftSwitch.setChecked(Control.routeGiftExchange());
+        ultraLowSwitch.setChecked(Control.aodUltraLow());
         batteryWorldSwitch.setChecked(Control.batteryNoWorld());
         batteryResSwitch.setChecked(Control.batteryLowRes());batteryFpsSwitch.setChecked(Control.batteryFps20());batteryQualitySwitch.setChecked(Control.batteryLowQuality());proximityPocketSwitch.setChecked(Control.proximityPocketMode());
         amoledIconSwitch.setChecked(Control.amoledIconVisible());amoledResetSwitch.setChecked(Control.amoledResetOnReturn());

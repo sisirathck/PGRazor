@@ -437,10 +437,21 @@ public final class AutomationManagerMultiAccountTest {
 
             SystemClock.now += 10 * 60_000L;
             Control.setPowerMode(1);
+            assertEq("B3|1|1|1|1|0", Control.batteryConfig(), "ordinary AOD defaults");
+            AutomationManager.DashboardSession session = AutomationManager.dashboardSession();
+            Control.setAodUltraLow(true);
+            assertEq("B4|1|5|1|1|1", Control.batteryConfig(), "minimal AOD hides world at 5 FPS");
+            Control.setPowerMode(2);
+            assertEq("B4|1|5|1|1|1", Control.batteryConfig(), "map AOD keeps the same graphics policy");
+            assertTrue(AutomationManager.dashboardSession() == session && AutomationManager.active(), "same managed session");
             long beforeReturn = AutomationManagerMultiAccount.playElapsedMs(AccountSwitcher.current());
             Control.setPowerMode(0);
+            assertTrue(Control.batteryConfig().startsWith("B3|"), "leaving AOD restores game policy");
             SystemClock.now += 1000L;
             Control.setPowerMode(1);
+            assertEq("B4|1|5|1|1|1", Control.batteryConfig(), "reopening reapplies opt-in");
+            Control.setAodUltraLow(false);
+            assertEq("B3|1|1|1|1|0", Control.batteryConfig(), "disable while AOD is open");
             assertEq(beforeReturn + 1000L, AutomationManagerMultiAccount.playElapsedMs(AccountSwitcher.current()),
                 "the AOD's play clock continues after returning to the game and reopening AOD");
             assertEq(-1L, AutomationManagerMultiAccount.playElapsedMs("acct-next"), "AOD cannot use another account's timer");

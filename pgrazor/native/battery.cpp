@@ -52,14 +52,16 @@ void event(const std::string &message){
  PgrRuntimeTransportString s[]={{"battery",7},{message.c_str(),uint32_t(message.size())}};tr->emit(19,nullptr,0,s,2);
 }
 
-struct Config {bool res=false,fps=false,quality=false,dark=false,world=false;};
+struct Config {bool res=false,quality=false,dark=false,world=false;int fps=0;};
 // "B3|r|f|q|d|w"; anything malformed or stale means everything off (the game's values come back).
 Config configured(){
  Config c;auto tr=transport();PgrRuntimeTransportSample a{};char s[32]{};uint32_t n=0;
  if(!tr||tr->sample(&a)||!a.snapshot_fresh||a.fault||tr->get_string(20,s,sizeof(s)-1,&n)||n!=12)return c;
+ // B4 is a single AOD preset. Reject partial combinations so a bad sample restores graphics.
+ if(!std::memcmp(s,"B4|1|5|1|1|1",12))return Config{true,true,true,true,5};
  if(std::memcmp(s,"B3|",3))return c;
  for(int i=3;i<12;i+=2)if((s[i]!='0'&&s[i]!='1')||(i<11&&s[i+1]!='|'))return c;
- c.res=s[3]=='1';c.fps=s[5]=='1';c.quality=s[7]=='1';c.dark=s[9]=='1';c.world=s[11]=='1';return c;
+ c.res=s[3]=='1';c.fps=s[5]=='1'?kFrameRate:0;c.quality=s[7]=='1';c.dark=s[9]=='1';c.world=s[11]=='1';return c;
 }
 
 // ---- The game's own render steps, skipped while low quality is on ----------------------------------
@@ -283,7 +285,7 @@ void apply(const Config &c){
  const bool urp=asset.get()!=nullptr;
  bool changed=was_skipping!=c.quality;
  const float max_scale=c.dark?kDarkRenderScale:kRenderScale;
- if(c.fps)changed|=fps.on([]{return get_int(app_get_fps);},[](int v){set_int(app_set_fps,v);},[](int now){return now>0&&now<=kFrameRate?now:kFrameRate;});
+ if(c.fps)changed|=fps.on([]{return get_int(app_get_fps);},[](int v){set_int(app_set_fps,v);},[limit=c.fps](int now){return now>0&&now<=limit?now:limit;});
  else changed|=fps.off([](int v){set_int(app_set_fps,v);});
  if(c.quality)changed|=lod.on([]{return get_float(quality_get_lod);},[](float v){set_float(quality_set_lod,v);},[](float now){return now>kLodBias?kLodBias:now;});
  else changed|=lod.off([](float v){set_float(quality_set_lod,v);});

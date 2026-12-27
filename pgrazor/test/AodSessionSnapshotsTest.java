@@ -41,10 +41,16 @@ public final class AodSessionSnapshotsTest {
         AccountProfiles.trainerLevel = 18;
         sample(50_000, 1000, 50, 20, 5.0);
         startPlan();
+        Control.setPowerMode(1);
+        Control.setAodUltraLow(true);
+        for (int frame = 0; frame < 5; frame++) {
+            SystemClock.now += 200L;
+            AutomationManager.tickPlan(false);
+        }
         sample(65_000, 5200, 62, 28, 6.4);
         Control.aodCatches.add("{\"caughtId\":\"1\",\"dex\":25,\"iv\":[15,14,13],\"shiny\":true}", 1L);
         Control.aodCatches.addFled("{\"eid\":\"2\",\"dex\":4}", 1L);
-        SystemClock.now += 30_000L;
+        SystemClock.now += 29_000L;
         AutomationManagerMultiAccount.tick();
         checkEntry(AodSessionSnapshots.list().get(0), "first", "Running", 30_000L,
             15_000, 4200, 12, 8, 1.4);
@@ -53,6 +59,8 @@ public final class AodSessionSnapshotsTest {
         assertEq("interrupted", AodSessionSnapshots.outcomeAfterRestart("first"),
             "an unfinished checkpoint has an interrupted outcome after restart");
 
+        Control.setPowerMode(0);
+        Control.setAodUltraLow(false);
         sample(71_000, 6000, 71, 30, 6.5);
         AccountProfiles.trainerLevel = 19;
         SystemClock.now += 30_000L;

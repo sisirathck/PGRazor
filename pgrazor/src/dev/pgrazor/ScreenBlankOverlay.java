@@ -338,6 +338,15 @@ final class ScreenBlankOverlay {
         dpadBackForHistory();
         TextView pVal=metric(second,"Stops spun",WHITE);
         TextView kVal=metric(second,"Walked",WHITE);
+        android.widget.Switch ultraLow = new android.widget.Switch(activity);
+        ultraLow.setText("Ultra-Low Resource · 5 FPS");
+        ultraLow.setTextColor(SOFT);
+        size(ultraLow, 12);
+        ultraLow.setMinHeight(dp(44));
+        ultraLow.setChecked(Control.aodUltraLow());
+        ultraLow.setOnCheckedChangeListener((button, checked) -> Control.setAodUltraLow(checked));
+        layoutUpdates.add(() -> ultraLow.setChecked(Control.aodUltraLow()));
+        statsBox.addView(ultraLow, new LinearLayout.LayoutParams(-1, -2));
         LinearLayout levelBox=card(center,-1,split?5:10);
         LinearLayout levelRow=new LinearLayout(activity);
         levelRow.setGravity(Gravity.CENTER_VERTICAL);

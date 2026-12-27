@@ -1353,7 +1353,7 @@ public final class Control {
     // the game at 20 fps, and turns off shadows, anti-aliasing and far detail, putting the game's own
     // values back when a setting is turned off.
     private static volatile boolean batteryLowRes, batteryFps20, batteryLowQuality, proximityPocketMode, pocketBlackout;
-    private static volatile boolean batteryNoWorld;
+    private static volatile boolean batteryNoWorld, aodUltraLow;
     private static volatile boolean amoledIconVisible = true, amoledResetOnReturn = true;
     private static volatile int powerMode;
     static final AodCatches aodCatches = new AodCatches();
@@ -1390,9 +1390,18 @@ public final class Control {
         event("battery","amoled reset on return "+(on?"ON":"OFF"));
     }
     static void setPocketBlackout(boolean on){pocketBlackout=on;}
+    static boolean aodUltraLow() { return aodUltraLow; }
+
+    static void setAodUltraLow(boolean enabled) {
+        if (aodUltraLow == enabled) return;
+        aodUltraLow = enabled;
+        saveSettings();
+    }
+
     /** "B3|lowRes|fps20|minimalGraphics|blackScreen|noWorld" for the native graphics module (transport slot 20). */
     public static String batteryConfig(){
         boolean aod = screenBlankActive();
+        if (aod && aodUltraLow) return "B4|1|5|1|1|1";
         StringBuilder s=new StringBuilder("B3|").append((batteryLowRes||aod)?1:0).append('|')
             .append((batteryFps20||aod)?1:0).append('|').append((batteryLowQuality||aod)?1:0).append('|')
             .append((ShundoSniper.dark()||pocketBlackout||aod)?1:0);
@@ -2416,6 +2425,7 @@ public final class Control {
                 batteryLowRes=Boolean.parseBoolean(p.getProperty("batteryLowRes","false"));
                 batteryFps20=Boolean.parseBoolean(p.getProperty("batteryFps20","false"));
                 batteryLowQuality=Boolean.parseBoolean(p.getProperty("batteryLowQuality","false"));
+                aodUltraLow=Boolean.parseBoolean(p.getProperty("aodUltraLow","false"));
                 batteryNoWorld=Boolean.parseBoolean(p.getProperty("batteryNoWorld","false"));
                 proximityPocketMode=Boolean.parseBoolean(p.getProperty("proximityPocketMode","false"));
                 amoledIconVisible=Boolean.parseBoolean(p.getProperty("amoledIconVisible","true"));
@@ -2586,6 +2596,7 @@ public final class Control {
         p.setProperty("catchChance",String.valueOf(catchChanceShown)); p.setProperty("catchPreview",String.valueOf(catchPreview)); p.setProperty("autoLuckyEgg",String.valueOf(autoLuckyEgg)); p.setProperty("autoStarPiece",String.valueOf(autoStarPiece)); p.setProperty("eggPreview",String.valueOf(eggPreview)); p.setProperty("autoBall",String.valueOf(autoBall)); p.setProperty("autoBallTarget",String.valueOf(autoBallTarget)); p.setProperty("autoThrow",String.valueOf(autoThrow)); p.setProperty("autoThrowOnMap",String.valueOf(autoThrowOnMap)); p.setProperty("blockNonShiny",String.valueOf(blockNonShiny)); p.setProperty("areaCatch",String.valueOf(areaCatch)); p.setProperty("radiusSpin",String.valueOf(radiusSpin)); p.setProperty("showRewards",String.valueOf(showRewards));
         p.setProperty("pvpKeepLeagues",String.valueOf(pvpKeepLeagues)); p.setProperty("skipCutscenes",String.valueOf(skipCutscenes)); p.setProperty("friendLevelUpLuckyEgg",String.valueOf(friendLevelUpLuckyEgg)); p.setProperty("concealUsername",String.valueOf(concealUsername)); p.setProperty("bulkTransferSpecials",String.valueOf(bulkTransferSpecials)); p.setProperty("concealUsernameText",concealUsernameText); p.setProperty("routeGiftExchange",String.valueOf(routeGiftExchange));
         p.setProperty("batteryLowRes",String.valueOf(batteryLowRes)); p.setProperty("batteryFps20",String.valueOf(batteryFps20)); p.setProperty("batteryLowQuality",String.valueOf(batteryLowQuality)); p.setProperty("batteryNoWorld",String.valueOf(batteryNoWorld)); p.setProperty("proximityPocketMode",String.valueOf(proximityPocketMode));
+        p.setProperty("aodUltraLow", Boolean.toString(aodUltraLow));
         p.setProperty("amoledIconVisible",String.valueOf(amoledIconVisible)); p.setProperty("amoledResetOnReturn",String.valueOf(amoledResetOnReturn));
         p.setProperty("smartBattle",String.valueOf(smartBattle));
         p.setProperty("smartHealEnabled",String.valueOf(healEnabled)); p.setProperty("smartHealRevive",String.valueOf(healRevive)); p.setProperty("smartHealFull",String.valueOf(healFull));
