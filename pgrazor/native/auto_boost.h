@@ -18,6 +18,12 @@ namespace pgr_auto_boost {
 static constexpr int kMaxReserve = 100000;
 static constexpr int kMaxIntervalMin = 1440;
 
+// AOD can remove the WorldMap layer without leaving the gameplay map. In
+// that mode require settled map controls, as with the Sniper map gate.
+inline bool map_ready(bool camera_visible,bool world_hidden,int64_t menu_clear_ms){
+ return world_hidden ? menu_clear_ms>=350 : camera_visible;
+}
+
 struct ItemRule {
  bool enabled=false;
  int reserve=0;       // Keep at least this many items in the bag (bag items only).

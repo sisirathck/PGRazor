@@ -19,6 +19,21 @@ public final class SavedPlaces {
     public static final int LIMIT = 50;
     public static final int NAME_LIMIT = 40;
     private static final int JSON_LIMIT = 64 * 1024;
+    private static final List<Entry> BUILT_INS = java.util.Arrays.asList(
+        new Entry("pgrazor:builtin:shinjuku", "Shinjuku", MotionEngine.SHINJUKU_LATITUDE, MotionEngine.SHINJUKU_LONGITUDE, ""),
+        new Entry("pgrazor:builtin:ikebukuro", "Ikebukuro", 35.72912, 139.71914, "Sunshine City"),
+        new Entry("pgrazor:builtin:osaka", "Osaka", 34.665295, 135.501589, "Namba Square"),
+        new Entry("pgrazor:builtin:ueno-akihabara", "Ueno to Akihabara", 35.707327, 139.774847, "Okachimachi Station"),
+        new Entry("pgrazor:builtin:umeda", "Umeda and Kitashinchi", 34.7009694, 135.496444, "Umeda Station"),
+        new Entry("pgrazor:builtin:shibuya", "Shibuya", 35.65950, 139.70056, "Shibuya Crossing"),
+        new Entry("pgrazor:builtin:minato-mirai", "Minato Mirai", 35.4573, 139.6329, "Minatomirai Station"),
+        new Entry("pgrazor:builtin:shijo-kawaramachi", "Shijo-Kawaramachi", 35.003750, 135.769306, "Kyoto-kawaramachi Station"),
+        new Entry("pgrazor:builtin:osaka-castle", "Osaka Castle Park", 34.687378, 135.525844, ""),
+        new Entry("pgrazor:builtin:fukuoka-parks", "Maizuru and Ohori parks", 33.5868971, 130.3815658, "Maizuru Park"),
+        new Entry("pgrazor:builtin:sendai", "Central Sendai", 38.2610, 140.8716, "Ichibancho arcade"),
+        new Entry("pgrazor:builtin:nakajima", "Nakajima Park", 43.047346, 141.354378, "Sapporo"),
+        new Entry("pgrazor:builtin:nagasaki", "Nagasaki Seaside Park", 32.740778, 129.868361, "")
+    );
     private final SharedPreferences preferences;
 
     public static final class Entry {
@@ -26,6 +41,7 @@ public final class SavedPlaces {
         /** Optional group name ("" for none), shown with the place; set by an import. */
         public final String folder;
         public final double latitude, longitude;
+        boolean builtIn() { return BUILT_INS.contains(this); }
         public Entry(String name, double latitude, double longitude) {
             this(UUID.randomUUID().toString(), name, latitude, longitude, "");
         }
@@ -49,17 +65,29 @@ public final class SavedPlaces {
     public static final class Snapshot {
         public final List<Entry> entries;
         public final boolean damaged;
-        Snapshot(List<Entry> entries, boolean damaged) { this.entries = Collections.unmodifiableList(entries); this.damaged = damaged; }
+        public final int savedCount;
+        Snapshot(List<Entry> entries, boolean damaged, int savedCount) {
+            this.entries = Collections.unmodifiableList(entries);
+            this.damaged = damaged;
+            this.savedCount = savedCount;
+        }
     }
 
     public SavedPlaces(Context context) { preferences = AccountProfiles.preferences(context.getApplicationContext(),"pgrazor-saved-places-v1"); }
 
     public synchronized Snapshot read() {
+        Snapshot saved = readSaved();
+        List<Entry> entries = new ArrayList<>(BUILT_INS);
+        entries.addAll(saved.entries);
+        return new Snapshot(entries, saved.damaged, saved.savedCount);
+    }
+
+    private Snapshot readSaved() {
         List<Entry> entries = new ArrayList<>();
         boolean damaged = false;
         try {
             String raw = preferences.getString("places", "[]");
-            if (raw == null || raw.length() > JSON_LIMIT) return new Snapshot(entries, true);
+            if (raw == null || raw.length() > JSON_LIMIT) return new Snapshot(entries, true, 0);
             JSONArray array = new JSONArray(raw);
             Set<String> names = new HashSet<>(), ids = new HashSet<>();
             if (array.length() > LIMIT) damaged = true;
@@ -74,11 +102,12 @@ public final class SavedPlaces {
                 } catch (JSONException | IllegalArgumentException e) { damaged = true; }
             }
         } catch (JSONException | ClassCastException e) { damaged = true; }
-        return new Snapshot(entries, damaged);
+        return new Snapshot(entries, damaged, entries.size());
     }
 
     public synchronized void add(Entry entry) throws IOException {
-        List<Entry> entries = new ArrayList<>(read().entries);
+        if (entry.builtIn()) throw new IllegalArgumentException("This favorite is built in.");
+        List<Entry> entries = new ArrayList<>(readSaved().entries);
         if (entries.size() >= LIMIT) throw new IllegalArgumentException("You have 50 favorites. Delete one before adding another.");
         for (Entry existing : entries) if (existing.name.equalsIgnoreCase(entry.name)) throw new IllegalArgumentException("A place with this name already exists. Choose another name.");
         entries.add(entry);
@@ -86,7 +115,7 @@ public final class SavedPlaces {
     }
 
     public synchronized boolean remove(String id) throws IOException {
-        List<Entry> entries = new ArrayList<>(read().entries);
+        List<Entry> entries = new ArrayList<>(readSaved().entries);
         boolean removed = false;
         for (int i = entries.size() - 1; i >= 0; i--) if (entries.get(i).id.equals(id)) { entries.remove(i); removed = true; }
         if (removed) write(entries);
@@ -95,7 +124,7 @@ public final class SavedPlaces {
 
     /** Renames a place, keeping its position in the list; false when it no longer exists. */
     public synchronized boolean rename(String id, String name) throws IOException {
-        List<Entry> entries = new ArrayList<>(read().entries);
+        List<Entry> entries = new ArrayList<>(readSaved().entries);
         for (int i = 0; i < entries.size(); i++) {
             Entry old = entries.get(i);
             if (!old.id.equals(id)) continue;
@@ -121,11 +150,12 @@ public final class SavedPlaces {
      * skipped, so importing the same file twice adds nothing; places past the limit are skipped.
      */
     public synchronized Added addAll(List<Entry> incoming) throws IOException {
-        List<Entry> entries = new ArrayList<>(read().entries);
+        List<Entry> entries = new ArrayList<>(readSaved().entries);
         Set<String> names = new HashSet<>();
         for (Entry e : entries) names.add(e.name.toLowerCase(Locale.ROOT));
         int added = 0, duplicates = 0, full = 0;
         for (Entry e : incoming) {
+            if (e.builtIn()) { duplicates++; continue; }
             if (!names.add(e.name.toLowerCase(Locale.ROOT))) { duplicates++; continue; }
             if (entries.size() >= LIMIT) { full++; continue; }
             entries.add(e); added++;
@@ -148,7 +178,7 @@ public final class SavedPlaces {
         if (encoded.length() > JSON_LIMIT) throw new IOException("Favorites exceed the storage limit.");
         SharedPreferences.Editor editor = preferences.edit();
         // Preserve one bounded copy of a damaged document before replacing it with salvaged valid entries.
-        if (read().damaged) {
+        if (readSaved().damaged) {
             try {
                 String raw = preferences.getString("places", "[]");
                 if (raw != null && raw.length() <= JSON_LIMIT) editor.putString("recovered-from", raw);

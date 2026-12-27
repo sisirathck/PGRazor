@@ -116,6 +116,12 @@ public class SettingsBackupRulesTest {
     }
     public static void main(String[] args)throws Exception{
         SettingsBackupRules.validate(valid());
+        JSONObject spawn = valid();
+        spawn.getJSONObject("settings").put("defaultSpawnCoordinates", "-90, 180");
+        if (!SettingsBackupRules.removeInvalid(spawn).isEmpty()) throw new AssertionError("Dropped default spawn");
+        SettingsBackupRules.validate(spawn);
+        spawn.getJSONObject("settings").put("defaultSpawnCoordinates", "-90, 181");
+        rejects(spawn);
         for(String count:new String[]{"1","10","15","20"}){
             JSONObject backup=valid();
             backup.getJSONObject("settings").put("quickMenuRows",count);

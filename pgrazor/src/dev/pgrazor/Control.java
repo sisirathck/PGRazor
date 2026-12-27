@@ -1759,8 +1759,8 @@ public final class Control {
         AccountProfiles.init(app);
         SpinManager.prepare(app);
         AodArchive.loadSwitch();
-        loadState(app);
         loadSettings(app);
+        loadState(app);
         Cooldown.init(app);
         app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
             // Keep only navigation data, scoped to the same live activity. The old views and
@@ -2017,7 +2017,8 @@ public final class Control {
     private static void loadState(Application app) {
         synchronized (stateLock) {
             stateFile = new AtomicFile(AccountProfiles.file(app, AccountProfiles.LOCATION_FILE));
-            LocationState state = LocationState.defaults();
+            double[] spawn = CoordinateInput.parse(defaultSpawnCoordinates);
+            LocationState state = new LocationState(spawn[0], spawn[1], engine.speedKmh, 0, desiredEnabled);
             String source = "defaults";
             StrictMode.ThreadPolicy policy = StrictMode.allowThreadDiskReads();
             try (FileInputStream in = stateFile.openRead()) {
@@ -2042,6 +2043,22 @@ public final class Control {
         saveState();
     }
     static final int DEFAULT_PROFILE_VERSION = 6;
+    private static final String SHINJUKU_SPAWN = String.format(Locale.US, "%.6f, %.6f",
+            MotionEngine.SHINJUKU_LATITUDE, MotionEngine.SHINJUKU_LONGITUDE);
+    private static final String SHINJUKU_SPAWN_LABEL = "Shinjuku · " + SHINJUKU_SPAWN;
+    private static volatile String defaultSpawnCoordinates = SHINJUKU_SPAWN;
+
+    static String defaultSpawnCoordinates() { return defaultSpawnCoordinates; }
+    static String defaultSpawnLabel() {
+        String coordinates = defaultSpawnCoordinates;
+        return SHINJUKU_SPAWN.equals(coordinates) ? SHINJUKU_SPAWN_LABEL : coordinates;
+    }
+    static void setDefaultSpawnCoordinates(String coordinates) {
+        CoordinateInput.parse(coordinates);
+        defaultSpawnCoordinates = coordinates.trim();
+        saveSettings();
+    }
+    static void resetDefaultSpawnCoordinates() { setDefaultSpawnCoordinates(SHINJUKU_SPAWN); }
     private static boolean darkTheme=true, acrylicUi=false, quickMenuIconsOnly=false, joystickVisible=false;
     // Visibility only. Bits are stable menu-entry IDs, independent of feature settings.
     private static volatile int quickMenuHidden;
@@ -2177,6 +2194,7 @@ public final class Control {
             try { settingsWriter.flush(SETTINGS_FLUSH_MS); }
             catch(IOException pending) { event("settings-load-error","Pending save not flushed: "+pending); return; }
             StrictMode.ThreadPolicy policy=StrictMode.allowThreadDiskReads();
+            defaultSpawnCoordinates=SHINJUKU_SPAWN;
             quickMenuHidden=0;quickMenuOrder=parseQuickMenuOrder("");acrylicUi=false;quickMenuIconsOnly=false;
             quickMenuRows=QUICK_MENU_DEFAULT_ROWS;
             joystickRadius=JOYSTICK_RADIUS_AUTO;
@@ -2260,6 +2278,8 @@ public final class Control {
             boolean migratedDefaults=false;
             try(FileInputStream in=settingsFile.openRead()) {
                 Properties p=new Properties(); p.load(in);
+                String spawn=p.getProperty("defaultSpawnCoordinates");
+                if(CoordinateInput.find(spawn)!=null)defaultSpawnCoordinates=spawn.trim();
                 int profileVersion=boundedSetting(p,"defaultProfileVersion",100);
                 if(profileVersion<1) {
                     // One-time migration/reset to the new Automation Manager default setup.
@@ -2563,6 +2583,7 @@ public final class Control {
         ShinyScanner.write(p);
         p.setProperty("defaultProfileVersion",String.valueOf(DEFAULT_PROFILE_VERSION));
         p.setProperty("locationSpoofing",String.valueOf(desiredEnabled));
+        p.setProperty("defaultSpawnCoordinates",defaultSpawnCoordinates);
         p.setProperty("darkTheme",String.valueOf(darkTheme));p.setProperty("acrylicUi",String.valueOf(acrylicUi));p.setProperty("quickMenuIconsOnly",String.valueOf(quickMenuIconsOnly));p.setProperty("uiScalePercent",String.valueOf(uiScalePercent));
         p.setProperty("screenshotButton",String.valueOf(screenshotButton));
         p.setProperty("screenshotNative",String.valueOf(screenshotNative));

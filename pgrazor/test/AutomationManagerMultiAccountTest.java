@@ -411,6 +411,11 @@ public final class AutomationManagerMultiAccountTest {
             AutomationManagerMultiAccount.tick();
             assertEq(AutomationManagerMultiAccount.PHASE_RUNNING, saved.getString("phase", ""), "expiry alone does not start switching");
             assertTrue(AutomationManagerMultiAccount.status().contains("Switching after this activity"), "pending switch is shown");
+            AutomationManagerMultiAccount.VisitTiming boundary =
+                AutomationManagerMultiAccount.visitTiming(AccountSwitcher.current());
+            assertEq(45 * 60_000L, boundary.elapsedMs, "Snapshot shows active visit play at expiry");
+            assertEq(0L, boundary.remainingMs, "Snapshot countdown reaches zero");
+            assertTrue(boundary.waitingForActivity, "Snapshot tells the user what the switch is waiting for");
             assertEq(0, AutomationManagerMultiAccount.snapshotRows(AccountSwitcher.current()).get(0).completedTurns,
                 "an expired budget with an activity still running is not a completed turn");
 
@@ -484,6 +489,11 @@ public final class AutomationManagerMultiAccountTest {
                 "a resumed second visit preserves the first completed turn");
             long remaining = AutomationManager.managedPlayRemainingMs();
             assertEq(15 * 60_000L, remaining, "restart and map settling do not consume the remaining budget");
+            AutomationManagerMultiAccount.VisitTiming resumed =
+                AutomationManagerMultiAccount.visitTiming(AccountSwitcher.current());
+            assertEq(30 * 60_000L, resumed.elapsedMs, "Snapshot includes checkpointed play from this visit");
+            assertEq(remaining, resumed.remainingMs, "Snapshot matches the runner countdown");
+            assertTrue(!resumed.waitingForActivity, "an unexpired visit isn't waiting to switch");
             assertTrue(saved.getString("events", "").contains(AutomationManagerMultiAccount.EV_PLAN_RESUME),
                 "continuing a visit has a distinct switch-log entry");
 
@@ -507,6 +517,8 @@ public final class AutomationManagerMultiAccountTest {
             assertEq(beforeReturn + 1000L, AutomationManagerMultiAccount.playElapsedMs(AccountSwitcher.current()),
                 "the AOD's play clock continues after returning to the game and reopening AOD");
             assertEq(-1L, AutomationManagerMultiAccount.playElapsedMs("acct-next"), "AOD cannot use another account's timer");
+            assertTrue(AutomationManagerMultiAccount.visitTiming("acct-next") == null,
+                "upcoming Snapshot cards cannot use the current visit timer");
             Control.setPowerMode(0);
             Control.checkLease();
             assertTrue(AutomationManager.pauseRequested(), "adapter heartbeat loss pauses the active timed plan");
@@ -517,6 +529,10 @@ public final class AutomationManagerMultiAccountTest {
             assertEq(pausedRemaining, AutomationManager.managedPlayRemainingMs(), "background does not consume the deadline");
             assertEq(beforeReturn + 1000L, AutomationManagerMultiAccount.playElapsedMs(AccountSwitcher.current()),
                 "AOD clock remains frozen while the plan is paused");
+            AutomationManagerMultiAccount.VisitTiming paused =
+                AutomationManagerMultiAccount.visitTiming(AccountSwitcher.current());
+            assertEq(beforeReturn + 1000L, paused.elapsedMs, "Snapshot played time freezes on pause");
+            assertEq(pausedRemaining, paused.remainingMs, "Snapshot countdown freezes on pause");
             readyHost();
             Control.tickAutomations(false);
             assertTrue(AutomationManager.active() && !AutomationManager.pauseRequested(),
@@ -532,6 +548,8 @@ public final class AutomationManagerMultiAccountTest {
                 "finishing the resumed visit adds exactly one completed turn");
 
             assertEq(-1L, AutomationManagerMultiAccount.playElapsedMs(AccountSwitcher.current()), "the outgoing visit clock is hidden at handoff");
+            assertTrue(AutomationManagerMultiAccount.visitTiming(AccountSwitcher.current()) == null,
+                "Snapshot stops showing a visit countdown during handoff");
             String firstAccount = AccountProfiles.profile;
             AccountProfiles.profile = "acct-next";
             SystemClock.now += 1000L;
@@ -559,6 +577,17 @@ public final class AutomationManagerMultiAccountTest {
                 AutomationManager.managedPlayRemainingMs(), "the second account resumes with its own remaining budget");
             AutomationManagerMultiAccount.stop();
             AccountProfiles.profile = firstAccount;
+
+            saved = loadRunningAccount(-1L);
+            long lastPhaseChange = System.currentTimeMillis() - 30 * 60_000L;
+            saved.edit().remove("savedPlayElapsed").putLong("phaseWall", lastPhaseChange)
+                .putLong("accountStartedWall", lastPhaseChange - 4 * 60_000L).commit();
+            reloadRun();
+            AutomationManagerMultiAccount.VisitTiming legacy =
+                AutomationManagerMultiAccount.visitTiming(AccountSwitcher.current());
+            assertEq(4 * 60_000L, legacy.elapsedMs, "a legacy run can recover only up to the last stored phase change");
+            assertEq(41 * 60_000L, legacy.remainingMs, "the legacy fallback excludes time since that phase change");
+            assertTrue(!legacy.waitingForActivity, "the legacy record has no live activity to finish");
 
             saved = loadRunningAccount(1000L);
             saved.edit().putInt("playMinutesPerAccountRun", 0).commit();

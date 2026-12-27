@@ -113,7 +113,7 @@ final class SettingsPanel {
     private TextView vgpTimer;
     private static String timerLabel(){int m=Control.vgpTimerMinutes();return "Auto-off timer: "+(m==0?"Off":m<60||m%60!=0?m+" min":m/60+" h");}
     // Status / caption lines (muted, readiness driven).
-    private TextView state, steeringStatus, spawnStatus, quickSummaryStatus, transferStatus, quickSpinStatus,
+    private TextView state, steeringStatus, defaultSpawnStatus, spawnStatus, quickSummaryStatus, transferStatus, quickSpinStatus,
         buddyStatus, giftStatus, itemStatus, rocketStatus, battleStatus, quickBallStatus, ivStatus, cameraStatus, interactionStatus;
     // Multi-option groups keep checkboxes / radios.
     private final CheckBox[] transferProtection=new CheckBox[14];
@@ -567,6 +567,11 @@ final class SettingsPanel {
         caption(core, "When idle, start walking in a circle. Speed 0 pauses it.");
         spoofGated.add(joystickSwitch); spoofGated.add(idleWalkSwitch);
         caption(core, "With Location spoofing off the game uses your real position: walking, teleporting, Routes and the travelling automations are switched off. Autopilot, catching, battle and gift features keep working.");
+
+        LinearLayout spawn = group(loc, "Default spawn location");
+        defaultSpawnStatus = caption(spawn, Control.defaultSpawnLabel());
+        launch(spawn, "Edit spawn coordinates", () -> QuickLocationDialogs.editDefaultSpawn(activity, host::refresh));
+        caption(spawn, "Used when there is no saved location for this profile.");
 
         LinearLayout map = group(loc, "Game map");
         mapTap = button("Game map tap: Do nothing"); map.addView(mapTap);
@@ -1619,6 +1624,7 @@ final class SettingsPanel {
     }
 
     private void refreshLocationStatus() {
+        set(defaultSpawnStatus, Control.defaultSpawnLabel());
         if(uiScale!=null)set(uiScale,"UI scale: "+Control.uiScalePercent()+"%");
         set(coords,String.format(Locale.US,"%.6f, %.6f",Control.engine.latitude,Control.engine.longitude));
         set(speedReadout,String.format(Locale.US,"%.1f km/h",Control.engine.speedKmh));

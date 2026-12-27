@@ -626,6 +626,7 @@ final class ScreenBlankOverlay {
 
     private LinearLayout archivePage;
     private LinearLayout snapshotPage;
+    private TextView snapshotVisitTiming;
     private AodCatches archivedRows;
     private String archivedSummary;
 
@@ -634,6 +635,7 @@ final class ScreenBlankOverlay {
         if(snapshotPage!=null&&snapshotPage.getParent() instanceof ViewGroup)
             ((ViewGroup)snapshotPage.getParent()).removeView(snapshotPage);
         snapshotPage=null;
+        snapshotVisitTiming=null;
         if(archivePage!=null&&archivePage.getParent() instanceof ViewGroup)
             ((ViewGroup)archivePage.getParent()).removeView(archivePage);
         archivePage=null;
@@ -730,15 +732,32 @@ final class ScreenBlankOverlay {
         if(rotation!=null){
             String turns=String.format(Locale.getDefault(),"Completed turns: %,d",rotation.completedTurns);
             line(itemCard,11,SOFT,4).setText(isCurrent?"Current account · "+turns:turns);
+            if(isCurrent){
+                snapshotVisitTiming=line(itemCard,12,MINT,4);
+                updateSnapshotVisitTiming();
+            }
             if(!rotation.hasSnapshot)return;
         }
         LinearLayout first=metricRow(itemCard),second=metricRow(itemCard);
         metric(first,"XP gained",MINT).setText(entry.hasStats?String.format(Locale.US,"+%,d",entry.xp):"—");
         metric(first,"Stardust",MINT).setText(entry.hasStats?String.format(Locale.US,"+%,d",entry.dust):"—");
-        metric(first,"Elapsed",WHITE).setText(AodSessionSnapshots.formatElapsed(entry.elapsedMs));
+        metric(first,rotation==null?"Elapsed":"Session elapsed",WHITE)
+            .setText(AodSessionSnapshots.formatElapsed(entry.elapsedMs));
         metric(second,"Caught",MINT).setText(String.format(Locale.US,"%,d",entry.caught));
         metric(second,"Stops spun",WHITE).setText(entry.hasStats?String.format(Locale.US,"%,d",entry.stops):"—");
         metric(second,"Walked",WHITE).setText(entry.hasStats?String.format(Locale.US,"%.1f km",entry.km):"—");
+    }
+
+    private void updateSnapshotVisitTiming(){
+        if(snapshotVisitTiming==null)return;
+        AutomationManagerMultiAccount.VisitTiming timing=AutomationManagerMultiAccount.visitTiming(sessionAccount);
+        int visibility=timing==null?View.GONE:View.VISIBLE;
+        if(snapshotVisitTiming.getVisibility()!=visibility)snapshotVisitTiming.setVisibility(visibility);
+        if(timing==null)return;
+        String elapsed=AodSessionSnapshots.formatElapsed(timing.elapsedMs);
+        String remaining=AodSessionSnapshots.formatElapsed(timing.remainingMs);
+        textIfChanged(snapshotVisitTiming,"Visit played "+elapsed+" · "
+            +(timing.waitingForActivity?"Switching after this activity":remaining+" left"));
     }
 
     private Button historyButton(String text){
@@ -1660,6 +1679,7 @@ final class ScreenBlankOverlay {
         }
         textIfChanged(catchNotice,caught==null?"":caught.label(PokemonSpeciesDialog.readNames(activity)));
         updateSessionStatsRows(nowMs);
+        updateSnapshotVisitTiming();
         refreshCatchHistory();
         updateLevel(now,true);
         updateActivity(nowMs,frame);

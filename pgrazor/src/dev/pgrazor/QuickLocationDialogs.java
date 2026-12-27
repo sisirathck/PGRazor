@@ -82,6 +82,35 @@ public final class QuickLocationDialogs {
         dialog.show();
     }
 
+    static void editDefaultSpawn(Activity activity, Runnable refresh) {
+        Context ctx = themed(activity);
+        EditText coordinates = input(ctx, "Latitude, longitude");
+        coordinates.setText(Control.defaultSpawnCoordinates());
+        coordinates.selectAll();
+        LinearLayout form = new LinearLayout(ctx);
+        form.setOrientation(LinearLayout.VERTICAL);
+        int padding = dp(ctx, 22);
+        form.setPadding(padding, dp(ctx, 8), padding, dp(ctx, 8));
+        form.addView(coordinates);
+        AlertDialog dialog = Theme.builder(ctx).setTitle("Default spawn location").setView(form)
+            .setNegativeButton("Cancel", null)
+            .setNeutralButton("Use Shinjuku", (d, w) -> {
+                Control.resetDefaultSpawnCoordinates();
+                refresh.run();
+            })
+            .setPositiveButton("Save", null).create();
+        dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            try {
+                Control.setDefaultSpawnCoordinates(coordinates.getText().toString());
+                dialog.dismiss();
+                refresh.run();
+            } catch (IllegalArgumentException error) {
+                coordinates.setError(error.getMessage());
+            }
+        }));
+        show(activity, dialog);
+    }
+
     /** The list rows shared by the quick menu and the World map: name, coordinates, then local date and time. */
     static String[] favoriteLabels(Context context, SavedPlaces.Snapshot snap) {
         long now = System.currentTimeMillis();
@@ -90,7 +119,8 @@ public final class QuickLocationDialogs {
         for (int i = 0; i < names.length; i++) {
             SavedPlaces.Entry e = snap.entries.get(i);
             String local = LocalTimeClock.dateTime(e.latitude, e.longitude, now, hours24);
-            names[i] = String.format(Locale.US, "%s\n%s%.6f, %.6f", e.name, e.folder.isEmpty() ? "" : e.folder + " · ", e.latitude, e.longitude)
+            names[i] = String.format(Locale.US, "%s%s\n%s%.6f, %.6f", e.name, e.builtIn() ? " · Built-in" : "",
+                    e.folder.isEmpty() ? "" : e.folder + " · ", e.latitude, e.longitude)
                 + (local == null ? "" : "\n" + local);
         }
         return names;
@@ -116,8 +146,10 @@ public final class QuickLocationDialogs {
                     Toast.makeText(activity, "Walking to " + entry.name, Toast.LENGTH_SHORT).show();
             });
         }
-        labels.add("Rename\nGive this place a new name"); actions.add(rename);
-        labels.add("Delete\nRemove it from your Favorites"); actions.add(() -> deletePlace(activity, entry, reopen));
+        if (!entry.builtIn()) {
+            labels.add("Rename\nGive this place a new name"); actions.add(rename);
+            labels.add("Delete\nRemove it from your Favorites"); actions.add(() -> deletePlace(activity, entry, reopen));
+        }
         AlertDialog dialog = Theme.builder(themed(activity)).setTitle(entry.name)
             .setNegativeButton("Cancel", (d, w) -> reopen.run()).create();
         show(activity, ChoiceList.attach(dialog, labels.toArray(new String[0]), which -> actions.get(which).run()));

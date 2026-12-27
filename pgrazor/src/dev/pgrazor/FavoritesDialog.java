@@ -87,22 +87,19 @@ final class FavoritesDialog {
         if (previous != null && previous.placeId != null) {
             for (SavedPlaces.Entry entry : snapshot.entries) {
                 if (!entry.id.equals(previous.placeId)) continue;
-                if (previous.name == null) showActions(entry);
+                if (previous.name == null || entry.builtIn()) showActions(entry);
                 else rename(entry, previous.name);
                 return;
             }
         }
         placeId = null;
-        String title = onMap == null ? "Favorites" : "Favorites (" + snapshot.entries.size() + "/" + SavedPlaces.LIMIT + ")";
+        String title = onMap == null ? "Favorites" : "Favorites (" + snapshot.savedCount + "/" + SavedPlaces.LIMIT + " saved)";
         AlertDialog.Builder builder = Theme.builder(Theme.wrap(activity)).setTitle(title)
                 .setNegativeButton("Close", null)
                 .setNeutralButton("Import", (d,w) -> importFile());
         if (onMap != null) builder.setPositiveButton("Add selected", null);
-        if (snapshot.entries.isEmpty()) builder.setMessage(snapshot.damaged ? "Favorites could not be read."
-                : onMap != null ? "No favorites yet. Add the selected map destination to find it again later."
-                : "No favorites yet. Add places from the World map or the Teleport dialog, or Import a file.");
         list = builder.create();
-        scroll = snapshot.entries.isEmpty() ? null : ChoiceList.attachScrollable(list,
+        scroll = ChoiceList.attachScrollable(list,
                 QuickLocationDialogs.favoriteLabels(activity, snapshot), i -> showActions(snapshot.entries.get(i)));
         if (onMap != null) list.setOnShowListener(d -> list.getButton(AlertDialog.BUTTON_POSITIVE)
                 .setOnClickListener(v -> add(null)));
@@ -115,7 +112,7 @@ final class FavoritesDialog {
             if (previous.placeId == null && previous.name != null && onMap != null) add(previous.name);
             Control.event("favorites-restored", onMap == null ? "quick menu" : "world map");
         }
-        if (snapshot.damaged && !snapshot.entries.isEmpty())
+        if (snapshot.damaged)
             Toast.makeText(activity, "Some favorites could not be read. Valid entries are shown.", Toast.LENGTH_LONG).show();
     }
 

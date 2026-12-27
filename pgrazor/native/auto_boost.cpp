@@ -1,4 +1,6 @@
 #include "auto_boost.h"
+#include "battery.h"
+#include "menu_visibility.h"
 #include "scene_cache.h"
 #include "shared_metadata.h"
 #include "runtime_bootstrap.h"
@@ -78,8 +80,11 @@ Config configured(bool &on_map,bool &dashboard,int &request,uint64_t &serial){
   dashboard=false;request=0;
   c.egg=c.star=c.incense=c.daily_incense=false;
   for(auto &r:c.rules)r.enabled=false;
+  return c;
  }
- on_map=map!=0;return c;
+ const bool world_hidden=pgr_battery_world_hidden();
+ on_map=map_ready(map!=0,world_hidden,world_hidden?pgr_menu_map_clear_ms():0);
+ return c;
 }
 
 constexpr uint64_t kPollMs=10000,kSettleMs=30000,kBackoffMs=600000;constexpr int kMaxMisses=3;
@@ -94,7 +99,7 @@ struct State {
  void *incense_class=nullptr,*server_now=nullptr;
  void *activate_buff_item=nullptr,*get_active_incense=nullptr,*daily_is_usable=nullptr;
  uint64_t last_request=0;
- bool observing=false;
+ bool observing=false,observed_on_map=false;
  Boost boost[4]={
   {"Lucky Egg","LuckyEgg",false,false},
   {"Star Piece","StarPiece",false,false},
@@ -267,11 +272,12 @@ void pgr_auto_boost_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata){
  bool on_map=false,dashboard=false;int request=0;uint64_t serial=0;
  const Config c=configured(on_map,dashboard,request,serial);const uint64_t now=clock_ms();
  const bool new_request=dashboard&&on_map&&request>0&&serial>st.last_request&&now>=serial&&now-serial<12000;
- const bool new_observer=dashboard&&!st.observing;
+ const bool refresh_observer=dashboard&&(!st.observing||on_map!=st.observed_on_map);
  st.observing=dashboard;
+ st.observed_on_map=on_map;
  try{
   if(!dashboard&&((!c.egg&&!c.star&&!c.incense&&!c.daily_incense)||!on_map))return;
-  if(now<st.next_poll&&!new_request&&!new_observer)return;
+  if(now<st.next_poll&&!new_request&&!refresh_observer)return;
   st.next_poll=now+kPollMs;
   ensure_init(metadata,tid);
   require(fn<void*(*)()>(boot.runtime.thread_current)()!=nullptr,"owner thread not attached");

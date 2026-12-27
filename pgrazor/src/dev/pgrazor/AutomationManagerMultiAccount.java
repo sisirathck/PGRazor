@@ -466,12 +466,39 @@ public final class AutomationManagerMultiAccount {
     static long playElapsedMs(String accountId) {
         synchronized (LOCK) {
             load();
-            if (!running || playMinutesPerAccountCfg <= 0
-                    || (!PHASE_RUNNING.equals(phase) && !PHASE_RESUMING.equals(phase))
-                    || index < 0 || index >= order.size() || !order.get(index).equals(accountId)
-                    || !verifiedCurrent(accountId)) return -1L;
-            return visitElapsedMs();
+            return hasTimedVisit(accountId) ? visitElapsedMs() : -1L;
         }
+    }
+
+    static final class VisitTiming {
+        final long elapsedMs, remainingMs;
+        final boolean waitingForActivity;
+
+        VisitTiming(long elapsedMs, long remainingMs, boolean waitingForActivity) {
+            this.elapsedMs = elapsedMs;
+            this.remainingMs = remainingMs;
+            this.waitingForActivity = waitingForActivity;
+        }
+    }
+
+    static VisitTiming visitTiming(String accountId) {
+        synchronized (LOCK) {
+            load();
+            if (!hasTimedVisit(accountId)) return null;
+            long elapsed = visitElapsedMs();
+            long liveRemaining = startedHere && PHASE_RUNNING.equals(phase)
+                ? AutomationManager.managedPlayRemainingMs() : -1L;
+            long remaining = liveRemaining >= 0L ? liveRemaining
+                : Math.max(0L, playMinutesPerAccountCfg * 60_000L - elapsed);
+            return new VisitTiming(elapsed, remaining, liveRemaining == 0L);
+        }
+    }
+
+    private static boolean hasTimedVisit(String accountId) {
+        return running && playMinutesPerAccountCfg > 0
+            && (PHASE_RUNNING.equals(phase) || PHASE_RESUMING.equals(phase))
+            && index >= 0 && index < order.size() && order.get(index).equals(accountId)
+            && verifiedCurrent(accountId);
     }
 
     private static long visitElapsedMs() {

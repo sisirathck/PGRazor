@@ -88,7 +88,7 @@ public final class ControlMateoConfigTest {
  }
 }""",
     'dev/pgrazor/events/EventSettings.java': 'package dev.pgrazor.events; public final class EventSettings {public static boolean vgpSafari, autoSafari; public static boolean wildVgpSafari(android.app.Application app){return vgpSafari;} public static boolean wildAutoBallSafari(android.app.Application app){return autoSafari;} public static boolean boxCollectorEnabled(android.app.Application app){return false;} public static void publishBoxCollectorCapability(boolean value){}}',
-    'android/content/Context.java': 'package android.content; public class Context {public static final String NOTIFICATION_SERVICE="notification"; public ContentResolver getContentResolver(){return new ContentResolver();}}',
+    'android/content/Context.java': 'package android.content; public class Context {public static final String NOTIFICATION_SERVICE="notification"; public Context getApplicationContext(){return this;} public ContentResolver getContentResolver(){return new ContentResolver();}}',
     'android/content/ContentResolver.java': 'package android.content; public class ContentResolver {}',
     'android/provider/Settings.java': '''package android.provider;
 public final class Settings {
@@ -469,6 +469,7 @@ class ControlJavaTests(unittest.TestCase):
             sources.extend(ROOT / 'src/dev/pgrazor' / name for name in (
                 'Control.java', 'SpinManager.java', 'RocketLineups.java', 'RaidLineup.java', 'AutoRaidPreferences.java',
                 'MapCatchStatus.java', 'MotionEngine.java', 'MotionLoop.java', 'LocationState.java', 'GameRoutesController.java', 'ManagerPois.java',
+                'CoordinateInput.java', 'SavedPlaces.java',
                 'CameraHeadingState.java', 'CameraSteering.java', 'JoystickVisibilityState.java',
                 'BerryPriority.java', 'MapTapSequence.java', 'CooldownState.java',
                 'VgpController.java', 'CatchOutcomeController.java', 'OverlayLayerState.java', 'SettingsWriter.java', 'SmartCatchPreferences.java', 'AutoWalkPlanner.java', 'AutomationManagerPlan.java', 'AutomationStepRegistry.java', 'AutomationManagerPreferences.java', 'AutoTagPreferences.java', 'AutomationManager.java', 'SmartItems.java', 'VgpTriggerPreferences.java', 'SessionStatsHistory.java', 'GymAutomationPreferences.java', 'BuddyEmotionPreferences.java', 'ResearchPreferences.java',

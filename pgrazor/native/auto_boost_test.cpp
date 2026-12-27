@@ -3,6 +3,14 @@
 #include <cstdio>
 using namespace pgr_auto_boost;
 int main(){
+ // Masked rendering must still allow boosts on a clear map, and only there.
+ assert(map_ready(true,false,0));
+ assert(!map_ready(false,false,500));
+ assert(map_ready(false,true,350));
+ assert(!map_ready(false,true,349));
+ assert(!map_ready(true,true,0));   // covered, stale or unobserved
+ assert(!map_ready(true,true,-1));  // unsupported observer
+
  // Legacy B1 parsing stays intact.
  const Config both=parse("B1|1|1"),egg=parse("B1|1|0"),star=parse("B1|0|1"),off=parse("B1|0|0");
  assert(both.valid&&both.egg&&both.star&&!both.incense&&!both.daily_incense);

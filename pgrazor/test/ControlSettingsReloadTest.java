@@ -12,6 +12,92 @@ import java.util.concurrent.TimeUnit;
 
 /** A failed pending save must never make reload replace live choices with an older disk snapshot. */
 public final class ControlSettingsReloadTest {
+    private static void verifyDefaultSpawn(android.app.Application app, Method loadSettings) throws Exception {
+        if (!Control.defaultSpawnLabel().startsWith("Shinjuku")) throw new AssertionError("Missing legacy spawn default");
+        Method loadState = Control.class.getDeclaredMethod("loadState", android.app.Application.class);
+        loadState.setAccessible(true);
+        java.nio.file.Path file = new java.io.File(app.getFilesDir(), AccountProfiles.LOCATION_FILE).toPath();
+        java.nio.file.Files.write(file, "1|18.99|72.82|9.3|42|true".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        Control.setDefaultSpawnCoordinates("-33.8568, 151.2153");
+        loadSettings.invoke(null, app);
+        if (!"-33.8568, 151.2153".equals(Control.defaultSpawnCoordinates()))
+            throw new AssertionError("Spawn override did not persist");
+        for (String bad : new String[]{"", "NaN, 0", "90.01, 0", "0, -180.01", "1, 2, 3"}) {
+            try {
+                Control.setDefaultSpawnCoordinates(bad);
+                throw new AssertionError("Invalid spawn accepted: " + bad);
+            } catch (IllegalArgumentException expected) { }
+        }
+        loadState.invoke(null, app);
+        if (Control.engine.latitude != 18.99 || Control.engine.longitude != 72.82 || Control.engine.bearing != 42)
+            throw new AssertionError("Spawn override replaced the saved location");
+        java.nio.file.Files.delete(file);
+        loadState.invoke(null, app);
+        if (Control.engine.latitude != -33.8568 || Control.engine.longitude != 151.2153 || Control.engine.enabled)
+            throw new AssertionError("Missing location did not start stationary at the configured spawn");
+        Control.resetDefaultSpawnCoordinates();
+        if (Control.engine.latitude != -33.8568) throw new AssertionError("Reset moved the current location");
+        loadSettings.invoke(null, app);
+        if (!Control.defaultSpawnLabel().startsWith("Shinjuku")) throw new AssertionError("Shinjuku reset did not persist");
+        java.nio.file.Files.write(file, "damaged".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        loadState.invoke(null, app);
+        if (Control.engine.latitude != 35.693840 || Control.engine.longitude != 139.703549)
+            throw new AssertionError("Damaged location did not fall back to Shinjuku");
+    }
+
+    private static void verifyBuiltInFavorites(android.app.Application app) throws Exception {
+        String[] ids = {"shinjuku", "ikebukuro", "osaka", "ueno-akihabara", "umeda", "shibuya",
+                "minato-mirai", "shijo-kawaramachi", "osaka-castle", "fukuoka-parks", "sendai", "nakajima", "nagasaki"};
+        double[][] coordinates = {{35.693840, 139.703549}, {35.72912, 139.71914}, {34.665295, 135.501589},
+                {35.707327, 139.774847}, {34.7009694, 135.496444}, {35.65950, 139.70056},
+                {35.4573, 139.6329}, {35.003750, 135.769306}, {34.687378, 135.525844},
+                {33.5868971, 130.3815658}, {38.2610, 140.8716}, {43.047346, 141.354378}, {32.740778, 129.868361}};
+        String profile = AccountProfiles.profile;
+        try {
+            SavedPlaces original = new SavedPlaces(app);
+            SavedPlaces.Entry custom = new SavedPlaces.Entry("Osaka", 1, 2);
+            original.add(custom);
+            java.util.List<SavedPlaces.Entry> customs = new java.util.ArrayList<>();
+            customs.add(custom);
+            for (int i = 1; i < SavedPlaces.LIMIT; i++) {
+                SavedPlaces.Entry entry = new SavedPlaces.Entry("Place " + i, i, -i);
+                original.add(entry);
+                customs.add(entry);
+            }
+            SavedPlaces.Snapshot first = original.read();
+            if (first.savedCount != SavedPlaces.LIMIT || first.entries.size() != SavedPlaces.LIMIT + ids.length)
+                throw new AssertionError("Built-ins must coexist with a full library and existing names");
+            for (int i = 0; i < ids.length; i++) {
+                SavedPlaces.Entry entry = first.entries.get(i);
+                if (!entry.builtIn() || !entry.id.equals("pgrazor:builtin:" + ids[i])
+                        || entry.latitude != coordinates[i][0] || entry.longitude != coordinates[i][1])
+                    throw new AssertionError("Incorrect built-in at rank " + (i + 1));
+            }
+            for (int i = 0; i < customs.size(); i++) {
+                SavedPlaces.Entry saved = first.entries.get(ids.length + i), expected = customs.get(i);
+                if (!saved.id.equals(expected.id) || !saved.name.equals(expected.name)
+                        || saved.latitude != expected.latitude || saved.longitude != expected.longitude)
+                    throw new AssertionError("Saved favorite changed at index " + i);
+            }
+            if (original.remove(first.entries.get(0).id) || !original.rename(custom.id, "My Osaka"))
+                throw new AssertionError("Only saved favorites should be mutable");
+            if (!new SavedPlaces(app).read().entries.get(ids.length).name.equals("My Osaka"))
+                throw new AssertionError("Saved favorite edit did not persist");
+            AccountProfiles.profile = "fresh-favorites";
+            SavedPlaces.Snapshot second = new SavedPlaces(app).read();
+            if (second.savedCount != 0 || second.entries.size() != ids.length)
+                throw new AssertionError("A separate profile must get all built-ins");
+            for (int i = 0; i < ids.length; i++) {
+                SavedPlaces.Entry entry = second.entries.get(i), expected = first.entries.get(i);
+                if (!entry.builtIn() || !entry.id.equals(expected.id) || entry.latitude != expected.latitude
+                        || entry.longitude != expected.longitude)
+                    throw new AssertionError("Separate profile differs at rank " + (i + 1));
+            }
+        } finally {
+            AccountProfiles.profile = profile;
+        }
+    }
+
     private static void verifyImportDuringManagerSave(android.app.Application app) throws Exception {
         CountDownLatch managerLocked = new CountDownLatch(1);
         CountDownLatch allowSave = new CountDownLatch(1);
@@ -78,6 +164,8 @@ public final class ControlSettingsReloadTest {
         if(!Control.localTimeOverlay())throw new AssertionError("Local clock should default on");
         if(Control.vgpStatusOverlay())throw new AssertionError("VGP status overlay should default off");
         load.setAccessible(true); load.invoke(null,app);
+        verifyDefaultSpawn(app, load);
+        verifyBuiltInFavorites(app);
         Control.setIncenseBirdAuto(true);
         load.invoke(null,app);
         if(!Control.incenseBirdAuto())throw new AssertionError("Saved bird auto-catch opt-in lost on reload");
