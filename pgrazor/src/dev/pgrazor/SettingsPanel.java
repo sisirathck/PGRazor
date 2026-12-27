@@ -1114,7 +1114,7 @@ final class SettingsPanel {
         ultraLowSwitch = switchRow(battery, "Ultra-Low Resource mode (AOD)");
         ultraLowSwitch.setChecked(Control.aodUltraLow());
         ultraLowSwitch.setOnCheckedChangeListener((v, checked) -> Control.setAodUltraLow(checked));
-        caption(battery, "Target 5 FPS and hide the 3D world while AMOLED is open.");
+        caption(battery, "Hide the 3D world and target 5 FPS in AMOLED. Battles show text updates and can use up to 20 FPS.");
         amoledResetSwitch = switchRow(battery, "Reset stats on Return to game"); amoledResetSwitch.setChecked(Control.amoledResetOnReturn());
         amoledResetSwitch.setOnCheckedChangeListener((v,checked) -> { if(checked!=Control.amoledResetOnReturn())Control.setAmoledResetOnReturn(checked); });
         caption(battery, "Starts AMOLED stats, catches, and elapsed time at zero after Return to game. Turn off to keep the session running until the app closes or Automation Manager starts/stops.");

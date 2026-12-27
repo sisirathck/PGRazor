@@ -110,9 +110,13 @@ final class BattleFeed {
         boolean bossPercent;
         int balls=-1;
     }
+    synchronized boolean active(long now){
+        if(!kind.isEmpty()&&(now<seen||now-seen>EXPIRE))end(now);
+        return !kind.isEmpty();
+    }
+
     synchronized Frame frame(long now){
-        if(kind.isEmpty())return null;
-        if(now<seen||now-seen>EXPIRE){end(now);return null;}
+        if(!active(now))return null;
         Frame f=new Frame();
         f.gym="gym".equals(kind);
         f.title=kind.equals("rocket")?"TEAM GO ROCKET":kind.toUpperCase(Locale.US)+" BATTLE";

@@ -43,7 +43,7 @@ final class PowerMapView extends View {
         setContentDescription("Nearby map, north up, tap a marker or use minus and plus to zoom");
     }
 
-    void refresh(){
+    void observe(){
         lat=Control.engine.latitude;lon=Control.engine.longitude;
         double[] last=trail.peekLast();
         double moved=last==null?0:NearbyData.distanceMeters(last[0],last[1],lat,lon);
@@ -55,6 +55,10 @@ final class PowerMapView extends View {
         Control.leaseMapPoi();
         Control.nearby.touch();
         Control.nearby.observe(AccountProfiles.currentId(),lat,lon);
+    }
+
+    void refresh(){
+        observe();
         wild=Control.nearby.nativeRows();
         String raw=Control.mapPoiSnapshot();
         if(!previous.equals(raw)){

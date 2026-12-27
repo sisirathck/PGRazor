@@ -18,6 +18,7 @@ final class BattlePanel extends ScrollView {
     private static final int AMBER=0xffffb640, MINT=0xff64dfbd, WHITE=0xffeef1f5, MUTED=0xffadb3bc;
     private final TextView title,time,summary,progress;
     private final TextView[] log=new TextView[4];
+    private final LinearLayout sides;
     private final Fighter left,right;
     private final PowerMapView map;
     private final float unit;
@@ -38,7 +39,7 @@ final class BattlePanel extends ScrollView {
         time=label(header,13,MUTED,true);
         time.setTypeface(Typeface.MONOSPACE);
         progress=label(body,14,MINT,true);
-        LinearLayout sides=row(body);
+        sides=row(body);
         sides.setPadding(0,dp(6),0,dp(6));
         left=new Fighter(sides,"YOU",MINT,Gravity.START);
         TextView vs=label(sides,12,MUTED,true);
@@ -66,6 +67,14 @@ final class BattlePanel extends ScrollView {
     private static void text(TextView t,String value){
         t.setVisibility(value.isEmpty()?GONE:VISIBLE);
         if(!value.contentEquals(t.getText()))t.setText(value);
+    }
+    private static String health(int value,int max,boolean percent){
+        if(value<0||max<=0)return "";
+        int current=Math.min(value,max);
+        return percent?current+"% HP":current+" / "+max+" HP";
+    }
+    private static String health(JSONObject side,boolean percent){
+        return side==null?"":health(side.optInt("hp",-1),side.optInt("maxHp"),percent);
     }
     private final class HealthBar extends View {
         private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -117,8 +126,7 @@ final class BattlePanel extends ScrollView {
             float fraction=BattleFeed.hpFraction(value,max);
             bar.setVisibility(fraction<0?GONE:VISIBLE);
             bar.update(fraction);
-            int current=Math.min(value,max);
-            text(hp,fraction<0?"":percent?current+"% HP":current+" / "+max+" HP");
+            text(hp,health(value,max,percent));
             int energy=side==null?-1:side.optInt("energy",-1), shields=side==null?-1:side.optInt("shields",-1);
             String info=energy>=0?"Energy "+energy:"";
             if(shields>=0)info+=(info.isEmpty()?"":"  ·  ")+"Shields "+shields;
@@ -128,12 +136,21 @@ final class BattlePanel extends ScrollView {
             text(team,total>0&&alive>=0?alive+" of "+total+" left":"");
         }
     }
-    void render(BattleFeed.Frame f){
+    void render(BattleFeed.Frame f,boolean textOnly){
         text(title,f.gym?BattleFeed.gymTitle(AutoGym.completedRounds()):f.title);text(time,f.elapsed);
         text(progress,f.gym?AutoGym.battleProgress():"");
-        left.show(f.me,false);right.show(f.foe,f.bossPercent);
+        sides.setVisibility(textOnly?GONE:VISIBLE);
         String info=f.balls>=0?"Bag · "+f.balls+" Poké, Great & Ultra Balls":"";
         if(info.isEmpty())info=f.message;
+        if(textOnly){
+            String player=health(f.me,false),opponent=health(f.foe,f.bossPercent);
+            String healthLine=player.isEmpty()?"":"You · "+player;
+            if(!opponent.isEmpty())healthLine+=(healthLine.isEmpty()?"":"   |   ")+"Opponent · "+opponent;
+            if(!healthLine.isEmpty())info=info.isEmpty()?healthLine:healthLine+"\n"+info;
+        }else{
+            left.show(f.me,false);
+            right.show(f.foe,f.bossPercent);
+        }
         text(summary,info);
         for(int i=0;i<log.length;i++)text(log[i],i<f.log.length?f.log[i]:
                 i==0&&f.me==null?"Waiting for battle details…":"");

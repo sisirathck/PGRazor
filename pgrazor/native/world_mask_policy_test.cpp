@@ -54,6 +54,27 @@ int main() {
     on(map); on(other); on(map); off();
     assert(map.mask == kMap && other.mask == kOther && roots.empty());
 
+    // Skip scans only if the current main camera is managed and every active camera reads zero.
+    Camera *active[] = {&map, &other};
+    auto read_mask = [&](uintptr_t i, int &mask) {
+        if (!active[i]) return false;
+        mask = active[i]->mask;
+        return true;
+    };
+    assert(on(map));
+    assert(masks.scene_masked(&map, 1, read_mask));
+    assert(!masks.scene_masked(&map, 2, read_mask));
+    assert(!masks.scene_masked(&other, 1, read_mask));
+    assert(!masks.scene_masked(nullptr, 1, read_mask));
+    assert(!masks.scene_masked(&map, 0, read_mask));
+    assert(on(other) && masks.scene_masked(&map, 2, read_mask));
+    map.mask = kWorldMap;
+    assert(!masks.scene_masked(&map, 2, read_mask));
+    assert(on(map) && masks.scene_masked(&map, 2, read_mask));
+    active[1] = nullptr;
+    assert(!masks.scene_masked(&map, 2, read_mask));
+    assert(off() && map.mask == kMap && other.mask == kOther && roots.empty());
+
     // Destroyed cameras are let go, by a prune or when switched off, and are not written to.
     on(map); on(other); other.alive = false;
     masks.prune([](uintptr_t r) { if (reinterpret_cast<Camera *>(r)->alive) return false; roots.erase(r); return true; });

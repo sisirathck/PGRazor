@@ -10,6 +10,13 @@ struct WorldMasks {
  struct Kept {uintptr_t root;int mask;};
  std::unordered_map<void*,Kept> cameras;
  bool held()const{return !cameras.empty();}
+ // A held mask from an earlier scene is insufficient. Check the current main camera and every
+ // active camera readback before treating renderer scans as redundant.
+ template<class ReadMask>bool scene_masked(void *main,uintptr_t count,ReadMask read_mask)const{
+  if(!main||!count||!cameras.count(main))return false;
+  for(uintptr_t i=0;i<count;++i){int mask=0;if(!read_mask(i,mask)||mask!=0)return false;}
+  return true;
+ }
  // One pass over the main camera, whose mask is `now`. root(camera) keeps a new one alive; set(0) hides it.
  template<class Root,class Set>bool hide(void *camera,int now,Root root,Set set){
   if(!now)return false;

@@ -40,9 +40,10 @@ final class ScreenBlankOverlay {
     private PowerMapView map;
     private BattlePanel battlePanel;
     private TextView catchNotice,clocks,secondClock,managerInfo;
-    private View pureBlackOverlay, pureBlackControls;
+    private View dashboardView, pureBlackOverlay, pureBlackControls;
     private TextView pureBlackDate, pureBlackTime;
     private boolean pureBlack;
+    private long pureBlackClockMinute=Long.MIN_VALUE;
     private final Runnable hidePureBlackControls = () -> {
         if (pureBlackControls != null) {
             pureBlackControls.animate().alpha(0f).setDuration(220L)
@@ -200,6 +201,7 @@ final class ScreenBlankOverlay {
     }
     private final java.util.List<Runnable> layoutUpdates=new java.util.ArrayList<>();
     private void renderMode(FrameLayout host) {
+        clearPureBlack();
         resumeWalk=null;
         layoutUpdates.clear();
         android.util.DisplayMetrics metrics=activity.getResources().getDisplayMetrics();
@@ -265,7 +267,7 @@ final class ScreenBlankOverlay {
                 split?"Show matte black dashboard":"Show detailed map");
         switchView.setOnClickListener(v->switchMode(host,split?1:2));
         View batteryIcon=new AodIcon(activity,AodIcon.Symbol.BATTERY,"Pure black clock screen");
-        batteryIcon.setOnClickListener(v->showPureBlack(root));
+        batteryIcon.setOnClickListener(v->showPureBlack());
         View historyIcon=new AodIcon(activity,AodIcon.Symbol.HISTORY,"Saved session history");
         historyIcon.setOnClickListener(v->openArchive(root));
         FrameLayout managerIcon=new FrameLayout(activity);
@@ -339,7 +341,7 @@ final class ScreenBlankOverlay {
         TextView pVal=metric(second,"Stops spun",WHITE);
         TextView kVal=metric(second,"Walked",WHITE);
         android.widget.Switch ultraLow = new android.widget.Switch(activity);
-        ultraLow.setText("Ultra-Low Resource · 5 FPS");
+        ultraLow.setText("Ultra-Low Resource");
         ultraLow.setTextColor(SOFT);
         size(ultraLow, 12);
         ultraLow.setMinHeight(dp(44));
@@ -614,9 +616,10 @@ final class ScreenBlankOverlay {
         this.stopsVal = pVal;
         this.kmVal = kVal;
 
-        updateDisplayAndSchedule();
+        dashboardView=root;
+        host.removeAllViews();
         host.addView(root, new FrameLayout.LayoutParams(-1, -1));
-        if (host.getChildCount() > 1) host.removeViewAt(0);
+        updateDisplayAndSchedule();
     }
 
     private LinearLayout archivePage;
@@ -1085,6 +1088,7 @@ final class ScreenBlankOverlay {
             int mask=layout.getInt("collapsed",0);
             layout.edit().putInt("collapsed",mask^bit).apply();
             sync.run();
+            if(Control.aodUltraLow()&&body.getVisibility()==View.VISIBLE)updateDisplayAndSchedule();
         });
         return body;
     }
@@ -1441,6 +1445,8 @@ final class ScreenBlankOverlay {
         return text;
     }
     private void updateStock(){
+        if(Control.aodUltraLow()&&bagItemsContainer!=null
+                &&((View)bagItemsContainer.getParent()).getVisibility()==View.GONE)return;
         Control.BagStock bag=Control.bagStock();
         int total=bag.total,capacity=bag.capacity;
         boolean known=total>=0&&capacity>0;
@@ -1600,14 +1606,27 @@ final class ScreenBlankOverlay {
         AutoGym.requestToday();
         Control.requestItemCatalog();
         long nowMs = System.currentTimeMillis();
+        long now = android.os.SystemClock.elapsedRealtime();
+        if(baselineValues==null)
+            baselineValues=!detachedBaseline && run!=null && sessionAccount.equals(run.account) && run.baseline!=null
+                ?run.baseline:SessionStats.snapshotLatest();
+        AodCatches.Notice caught=Control.aodCatches.current(now);
+        updatePureBlackClock(nowMs);
+        boolean dashboardCovered=pureBlack&&Control.aodUltraLow();
+        if(pureBlack)dashboardView.setVisibility(dashboardCovered?View.GONE:View.VISIBLE);
+        if(dashboardCovered){
+            boolean battleActive=Control.aodBattles.active(now);
+            if(map!=null&&!battleActive)map.observe();
+            updateLevel(now,false);
+            return;
+        }
         String pair=LocalTimeClock.pair(Control.locationKnown(),Control.engine.latitude,
             Control.engine.longitude,nowMs,DateFormat.is24HourFormat(activity),Locale.getDefault());
         int splitAt=pair.indexOf('\n');
         String game=pair.substring(0,splitAt).trim(),device=pair.substring(splitAt+1).trim();
         textIfChanged(clocks,clockText(deviceFirst?device:game));
         textIfChanged(secondClock,clockText(deviceFirst?game:device));
-        updatePureBlackClock(nowMs);
-        BattleFeed.Frame frame=Control.aodBattles.frame(android.os.SystemClock.elapsedRealtime());
+        BattleFeed.Frame frame=Control.aodBattles.frame(now);
         if(map!=null){
             if(frame==null){
                 battlePanel.setVisibility(View.GONE);
@@ -1615,16 +1634,15 @@ final class ScreenBlankOverlay {
                 map.refresh();
             }else{
                 if(battlePanel.getVisibility()!=View.VISIBLE)battlePanel.scrollTo(0,0);
-                battlePanel.render(frame);
+                battlePanel.render(frame,Control.aodUltraLow());
                 battlePanel.setVisibility(View.VISIBLE);
                 map.setVisibility(View.GONE);
             }
         }
-        AodCatches.Notice caught=Control.aodCatches.current(android.os.SystemClock.elapsedRealtime());
         textIfChanged(catchNotice,caught==null?"":caught.label(PokemonSpeciesDialog.readNames(activity)));
         updateSessionStatsRows(nowMs);
         refreshCatchHistory();
-        updateLevel();
+        updateLevel(now,true);
         updateActivity(nowMs,frame);
     }
 
@@ -1650,15 +1668,15 @@ final class ScreenBlankOverlay {
     private static void textIfChanged(TextView view,CharSequence text){
         if(!android.text.TextUtils.equals(text,view.getText()))view.setText(text);
     }
-    private void updateLevel(){
+    private void updateLevel(long now, boolean visible){
         if(levelBar==null)return;
         TrainerXpProgress p=SessionStats.trainerProgress();
         String account=AccountProfiles.currentId();
-        long now=android.os.SystemClock.elapsedRealtime();
         if(p==null||!xpAccount.equals(account)){
             xpAccount=account;previousXp=-1;gain=0;gainUntil=0;
         }
         if(p==null){
+            if(!visible)return;
             textIfChanged(levelTitle,"Trainer level · —");
             textIfChanged(levelNumbers,"Waiting for game data");
             textIfChanged(xpGain,"");
@@ -1671,6 +1689,7 @@ final class ScreenBlankOverlay {
             gainUntil=now+5000;
         }else if(previousXp>=0&&p.totalXp<previousXp){gain=0;gainUntil=0;}
         previousXp=p.totalXp;
+        if(!visible)return;
         textIfChanged(levelTitle,"Trainer level "+p.level);
         textIfChanged(xpGain,now<gainUntil?String.format(Locale.US,"+%,d XP",gain):"");
         textIfChanged(levelNumbers,p.max?String.format(Locale.US,"Max level · %,d XP",p.totalXp):
@@ -1686,9 +1705,6 @@ final class ScreenBlankOverlay {
         long playElapsed = AutomationManagerMultiAccount.playElapsedMs(sessionAccount);
         String elapsed = formatElapsed(playElapsed >= 0L ? playElapsed : Math.max(0L, nowMs - sessionActivatedAtMs));
         textIfChanged(sessionVal, elapsed);
-        if(baselineValues==null)
-            baselineValues=!detachedBaseline && run!=null && sessionAccount.equals(run.account) && run.baseline!=null
-                ?run.baseline:SessionStats.snapshotLatest();
         SessionStatsHistory.Change change=SessionStats.since(baselineValues);
         if(change==null){
             sessionCatchTotal=0;
@@ -1746,9 +1762,11 @@ final class ScreenBlankOverlay {
             game.setAttributes(attrs);
         }
     }
-    private void showPureBlack(FrameLayout root) {
+    private void showPureBlack() {
+        pureBlack=true;
+        pureBlackClockMinute=Long.MIN_VALUE;
+        if(Control.aodUltraLow())dashboardView.setVisibility(View.GONE);
         if (pureBlackOverlay != null) {
-            pureBlack = true;
             pureBlackOverlay.setVisibility(View.VISIBLE);
             updatePureBlackClock(System.currentTimeMillis());
             return;
@@ -1797,7 +1815,10 @@ final class ScreenBlankOverlay {
         backBtn.setTextColor(MINT);
         backBtn.setBackground(Theme.shape(activity, 0xFF10241F, 0xFF29493F, 20));
         backBtn.setPadding(dp(16), 0, dp(16), 0);
-        backBtn.setOnClickListener(v -> hidePureBlack());
+        backBtn.setOnClickListener(v -> {
+            hidePureBlack();
+            updateDisplayAndSchedule();
+        });
         bar.addView(backBtn, new LinearLayout.LayoutParams(-2, dp(42)));
 
         View spacer = new View(activity);
@@ -1819,8 +1840,7 @@ final class ScreenBlankOverlay {
 
         pureBlackControls = bar;
         pureBlackOverlay = overlay;
-        pureBlack = true;
-        root.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
+        dashboardHost.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
         updatePureBlackClock(System.currentTimeMillis());
     }
 
@@ -1835,6 +1855,15 @@ final class ScreenBlankOverlay {
         if (pureBlackOverlay != null) {
             pureBlackOverlay.setVisibility(View.GONE);
         }
+        if(dashboardView!=null)dashboardView.setVisibility(View.VISIBLE);
+    }
+
+    private void clearPureBlack() {
+        hidePureBlack();
+        pureBlackOverlay = null;
+        pureBlackControls = null;
+        pureBlackDate = null;
+        pureBlackTime = null;
     }
 
     private void revealPureBlackControls() {
@@ -1848,6 +1877,9 @@ final class ScreenBlankOverlay {
 
     private void updatePureBlackClock(long nowMs) {
         if (!pureBlack || pureBlackTime == null || pureBlackDate == null) return;
+        long minute=nowMs/60_000L;
+        if(Control.aodUltraLow()&&minute==pureBlackClockMinute)return;
+        pureBlackClockMinute=minute;
         Date now = new Date(nowMs);
         String timePattern = DateFormat.is24HourFormat(activity) ? "HH:mm" : "h:mm a";
         textIfChanged(pureBlackTime, new SimpleDateFormat(timePattern, Locale.getDefault()).format(now));
@@ -1862,11 +1894,7 @@ final class ScreenBlankOverlay {
 
     private void dismiss() {
         closeHistoryPages();
-        hidePureBlack();
-        pureBlackOverlay = null;
-        pureBlackControls = null;
-        pureBlackDate = null;
-        pureBlackTime = null;
+        clearPureBlack();
         if(gameBrightness>=0){
             Window game=activity.getWindow();
             if(game!=null&&game.getAttributes().screenBrightness<0){
@@ -1887,6 +1915,7 @@ final class ScreenBlankOverlay {
             Control.aodBoosts.reset();
         }
         dashboardHost=null;
+        dashboardView=null;
         resumeWalk=null;
         inSettings=false;clocks=secondClock=null;catchNotice=null;
         layoutUpdates.clear();

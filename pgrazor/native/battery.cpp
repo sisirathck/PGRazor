@@ -1,9 +1,12 @@
 #include "battery.h"
+#include "combat_host.h"
+#include "dailies.h"
 #include "game_bindings.h"
 #include "hook_engine.h"
 #include "runtime_bootstrap.h"
 #include "runtime_metadata.h"
 #include "runtime_transport.h"
+#include "scene_cache.h"
 #include "world_mask_policy.h"
 #include <algorithm>
 #include <atomic>
@@ -27,7 +30,8 @@ bool initialized=false,busy=false,faulted=false,hooks_tried=false;uint64_t owner
 std::string hook_note;
 constexpr uint64_t kApplyEveryMs=2000;
 constexpr float kRenderScale=0.5f,kLodBias=0.5f;
-constexpr int kFrameRate=20;
+constexpr int kFrameRate=20,kUltraFrameRate=5;
+int ultra_limit=0;  // the current Ultra-Low limit, or zero outside that mode
 // While PGRazor's black screen covers the game nothing it draws is seen, so it draws at a quarter of the
 // resolution. The frame rate is left to the user's settings: the black screen is for an unattended Shundo
 // Sniper, and a lower one was not shown to leave its map searches unaffected.
@@ -52,16 +56,29 @@ void event(const std::string &message){
  PgrRuntimeTransportString s[]={{"battery",7},{message.c_str(),uint32_t(message.size())}};tr->emit(19,nullptr,0,s,2);
 }
 
-struct Config {bool res=false,quality=false,dark=false,world=false;int fps=0;};
+struct Config {bool res=false,quality=false,dark=false,world=false;int fps=0;bool ultra=false;};
 // "B3|r|f|q|d|w"; anything malformed or stale means everything off (the game's values come back).
 Config configured(){
  Config c;auto tr=transport();PgrRuntimeTransportSample a{};char s[32]{};uint32_t n=0;
  if(!tr||tr->sample(&a)||!a.snapshot_fresh||a.fault||tr->get_string(20,s,sizeof(s)-1,&n)||n!=12)return c;
  // B4 is a single AOD preset. Reject partial combinations so a bad sample restores graphics.
- if(!std::memcmp(s,"B4|1|5|1|1|1",12))return Config{true,true,true,true,5};
+ if(!std::memcmp(s,"B4|1|5|1|1|1",12))return Config{true,true,true,true,kUltraFrameRate,true};
  if(std::memcmp(s,"B3|",3))return c;
  for(int i=3;i<12;i+=2)if((s[i]!='0'&&s[i]!='1')||(i<11&&s[i+1]!='|'))return c;
  c.res=s[3]=='1';c.fps=s[5]=='1'?kFrameRate:0;c.quality=s[7]=='1';c.dark=s[9]=='1';c.world=s[11]=='1';return c;
+}
+
+// A 200 ms Unity frame can miss the native battle loop's 150 ms fast-attack cadence.
+// Use normal AOD pacing when the observers report combat or cannot establish its state.
+int ultra_frame_limit(){
+ if(pgr_dailies_training_battle())return kFrameRate;
+ const auto *combat=static_cast<const PgrCombatHostApi*>(pgrazor_combat_host_api(1));
+ PgrCombatHostSample sample{};
+ constexpr uint32_t required=PGR_CBH_CAP_BATTLES|PGR_CBH_CAP_ROCKET_COMBAT;
+ if(!combat||!combat->sample||combat->sample(&sample)!=0||!sample.ready||sample.failed||sample.stopping
+    ||(sample.capabilities&required)!=required||sample.battle_scope_active||sample.rocket_scope_active
+    ||sample.rocket_ui_active)return kFrameRate;
+ return kUltraFrameRate;
 }
 
 // ---- The game's own render steps, skipped while low quality is on ----------------------------------
@@ -180,6 +197,11 @@ bool get_bool(void *m,void *o=nullptr){return unbox<uint8_t>(invoke(m,o))!=0;}
 void set_int(void *m,int v,void *o=nullptr){void *a[]={&v};invoke(m,o,a);}
 void set_float(void *m,float v,void *o=nullptr){void *a[]={&v};invoke(m,o,a);}
 void set_bool(void *m,bool v,void *o=nullptr){uint8_t b=v;void *a[]={&b};invoke(m,o,a);}
+bool apply_frame_limit(int limit){
+ auto set=[](int v){set_int(app_set_fps,v);};
+ if(!limit)return fps.off(set);
+ return fps.on([]{return get_int(app_get_fps);},set,[limit](int now){return now>0&&now<=limit?now:limit;});
+}
 // A boolean the low setting turns off.
 template<class Obj>bool lower_bool(Knob<bool> &k,bool on,void *get,void *set,Obj obj){
  if(on)return k.on([&]{return get_bool(get,obj());},[&](bool v){set_bool(set,v,obj());},[](bool){return false;});
@@ -208,9 +230,23 @@ void bind_plants(){
 }
 void *target(uintptr_t h){return fn<void*(*)(uintptr_t)>(boot.runtime.gchandle_get_target)(h);}
 // FindObjectsOfType(type): the active objects of that type, kept alive by the returned (rooted) array.
-Root find_all(void *k){
+Root find_all(void *k,bool allow_unsorted=false){
  Root type(fn<void*(*)(void*)>(type_object)(fn<void*(*)(void*)>(boot.meta.class_get_type)(k)));
- void *a[]={type.get()};require(a[0],"type object");return Root(invoke(o_find,nullptr,a));
+ require(type.get(),"type object");
+ static bool fast_failed=false;
+ if(allow_unsorted&&!fast_failed){
+  if(void *fast=pgr_scene_find_all_method()){
+   int32_t unsorted=0;
+   void *args[]={type.get(),&unsorted};
+   try{return Root(invoke(fast,nullptr,args));}
+   catch(const Failure &f){
+    fast_failed=true;
+    event(std::string("Ultra-Low AOD renderer search falling back: ")+f.where);
+   }
+  }
+ }
+ void *args[]={type.get()};
+ return Root(invoke(o_find,nullptr,args));
 }
 uintptr_t length(void *array){return array?fn<uintptr_t(*)(void*)>(array_length)(array):0;}
 void *element(void *array,uintptr_t i){void *e=nullptr;std::memcpy(&e,static_cast<char*>(array)+0x20+i*sizeof(void*),sizeof(void*));return e;}
@@ -226,8 +262,8 @@ bool plant(void *renderer){
  for(const char *p:{"grass","clover","flower","propdecalshadow"})if(starts(name,p))return true;
  return false;
 }
-int hide_pass(){
- Root all=find_all(renderer_class);int n=0;
+int hide_pass(bool ultra){
+ Root all=find_all(renderer_class,ultra);int n=0;
  const uintptr_t count=length(all.get());
  for(uintptr_t i=0;i<count;++i){
   void *r=element(all.get(),i);
@@ -253,10 +289,20 @@ void prune(){
   fn<void(*)(uintptr_t)>(boot.runtime.gchandle_free)(it->second);it=hidden.erase(it);}
 }
 void drop_encounter(){if(encounter)fn<void(*)(uintptr_t)>(boot.runtime.gchandle_free)(encounter);encounter=0;passes=0;}
-void plants(bool on){
+void plants(bool on,bool masked,bool ultra,uint64_t now){
  if(!on){
   const size_t n=hidden.size();release(true);drop_encounter();
   if(n)event("encounter plants shown again ("+std::to_string(n)+")");
+  return;
+ }
+ if(masked){
+  static uint64_t next_prune=0;
+  if(now>=next_prune){
+   next_prune=now+60000;
+   prune();
+   if(encounter){void *a[]={target(encounter)};if(!unbox<uint8_t>(invoke(o_alive,nullptr,a)))drop_encounter();}
+  }
+  passes=0;
   return;
  }
  void *dec=nullptr;
@@ -266,7 +312,7 @@ void plants(bool on){
    drop_encounter();prune();encounter=fn<uintptr_t(*)(void*,int)>(boot.runtime.gchandle_new)(dec,0);require(encounter,"GC root");
   }}
  if(passes>=kPlantPasses)return;
- ++passes;const uint64_t t=clock_ms();const int n=hide_pass();
+ ++passes;const uint64_t t=clock_ms();const int n=hide_pass(ultra);
  if(n)event("encounter plants hidden: "+std::to_string(n)+" (pass "+std::to_string(passes)+", "+std::to_string(clock_ms()-t)+" ms)");
 }
 
@@ -285,8 +331,7 @@ void apply(const Config &c){
  const bool urp=asset.get()!=nullptr;
  bool changed=was_skipping!=c.quality;
  const float max_scale=c.dark?kDarkRenderScale:kRenderScale;
- if(c.fps)changed|=fps.on([]{return get_int(app_get_fps);},[](int v){set_int(app_set_fps,v);},[limit=c.fps](int now){return now>0&&now<=limit?now:limit;});
- else changed|=fps.off([](int v){set_int(app_set_fps,v);});
+ changed|=apply_frame_limit(c.fps);
  if(c.quality)changed|=lod.on([]{return get_float(quality_get_lod);},[](float v){set_float(quality_set_lod,v);},[](float now){return now>kLodBias?kLodBias:now;});
  else changed|=lod.off([](float v){set_float(quality_set_lod,v);});
  changed|=lower_bool(fog,c.quality,fog_get,fog_set,no_obj);
@@ -307,9 +352,11 @@ void apply(const Config &c){
   changed|=lower_bool(hdr,c.quality,urp_get_hdr,urp_set_hdr,urp_obj);
   changed|=lower_bool(opaque,c.quality,urp_get_opaque,urp_set_opaque,urp_obj);
  }
- plants(c.quality);
- {MapConfig m;m.buildings=m.ground=m.sky=m.effects=c.quality;m.world=c.world;
-  const std::string note=map_detail(m,clock_ms());if(!note.empty())event(note);}
+ const uint64_t now=clock_ms();
+ MapConfig map;map.buildings=map.ground=map.sky=map.effects=c.quality;map.world=c.world;map.ultra=c.ultra;
+ bool masked=false;
+ const std::string note=map_detail(map,now,masked);if(!note.empty())event(note);
+ plants(c.quality,masked,c.ultra,now);
  if(!changed)return;
  char text[320];
  std::snprintf(text,sizeof(text),"fps %d, render scale %.2f, lod bias %.2f, msaa %d, shadows %s/%s, shadow distance %.0f, fog %s, hdr %s, opaque texture %s, game render steps %s%s",
@@ -328,18 +375,35 @@ void pgr_battery_tick(uint64_t tid,const PgrSharedMetadataOutput *){
  if(busy||faulted||!tid||tid!=uint64_t(gettid())||(owner&&owner!=tid))return;
  struct Guard{Guard(){busy=true;}~Guard(){busy=false;}}guard;
  const uint64_t now=clock_ms();
- if(now<next_apply)return;next_apply=now+kApplyEveryMs;
- const Config c=configured();
- if(!(c.res||c.fps||c.quality||c.dark||c.world)&&!held()&&!map_held()&&hidden.empty()&&!encounter)return;
  try{
+  if(now<next_apply){
+   if(ultra_limit){
+    const int limit=ultra_frame_limit();
+    if(limit!=ultra_limit){
+     apply_frame_limit(limit);
+     ultra_limit=limit;
+     event("Ultra-Low AOD frame cap: "+std::to_string(limit));
+    }
+   }
+   return;
+  }
+  next_apply=now+kApplyEveryMs;
+  Config c=configured();
+  if(!(c.res||c.fps||c.quality||c.dark||c.world)&&!held()&&!map_held()&&hidden.empty()&&!encounter){
+   ultra_limit=0;
+   return;
+  }
   ensure_bound();
   require(fn<void*(*)()>(boot.runtime.thread_current)()!=nullptr,"owner thread not attached");
+  if(c.ultra)c.fps=ultra_frame_limit();
   apply(c);
+  ultra_limit=c.ultra?c.fps:0;
  }catch(const Failure &f){faulted=true;skip.store(false);event(std::string("Battery usage stopped: ")+f.where);}
  catch(...){faulted=true;skip.store(false);event("Battery usage stopped after an unexpected error");}
 }
 void pgr_battery_stop(uint64_t tid){
  skip.store(false);
  if(!initialized||faulted||tid!=owner||tid!=uint64_t(gettid()))return;
+ ultra_limit=0;
  try{apply(Config{});}catch(...){}
 }
