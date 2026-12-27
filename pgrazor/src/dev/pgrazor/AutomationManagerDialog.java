@@ -557,7 +557,7 @@ public final class AutomationManagerDialog {
                     });
             });
         final TextView playHint = new TextView(ui);
-        playHint.setText("Switches after the current activity finishes. The watchdog can still stop a running activity.");
+        playHint.setText("Paused time and restart downtime do not use play time. Switching waits for the current activity to finish.");
         playHint.setTextSize(11f);
         playHint.setPadding(Theme.dp(ui, 8), Theme.dp(ui, 4), Theme.dp(ui, 4), 0);
         container.addView(playHint);
@@ -569,12 +569,17 @@ public final class AutomationManagerDialog {
         container.addView(wdEyebrow, wdLp);
         final int[] wdValues = {0, 30, 45, 60, 90};
         final String[] wdLabels = {"Off", "30m", "45m", "60m", "90m"};
-        final LinearLayout wdSeg = AutomationDesign.segmentedControl(ui, wdLabels, 3, idx -> {
+        final LinearLayout wdSeg = AutomationDesign.segmentedControl(ui, wdLabels, 0, idx -> {
             if (syncing[0] || AutomationManagerMultiAccount.running()) return;
             AutomationManagerMultiAccount.setMaxMinutesPerAccount(wdValues[idx]);
             if (refreshRef[0] != null) refreshRef[0].run();
         });
         container.addView(wdSeg, new LinearLayout.LayoutParams(-1, -2));
+        final TextView wdHint = new TextView(ui);
+        wdHint.setText("Optional active-play limit. Timed visits get their full play time and 30 minutes to finish the activity, or longer if the watchdog is set higher.");
+        wdHint.setTextSize(11f);
+        wdHint.setPadding(Theme.dp(ui, 8), Theme.dp(ui, 4), Theme.dp(ui, 4), 0);
+        container.addView(wdHint);
 
         final TextView cbEyebrow = AutomationDesign.eyebrow(ui, "Circuit breaker (consecutive failures)");
         LinearLayout.LayoutParams cbLp = new LinearLayout.LayoutParams(-1, -2);

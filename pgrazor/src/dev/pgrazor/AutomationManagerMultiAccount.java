@@ -10,8 +10,10 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Properties;
 
 /**
@@ -36,9 +38,11 @@ public final class AutomationManagerMultiAccount {
     static final long LOAD_MS = 60_000L;
     static final long POST_SWITCH_SETTLE_MS = 8_000L;
     static final long CLEANUP_RETRY_MS = 6_000L;
+    static final long TIMED_ACTIVITY_GRACE_MS = 30 * 60_000L;
+    static final long SNIPER_RETURN_MS = 2 * 60 * 60_000L + SWITCH_MS;
     static final int MAX_RESTARTS = 2;
     static final int DEFAULT_MAX_CONSECUTIVE_FAILURES = 3;
-    static final int DEFAULT_MAX_MINUTES_PER_ACCOUNT = 60;
+    static final int DEFAULT_MAX_MINUTES_PER_ACCOUNT = 0;
     static final int DEFAULT_ROTATION_CYCLES = 1;
     static final int MAX_PLAY_MINUTES = 1440;
     static final int MAX_LOG_LINES = 60;
@@ -52,6 +56,7 @@ public final class AutomationManagerMultiAccount {
     static final String PHASE_WAITING_READY = "waiting_ready";
     static final String PHASE_RESUMING = "resuming_plan";
     static final String PHASE_RUNNING = "running_plan";
+    static final String PHASE_RECOVERING = "recovering_ui";
     static final String PHASE_RETURNING = "returning";
 
     // Structured lifecycle event stages.
@@ -81,9 +86,11 @@ public final class AutomationManagerMultiAccount {
     static final String EV_COMPLETE = "COMPLETE";
     static final String EV_STOP = "STOP";
     static final String EV_FATAL = "FATAL";
+    static final String CLEANUP_FAILURE_PREFIX = "Cleanup failed · ";
 
     private static final Object LOCK = new Object();
     private static final long TICK_MS = 1000L;
+    private static final long PLAY_CHECKPOINT_MS = 5_000L;
 
     // Persisted run state (device-wide).
     private static boolean loaded;
@@ -92,6 +99,8 @@ public final class AutomationManagerMultiAccount {
     private static String homeId = "";
     private static String planSnapshot = "";
     private static String lastMessage = "";
+    private static String returnMessage = "";
+    private static String cleanupFailure = "";
     private static int index;
     private static int cooldownMode = COOLDOWN_WAIT;
     private static int restarts;
@@ -103,22 +112,23 @@ public final class AutomationManagerMultiAccount {
     private static int playMinutesPerAccountCfg;
     private static int beginnerLevelCutoffCfg;
     private static long phaseWall;
-    private static long accountStartedWall;
-    private static long accountStartedElapsed;
-    private static int accountStartedBoot;
+    private static long phaseElapsed;
+    private static int phaseBoot;
+    private static long savedPlayElapsed;
     private static final List<String> order = new ArrayList<>();
     private static final List<String> results = new ArrayList<>();
     private static final List<String> events = new ArrayList<>();
+    private static int[] completedTurns = new int[0];
+    private static String[] turnOutcomes = new String[0];
 
     // Transient per-process state.
     private static int bootCount;
     private static long lastTick;
     private static long readyAt;
     private static long mapShownAt;
-    private static long cleanupRetryUntil;
-    private static boolean cleanupRetried;
+    private static long playElapsedBeforeStart;
     private static boolean loggedSettleWait;
-    private static boolean loggedSniperWait;
+    private static long sniperWaitAt;
     private static boolean startedHere;
     private static boolean loggedCooldownWait;
     private static volatile boolean busyFlag;
@@ -137,6 +147,9 @@ public final class AutomationManagerMultiAccount {
         planSnapshot = p.getString("planSnapshot", "");
         beginnerLevelCutoffCfg = AutomationManagerPreferences.readBeginnerLevelCutoff(readProperties(planSnapshot));
         lastMessage = p.getString("lastMessage", "");
+        returnMessage = p.getString("returnMessage", lastMessage.startsWith("Circuit breaker")
+            ? "Stopped (circuit breaker: " + p.getInt("consecutiveFailures", 0) + " failures)" : "");
+        cleanupFailure = p.getString("cleanupFailure", "");
         index = p.getInt("index", 0);
         cooldownMode = p.getInt("cooldownMode", COOLDOWN_WAIT);
         restarts = p.getInt("restarts", 0);
@@ -147,17 +160,23 @@ public final class AutomationManagerMultiAccount {
         maxMinutesPerAccountCfg = Math.max(0, p.getInt("maxMinutesPerAccountRun", DEFAULT_MAX_MINUTES_PER_ACCOUNT));
         playMinutesPerAccountCfg = validPlayMinutes(p.getInt("playMinutesPerAccountRun", 0));
         phaseWall = p.getLong("phaseWall", 0L);
-        accountStartedWall = p.getLong("accountStartedWall", 0L);
-        accountStartedElapsed = p.getLong("accountStartedElapsed", 0L);
-        accountStartedBoot = p.getInt("accountStartedBoot", -1);
+        phaseElapsed = p.getLong("phaseElapsed", -1L);
+        phaseBoot = p.getInt("phaseBoot", -1);
         android.app.Application app = Control.application();
         bootCount = app == null ? -1 : Settings.Global.getInt(app.getContentResolver(), Settings.Global.BOOT_COUNT, -1);
+        savedPlayElapsed = p.getLong("savedPlayElapsed", -1L);
+        if (savedPlayElapsed < 0L) {
+            // Older runs have no checkpoints. Import elapsed up to the last phase transition.
+            long oldStart = p.getLong("accountStartedWall", 0L);
+            savedPlayElapsed = oldStart > 0L ? Math.max(0L, phaseWall - oldStart) : 0L;
+        }
         order.clear();
         order.addAll(splitIds(p.getString("order", "")));
         results.clear();
         for (String line : p.getString("results", "").split("\n")) {
             if (!line.isEmpty()) results.add(line);
         }
+        loadTurnProgress(p);
         events.clear();
         for (String line : p.getString("events", "").split("\n")) {
             if (!line.isEmpty()) events.add(line);
@@ -171,12 +190,14 @@ public final class AutomationManagerMultiAccount {
         busyFlag = running;
         SharedPreferences p = prefs();
         if (p == null) return;
-        p.edit()
+        SharedPreferences.Editor edit = p.edit()
             .putBoolean("running", running)
             .putString("phase", phase)
             .putString("homeId", homeId)
             .putString("planSnapshot", planSnapshot)
             .putString("lastMessage", lastMessage)
+            .putString("returnMessage", returnMessage)
+            .putString("cleanupFailure", cleanupFailure)
             .putInt("index", index)
             .putInt("cooldownMode", cooldownMode)
             .putInt("restarts", restarts)
@@ -187,13 +208,49 @@ public final class AutomationManagerMultiAccount {
             .putInt("maxMinutesPerAccountRun", maxMinutesPerAccountCfg)
             .putInt("playMinutesPerAccountRun", playMinutesPerAccountCfg)
             .putLong("phaseWall", phaseWall)
-            .putLong("accountStartedWall", accountStartedWall)
-            .putLong("accountStartedElapsed", accountStartedElapsed)
-            .putInt("accountStartedBoot", accountStartedBoot)
+            .putLong("phaseElapsed", phaseElapsed)
+            .putInt("phaseBoot", phaseBoot)
+            .putLong("savedPlayElapsed", savedPlayElapsed)
             .putString("order", String.join(",", order))
             .putString("results", String.join("\n", results))
             .putString("events", String.join("\n", events))
-            .commit();
+            .putBoolean("hasTurnProgress", true);
+        for (int slot = 0; slot < order.size(); slot++) {
+            edit.putInt("completedTurns." + slot, completedTurns[slot]);
+            edit.putString("turnOutcome." + slot, turnOutcomes[slot]);
+        }
+        // Persist the counts and the next slot together so restarting cannot count a turn twice.
+        edit.commit();
+    }
+
+    private static void loadTurnProgress(SharedPreferences p) {
+        completedTurns = new int[order.size()];
+        turnOutcomes = new String[order.size()];
+        if (p.getBoolean("hasTurnProgress", false)) {
+            for (int slot = 0; slot < order.size(); slot++) {
+                completedTurns[slot] = p.getInt("completedTurns." + slot, 0);
+                turnOutcomes[slot] = p.getString("turnOutcome." + slot, null);
+            }
+            return;
+        }
+        // Older runs appended one result per advanced slot in frozen rotation order.
+        if (order.isEmpty() || results.size() != (rotationCycle - 1L) * order.size() + index) return;
+        for (int position = 0; position < results.size(); position++) {
+            int slot = position % order.size();
+            String line = results.get(position);
+            String prefix = profileLabel(order.get(slot)) + ": ";
+            int separator = line.indexOf(": ");
+            if (separator < 0) continue;
+            String outcome = line.substring(line.startsWith(prefix) ? prefix.length() : separator + 2);
+            turnOutcomes[slot] = outcome;
+            if (completedTurn(outcome)) completedTurns[slot]++;
+        }
+    }
+
+    private static boolean completedTurn(String outcome) {
+        return outcome != null && (AutomationManager.PLAY_TIME_COMPLETE.equals(outcome)
+            || AutomationManager.BEGINNER_LEVEL_COMPLETE.equals(outcome)
+            || outcome.startsWith("Plan complete · "));
     }
 
     private static List<String> splitIds(String raw) {
@@ -409,16 +466,32 @@ public final class AutomationManagerMultiAccount {
     static long playElapsedMs(String accountId) {
         synchronized (LOCK) {
             load();
-            if (!running || playMinutesPerAccountCfg <= 0 || accountStartedWall <= 0L
+            if (!running || playMinutesPerAccountCfg <= 0
                     || (!PHASE_RUNNING.equals(phase) && !PHASE_RESUMING.equals(phase))
-                    || index < 0 || index >= order.size() || !order.get(index).equals(accountId)) return -1L;
-            return visitElapsedMs(SystemClock.elapsedRealtime(), System.currentTimeMillis());
+                    || index < 0 || index >= order.size() || !order.get(index).equals(accountId)
+                    || !verifiedCurrent(accountId)) return -1L;
+            return visitElapsedMs();
         }
     }
 
-    private static long visitElapsedMs(long now, long wall) {
-        return Math.max(0L, bootCount >= 0 && accountStartedBoot == bootCount
-            ? now - accountStartedElapsed : wall - accountStartedWall);
+    private static long visitElapsedMs() {
+        return startedHere && AutomationManager.active()
+            ? playElapsedBeforeStart + AutomationManager.managedVisitElapsedMs() : savedPlayElapsed;
+    }
+
+    static void checkpointPlayTime(boolean flush) {
+        if (!busyFlag) return;
+        synchronized (LOCK) {
+            if (!running || !PHASE_RUNNING.equals(phase) || !startedHere) return;
+            long elapsed = visitElapsedMs();
+            if (elapsed <= savedPlayElapsed || (!flush && elapsed - savedPlayElapsed < PLAY_CHECKPOINT_MS)) return;
+            SharedPreferences p = prefs();
+            if (p == null) return;
+            SharedPreferences.Editor edit = p.edit().putLong("savedPlayElapsed", elapsed);
+            if (flush && !edit.commit()) return;
+            if (!flush) edit.apply();
+            savedPlayElapsed = elapsed;
+        }
     }
 
     public static String status() {
@@ -428,8 +501,44 @@ public final class AutomationManagerMultiAccount {
                 return results.isEmpty() ? lastMessage : lastMessage + "\n" + String.join("\n", results);
             }
             return "Multi-Account " + Math.min(index + 1, Math.max(1, order.size())) + "/" + order.size()
-                + " · " + lastMessage;
+                + " · " + (PHASE_RETURNING.equals(phase) && !returnMessage.isEmpty() ? returnMessage + " · " : "")
+                + lastMessage;
         }
+    }
+
+    static List<AodSessionSnapshots.RotationRow> snapshotRows(String currentAccount) {
+        synchronized (LOCK) {
+            load();
+            if (order.size() < 2) return Collections.emptyList();
+            Map<String, AodSessionSnapshots.Entry> entries = new HashMap<>();
+            for (AodSessionSnapshots.Entry entry : AodSessionSnapshots.list()) entries.put(entry.accountId, entry);
+            if (!running && results.isEmpty() && entries.isEmpty()) return Collections.emptyList();
+            List<AodSessionSnapshots.RotationRow> rows = new ArrayList<>();
+            for (int slot = 0; slot < order.size(); slot++) {
+                String id = order.get(slot);
+                rows.add(new AodSessionSnapshots.RotationRow(id, entries.get(id), snapshotStatus(slot),
+                    completedTurns[slot], id.equals(currentAccount)));
+            }
+            return rows;
+        }
+    }
+
+    private static String snapshotStatus(int slot) {
+        if (running && !PHASE_RETURNING.equals(phase)) {
+            if (slot > index) return "Upcoming";
+            if (slot == index) {
+                switch (phase) {
+                    case PHASE_RUNNING: return "Running";
+                    case PHASE_RECOVERING: return "Recovering";
+                    case PHASE_RESUMING: return "Resuming";
+                    case PHASE_WAITING_READY: return "Preparing";
+                    case PHASE_SWITCHING: return "Switching";
+                }
+            }
+        }
+        String outcome = turnOutcomes[slot];
+        if (outcome == null) return "Not played";
+        return completedTurn(outcome) ? "Completed" : outcome;
     }
 
     /** Snapshot for the AOD; outcomes retain skips and failures rather than calling them completed. */
@@ -532,8 +641,13 @@ public final class AutomationManagerMultiAccount {
             order.clear();
             order.addAll(chosen);
             results.clear();
+            completedTurns = new int[order.size()];
+            turnOutcomes = new String[order.size()];
             AodSessionSnapshots.clearRunStore();
             homeId = order.get(0);
+            returnMessage = "";
+            cleanupFailure = "";
+            savedPlayElapsed = 0L;
             planSnapshot = writeProperties(frozen);
             beginnerLevelCutoffCfg = cutoff;
             cooldownMode = cooldownMode();
@@ -555,7 +669,7 @@ public final class AutomationManagerMultiAccount {
                     + " wd=" + maxMinutesPerAccountCfg + "m"
                     + " cb=" + maxConsecutiveFailuresCfg
                     + " cooldown=" + (cooldownMode == COOLDOWN_SKIP ? "skip" : "wait"));
-            if (first.equals(cur)) {
+            if (verifiedCurrent(first)) {
                 enter(PHASE_WAITING_READY, "Preparing " + profileLabel(first));
             } else {
                 enter(PHASE_SWITCHING, "Switching to " + profileLabel(first));
@@ -574,8 +688,14 @@ public final class AutomationManagerMultiAccount {
             if ((stopPlan || PHASE_RESUMING.equals(phase)) && index >= 0 && index < order.size()) {
                 AodSessionSnapshots.finish(AutomationManager.dashboardSession(), "Stopped");
                 String accountId = order.get(index);
-                if ("interrupted".equals(AodSessionSnapshots.outcomeAfterRestart(accountId))) {
-                    AodSessionSnapshots.updateOutcome(accountId, "Stopped");
+                String outcome = AodSessionSnapshots.outcomeAfterRestart(accountId);
+                if (completedTurn(outcome)) {
+                    // The plan can finish before the runner's next tick observes its result.
+                    completedTurns[index]++;
+                    turnOutcomes[index] = outcome;
+                } else {
+                    turnOutcomes[index] = "Stopped";
+                    if ("interrupted".equals(outcome)) AodSessionSnapshots.updateOutcome(accountId, "Stopped");
                 }
             }
             recordEvent(EV_STOP, index, order.size(), "Stopped by user");
@@ -592,10 +712,9 @@ public final class AutomationManagerMultiAccount {
             lastTick = 0L;
             readyAt = 0L;
             mapShownAt = 0L;
-            cleanupRetryUntil = 0L;
-            cleanupRetried = false;
             loggedSettleWait = false;
-            loggedSniperWait = false;
+            sniperWaitAt = 0L;
+            playElapsedBeforeStart = 0L;
             startedHere = false;
             loggedCooldownWait = false;
         }
@@ -604,37 +723,61 @@ public final class AutomationManagerMultiAccount {
     private static void enter(String nextPhase, String message) {
         phase = nextPhase;
         lastMessage = message;
-        phaseWall = System.currentTimeMillis();
+        resetPhaseClock();
         readyAt = 0L;
         mapShownAt = 0L;
-        cleanupRetryUntil = 0L;
-        cleanupRetried = false;
         loggedSettleWait = false;
-        loggedSniperWait = false;
+        sniperWaitAt = 0L;
         restarts = 0;
         startedHere = false;
         loggedCooldownWait = false;
     }
 
+    private static void resetPhaseClock() {
+        phaseWall = System.currentTimeMillis();
+        phaseElapsed = SystemClock.elapsedRealtime();
+        phaseBoot = bootCount;
+    }
+
+    private static boolean verifiedCurrent(String id) {
+        return id.equals(AccountSwitcher.current()) && AccountProfiles.verified() && AccountProfiles.allowed();
+    }
+
     private static void tripCircuitBreaker(String reason) {
         recordEvent(EV_CIRCUIT_BREAKER, index, order.size(),
             "consecutive=" + consecutiveFailures + " reason=" + reason);
-        String cur = AccountSwitcher.current();
-        if (!cur.equals(homeId) && AccountProfiles.store() != null && AccountProfiles.store().get(homeId) != null) {
-            enter(PHASE_RETURNING, "Circuit breaker · returning to " + profileLabel(homeId));
-            save();
+        beginReturn("Stopped · circuit breaker after " + consecutiveFailures + " failures · " + reason);
+    }
+
+    private static void failVisit(String reason) {
+        consecutiveFailures++;
+        String result = "failed (" + reason + ")";
+        if (maxConsecutiveFailuresCfg > 0 && consecutiveFailures >= maxConsecutiveFailuresCfg) {
+            saveOutcome(result);
+            tripCircuitBreaker(reason);
         } else {
-            finish("Stopped (circuit breaker: " + consecutiveFailures + " failures)");
+            advance(result);
         }
     }
 
-    private static boolean recordFailureAndCheckBreaker(String reason) {
-        consecutiveFailures++;
-        if (maxConsecutiveFailuresCfg > 0 && consecutiveFailures >= maxConsecutiveFailuresCfg) {
-            tripCircuitBreaker(reason);
-            return true;
-        }
-        return false;
+    private static void beginReturn(String message) {
+        returnMessage = message;
+        recordEvent(EV_RETURN_TO_FIRST, -1, order.size(), "Returning to " + profileLabel(homeId));
+        enter(PHASE_RETURNING, "Returning to " + profileLabel(homeId));
+        save();
+    }
+
+    private static void finishReturn(String detail) {
+        String message = returnMessage.isEmpty() ? rotationSummary() : returnMessage;
+        finish(message + " · " + detail);
+    }
+
+    private static String rotationSummary() {
+        int completed = 0;
+        for (int turns : completedTurns) completed += turns;
+        int other = results.size() - completed;
+        return "Rotation ended · " + completed + " completed " + (completed == 1 ? "turn" : "turns")
+            + (other > 0 ? " · " + other + " skipped or unsuccessful" : "");
     }
 
     private static void finish(String message) {
@@ -649,7 +792,7 @@ public final class AutomationManagerMultiAccount {
 
     private static boolean reachedBeginnerCutoff(String id, int cutoff) {
         if (cutoff == 0) return false;
-        if (id.equals(AccountSwitcher.current())) {
+        if (verifiedCurrent(id)) {
             return AutomationManager.beginnerLevelReached(AccountProfiles.currentLevel(), cutoff);
         }
         AccountProfileStore store = AccountProfiles.store();
@@ -664,11 +807,24 @@ public final class AutomationManagerMultiAccount {
         return true;
     }
 
-    private static void advance(String result) {
+    private static void saveOutcome(String result) {
         String acctId = index >= 0 && index < order.size() ? order.get(index) : "";
         String label = !acctId.isEmpty() ? profileLabel(acctId) : "Account";
+        if (!acctId.isEmpty()) {
+            turnOutcomes[index] = result;
+            if (completedTurn(result)) {
+                completedTurns[index]++;
+                consecutiveFailures = 0;
+            }
+        }
         AodSessionSnapshots.updateOutcome(acctId, result);
         results.add(label + ": " + result);
+    }
+
+    private static void advance(String result) {
+        saveOutcome(result);
+        savedPlayElapsed = 0L;
+        cleanupFailure = "";
         index++;
         if (index >= order.size()) {
             recordEvent(EV_CYCLE_DONE, -1, order.size(), "cycle=" + rotationCycle
@@ -682,19 +838,57 @@ public final class AutomationManagerMultiAccount {
                 save();
                 return;
             }
-            String cur = AccountSwitcher.current();
-            recordEvent(EV_RETURN_TO_FIRST, order.size() - 1, order.size(), "Returning to " + profileLabel(homeId));
-            if (cur.equals(homeId)) {
-                recordEvent(EV_COMPLETE, -1, order.size(), "Completed " + order.size() + " accounts");
-                finish("Done · " + order.size() + " accounts");
-            } else {
-                enter(PHASE_RETURNING, "Returning to " + profileLabel(homeId));
-                save();
-            }
+            beginReturn("");
         } else {
             enter(PHASE_SWITCHING, "Next: " + profileLabel(order.get(index)));
             save();
         }
+    }
+
+    private static boolean waitForSniperReturn(long now) {
+        if (!AutomationManager.isSniperReturnPending()) {
+            if (sniperWaitAt != 0L) {
+                sniperWaitAt = 0L;
+                resetPhaseClock();
+                save();
+                return true;
+            }
+            return false;
+        }
+        if (sniperWaitAt == 0L) {
+            sniperWaitAt = now;
+            recordEvent(EV_SNIPER_RETURN_WAIT, index, order.size(), "Waiting for sniper return before switch");
+            save();
+        }
+        lastMessage = "Waiting for sniper return before switching";
+        if (now - sniperWaitAt >= SNIPER_RETURN_MS) {
+            String reason = "sniper return timed out";
+            recordEvent(EV_FATAL, index, order.size(), reason);
+            if (PHASE_RETURNING.equals(phase)) finishReturn(reason);
+            else finish("Stopped · " + reason);
+        }
+        return true;
+    }
+
+    private static long watchdogLimitMs() {
+        long configured = maxMinutesPerAccountCfg * 60_000L;
+        if (playMinutesPerAccountCfg == 0) return configured;
+        return Math.max(configured, playMinutesPerAccountCfg * 60_000L + TIMED_ACTIVITY_GRACE_MS);
+    }
+
+    private static void stopForCleanupFailure(String detail) {
+        String reason = cleanupFailure + " · " + detail;
+        consecutiveFailures++;
+        saveOutcome("failed (" + reason + ")");
+        recordEvent(EV_FATAL, index, order.size(), reason);
+        finish("Stopped · " + reason);
+    }
+
+    private static void beginCleanupRecovery(String reason) {
+        cleanupFailure = reason.isEmpty() ? "activity cleanup failed" : reason;
+        recordEvent(EV_CLEANUP_RETRY, index, order.size(), cleanupFailure);
+        enter(PHASE_RECOVERING, "Checking map recovery on " + profileLabel(order.get(index)));
+        save();
     }
 
     /** Main-thread tick driven from {@link Control#stepMotion}. */
@@ -716,51 +910,41 @@ public final class AutomationManagerMultiAccount {
             load();
             if (!running || order.isEmpty()) return;
             long wall = System.currentTimeMillis();
-            long inPhase = wall - phaseWall;
+            long inPhase = phaseBoot >= 0 && phaseBoot == bootCount && phaseElapsed >= 0L
+                ? now - phaseElapsed : wall - phaseWall;
             String cur = AccountSwitcher.current();
 
-            if (!AccountProfiles.globalLocation() && !PHASE_RUNNING.equals(phase)) {
+            if (!AccountProfiles.globalLocation()) {
                 recordEvent(EV_FATAL, index, order.size(), "Sync location turned off");
-                if (!cur.equals(homeId) && AccountProfiles.store() != null && AccountProfiles.store().get(homeId) != null) {
-                    enter(PHASE_RETURNING, "Returning to " + profileLabel(homeId));
-                    save();
-                } else {
-                    finish("Stopped · Sync location is off");
-                }
+                if (PHASE_RUNNING.equals(phase) && AutomationManager.hasManagedVisit()) AutomationManager.stop();
+                if (PHASE_RETURNING.equals(phase)) finishReturn("return stopped because Sync location is off");
+                else finish("Stopped · Sync location is off");
                 return;
             }
 
             switch (phase) {
                 case PHASE_SWITCHING: {
                     if (index < 0 || index >= order.size()) {
-                        enter(PHASE_RETURNING, "Returning to " + profileLabel(homeId));
-                        save();
+                        beginReturn("Stopped · invalid rotation slot");
                         return;
                     }
                     String target = order.get(index);
                     if (skipAtBeginnerCutoff(target)) return;
-                    if (cur.equals(target)) {
-                        consecutiveFailures = 0;
+                    if (waitForSniperReturn(now)) return;
+                    if (verifiedCurrent(target)) {
                         recordEvent(EV_SWITCH_SUCCESS, index, order.size(), "Active " + profileLabel(target));
                         enter(PHASE_WAITING_READY, "Waiting for " + profileLabel(target));
                         save();
                         return;
                     }
-                    if (inPhase > SWITCH_MS) {
+                    if (inPhase >= SWITCH_MS) {
                         recordEvent(EV_SWITCH_TIMEOUT, index, order.size(), "Timeout switching to " + profileLabel(target));
                         AccountSwitcher.cancel(OWNER);
-                        if (recordFailureAndCheckBreaker("switch timeout")) return;
-                        recordEvent(EV_SKIP, index, order.size(), "Skipping " + profileLabel(target));
-                        advance("skipped (switch timeout)");
+                        failVisit(cur.equals(target) ? "sign-in verification timed out" : "switch timeout");
                         return;
                     }
-                    if (AutomationManager.isSniperReturnPending()) {
-                        if (!loggedSniperWait) {
-                            loggedSniperWait = true;
-                            recordEvent(EV_SNIPER_RETURN_WAIT, index, order.size(), "Waiting for sniper return before switch");
-                            save();
-                        }
-                        lastMessage = "Waiting for sniper return before switching";
+                    if (cur.equals(target)) {
+                        lastMessage = "Verifying sign-in for " + profileLabel(target);
                         return;
                     }
                     doSwitch = true;
@@ -773,32 +957,25 @@ public final class AutomationManagerMultiAccount {
                 case PHASE_WAITING_READY: {
                     boolean resuming = PHASE_RESUMING.equals(phase);
                     if (index < 0 || index >= order.size()) {
-                        enter(PHASE_RETURNING, "Returning to " + profileLabel(homeId));
-                        save();
+                        beginReturn("Stopped · invalid rotation slot");
                         return;
                     }
                     String target = order.get(index);
                     String name = profileLabel(target);
                     if (!cur.equals(target)) {
                         if (resuming) {
-                            advance("interrupted (account changed)");
+                            recordEvent(EV_PLAN_FAILED, index, order.size(), "Account changed during recovery");
+                            failVisit("account changed during recovery");
                             return;
                         }
                         enter(PHASE_SWITCHING, "Switching to " + name);
                         save();
                         return;
                     }
-                    boolean switchReady = AccountSwitcher.ready();
+                    boolean switchReady = verifiedCurrent(target) && AccountSwitcher.ready();
                     startPlayBudgetMs = playMinutesPerAccountCfg * 60_000L;
                     if (resuming && switchReady && Control.accountManagementAllowed()) {
-                        // A new process has no plan deadline. Recover the original visit's budget.
-                        long visitElapsed = visitElapsedMs(now, wall);
-                        if (maxMinutesPerAccountCfg > 0 && visitElapsed > maxMinutesPerAccountCfg * 60_000L) {
-                            recordEvent(EV_WATCHDOG, index, order.size(), "cap=" + maxMinutesPerAccountCfg + "m exceeded");
-                            advance("watchdog (" + maxMinutesPerAccountCfg + "m cap)");
-                            return;
-                        }
-                        startPlayBudgetMs -= visitElapsed;
+                        startPlayBudgetMs -= savedPlayElapsed;
                         if (startPlayBudgetMs <= 0L) {
                             recordEvent(EV_PLAY_TIME_DONE, index, order.size(), playMinutesPerAccountCfg + "m · expired during interruption");
                             advance("Play time reached · during interruption");
@@ -806,11 +983,9 @@ public final class AutomationManagerMultiAccount {
                         }
                     }
                     if (!switchReady || !Control.automationReady()) {
-                        if (!resuming && inPhase > READY_MS) {
+                        if (inPhase >= READY_MS) {
                             recordEvent(EV_READY_TIMEOUT, index, order.size(), name + " not ready");
-                            if (recordFailureAndCheckBreaker("game not ready")) return;
-                            recordEvent(EV_SKIP, index, order.size(), "Skipping " + name);
-                            advance("skipped (game not ready)");
+                            failVisit(resuming ? "could not resume: game or sign-in not ready" : "game or sign-in not ready");
                             return;
                         }
                         lastMessage = resuming ? "Waiting to resume " + name : "Waiting for " + name;
@@ -825,14 +1000,12 @@ public final class AutomationManagerMultiAccount {
                         }
                         if (restarts >= MAX_RESTARTS || Control.accountActivity() == null) {
                             recordEvent(EV_READY_TIMEOUT, index, order.size(), name + " stuck loading");
-                            if (recordFailureAndCheckBreaker("stuck loading")) return;
-                            recordEvent(EV_SKIP, index, order.size(), "Skipping " + name);
-                            advance("skipped (stuck loading)");
+                            failVisit("stuck loading");
                             return;
                         }
                         restarts++;
                         readyAt = 0L;
-                        phaseWall = wall;
+                        resetPhaseClock();
                         lastMessage = "Restarting stuck load for " + name;
                         recordEvent(EV_STUCK_RESTART, index, order.size(), "restart #" + restarts);
                         save();
@@ -878,17 +1051,32 @@ public final class AutomationManagerMultiAccount {
                     break;
                 }
                 case PHASE_RUNNING: {
-                    boolean active = AutomationManager.active();
-                    if ((active || cleanupRetryUntil > 0L) && maxMinutesPerAccountCfg > 0 && accountStartedWall > 0L
-                            && visitElapsedMs(now, wall) > maxMinutesPerAccountCfg * 60_000L) {
-                        recordEvent(EV_WATCHDOG, index, order.size(),
-                            "cap=" + maxMinutesPerAccountCfg + "m exceeded");
-                        if (active) AutomationManager.stop();
-                        advance("watchdog (" + maxMinutesPerAccountCfg + "m cap)");
-                        return;
-                    }
-                    if (active) {
+                    String target = order.get(index);
+                    if (AutomationManager.hasManagedVisit()) {
+                        if (!cur.equals(target)) {
+                            AutomationManager.stop();
+                            recordEvent(EV_PLAN_FAILED, index, order.size(), "Active account changed");
+                            failVisit("active account changed");
+                            return;
+                        }
+                        checkpointPlayTime(false);
                         AodSessionSnapshots.checkpoint();
+                        long limit = watchdogLimitMs();
+                        if (limit > 0L && visitElapsedMs() >= limit) {
+                            if (waitForSniperReturn(now)) {
+                                if (!running) {
+                                    AutomationManager.stop();
+                                    saveOutcome("failed (sniper return timed out)");
+                                    save();
+                                }
+                                return;
+                            }
+                            String reason = "watchdog · activity exceeded " + formatClock(limit) + " of active play";
+                            recordEvent(EV_WATCHDOG, index, order.size(), reason);
+                            AutomationManager.stop();
+                            failVisit(reason);
+                            return;
+                        }
                         long remaining = AutomationManager.managedPlayRemainingMs();
                         lastMessage = profileLabel(cur) + ": " + AutomationManager.liveAction();
                         if (remaining >= 0L) {
@@ -897,71 +1085,66 @@ public final class AutomationManagerMultiAccount {
                         }
                         return;
                     }
-                    if (cleanupRetryUntil > 0L) {
-                        if (now < cleanupRetryUntil) {
-                            lastMessage = "Retrying cleanup on " + profileLabel(cur) + "…";
-                            return;
-                        }
-                        cleanupRetryUntil = 0L;
-                        String retryResult = AutomationManager.lastResult();
-                        recordEvent(EV_PLAN_FAILED, index, order.size(), "cleanup retry exhausted: " + retryResult);
-                        advance("failed: " + (retryResult.isEmpty() ? "cleanup error" : retryResult));
-                        return;
-                    }
-                    String result = AutomationManager.lastResult();
-                    if (!startedHere) {
-                        String outcome = index >= 0 && index < order.size()
-                            ? AodSessionSnapshots.outcomeAfterRestart(order.get(index)) : "interrupted";
-                        if ("interrupted".equalsIgnoreCase(outcome)) {
-                            if (playMinutesPerAccountCfg > 0 && accountStartedWall > 0L
-                                    && index >= 0 && index < order.size() && cur.equals(order.get(index))) {
-                                enter(PHASE_RESUMING, "Recovering timed plan for " + profileLabel(cur));
-                                save();
-                                return;
-                            }
-                            recordEvent(EV_PLAN_FAILED, index, order.size(), "Interrupted by restart");
-                        }
-                        advance(outcome);
-                    } else if (AutomationManager.endedWithCleanupFailure()) {
-                        if (!cleanupRetried) {
-                            cleanupRetried = true;
-                            cleanupRetryUntil = now + CLEANUP_RETRY_MS;
-                            recordEvent(EV_CLEANUP_RETRY, index, order.size(), "dismissing UI before abort");
-                            lastMessage = "Recovering UI on " + profileLabel(cur) + "…";
-                            save();
-                            android.app.Activity act = Control.accountActivity();
-                            if (act != null) {
-                                try {
-                                    act.runOnUiThread(() -> {
-                                        try { act.onBackPressed(); } catch (Throwable ignored) {}
-                                    });
-                                } catch (Throwable ignored) {}
-                            }
-                            return;
-                        }
-                        recordEvent(EV_PLAN_FAILED, index, order.size(), result);
-                        advance("failed: " + (result.isEmpty() ? "cleanup error" : result));
+
+                    String result = AodSessionSnapshots.outcomeAfterRestart(target);
+                    if (result.startsWith(CLEANUP_FAILURE_PREFIX) || (startedHere && AutomationManager.endedWithCleanupFailure())) {
+                        beginCleanupRecovery(result.startsWith(CLEANUP_FAILURE_PREFIX)
+                            ? result.substring(CLEANUP_FAILURE_PREFIX.length()) : AutomationManager.lastResult());
+                    } else if (completedTurn(result)) {
+                        recordEvent(AutomationManager.PLAY_TIME_COMPLETE.equals(result) ? EV_PLAY_TIME_DONE : EV_PLAN_DONE,
+                            index, order.size(), result);
+                        advance(result);
+                    } else if (!startedHere && "interrupted".equals(result) && playMinutesPerAccountCfg > 0
+                            && cur.equals(target)) {
+                        enter(PHASE_RESUMING, "Recovering timed plan for " + profileLabel(cur));
+                        save();
+                    } else if (result.startsWith("Stopped") || result.equals("Plan stopped") || noWork(result)) {
+                        recordEvent(EV_SKIP, index, order.size(), result);
+                        advance(result);
                     } else {
-                        consecutiveFailures = 0;
-                        if (AutomationManager.PLAY_TIME_COMPLETE.equals(result)) {
-                            recordEvent(EV_PLAY_TIME_DONE, index, order.size(), playMinutesPerAccountCfg + "m · activity finished");
-                        } else {
-                            recordEvent(EV_PLAN_DONE, index, order.size(), result.isEmpty() ? "completed" : result);
-                        }
-                        advance(result.isEmpty() ? "done" : result);
+                        if (startedHere && "interrupted".equals(result)) result = AutomationManager.lastResult();
+                        if (result.isEmpty() || "interrupted".equals(result)) result = "interrupted by restart";
+                        recordEvent(EV_PLAN_FAILED, index, order.size(), result);
+                        failVisit(result);
                     }
                     return;
                 }
-                case PHASE_RETURNING: {
-                    if (cur.equals(homeId)) {
-                        recordEvent(EV_SWITCH_SUCCESS, -1, order.size(), "Returned to " + profileLabel(homeId));
-                        recordEvent(EV_COMPLETE, -1, order.size(), "Completed " + order.size() + " accounts");
-                        finish("Done · returned to " + profileLabel(homeId));
+                case PHASE_RECOVERING: {
+                    String target = order.get(index);
+                    if (verifiedCurrent(target) && Control.accountManagementAllowed() && Control.cleanupMapReady()) {
+                        recordEvent(EV_PLAN_FAILED, index, order.size(), cleanupFailure + " · map recovered");
+                        failVisit(cleanupFailure);
                         return;
                     }
-                    if (inPhase > SWITCH_MS) {
-                        recordEvent(EV_FATAL, -1, order.size(), "Timeout returning to " + profileLabel(homeId));
-                        finish("Failed returning to " + profileLabel(homeId));
+                    if (restarts > 0 || !verifiedCurrent(target) || !Control.accountManagementAllowed()) {
+                        if (inPhase >= READY_MS) stopForCleanupFailure("map recovery timed out");
+                        return;
+                    }
+                    if (inPhase < CLEANUP_RETRY_MS) return;
+                    restarts++;
+                    resetPhaseClock();
+                    lastMessage = "Restarting to recover the map on " + profileLabel(target);
+                    recordEvent(EV_STUCK_RESTART, index, order.size(), lastMessage);
+                    save();
+                    doRestart = true;
+                    break;
+                }
+                case PHASE_RETURNING: {
+                    if (waitForSniperReturn(now)) return;
+                    if (verifiedCurrent(homeId)) {
+                        recordEvent(EV_SWITCH_SUCCESS, -1, order.size(), "Returned to " + profileLabel(homeId));
+                        if (returnMessage.isEmpty()) recordEvent(EV_COMPLETE, -1, order.size(), rotationSummary());
+                        finishReturn("returned to " + profileLabel(homeId));
+                        return;
+                    }
+                    if (inPhase >= SWITCH_MS || AccountSwitcher.profile(homeId) == null) {
+                        String detail = "could not verify return to " + profileLabel(homeId);
+                        recordEvent(EV_FATAL, -1, order.size(), detail);
+                        finishReturn(detail);
+                        return;
+                    }
+                    if (cur.equals(homeId)) {
+                        lastMessage = "Verifying return to " + profileLabel(homeId);
                         return;
                     }
                     doSwitch = true;
@@ -981,7 +1164,8 @@ public final class AutomationManagerMultiAccount {
                 synchronized (LOCK) {
                     if (running) {
                         recordEvent(EV_READY_TIMEOUT, index, order.size(), "Restart failed");
-                        advance("skipped (restart failed)");
+                        if (PHASE_RECOVERING.equals(phase)) stopForCleanupFailure("restart failed");
+                        else failVisit("restart failed");
                     }
                 }
             }
@@ -996,8 +1180,6 @@ public final class AutomationManagerMultiAccount {
         if (startProps != null) {
             String startErr = null;
             boolean started = false;
-            long launchedAt = System.currentTimeMillis();
-            long launchedElapsed = SystemClock.elapsedRealtime();
             try {
                 started = AutomationManager.startManagedSnapshot(startProps, ManagerPois.current().points,
                     startPlayBudgetMs, continuingVisit);
@@ -1011,18 +1193,23 @@ public final class AutomationManagerMultiAccount {
                 }
                 if (startErr != null || !started) {
                     String reason = startErr != null ? startErr : AutomationManager.lastResult();
-                    if (reason == null || reason.isEmpty()) reason = "nothing pending";
-                    recordEvent(EV_PLAN_FAILED, index, order.size(), reason);
-                    advance("skipped (" + reason + ")");
+                    if (AutomationManager.endedWithCleanupFailure()) {
+                        beginCleanupRecovery(reason == null ? "" : reason);
+                    } else if (completedTurn(reason)) {
+                        recordEvent(EV_PLAN_DONE, index, order.size(), reason);
+                        advance(reason);
+                    } else if (noWork(reason)) {
+                        recordEvent(EV_SKIP, index, order.size(), reason);
+                        advance("skipped (" + reason + ")");
+                    } else {
+                        if (reason == null || reason.isEmpty()) reason = "could not start plan";
+                        recordEvent(EV_PLAN_FAILED, index, order.size(), reason);
+                        failVisit(reason);
+                    }
                 } else {
                     boolean resuming = PHASE_RESUMING.equals(phase);
-                    if (!resuming) {
-                        accountStartedWall = launchedAt;
-                        accountStartedElapsed = launchedElapsed;
-                    } else if (bootCount >= 0 && accountStartedBoot != bootCount) {
-                        accountStartedElapsed = launchedElapsed - (playMinutesPerAccountCfg * 60_000L - startPlayBudgetMs);
-                    }
-                    accountStartedBoot = bootCount;
+                    if (!resuming) savedPlayElapsed = 0L;
+                    playElapsedBeforeStart = savedPlayElapsed;
                     recordEvent(resuming ? EV_PLAN_RESUME : EV_PLAN_START, index, order.size(),
                         profileLabel(AccountSwitcher.current()));
                     enter(PHASE_RUNNING, profileLabel(AccountSwitcher.current()) + " running");
@@ -1068,14 +1255,17 @@ public final class AutomationManagerMultiAccount {
                 save();
                 if (PHASE_RETURNING.equals(phase)) {
                     recordEvent(EV_FATAL, -1, total, "Could not switch back to " + profileLabel(homeId));
-                    finish("Failed returning to " + profileLabel(homeId));
+                    finishReturn("switch request refused for " + profileLabel(homeId));
                 } else {
-                    if (recordFailureAndCheckBreaker("switch refused")) return;
-                    recordEvent(EV_SKIP, acctIdx, total, "Skipping " + profileLabel(targetId));
-                    advance("skipped (switch refused)");
+                    failVisit("switch refused");
                 }
             }
         }
+    }
+
+    private static boolean noWork(String result) {
+        return result != null && (result.startsWith("All activities skipped")
+            || result.startsWith("EZ Button · all selected tasks done"));
     }
 
     private static String profileLabel(String id) {

@@ -93,7 +93,7 @@ public final class AccountProfileStore {
     private String pending = "";
     private boolean globalSettings = false;
     private boolean globalAm = false;
-    private boolean globalLocation = false;
+    private boolean globalLocation = true;
     private String mainId = DEFAULT_ID;
 
     /**
@@ -682,11 +682,11 @@ public final class AccountProfileStore {
         this.profiles = loaded;
         this.selected = sel;
         this.pending = pend;
-        // Optional fields: absent (an older index) means off; an unknown main falls back safely.
+        // An unknown main falls back safely. Honor an explicit location setting from older indexes.
         String main = props.getProperty(KEY_MAIN);
         this.mainId = main != null && loaded.containsKey(main) ? main : loaded.containsKey(DEFAULT_ID) ? DEFAULT_ID : sel;
         this.globalSettings = "true".equals(props.getProperty(KEY_GLOBAL));
         this.globalAm = "true".equals(props.getProperty(KEY_GLOBAL_AM));
-        this.globalLocation = "true".equals(props.getProperty(KEY_GLOBAL_LOCATION));
+        this.globalLocation = "true".equals(props.getProperty(KEY_GLOBAL_LOCATION, "true"));
     }
 }

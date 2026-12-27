@@ -79,6 +79,22 @@ final class AodSessionSnapshots {
         }
     }
 
+    static final class RotationRow {
+        final Entry entry;
+        final String status;
+        final int completedTurns;
+        final boolean current, hasSnapshot;
+
+        RotationRow(String id, Entry entry, String status, int completedTurns, boolean current) {
+            this.hasSnapshot = entry != null;
+            this.entry = hasSnapshot ? entry : new Entry(id, accountDisplayName(id), savedLevel(id),
+                status, 0L, false, 0L, 0L, 0L, 0L, 0L, 0L, 0.0);
+            this.status = status;
+            this.completedTurns = completedTurns;
+            this.current = current;
+        }
+    }
+
     private static final class Visit {
         final AutomationManager.DashboardSession session;
         final Entry previous;

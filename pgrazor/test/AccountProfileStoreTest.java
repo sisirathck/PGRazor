@@ -77,8 +77,10 @@ public final class AccountProfileStoreTest {
         filesDir.mkdirs();
         AccountProfileStore store = new AccountProfileStore(filesDir);
         Profile alt = store.add("Alt");
-        check(!store.globalSettings() && !store.globalLocation() && store.mainId().equals(AccountProfileStore.DEFAULT_ID), "global settings and location default off, main is the default profile");
+        check(!store.globalSettings() && store.globalLocation() && store.mainId().equals(AccountProfileStore.DEFAULT_ID), "location sync defaults on independently of global settings");
         check(store.settingsOwner(alt.id).equals(alt.id), "off: each account owns its settings");
+        check(store.locationOwner(alt.id).equals(AccountProfileStore.DEFAULT_ID), "location defaults to the main account");
+        store.setGlobalSettings(false, false, AccountProfileStore.DEFAULT_ID);
         check(store.locationOwner(alt.id).equals(alt.id), "off: each account owns its location");
         store.setGlobalSettings(true, alt.id);
         check(store.settingsOwner(AccountProfileStore.DEFAULT_ID).equals(alt.id) && store.settingsOwner(alt.id).equals(alt.id), "on: every account uses the main's settings");
@@ -100,12 +102,12 @@ public final class AccountProfileStoreTest {
         locOnly.setGlobalSettings(false, false, AccountProfileStore.DEFAULT_ID);
         AccountProfileStore bothOff = new AccountProfileStore(filesDir);
         check(!bothOff.globalSettings() && !bothOff.globalLocation(), "turning both off persists");
-        // An index written before these keys existed loads with global settings and sync location off.
+        // An index written before these keys existed uses the current defaults.
         File index = new File(new File(filesDir, "pgrazor-accounts-v1"), "index.properties");
         String text = new String(Files.readAllBytes(index.toPath()), StandardCharsets.ISO_8859_1).replaceAll("(?m)^(globalSettings|globalLocation|main)=.*\\R", "");
         Files.write(index.toPath(), text.getBytes(StandardCharsets.ISO_8859_1));
         AccountProfileStore legacy = new AccountProfileStore(filesDir);
-        check(!legacy.globalSettings() && !legacy.globalLocation() && legacy.mainId().equals(AccountProfileStore.DEFAULT_ID), "older index: both off, default main");
+        check(!legacy.globalSettings() && legacy.globalLocation() && legacy.mainId().equals(AccountProfileStore.DEFAULT_ID), "older index: location sync on, default main");
     }
 
     private static void legacyDefaultPreserved(File filesDir) throws Exception {

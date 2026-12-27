@@ -1729,7 +1729,7 @@ public final class Control {
         if(!connected() && !leaseExpired) {
             leaseExpired=true; cameraSampleRequest.set(false); invalidateQuickBallOutcome(); invalidateCameraHeading("Connection lost");
             if (!AutomationManager.hasPausedWalk()
-                    && (AutomationManager.autoResume() || AutomationManager.managedPlayRemainingMs() >= 0L)) {
+                    && (AutomationManager.autoResume() || AutomationManager.hasManagedVisit())) {
                 AutomationManager.onConnectionLost();
             }
             suspendMotion(); saveState(); connection="Adapter heartbeat late - suspended";
@@ -1938,6 +1938,7 @@ public final class Control {
     }
     public static void suspendForBackground() {
         AutomationManager.pauseForBackground();
+        AutomationManagerMultiAccount.checkpointPlayTime(true);
         foreground = false;
         TrainerTeam.reset();
         gameRoutes.stop("App left foreground; check the active in-game Route before restarting");
@@ -2106,7 +2107,7 @@ public final class Control {
     }
     /** UI-facing decisions stay on the main thread. Only MotionLoop advances the position. */
     static void tickAutomations(boolean joystickHeld){
-        if (AutomationManager.pauseRequested() && hostLive() && AutomationManager.managedPlayRemainingMs() >= 0L) {
+        if (AutomationManager.pauseRequested() && hostLive() && AutomationManager.hasManagedVisit()) {
             AutomationManager.resumeFromBackground();
         }
         if (joystickHeld && AutomationManager.active()) AutomationManager.releaseTemporaryOverrides();
@@ -2145,6 +2146,7 @@ public final class Control {
     static boolean incenseMapReady(){
         return mapShownUnknown?vgpMapVisible():joystickMapState.visible(SystemClock.elapsedRealtime());
     }
+    static boolean cleanupMapReady(){return joystickMapState.visible(SystemClock.elapsedRealtime());}
     static boolean joystickOnMap(){
         return joystickVisible&&desiredEnabled&&(preview||(hostLive()&&joystickMapState.visible(SystemClock.elapsedRealtime())));
     }

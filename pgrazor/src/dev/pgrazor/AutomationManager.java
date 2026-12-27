@@ -104,6 +104,7 @@ public final class AutomationManager {
     static final String PLAY_TIME_COMPLETE = "Play time reached · activity finished";
     private static volatile Properties multiAccountRestoreBackup;
     private static long managedPlayDeadline;
+    private static long managedVisitStarted;
     private static volatile boolean beginnerRestocking;
     private static final int BEGINNER_RESTOCK_START = 10;
     private static final int BEGINNER_RESTOCK_TARGET = 20;
@@ -216,6 +217,8 @@ public final class AutomationManager {
         if (hasPausedWalk() && !Control.engine.enabled) return;
         pausedByBackground = false;
         long elapsed=now-pausedAt;
+        if (multiAccountRestoreBackup != null) managedVisitStarted += elapsed;
+        if (managedPlayDeadline != 0L) managedPlayDeadline += elapsed;
         if(activityDeadline!=0)activityDeadline+=elapsed;
         if(gymReadDeadline!=0)gymReadDeadline+=elapsed;
         if(consumableDeadline!=0 && requestedConsumable<0)consumableDeadline+=elapsed;
@@ -747,11 +750,12 @@ public final class AutomationManager {
         endedWithCleanupFailure = false;
         deferredAtElapsed = 0L;
         lastStepSkippedNoMove = false;
-        managedPlayDeadline = playBudgetMs > 0L ? android.os.SystemClock.elapsedRealtime() + playBudgetMs : 0L;
+        managedVisitStarted = android.os.SystemClock.elapsedRealtime();
+        managedPlayDeadline = playBudgetMs > 0L ? managedVisitStarted + playBudgetMs : 0L;
         try {
             read(snapshot);
             prefs.clearResumeSnapshot();
-            if (managedPlayDeadline != 0 && plan.isEmpty()) plan = activities();
+            if (plan.isEmpty()) plan = activities();
             AutomationWalkCheckpoint saved = continuingVisit ? AutomationWalkCheckpoint.load(true) : null;
             if (saved != null) prefs.saveResumeSnapshot(true, saved.cursor, saved.cycle);
             else AutomationWalkCheckpoint.clear(true);
@@ -780,8 +784,14 @@ public final class AutomationManager {
     // Negative means disabled. Zero means the current activity is the last one for this account.
     static synchronized long managedPlayRemainingMs() {
         return managedPlayDeadline == 0 ? -1L
-            : Math.max(0L, managedPlayDeadline - android.os.SystemClock.elapsedRealtime());
+            : Math.max(0L, managedPlayDeadline - activityClock());
     }
+
+    static synchronized long managedVisitElapsedMs() {
+        return multiAccountRestoreBackup == null ? 0L : Math.max(0L, activityClock() - managedVisitStarted);
+    }
+
+    static synchronized boolean hasManagedVisit() { return multiAccountRestoreBackup != null && active(); }
 
     private static String controllerStatus(AutomationManagerPlan.Kind kind) {
         switch (kind) {
@@ -2094,7 +2104,11 @@ public final class AutomationManager {
             consumableDeadline = 0;
             timedActivity = -1;
             countedStep = -1;
-            AodSessionSnapshots.finish(dashboardSession, result == null || result.isEmpty() ? "Stopped" : result);
+            String outcome = result == null || result.isEmpty() ? "Stopped" : result;
+            if (endedWithCleanupFailure && multiAccountRestoreBackup != null) {
+                outcome = AutomationManagerMultiAccount.CLEANUP_FAILURE_PREFIX + outcome;
+            }
+            AodSessionSnapshots.finish(dashboardSession, outcome);
             AodArchive.finish(true);
             dashboardSession=null;
             pendingRetryIndex = -1;
@@ -2383,7 +2397,7 @@ public final class AutomationManager {
     public static synchronized void onConnectionLost() {
         lastAutoResumeAttemptAt = 0;
         if (!prefs.active()) return;
-        if (managedPlayDeadline != 0L) {
+        if (hasManagedVisit()) {
             pauseForBackground();
             return;
         }

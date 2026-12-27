@@ -250,7 +250,7 @@ public final class AutomationManagerMultiAccountTest {
             .putString("homeId", AccountSwitcher.current())
             .putString("order", AccountSwitcher.current() + ",acct-next")
             .putInt("playMinutesPerAccountRun", 45)
-            .putLong("accountStartedWall", System.currentTimeMillis() - elapsedMs)
+            .putLong("savedPlayElapsed", elapsedMs)
             .commit();
         setRuntimeFlag("loaded", false);
         AutomationManagerMultiAccount.reset();
@@ -273,6 +273,39 @@ public final class AutomationManagerMultiAccountTest {
         SystemClock.now += AutomationManagerMultiAccount.POST_SWITCH_SETTLE_MS;
         Control.renewLease();
         AutomationManagerMultiAccount.tick();
+    }
+
+    private static void testSnapshotOrderAndLegacyResults() throws Exception {
+        SharedPreferences saved = new SharedPreferences();
+        AccountSwitcher.runPrefs = saved;
+        saved.edit().putBoolean("running", true)
+            .putString("phase", AutomationManagerMultiAccount.PHASE_RUNNING)
+            .putString("order", "acct-Z,acct-B,acct-A")
+            .putString("selectedIds", "acct-A,acct-B,acct-Z")
+            .putInt("rotationCycle", 2)
+            .putInt("index", 1)
+            .putString("results", "Z: skipped (cooldown)\nB: Plan complete · 3 cycles\n"
+                + "A: failed: cleanup error\nZ: " + AutomationManager.PLAY_TIME_COMPLETE)
+            .commit();
+        setRuntimeFlag("loaded", false);
+        try {
+            List<AodSessionSnapshots.RotationRow> rows = AutomationManagerMultiAccount.snapshotRows("acct-B");
+            assertEq(3, rows.size(), "all frozen slots are shown without stats");
+            assertEq("acct-Z", rows.get(0).entry.accountId, "first frozen slot");
+            assertEq("acct-B", rows.get(1).entry.accountId, "second frozen slot");
+            assertEq("acct-A", rows.get(2).entry.accountId, "third frozen slot");
+            assertEq(1, rows.get(0).completedTurns, "skipped pass contributes nothing");
+            assertEq("Completed", rows.get(0).status, "timed pass completed");
+            assertEq(1, rows.get(1).completedTurns, "internal plan cycles count as one turn");
+            assertEq("Running", rows.get(1).status, "current turn remains in progress");
+            assertTrue(rows.get(1).current, "signed-in account stays marked in its slot");
+            assertEq(0, rows.get(2).completedTurns, "failed pass contributes nothing");
+            assertEq("Upcoming", rows.get(2).status, "next pass is visible");
+            assertTrue(!rows.get(2).hasSnapshot, "upcoming slot does not invent statistics");
+        } finally {
+            AccountSwitcher.runPrefs = null;
+            setRuntimeFlag("loaded", false);
+        }
     }
 
     private static void testInterruptedWalkProgress() throws Exception {
@@ -349,7 +382,7 @@ public final class AutomationManagerMultiAccountTest {
         AutomationManagerMultiAccount.setPlayMinutesPerAccount(45);
         org.json.JSONObject backup = AutomationManagerMultiAccount.exportConfig();
         assertEq(45, backup.getInt("playMinutesPerAccount"), "backup includes play time");
-        assertEq(60, backup.getInt("maxMinutesPerAccount"), "watchdog keeps its independent default");
+        assertEq(0, backup.getInt("maxMinutesPerAccount"), "optional watchdog defaults off");
         AccountSwitcher.runPrefs = new SharedPreferences();
         AutomationManagerMultiAccount.importConfig(backup);
         assertEq(45, AutomationManagerMultiAccount.playMinutesPerAccount(), "backup restores quick choice");
@@ -369,6 +402,8 @@ public final class AutomationManagerMultiAccountTest {
         app.set(null, new Application());
         try {
             SharedPreferences saved = loadRunningAccount(0L);
+            saved.edit().putInt("consecutiveFailures", 1).commit();
+            reloadRun();
             setRuntimeFlag("startedHere", true);
             assertTrue(AutomationManager.startManagedSnapshot(plan, null, 45 * 60_000L), "timed account starts");
             SystemClock.now += 45 * 60_000L;
@@ -376,26 +411,42 @@ public final class AutomationManagerMultiAccountTest {
             AutomationManagerMultiAccount.tick();
             assertEq(AutomationManagerMultiAccount.PHASE_RUNNING, saved.getString("phase", ""), "expiry alone does not start switching");
             assertTrue(AutomationManagerMultiAccount.status().contains("Switching after this activity"), "pending switch is shown");
+            assertEq(0, AutomationManagerMultiAccount.snapshotRows(AccountSwitcher.current()).get(0).completedTurns,
+                "an expired budget with an activity still running is not a completed turn");
 
             SystemClock.now += 15 * 60_000L;
             AutomationManager.tickPlan(false);
             AutomationManagerMultiAccount.tick();
             assertEq(AutomationManagerMultiAccount.PHASE_SWITCHING, saved.getString("phase", ""), "activity completion schedules the next account");
             assertEq(1, saved.getInt("index", -1), "rotation advances to the next profile");
+            assertEq(0, saved.getInt("consecutiveFailures", -1), "successful play clears the failure streak");
             assertTrue(saved.getString("events", "").contains(AutomationManagerMultiAccount.EV_PLAY_TIME_DONE),
                 "timed completion has a distinct switch-log entry");
+            setRuntimeFlag("loaded", false);
+            AutomationManagerMultiAccount.reset();
+            AutomationManagerMultiAccount.tick();
+            assertEq(1, AutomationManagerMultiAccount.snapshotRows(AccountSwitcher.current()).get(0).completedTurns,
+                "the completed turn survives process reload without being counted again");
 
-            saved = loadRunningAccount(61 * 60_000L);
+            saved = loadRunningAccount(0L);
+            saved.edit().putInt("maxMinutesPerAccountRun", 60).commit();
+            setRuntimeFlag("loaded", false);
+            AutomationManagerMultiAccount.reset();
             setRuntimeFlag("startedHere", true);
             assertTrue(AutomationManager.startManagedSnapshot(plan, null, 45 * 60_000L), "second managed plan starts");
+            SystemClock.now += 61 * 60_000L;
+            AutomationManagerMultiAccount.tick();
+            assertTrue(AutomationManager.active(), "watchdog gives a timed visit its activity grace even with a lower saved cap");
+            SystemClock.now += 14 * 60_000L;
             AutomationManagerMultiAccount.tick();
             assertTrue(!AutomationManager.active(), "watchdog can still stop a running activity");
             assertTrue(saved.getString("events", "").contains(AutomationManagerMultiAccount.EV_WATCHDOG),
                 "hard stop is recorded as a watchdog stop");
+            assertEq(1, saved.getInt("consecutiveFailures", -1), "watchdog counts as a failed visit");
+            assertEq(0, AutomationManagerMultiAccount.snapshotRows(AccountSwitcher.current()).get(0).completedTurns,
+                "watchdog stop is not a completed turn");
 
             saved = loadRunningAccount(46 * 60_000L);
-            saved.edit().putInt("accountStartedBoot", 6)
-                .putLong("accountStartedElapsed", SystemClock.now).commit();
             setRuntimeFlag("loaded", false);
             AutomationManagerMultiAccount.reset();
             AutomationManagerMultiAccount.tick();
@@ -407,19 +458,20 @@ public final class AutomationManagerMultiAccountTest {
             readyHost();
             SystemClock.now += 1000L;
             AutomationManagerMultiAccount.tick();
-            assertEq(1, saved.getInt("index", -1), "after a device reboot the expired visit advances when switching is ready");
+            assertEq(1, saved.getInt("index", -1), "a visit already expired at its last checkpoint advances once verified");
             assertTrue(!AutomationManager.active(), "expired visit does not start a fresh activity");
             assertTrue(saved.getString("events", "").contains(AutomationManagerMultiAccount.EV_PLAY_TIME_DONE),
                 "expiry during restart is recorded as play time reached");
+            assertEq(0, AutomationManagerMultiAccount.snapshotRows(AccountSwitcher.current()).get(0).completedTurns,
+                "expiration during interruption is not a completed turn");
 
             Field mapShown = Control.class.getDeclaredField("mapShownOnce");
             mapShown.setAccessible(true);
             mapShown.setBoolean(null, true);
-            saved = loadRunningAccount(5 * 60_000L);
-            long originalStart = saved.getLong("accountStartedWall", 0L);
-            long elapsedStart = SystemClock.now - 30 * 60_000L;
+            saved = loadRunningAccount(30 * 60_000L);
             saved.edit().putString("planSnapshot", AutomationManagerMultiAccount.writeProperties(plan))
-                .putInt("accountStartedBoot", 7).putLong("accountStartedElapsed", elapsedStart).commit();
+                .putInt("rotationCycle", 2)
+                .putString("results", "Account: Plan complete · 1 cycle\nNext: skipped (cooldown)").commit();
             // Reload after writing the frozen plan, as a new process would.
             setRuntimeFlag("loaded", false);
             AutomationManagerMultiAccount.reset();
@@ -427,11 +479,11 @@ public final class AutomationManagerMultiAccountTest {
             SystemClock.now += 1000L;
             settleMap();
             assertEq(AutomationManagerMultiAccount.PHASE_RUNNING, saved.getString("phase", ""), "unexpired visit resumes");
-            assertEq(originalStart, saved.getLong("accountStartedWall", 0L), "resume keeps the original start");
+            assertEq(30 * 60_000L, saved.getLong("savedPlayElapsed", -1L), "resume retains the saved active play");
+            assertEq(1, AutomationManagerMultiAccount.snapshotRows(AccountSwitcher.current()).get(0).completedTurns,
+                "a resumed second visit preserves the first completed turn");
             long remaining = AutomationManager.managedPlayRemainingMs();
-            assertEq(15 * 60_000L - AutomationManagerMultiAccount.POST_SWITCH_SETTLE_MS - 1000L, remaining,
-                "same-boot restart restores the monotonic budget despite a different wall clock");
-            assertEq(elapsedStart, saved.getLong("accountStartedElapsed", 0L), "same-boot restart keeps the monotonic start");
+            assertEq(15 * 60_000L, remaining, "restart and map settling do not consume the remaining budget");
             assertTrue(saved.getString("events", "").contains(AutomationManagerMultiAccount.EV_PLAN_RESUME),
                 "continuing a visit has a distinct switch-log entry");
 
@@ -461,17 +513,23 @@ public final class AutomationManagerMultiAccountTest {
             assertEq(remaining - 10 * 60_000L - 1000L, AutomationManager.managedPlayRemainingMs(), "heartbeat loss preserves the deadline");
             Control.suspendForBackground();
             SystemClock.now += 6 * 60_000L;
-            assertEq(0L, AutomationManager.managedPlayRemainingMs(), "the deadline passes in the background");
+            long pausedRemaining = remaining - 10 * 60_000L - 1000L;
+            assertEq(pausedRemaining, AutomationManager.managedPlayRemainingMs(), "background does not consume the deadline");
+            assertEq(beforeReturn + 1000L, AutomationManagerMultiAccount.playElapsedMs(AccountSwitcher.current()),
+                "AOD clock remains frozen while the plan is paused");
             readyHost();
             Control.tickAutomations(false);
             assertTrue(AutomationManager.active() && !AutomationManager.pauseRequested(),
                 "returning after a call or app switch resumes the same activity");
             assertEq(0, saved.getInt("index", -1), "the active activity still owns the slot");
 
+            SystemClock.now += pausedRemaining;
+            Control.renewLease();
             AutomationManager.skipActivity();
-            SystemClock.now += 1000L;
             Control.tickAutomations(false);
             assertEq(1, saved.getInt("index", -1), "the first activity boundary after expiry advances the rotation");
+            assertEq(2, AutomationManagerMultiAccount.snapshotRows(AccountSwitcher.current()).get(0).completedTurns,
+                "finishing the resumed visit adds exactly one completed turn");
 
             assertEq(-1L, AutomationManagerMultiAccount.playElapsedMs(AccountSwitcher.current()), "the outgoing visit clock is hidden at handoff");
             String firstAccount = AccountProfiles.profile;
@@ -481,11 +539,13 @@ public final class AutomationManagerMultiAccountTest {
             SystemClock.now += 1000L;
             settleMap();
             assertEq(45 * 60_000L, AutomationManager.managedPlayRemainingMs(), "the next account starts its own full window");
-            assertEq(SystemClock.now, saved.getLong("accountStartedElapsed", -1L), "the next account persists its own start");
+            assertEq(0L, saved.getLong("savedPlayElapsed", -1L), "the next account starts with a fresh checkpoint");
             assertEq(0L, AutomationManagerMultiAccount.playElapsedMs("acct-next"), "AOD elapsed starts at zero for the new visit");
 
             SystemClock.now += 12 * 60_000L;
+            AutomationManagerMultiAccount.checkpointPlayTime(true);
             AutomationManager.stop();
+            SystemClock.now += 90 * 60_000L;
             AodSessionSnapshots.updateOutcome("acct-next", "Running"); // Model a process exit with an unfinished visit.
             setRuntimeFlag("loaded", false);
             AutomationManagerMultiAccount.reset();
@@ -495,7 +555,7 @@ public final class AutomationManagerMultiAccountTest {
                 "the second account's timer reloads while its plan is still waiting to resume");
             SystemClock.now += 1000L;
             settleMap();
-            assertEq(33 * 60_000L - AutomationManagerMultiAccount.POST_SWITCH_SETTLE_MS - 1000L,
+            assertEq(33 * 60_000L,
                 AutomationManager.managedPlayRemainingMs(), "the second account resumes with its own remaining budget");
             AutomationManagerMultiAccount.stop();
             AccountProfiles.profile = firstAccount;
@@ -515,6 +575,126 @@ public final class AutomationManagerMultiAccountTest {
         }
     }
 
+    private static SharedPreferences productionPhase(String phase, int index, long phaseAge) throws Exception {
+        SharedPreferences saved = new SharedPreferences();
+        AccountSwitcher.runPrefs = saved;
+        saved.edit().putBoolean("running", true).putString("phase", phase)
+            .putString("homeId", "acct-first").putString("order", "acct-first,acct-next")
+            .putInt("index", index).putInt("playMinutesPerAccountRun", 45)
+            .putLong("phaseWall", System.currentTimeMillis() - phaseAge).commit();
+        reloadRun();
+        return saved;
+    }
+
+    private static void reloadRun() throws Exception {
+        setRuntimeFlag("loaded", false);
+        AutomationManagerMultiAccount.reset();
+    }
+
+    private static void rotationTick() {
+        SystemClock.now += 1000L;
+        Control.renewLease();
+        AutomationManagerMultiAccount.tick();
+    }
+
+    private static void testProductionVerificationAndRecovery() throws Exception {
+        String originalProfile = AccountProfiles.profile;
+        AccountSwitcher.profiles.put("acct-first", new AccountProfileStore.Profile("acct-first", "First", null, 0L));
+        try {
+            readyHost();
+            AccountProfiles.profile = "acct-next";
+            AccountProfiles.confirmed = false;
+            SharedPreferences saved = productionPhase(AutomationManagerMultiAccount.PHASE_SWITCHING, 1, 0L);
+            saved.edit().putInt("consecutiveFailures", 1).commit();
+            reloadRun();
+            rotationTick();
+            assertEq(AutomationManagerMultiAccount.PHASE_SWITCHING, saved.getString("phase", ""), "startup ID is not a verified switch");
+            AccountProfiles.confirmed = true;
+            rotationTick();
+            assertEq(AutomationManagerMultiAccount.PHASE_WAITING_READY, saved.getString("phase", ""), "verified profile can prepare");
+            assertEq(1, saved.getInt("consecutiveFailures", -1), "verified selection does not reset the breaker");
+
+            AccountProfiles.confirmed = false;
+            saved = productionPhase(AutomationManagerMultiAccount.PHASE_RESUMING, 1, AutomationManagerMultiAccount.READY_MS);
+            saved.edit().putInt("consecutiveFailures", 1).putInt("maxConsecutiveFailuresRun", 2).commit();
+            reloadRun();
+            rotationTick();
+            assertEq(AutomationManagerMultiAccount.PHASE_RETURNING, saved.getString("phase", ""), "unverified resume is bounded");
+            AccountProfiles.profile = "acct-first";
+            rotationTick();
+            assertTrue(saved.getBoolean("running", false), "startup ID does not complete return");
+            AccountProfiles.confirmed = true;
+            rotationTick();
+            assertTrue(!saved.getBoolean("running", true), "verified home finishes the return");
+            assertTrue(saved.getString("lastMessage", "").contains("circuit breaker")
+                && saved.getString("lastMessage", "").contains("could not resume"), "return preserves stop reason");
+
+            AccountProfiles.profile = "acct-next";
+            saved = productionPhase(AutomationManagerMultiAccount.PHASE_RETURNING, 2, 0L);
+            AccountProfiles.syncLocation = false;
+            rotationTick();
+            assertTrue(!saved.getBoolean("running", true), "Sync location off terminates an outstanding return");
+            AccountProfiles.syncLocation = true;
+
+            Field sniper = AutomationManager.class.getDeclaredField("waitingAfterSniper");
+            sniper.setAccessible(true);
+            for (String phase : List.of(AutomationManagerMultiAccount.PHASE_SWITCHING, AutomationManagerMultiAccount.PHASE_RETURNING)) {
+                saved = productionPhase(phase, 0, AutomationManagerMultiAccount.SWITCH_MS + 1000L);
+                AccountSwitcher.accept = true;
+                sniper.setBoolean(null, true);
+                try {
+                    rotationTick();
+                    assertEq("", AccountSwitcher.requested, "sniper blocks requests in " + phase);
+                    assertEq(phase, saved.getString("phase", ""), "sniper wait does not consume switch timeout");
+                } finally {
+                    sniper.setBoolean(null, false);
+                }
+                rotationTick();
+                rotationTick();
+                assertEq("acct-first", AccountSwitcher.requested, "switch gets a fresh budget after sniper return");
+                AutomationManagerMultiAccount.stop();
+            }
+
+            AccountProfiles.profile = "acct-first";
+            saved = productionPhase(AutomationManagerMultiAccount.PHASE_RECOVERING, 0, 0L);
+            saved.edit().putString("cleanupFailure", "Raid recap did not close").commit();
+            reloadRun();
+            rotationTick();
+            assertEq(AutomationManagerMultiAccount.PHASE_RECOVERING, saved.getString("phase", ""), "no recovery without fresh map evidence");
+            Field map = Control.class.getDeclaredField("joystickMapState");
+            map.setAccessible(true);
+            JoystickVisibilityState visibility = (JoystickVisibilityState) map.get(null);
+            visibility.map(true, SystemClock.now, SystemClock.now);
+            visibility.menu(true, SystemClock.now, SystemClock.now);
+            SystemClock.now += 1000L;
+            visibility.map(true, SystemClock.now, SystemClock.now);
+            visibility.menu(true, SystemClock.now, SystemClock.now);
+            AutomationManagerMultiAccount.tick();
+            visibility.reset();
+            assertEq(1, saved.getInt("index", -1), "verified cleanup permits advancing");
+            assertEq(1, saved.getInt("consecutiveFailures", -1), "cleanup counts as a failed visit");
+            assertTrue(saved.getString("results", "").contains("Raid recap did not close"), "cleanup reason is retained");
+
+            saved = productionPhase(AutomationManagerMultiAccount.PHASE_RECOVERING, 0, AutomationManagerMultiAccount.CLEANUP_RETRY_MS + 1000L);
+            saved.edit().putString("cleanupFailure", "Raid recap did not close").commit();
+            reloadRun();
+            int previousAttempts = AccountRestartActivity.attempts;
+            rotationTick();
+            assertEq(previousAttempts + 1, AccountRestartActivity.attempts, "missing map triggers one restart");
+            assertTrue(!saved.getBoolean("running", true), "failed recovery restart stops the rotation");
+        } finally {
+            AutomationManagerMultiAccount.stop();
+            AccountProfiles.profile = originalProfile;
+            AccountProfiles.confirmed = true;
+            AccountProfiles.syncLocation = true;
+            AccountSwitcher.accept = false;
+            AccountSwitcher.ready = false;
+            AccountSwitcher.profiles.clear();
+            AccountSwitcher.runPrefs = null;
+            setRuntimeFlag("loaded", false);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         testHappyPathReturnsToFirst();
         testSwitchFailureAndTimeoutSkipAndReturn();
@@ -522,8 +702,10 @@ public final class AutomationManagerMultiAccountTest {
         testStuckLoadingAndReadyTimeout();
         testCleanupFailureAndRestartInterruption();
         testCircuitBreakerWatchdogRotationAndSniperGuard();
+        testSnapshotOrderAndLegacyResults();
         testPlayTimeConfigAndRuntimeHandoff();
         testInterruptedWalkProgress();
+        testProductionVerificationAndRecovery();
         System.out.println("PASS: AutomationManagerMultiAccount lifecycle tests");
     }
 }

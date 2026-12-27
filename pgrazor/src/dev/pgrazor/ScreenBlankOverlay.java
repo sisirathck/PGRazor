@@ -127,6 +127,8 @@ final class ScreenBlankOverlay {
         }
     }
 
+    boolean coversGame() { return showing && !inSettings; }
+
     void close() {
         if (closed) return;
         closed = true;
@@ -668,6 +670,15 @@ final class ScreenBlankOverlay {
         scroller.addView(listBox,new FrameLayout.LayoutParams(-1,-2));
         page.addView(scroller,new LinearLayout.LayoutParams(-1,0,1));
 
+        List<AodSessionSnapshots.RotationRow> rotation=AutomationManagerMultiAccount.snapshotRows(sessionAccount);
+        if(!rotation.isEmpty()){
+            for(int i=0;i<rotation.size();i++){
+                AodSessionSnapshots.RotationRow row=rotation.get(i);
+                addSessionSnapshotCard(listBox,row.entry,row,i+1);
+            }
+            return;
+        }
+
         List<AodSessionSnapshots.Entry> entries=AodSessionSnapshots.list();
         if(entries.isEmpty()&&!AutomationManagerMultiAccount.running()){
             entries=java.util.Collections.singletonList(AodSessionSnapshots.captureCurrent(sessionAccount,
@@ -678,47 +689,56 @@ final class ScreenBlankOverlay {
             line(listBox,13,SOFT,12).setText("No account snapshots recorded yet.");
             return;
         }
-        for(AodSessionSnapshots.Entry entry:entries){
-            LinearLayout itemCard=new LinearLayout(activity);
-            itemCard.setOrientation(LinearLayout.VERTICAL);
-            itemCard.setPadding(dp(12),dp(10),dp(12),dp(10));
-            boolean isCurrent=entry.accountId.equals(sessionAccount);
-            itemCard.setBackground(Theme.shape(activity,isCurrent?0xff10241f:0xff101514,isCurrent?MINT:0xff202927,10));
-            LinearLayout.LayoutParams cardLp=new LinearLayout.LayoutParams(-1,-2);
-            cardLp.topMargin=dp(8);
-            listBox.addView(itemCard,cardLp);
-            LinearLayout top=new LinearLayout(activity);
-            top.setGravity(Gravity.CENTER_VERTICAL);
-            itemCard.addView(top,new LinearLayout.LayoutParams(-1,-2));
-            TextView acct=line(top,14,WHITE,0);
-            acct.setTypeface(Theme.medium());
-            acct.setText(entry.accountName+(isCurrent?" (current)":""));
-            acct.setSingleLine(true);
-            acct.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            acct.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
-            int trainerLevel=entry.levelForDisplay();
-            TextView level=line(top,11,SOFT,0);
-            level.setText(trainerLevel>0?"Lv. "+trainerLevel:"Lv. —");
-            level.setContentDescription(trainerLevel>0?"Trainer level "+trainerLevel:"Trainer level unknown");
-            level.setPadding(dp(6),0,0,0);
-            level.setSingleLine(true);
-            TextView status=line(top,11,MINT,0);
-            status.setText(entry.status);
-            status.setPadding(dp(8),0,0,0);
-            String stLower=entry.status.toLowerCase(Locale.US);
-            if(stLower.contains("skip")||stLower.contains("fail")||stLower.contains("watchdog")||stLower.contains("interrupt"))
-                status.setTextColor(0xffffca81);
-            status.setMaxWidth(dp(164));
-            status.setMaxLines(2);
-            status.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            LinearLayout first=metricRow(itemCard),second=metricRow(itemCard);
-            metric(first,"XP gained",MINT).setText(entry.hasStats?String.format(Locale.US,"+%,d",entry.xp):"—");
-            metric(first,"Stardust",MINT).setText(entry.hasStats?String.format(Locale.US,"+%,d",entry.dust):"—");
-            metric(first,"Elapsed",WHITE).setText(AodSessionSnapshots.formatElapsed(entry.elapsedMs));
-            metric(second,"Caught",MINT).setText(String.format(Locale.US,"%,d",entry.caught));
-            metric(second,"Stops spun",WHITE).setText(entry.hasStats?String.format(Locale.US,"%,d",entry.stops):"—");
-            metric(second,"Walked",WHITE).setText(entry.hasStats?String.format(Locale.US,"%.1f km",entry.km):"—");
+        for(AodSessionSnapshots.Entry entry:entries) addSessionSnapshotCard(listBox,entry,null,0);
+    }
+
+    private void addSessionSnapshotCard(LinearLayout listBox,AodSessionSnapshots.Entry entry,
+                                        AodSessionSnapshots.RotationRow rotation,int position){
+        LinearLayout itemCard=new LinearLayout(activity);
+        itemCard.setOrientation(LinearLayout.VERTICAL);
+        itemCard.setPadding(dp(12),dp(10),dp(12),dp(10));
+        boolean isCurrent=rotation==null?entry.accountId.equals(sessionAccount):rotation.current;
+        itemCard.setBackground(Theme.shape(activity,isCurrent?0xff10241f:0xff101514,isCurrent?MINT:0xff202927,10));
+        LinearLayout.LayoutParams cardLp=new LinearLayout.LayoutParams(-1,-2);
+        cardLp.topMargin=dp(8);
+        listBox.addView(itemCard,cardLp);
+        LinearLayout top=new LinearLayout(activity);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        itemCard.addView(top,new LinearLayout.LayoutParams(-1,-2));
+        TextView acct=line(top,14,WHITE,0);
+        acct.setTypeface(Theme.medium());
+        acct.setText(rotation==null?entry.accountName+(isCurrent?" (current)":""):position+". "+entry.accountName);
+        acct.setSingleLine(true);
+        acct.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        acct.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+        int trainerLevel=entry.levelForDisplay();
+        TextView level=line(top,11,SOFT,0);
+        level.setText(trainerLevel>0?"Lv. "+trainerLevel:"Lv. —");
+        level.setContentDescription(trainerLevel>0?"Trainer level "+trainerLevel:"Trainer level unknown");
+        level.setPadding(dp(6),0,0,0);
+        level.setSingleLine(true);
+        TextView status=line(top,11,MINT,0);
+        String outcome=rotation==null?entry.status:rotation.status;
+        status.setText(outcome);
+        status.setPadding(dp(8),0,0,0);
+        String stLower=outcome.toLowerCase(Locale.US);
+        if(stLower.contains("skip")||stLower.contains("fail")||stLower.contains("watchdog")||stLower.contains("interrupt"))
+            status.setTextColor(0xffffca81);
+        status.setMaxWidth(dp(164));
+        status.setMaxLines(2);
+        status.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        if(rotation!=null){
+            String turns=String.format(Locale.getDefault(),"Completed turns: %,d",rotation.completedTurns);
+            line(itemCard,11,SOFT,4).setText(isCurrent?"Current account · "+turns:turns);
+            if(!rotation.hasSnapshot)return;
         }
+        LinearLayout first=metricRow(itemCard),second=metricRow(itemCard);
+        metric(first,"XP gained",MINT).setText(entry.hasStats?String.format(Locale.US,"+%,d",entry.xp):"—");
+        metric(first,"Stardust",MINT).setText(entry.hasStats?String.format(Locale.US,"+%,d",entry.dust):"—");
+        metric(first,"Elapsed",WHITE).setText(AodSessionSnapshots.formatElapsed(entry.elapsedMs));
+        metric(second,"Caught",MINT).setText(String.format(Locale.US,"%,d",entry.caught));
+        metric(second,"Stops spun",WHITE).setText(entry.hasStats?String.format(Locale.US,"%,d",entry.stops):"—");
+        metric(second,"Walked",WHITE).setText(entry.hasStats?String.format(Locale.US,"%.1f km",entry.km):"—");
     }
 
     private Button historyButton(String text){
@@ -1612,9 +1632,8 @@ final class ScreenBlankOverlay {
                 ?run.baseline:SessionStats.snapshotLatest();
         AodCatches.Notice caught=Control.aodCatches.current(now);
         updatePureBlackClock(nowMs);
-        boolean dashboardCovered=pureBlack&&Control.aodUltraLow();
-        if(pureBlack)dashboardView.setVisibility(dashboardCovered?View.GONE:View.VISIBLE);
-        if(dashboardCovered){
+        // Keep observations live behind the clock. Back to AMOLED refreshes the views.
+        if(pureBlack){
             boolean battleActive=Control.aodBattles.active(now);
             if(map!=null&&!battleActive)map.observe();
             updateLevel(now,false);
@@ -1765,7 +1784,7 @@ final class ScreenBlankOverlay {
     private void showPureBlack() {
         pureBlack=true;
         pureBlackClockMinute=Long.MIN_VALUE;
-        if(Control.aodUltraLow())dashboardView.setVisibility(View.GONE);
+        dashboardView.setVisibility(View.GONE);
         if (pureBlackOverlay != null) {
             pureBlackOverlay.setVisibility(View.VISIBLE);
             updatePureBlackClock(System.currentTimeMillis());
@@ -1878,7 +1897,7 @@ final class ScreenBlankOverlay {
     private void updatePureBlackClock(long nowMs) {
         if (!pureBlack || pureBlackTime == null || pureBlackDate == null) return;
         long minute=nowMs/60_000L;
-        if(Control.aodUltraLow()&&minute==pureBlackClockMinute)return;
+        if(minute==pureBlackClockMinute)return;
         pureBlackClockMinute=minute;
         Date now = new Date(nowMs);
         String timePattern = DateFormat.is24HourFormat(activity) ? "HH:mm" : "h:mm a";

@@ -233,7 +233,8 @@ public class AccountProfiles {
  static String currentId(){return profile;}
  static String status(){return "";}
  static AccountProfileStore store(){return null;}
- static boolean globalLocation(){return true;}
+ static boolean syncLocation=true;
+ static boolean globalLocation(){return syncLocation;}
  static boolean globalSettings(){return false;}
  static boolean globalAm(){return false;}
  static int trainerLevel;
@@ -270,8 +271,30 @@ public class Pad {public final android.app.Activity activity; public Pad(android
     'dev/pgrazor/LogActivity.java': 'package dev.pgrazor; public class LogActivity extends android.app.Activity {}',
     'dev/pgrazor/BatchEvolutionSettings.java': 'package dev.pgrazor; public final class BatchEvolutionSettings { public static String config(){return "1|0|0|Evolve";} public static boolean enabled(){return false;} public static void reset(){} public static void publish(String s){} }',
     'dev/pgrazor/PokemonDumpSettings.java': 'package dev.pgrazor; public final class PokemonDumpSettings { public static String config(){return "";} public static void reset(){} public static void publish(String s){} }',
-    'dev/pgrazor/AccountSwitcher.java': 'package dev.pgrazor; final class AccountSwitcher { static String current(){return AccountProfiles.currentId();} static final java.util.Map<String,AccountProfileStore.Profile> profiles=new java.util.HashMap<>(); static AccountProfileStore.Profile profile(String id){return profiles.get(id);} static boolean usable(String id){return false;} static boolean ready; static boolean ready(){return ready;} static boolean pending(String who){return false;} static boolean request(String who,String id){return false;} static void tick(){} static void cancel(String who){} static android.content.SharedPreferences runPrefs; static final android.content.SharedPreferences walkPrefs=new android.content.SharedPreferences(); static android.content.SharedPreferences runStore(String name){return "pgrazor-am-walk-v1".equals(name)?walkPrefs:runPrefs;} static void reset(){} }',
-    'dev/pgrazor/AccountRestartActivity.java': 'package dev.pgrazor; public final class AccountRestartActivity { public static boolean launch(android.app.Activity a,boolean s){return false;} }',
+    'dev/pgrazor/AccountSwitcher.java': '''package dev.pgrazor;
+final class AccountSwitcher {
+ static String current(){return AccountProfiles.currentId();}
+ static final java.util.Map<String,AccountProfileStore.Profile> profiles=new java.util.HashMap<>();
+ static AccountProfileStore.Profile profile(String id){return profiles.get(id);}
+ static boolean usable(String id){return profiles.containsKey(id);}
+ static boolean ready, accept;
+ static String requested="";
+ static boolean ready(){return ready && AccountProfiles.verified();}
+ static boolean pending(String who){return accept && !requested.isEmpty();}
+ static boolean request(String who,String id){requested=id;return accept;}
+ static void tick(){}
+ static void cancel(String who){requested="";}
+ static android.content.SharedPreferences runPrefs;
+ static final android.content.SharedPreferences walkPrefs=new android.content.SharedPreferences();
+ static android.content.SharedPreferences runStore(String name){return "pgrazor-am-walk-v1".equals(name)?walkPrefs:runPrefs;}
+ static void reset(){requested="";}
+}''',
+    'dev/pgrazor/AccountRestartActivity.java': '''package dev.pgrazor;
+public final class AccountRestartActivity {
+ static boolean accepted;
+ static int attempts;
+ public static boolean launch(android.app.Activity activity,boolean switchSession){attempts++;return accepted;}
+}''',
     'dev/pgrazor/PipMode.java': 'package dev.pgrazor; final class PipMode { static boolean keeps(android.app.Activity activity){return false;} }',
     'dev/pgrazor/MultiAccount.java': 'package dev.pgrazor; public final class MultiAccount { public enum Kind { RAID, GYM } static boolean paused,busy; public static boolean running(Kind k){return paused||busy;} static boolean raidPaused(){return paused;} public static void tick(){} public static boolean running(){return busy||paused;} }',
     'dev/pgrazor/PtcImport.java': 'package dev.pgrazor; public final class PtcImport { public static void tick(){} public static int signInMode(){return 0;} public static void signInMessage(){} public static void signedInWithoutTrainer(boolean now){} public static String setupName(){return \"\";} public static String referralCode(){return \"\";} public static boolean settingUp(){return false;} public static void setupEvent(String d){} public static void caught(){} }',
