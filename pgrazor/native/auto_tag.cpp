@@ -779,7 +779,9 @@ void queue_matches(const Config &cfg, uint64_t caught_id, void *pokemon, void *g
                    bool keep_only = false, bool is_kept = true,
                    bool remove_stale_when_unkept = false) {
     if (g_state.queued.count(caught_id)) return;
-    if (keep_only && !is_kept && !remove_stale_when_unkept) return;
+    const bool research_only = keep_only && !is_kept;
+    const bool research_tag = (cfg.mask & RULE_RESEARCH) && (facts->flags & PGR_TF_FLAG_RESEARCH);
+    if (research_only && !research_tag && !remove_stale_when_unkept) return;
     Facts f;
     f.attack = facts->attack;
     f.defense = facts->defense;
@@ -835,13 +837,23 @@ void queue_matches(const Config &cfg, uint64_t caught_id, void *pokemon, void *g
       f.can_power_up = check_can_power_up(f.level_half, lv, f.power_up_known);
     }
 
-    auto desired = (keep_only && !is_kept) ? std::vector<TagSpec>{} : evaluate_tags(cfg, f);
+    std::vector<TagSpec> desired;
+    if (!research_only) {
+      desired = evaluate_tags(cfg, f);
+    } else if (research_tag) {
+      // A confirmed research reward that stayed in the bag qualifies for its source tag
+      // independently of the transfer keep rules.
+      Config source_cfg = cfg;
+      source_cfg.mask = RULE_RESEARCH;
+      desired = evaluate_tags(source_cfg, f);
+    }
     std::vector<std::string> desired_keys;
     desired_keys.reserve(desired.size());
     for (const auto &spec : desired) desired_keys.push_back(normalize(spec.name));
 
     std::vector<std::string> remove_keys;
-    auto managed = managed_tag_keys(cfg, f, pvp_known);
+    auto managed = (!research_only || remove_stale_when_unkept)
+        ? managed_tag_keys(cfg, f, pvp_known) : std::vector<std::string>{};
     for (const auto &key : managed) {
       if (std::find(desired_keys.begin(), desired_keys.end(), key) == desired_keys.end()) {
         remove_keys.push_back(key);

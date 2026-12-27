@@ -1,10 +1,12 @@
 #include "research.h"
+#include "auto_tag.h"
 #include "scene_cache.h"
 #include "game_bindings.h"
 #include "research_policy.h"
 #include "shared_metadata.h"
 #include "runtime_bootstrap.h"
 #include "runtime_transport.h"
+#include "transfer_facts.h"
 #include "vgp_results.h"
 #include "vgp_aux.h"
 #include <algorithm>
@@ -649,7 +651,7 @@ void throw_ball(){
  ++st.throws;st.promise=Root(invoke(send,rpc.get(),args));require(bool(st.promise),"Catch outcome unknown; not retried");
  st.enc=E_CATCH;st.since=clock_ms();
 }
-// Hands a caught Pokemon to the VGP transfer path once the bag lists it; Keep All is honored.
+// Once the bag lists the catch, queue story rewards for tagging and hand field rewards to VGP.
 void transfer_caught(uint64_t tid){
  if(!st.pokemon_bag)st.pokemon_bag=resolve("Niantic.Holoholo","IPokemonBag");
  auto aux=static_cast<const PgrVgpAuxApi*>(pgrazor_vgp_aux_api(1));
@@ -659,7 +661,21 @@ void transfer_caught(uint64_t tid){
  if(rc==PGR_VX_OK){if(clock_ms()-st.since>=kTransferMs)enc_done("Caught; transfer inventory update timed out",true);return;}
  if(rc!=PGR_VX_SUCCESS){enc_done("Caught; transfer skipped",true);return;}
  // A Special, Timed or other research reward is always kept.
- if(st.enc_story){fn<void(*)(uintptr_t)>(boot.runtime.gchandle_free)(out.pokemon_handle);fn<void(*)(uintptr_t)>(boot.runtime.gchandle_free)(out.gm_handle);enc_done("Caught research reward; kept",true);return;}
+ if(st.enc_story){
+  Root pokemon,gm;pokemon.h=out.pokemon_handle;gm.h=out.gm_handle;
+  const auto *facts=static_cast<const PgrTransferFactsApi*>(pgrazor_transfer_facts_api(PGR_TF_API_VERSION));
+  if(pgr_auto_tag_enqueue&&facts&&facts->inspect){
+   PgrTransferFactsRequest request{PGR_TF_REQUEST_VERSION,sizeof(request),tid,2500,out.caught_id,
+                                   pokemon.get(),gm.get(),PGR_TF_PROTECT_SIZE,0};
+   PgrTransferFactsOut result{};
+   if(facts->inspect(&request,&result)==PGR_TF_VALID){
+    // The completed quest encounter identifies the source even if the bag has no origin detail yet.
+    result.flags|=PGR_TF_FLAG_RESEARCH|PGR_TF_FLAG_RESEARCH_KNOWN;
+    pgr_auto_tag_enqueue(out.caught_id,pokemon.get(),gm.get(),&result,tid);
+   }
+  }
+  enc_done("Caught research reward; kept",true);return;
+ }
  Root response(st.catch_response.get()),bag(st.pokemon_bag.get());
  if(pgr_research_transfer_caught(out.caught_id,response.h,bag.h,out.pokemon_handle,out.gm_handle,tid,keep_all()?1:0)){
   response.h=0;bag.h=0;enc_done("Caught research encounter; checking transfer rules",true);return;}
@@ -681,7 +697,10 @@ void poll_encounter(uint64_t tid){
  }
  require(class_name(result.get())=="CatchPokemonOutProto","Catch response identity");
  const int value=enum_field(result.get(),"Status","Holoholo.Rpc.CatchPokemonOutProto.Types.Status",&k);const std::string name=literal_name(k,value);
- if(name=="CatchSuccess"){if(pgr_catch_record)pgr_catch_record(result.get(),nullptr,"research");if(st.enc_story){enc_done("Caught research reward; kept",true);return;}st.catch_response=std::move(result);st.enc=E_TRANSFER;st.since=clock_ms();transfer_caught(tid);return;}
+ if(name=="CatchSuccess"){
+  if(pgr_catch_record)pgr_catch_record(result.get(),nullptr,"research");
+  st.catch_response=std::move(result);st.enc=E_TRANSFER;st.since=clock_ms();transfer_caught(tid);return;
+ }
  if((name=="CatchEscape"||name=="CatchMissed")&&st.throws<kMaxThrows){throw_ball();return;}
  enc_done(name=="CatchEscape"||name=="CatchMissed"?"Stopped after "+std::to_string(st.throws)+" throws":"Catch refused: "+name,false);
 }
