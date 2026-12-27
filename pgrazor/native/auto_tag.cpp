@@ -2,6 +2,7 @@
 
 #include "auto_tag_policy.h"
 #include "evolve_transfer_policy.h"
+#include "game_bindings.h"
 #include "pvp_keep.h"
 #include "runtime_bootstrap.h"
 #include "runtime_metadata.h"
@@ -268,6 +269,11 @@ Root resolve_service(const char *ns, const char *name) {
   return Root(invoke(h(H_IL_RESOLVE_M), container.get(), args));
 }
 
+Root bag_game_master(void *bag) {
+  return Root(field<void *>(bag, PGR_GAME_SHARED_METADATA_MAP_INC_H_VGP_F_BAG_GM_NAME,
+                            "IGameMasterData"));
+}
+
 std::string json_escape(const std::string &s) {
   std::string out;
   out.reserve(s.size());
@@ -363,8 +369,12 @@ bool is_held_by_game(void *pokemon, uint64_t id, void *buddy) {
 }
 
 bool kept_by_transfer_policy(const TransferPolicySnapshot &tp, uint64_t id, void *pokemon,
-                             const PgrTransferFactsOut &facts, uint64_t owner, void *buddy) {
+                             const PgrTransferFactsOut &facts, uint64_t owner, void *buddy,
+                             bool newly_retained) {
   if (!tp.valid) return false;
+  // Newly retained catches already survived the transfer grace period. If auto-transfer
+  // is off, they need no keep rule. Existing storage still uses its keep-rule filter.
+  if (newly_retained && !tp.auto_transfer) return true;
   if (is_held_by_game(pokemon, id, buddy)) return true;
   if (!tp.transfer_hatched && optional_bool(pokemon, "hatchedFromEgg_")) return true;
   const auto *policy = static_cast<const PgrTransferApi *>(pgrazor_transfer_policy_api(1));
@@ -951,7 +961,7 @@ void watch_new_pokemon(Config cfg, uint64_t tid, uint64_t now) {
     const uint64_t id = it->first;
     if (now < it->second || now - it->second < kNewCatchGraceMs) { ++it; continue; }
     if (!gm) {
-      gm = resolve_service("", "IGameMasterData");
+      gm = bag_game_master(bag.get());
       if (!gm) break;
       try { buddy = resolve_service("Niantic.Holoholo.Buddy", "IBuddyPokemonService"); } catch (...) {}
       trainer_level = read_trainer_level();
@@ -974,7 +984,7 @@ void watch_new_pokemon(Config cfg, uint64_t tid, uint64_t now) {
     req.protect = uint32_t(tp.protect) | PGR_TF_PROTECT_SIZE;
     PgrTransferFactsOut facts{};
     if (api->inspect(&req, &facts) == PGR_TF_VALID) {
-      const bool kept = kept_by_transfer_policy(tp, id, pk.get(), facts, tid, buddy.get());
+      const bool kept = kept_by_transfer_policy(tp, id, pk.get(), facts, tid, buddy.get(), true);
       const size_t before = g_state.queue.size();
       queue_matches(cfg, id, pk.get(), gm.get(), &facts, tid, false, false, trainer_level, true, kept, false);
       if (g_state.queue.size() > before) {
@@ -1015,7 +1025,7 @@ void scan_storage(Config cfg, uint64_t tid) {
     require(bool(all), "Storage loading");
     int n = boxed<int>(call(all.get(), "get_Count"), "System.Int32");
     require(n > 0 && n <= 30000, "Storage count unavailable");
-    scan.gm = resolve_service("", "IGameMasterData");
+    scan.gm = bag_game_master(bag.get());
     require(bool(scan.gm), "Game master unavailable");
     try { scan.buddy = resolve_service("Niantic.Holoholo.Buddy", "IBuddyPokemonService"); } catch (...) {}
     scan.trainer_level = read_trainer_level();
@@ -1052,7 +1062,8 @@ void scan_storage(Config cfg, uint64_t tid) {
     req.protect = uint32_t(tp.protect) | PGR_TF_PROTECT_SIZE;
     PgrTransferFactsOut facts{};
     require(api->inspect(&req, &facts) == PGR_TF_VALID, "Cannot read stored Pokémon");
-    const bool kept = kept_by_transfer_policy(tp, req.caught_id, pk.get(), facts, tid, scan.buddy.get());
+    const bool kept = kept_by_transfer_policy(tp, req.caught_id, pk.get(), facts, tid,
+                                              scan.buddy.get(), false);
     queue_matches(cfg, req.caught_id, pk.get(), req.gm, &facts, tid, true, scan.auto_mode, scan.trainer_level,
                   true, kept, true);
     if (!scan.auto_mode && scan.index % 100 == 0) {
