@@ -3,6 +3,8 @@
 #include "batch_evolution.h"
 #include "evolve_transfer.h"
 #include "batch_evolution_policy.h"
+#include "auto_boost.h"
+#include "menu_visibility.h"
 #include "shared_metadata.h"
 #include "runtime_bootstrap.h"
 #include "runtime_transport.h"
@@ -88,6 +90,14 @@ Permission permission(){Permission p;auto tr=static_cast<const PgrRuntimeTranspo
 }
 struct Batch {uint64_t token=0,tag_id=0,started=0,last_event=0,next=0,since=0;std::string tag,account,phase="idle";Root bag,gm,buddy,player,itembag,rows,promise,tag_service,tag_proto;int index=0,scan_index=0,total_rows=0,skipped=0,completed=0;int64_t xp=0,candy_cost=0,item_count=0;Budget budget;std::vector<Candidate> candidates;std::set<uint64_t> seen;std::vector<std::string> skipped_details;Candidate sending;int candy_before=0,item_before=0,candy_awarded=0,pending_xp=0;uint64_t result_id=0;bool canceled=false,await_inventory=false,remove_tag=false,tag_pending=false,await_tag=false;};Batch batch;
 std::set<uint64_t> uncertain;
+uint64_t next_auto_check=0;
+bool both_boosts_active(){return pgr_auto_boost_both_active(owner,md);}
+bool may_scan_boosted_batch(){
+ const uint64_t now=clock_ms();
+ if(now<next_auto_check)return false;
+ next_auto_check=now+1000;
+ return pgr_menu_settled_map_controls()&&both_boosts_active();
+}
 std::string escape(const std::string&s){std::string out;for(unsigned char c:s){if(c=='"'||c=='\\')out+='\\';if(c>=32)out+=char(c);}return out;}
 void publish(const std::string &phase,const std::string &message){batch.phase=phase;batch.last_event=clock_ms();
  std::string j="{\"kind\":\"batch-evolution\",\"token\":"+std::to_string(batch.token)+",\"phase\":\""+phase+"\",\"message\":\""+escape(message)+"\",\"total\":"+std::to_string(batch.candidates.size())+",\"completed\":"+std::to_string(batch.completed)+",\"skipped\":"+std::to_string(batch.skipped)+",\"xp\":"+std::to_string(batch.xp)+",\"elapsedMs\":"+std::to_string(batch.started?clock_ms()-batch.started:0)+",\"candyCost\":"+std::to_string(batch.candy_cost)+",\"itemCount\":"+std::to_string(batch.item_count)+"}";
@@ -149,15 +159,20 @@ void scan(){
  if(batch.scan_index==batch.total_rows){batch.rows.reset();std::string summary=batch.candidates.empty()?"No eligible Pokemon with available resources":"Preview ready; each Pokemon will evolve once";for(const auto &detail:batch.skipped_details)summary+="; Skipped "+detail;if(batch.skipped>int(batch.skipped_details.size()))summary+="; more skipped entries in logs";publish("ready",summary);}
  else if(clock_ms()>batch.last_event+1000)publish("scanning","Checking tagged Pokemon and available candy/items");
 }
-bool authorized(const Permission &p){return p.valid&&p.allowed&&p.cmd.token==batch.token&&p.cmd.tag==batch.tag&&p.cmd.remove_tag==batch.remove_tag&&p.cmd.mode==2&&!batch.canceled;}
+bool authorized(const Permission &p){return p.valid&&p.allowed&&p.cmd.token==batch.token&&p.cmd.tag==batch.tag&&p.cmd.remove_tag==batch.remove_tag&&(p.cmd.mode==2||p.cmd.mode==kBoostedRun)&&!batch.canceled;}
 void start_request(){
  if(pgr_evolve_transfer_busy())return;
  if(batch.index>=int(batch.candidates.size())){publish("done","Batch complete");return;}
- Candidate expected=batch.candidates[batch.index++],fresh;Root current=pokemon(expected.id);
- if(!candidate(current,fresh)||!same(expected,fresh)){++batch.skipped;publish("running","Skipped changed or unavailable Pokemon");return;}
- int candy=candy_stock(fresh.family),items=item_stock(fresh.item);Budget budget;if(!budget.reserve(fresh,candy,items)){++batch.skipped;publish("running","Skipped: candy or item stock changed");return;}
+ Candidate expected=batch.candidates[batch.index],fresh;Root current=pokemon(expected.id);
+ if(!candidate(current,fresh)||!same(expected,fresh)){++batch.index;++batch.skipped;publish("running","Skipped changed or unavailable Pokemon");return;}
+ int candy=candy_stock(fresh.family),items=item_stock(fresh.item);Budget budget;if(!budget.reserve(fresh,candy,items)){++batch.index;++batch.skipped;publish("running","Skipped: candy or item stock changed");return;}
  Root req(fn<void*(*)(void*)>(boot.runtime.object_new)(cls("Holoholo.Rpc","EvolvePokemonProto")));require(bool(req),"request allocation");call(req.get(),".ctor");put(req.get(),"PokemonId","System.UInt64",fresh.id);put_enum(req.get(),"TargetPokemonId",fresh.target);put_enum(req.get(),"TargetPokemonForm",fresh.form);put_enum(req.get(),"EvolutionItemRequirement",fresh.item);put(req.get(),"EvolutionItemRequirementCount","System.Int32",fresh.item_count);
  auto final=permission();if(!authorized(final))return;
+ if(final.cmd.mode==kBoostedRun){
+  if(!pgr_menu_settled_map_controls())return;
+  if(!both_boosts_active()){publish("stopped","Both boosts must remain active");return;}
+ }
+ ++batch.index;
  batch.sending=fresh;batch.candy_before=candy;batch.item_before=items;batch.since=clock_ms();batch.next=batch.since+1500;uncertain.insert(fresh.id);
  // Game-owned async service reconciles inventory through its own cache. Never
  // synthesize Pokemon/candy mutations and never invoke a cutscene controller.
@@ -268,10 +283,15 @@ void pgr_evolution_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata){
  if(batch.promise||batch.await_inventory||batch.await_tag){poll_request();return;}
  if(batch.canceled&&batch.phase!="stopped"&&batch.phase!="error"&&batch.phase!="done")publish("stopped","Batch stopped; preview again to continue");
  if(!p.allowed)return;
- if(p.cmd.token!=batch.token){if(p.cmd.mode==1)prepare(p.cmd);return;}
+ if(p.cmd.token!=batch.token){
+  if(p.cmd.mode==1)prepare(p.cmd);
+  else if(p.cmd.mode==kBoostedRun&&may_scan_boosted_batch())prepare(p.cmd);
+  return;
+ }
  if(batch.canceled||batch.phase=="done"||batch.phase=="error"||batch.phase=="stopped")return;
+ if(p.cmd.mode==kBoostedRun&&!pgr_menu_settled_map_controls())return;
  if(batch.phase=="scanning"){scan();return;}
- if(p.cmd.mode==2&&batch.phase=="ready"){batch.started=clock_ms();publish("running","Starting batch");}
+ if((p.cmd.mode==2||p.cmd.mode==kBoostedRun)&&batch.phase=="ready"){batch.started=clock_ms();publish("running","Starting batch");}
  if(batch.phase=="running"&&authorized(p)&&clock_ms()>=batch.next)start_request();
  }catch(const Failure &e){batch.promise.reset();batch.await_inventory=false;batch.tag_pending=false;batch.await_tag=false;publish("error",e.where);}catch(...){batch.promise.reset();batch.await_inventory=false;batch.tag_pending=false;batch.await_tag=false;publish("error","Evolution engine stopped after an unexpected error");}
 }

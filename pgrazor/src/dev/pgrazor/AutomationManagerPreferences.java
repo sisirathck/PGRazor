@@ -15,10 +15,10 @@ import java.util.Random;
 public final class AutomationManagerPreferences {
     public static final int AUTO_AREA_CATCH_MIN_M = 0;
     public static final int AUTO_AREA_CATCH_MAX_M = 50;
-    public static final int AUTO_AREA_CATCH_DEFAULT_M = 34;
+    public static final int AUTO_AREA_CATCH_DEFAULT_M = 50;
     public static final int AUTO_AREA_SPIN_MIN_M = 0;
     public static final int AUTO_AREA_SPIN_MAX_M = 80;
-    public static final int AUTO_AREA_SPIN_DEFAULT_M = 40;
+    public static final int AUTO_AREA_SPIN_DEFAULT_M = 50;
     public static final int AUTO_AREA_RANDOM_MIN_M = 15;
     public static final int WALK_SPEED_MIN_KMH = 0;
     public static final int WALK_SPEED_MAX_KMH = 30;

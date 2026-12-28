@@ -101,6 +101,33 @@ int main() {
         assert(defenders_of(full) == 6 && defenders_of(weak) == 6 - 5);
         Gym unknown = enemy; unknown.slots = -1; assert(defenders_of(unknown) == 6);
     }
+    // Scouting compares positive estimates, defers failed ones, and never displaces an open slot.
+    {
+        std::vector<Gym> gyms{near, far, fill, neutral};
+        const int64_t now = 5000;
+        std::map<std::string, ScoutAssessment> scouts{
+            {"near", {near.slots, now, 0, 90}},
+            {"far", {far.slots, now, 0, 15}}
+        };
+        auto choose = [&](bool deploy, int64_t time, bool scout = true) {
+            return select_target(gyms, 1, 1, cmd, {}, time, wall, 1, 1, deploy, &k, &scouts, scout);
+        };
+        assert(choose(true, now) == 3 && k == Kind::Deploy);
+        gyms.pop_back();
+        assert(choose(true, now) == 2 && k == Kind::Deploy);
+        assert(choose(false, now) == 1 && k == Kind::Battle);
+        scouts["far"] = {far.slots, now, now + kScoutRetryMs, 0};
+        assert(choose(false, now) == 0 && k == Kind::Battle);
+        scouts["near"] = {near.slots, now, now + kScoutRetryMs, 0};
+        assert(choose(false, now) == -1 && k == Kind::Skip);
+        assert(choose(false, now + kScoutRetryMs) == 0 && k == Kind::Scout);
+        scouts["near"] = {near.slots, now, 0, 10};
+        assert(choose(false, now + kScoutFreshMs - 1) == 0 && k == Kind::Battle);
+        assert(choose(false, now + kScoutFreshMs) == 0 && k == Kind::Scout);
+        assert(choose(false, now + kScoutFreshMs, false) == -1 && k == Kind::Skip);
+        gyms[0].slots = 1;
+        assert(choose(false, now) == 0 && k == Kind::Scout);
+    }
     // Ready deployment wins, then short lockout waiting, then battle.
     {
         Gym waiting = own; waiting.fort_id = "waiting"; waiting.lon = 1.002;

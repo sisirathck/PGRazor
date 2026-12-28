@@ -9,6 +9,8 @@
 
 namespace pgr_evolution {
 
+constexpr int kBoostedRun = 3;
+
 struct Command {
     uint64_t token=0;
     int mode=0;
@@ -58,7 +60,8 @@ inline bool parse(const char* data,size_t size,Command& out) {
     }
     if(end-cursor<4||*cursor!='|')return false;
     ++cursor;
-    if(*cursor<'0'||*cursor>'2'||cursor[1]!='|')return false;
+    const char max_mode=data[0]=='2'?'3':'2';
+    if(*cursor<'0'||*cursor>max_mode||cursor[1]!='|')return false;
     int mode=*cursor-'0';
     cursor+=2;
     bool remove_tag=false;

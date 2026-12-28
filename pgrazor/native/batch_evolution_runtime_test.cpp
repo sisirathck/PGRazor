@@ -9,6 +9,13 @@
 #include <vector>
 #include "batch_evolution.cpp"
 bool pgr_evolve_transfer_busy(){return false;}
+namespace {
+bool lucky_egg=false,star_piece=false;
+char settled_map;
+bool map_controls=false;
+}
+bool pgr_auto_boost_both_active(uint64_t,const PgrSharedMetadataOutput*){return lucky_egg&&star_piece;}
+void *pgr_menu_settled_map_controls(){return map_controls?&settled_map:nullptr;}
 
 namespace {
 std::map<uintptr_t,void*> roots;
@@ -325,6 +332,19 @@ extern "C" const void* pgrazor_runtime_transport_api(uint32_t v){assert(v==1);re
 extern "C" const void* pgrazor_vgp_results_api(uint32_t v){assert(v==1);return &results;}
 
 int main(){
+    assert(!may_scan_boosted_batch());
+    map_controls=true;
+    next_auto_check=0;assert(!may_scan_boosted_batch());
+    lucky_egg=true;
+    next_auto_check=0;assert(!may_scan_boosted_batch());
+    lucky_egg=false;star_piece=true;
+    next_auto_check=0;assert(!may_scan_boosted_batch());
+    lucky_egg=true;
+    next_auto_check=0;assert(may_scan_boosted_batch());
+    assert(!may_scan_boosted_batch());
+    map_controls=false;
+    next_auto_check=0;assert(!may_scan_boosted_batch());
+
     fixture();
     Permission p=permission();assert(p.valid&&p.allowed&&p.cmd.token==42&&p.cmd.mode==2&&p.cmd.tag=="Evolve");
     assert(slot11_reads==1&&slot9_reads==1&&slot16_reads==1);

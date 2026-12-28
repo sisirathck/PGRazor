@@ -13,11 +13,12 @@ public final class AutoGymPreferences {
     public static final int RADIUS_DEFAULT_M = 10000;
     /** Gyms to take down before stopping; 0 runs until stopped. */
     public static final int MAX_GYMS_MIN = 0, MAX_GYMS_MAX = 1000;
+    public static final int MAX_GYMS_DEFAULT = 10;
 
     /** Only gyms within this many metres of where the session started. */
     public int radiusM = RADIUS_DEFAULT_M;
     /** Stop after this many gyms are taken down; 0 runs until stopped. */
-    public int maxGyms = 0;
+    public int maxGyms = MAX_GYMS_DEFAULT;
     /** Walk between gyms (the default) instead of teleporting. */
     public boolean walk = true;
     /** Place a defender in defeated gyms and in nearby gyms with a free slot. */
@@ -61,7 +62,7 @@ public final class AutoGymPreferences {
     public synchronized void read(Properties p) {
         radiusM = number(p, "RadiusM", RADIUS_DEFAULT_M, 0, 100000);
         if (!validRadius(radiusM)) radiusM = RADIUS_DEFAULT_M;
-        maxGyms = number(p, "MaxGyms", 0, MAX_GYMS_MIN, MAX_GYMS_MAX);
+        maxGyms = number(p, "MaxGyms", MAX_GYMS_DEFAULT, MAX_GYMS_MIN, MAX_GYMS_MAX);
         walk = flag(p, "Walk", true);
         deploy = flag(p, "Deploy", true);
         feed = flag(p, "Feed", false);

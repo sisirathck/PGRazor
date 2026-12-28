@@ -146,6 +146,62 @@ inline std::vector<int> pick_team(const std::vector<std::vector<double>> &scores
     return team;
 }
 
+struct GymDefender {
+    Foe foe;
+    double max_hp;
+    double motivation;
+};
+
+// Estimate a clear with one party's current HP, no healing between rounds. CP scales with the
+// square of the stat multiplier. Defenders have double HP and pause between attacks.
+inline double gym_clear_seconds(const std::vector<Fighter> &fighters, const std::vector<GymDefender> &defenders) {
+    if (fighters.empty() || defenders.empty()) return 0;
+    constexpr double defeat_motivation = 0.35, time_budget = 90.0, defender_pause = 1.5;
+    std::vector<std::vector<double>> scores;
+    scores.reserve(fighters.size());
+    for (const Fighter &fighter : fighters) {
+        auto &row = scores.emplace_back();
+        for (const GymDefender &defender : defenders) row.push_back(matchup(fighter, defender.foe));
+    }
+    std::vector<Fighter> party;
+    for (int index : pick_team(scores, int(defenders.size()), 6)) party.push_back(fighters[size_t(index)]);
+    size_t active = 0;
+    double total = 0;
+    for (int round = 0; round < 3; ++round) {
+        for (const GymDefender &defender : defenders) {
+            const double lost = round * defeat_motivation;
+            if (round && defender.motivation <= lost) continue;
+            const double scale = std::sqrt(0.2 + 0.8 * std::max(0.0, defender.motivation - lost));
+            Foe foe = defender.foe;
+            foe.attack *= scale;
+            foe.defense *= scale;
+            foe.fast.seconds += defender_pause;
+            foe.charged.seconds += defender_pause;
+            double hp = 2 * defender.max_hp * scale;
+            double time = time_budget;
+            while (hp > 0) {
+                if (active == party.size() || time <= 0) return 0;
+                Fighter &fighter = party[active];
+                const double outgoing = 0.9 * cycle_dps(fighter.fast, fighter.charged, 2, fighter.type,
+                                                       fighter.attack, foe.defense, foe.type);
+                const double incoming = std::max(0.01, foe_dps(fighter, foe));
+                const double faint_in = fighter.hp / incoming;
+                const double win_in = hp / outgoing;
+                if (std::min(faint_in, win_in) >= time) return 0;
+                total += std::min(faint_in, win_in);
+                if (win_in < faint_in) {
+                    fighter.hp -= win_in * incoming;
+                    break;
+                }
+                hp -= faint_in * outgoing;
+                time -= faint_in;
+                ++active;
+            }
+        }
+    }
+    return active < party.size() ? total : 0;
+}
+
 // A swap must be worth at least this much more than staying in.
 constexpr double kSwapMargin = 1.3;
 

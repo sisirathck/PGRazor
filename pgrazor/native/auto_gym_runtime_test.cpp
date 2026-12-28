@@ -155,8 +155,27 @@ static void test_leave_and_team_recovery(){
  finished_token=0;
  session=Session{};
 }
+static void test_scout_results(){
+ const int64_t now=10000;
+ session=Session{};
+ session.target.fort_id="enemy";
+ session.target.slots=5;
+ ScoutRequest request;
+ request.fort="enemy";
+ request.slots=5;
+ request.started=now;
+ record_scout(request,now+4000,PgrGymEstimate::Unavailable);
+ assert(!session.assessments.at("enemy").can_battle(session.target,now+4000));
+ assert(session.assessments.at("enemy").deferred(session.target,now+4000));
+ record_scout(request,now+5000,PgrGymEstimate::Winnable,12);
+ assert(session.assessments.at("enemy").can_battle(session.target,now+5000));
+ assert(!session.assessments.at("enemy").can_battle(session.target,now+kScoutFreshMs));
+ assert(session.stage==Stage::Idle);
+ session=Session{};
+}
 int main(){
  test_today_promise();
+ test_scout_results();
  test_battle_recovery();
  test_leave_and_team_recovery();
  const int64_t now=10000;

@@ -10,6 +10,9 @@ public final class ControlSettingsTest {
         load.setAccessible(true); load.invoke(null,app);
         Control.configureQuickBall(true); Control.configureQuickSummary(true); Control.configureCameraSteering(true);
         if(args[0].equals("save")) {
+            if(!Control.skipCutscenes()||AutomationManager.savedAutoAreaCatchRadiusM()!=50||
+                AutomationManager.savedAutoAreaSpinRadiusM()!=50)throw new AssertionError("Cutscene and area defaults");
+            Control.setSkipCutscenes(false);
             Control.setGiftOptions(3);
             Control.setGiftStickers(true);
             if(!Control.giftStickers()||Control.giftOptions()!=7)throw new AssertionError("Shared gift sticker preference");
@@ -73,7 +76,8 @@ public final class ControlSettingsTest {
         if(!Control.bulkTransferSpecials()||!Control.bulkTransferConfig().equals("B1|1"))throw new AssertionError("Bulk transfer setting lost across process restart");
         if(Control.joystickRadius()!=76||Control.joystickScalesWithUi()||Control.effectiveJoystickRadius()!=76)throw new AssertionError("Joystick radius lost across process restart");
         if(Control.vgpStatusOverlay())throw new AssertionError("VGP status overlay hide state lost across process restart");
-        if(!Control.autoThrow()||!Control.autoThrowOnMap()||!Control.blockNonShiny()||!Control.catchChanceConfig().endsWith("|1|30|80|0")||Control.areaCatch()!=30||!Control.radiusSpin()||Control.showRewards()||Control.catchChanceShown()||Control.catchPreview()||!Control.autoBall()||Control.autoBallTarget()!=85||!Control.catchChanceConfig().startsWith("C9|0|1|85|"))throw new AssertionError("Catch chance settings lost across process restart");
+        if(!Control.autoThrow()||!Control.autoThrowOnMap()||!Control.blockNonShiny()||!Control.catchChanceConfig().endsWith("|1|30|50|0")||Control.areaCatch()!=30||!Control.radiusSpin()||Control.showRewards()||Control.catchChanceShown()||Control.catchPreview()||!Control.autoBall()||Control.autoBallTarget()!=85||!Control.catchChanceConfig().startsWith("C9|0|1|85|"))throw new AssertionError("Catch chance settings lost across process restart");
+        if(Control.skipCutscenes())throw new AssertionError("Saved Skip Cutscenes opt-out was lost");
         if(Control.pvpKeep(0)||!Control.pvpKeep(1)||Control.pvpRank(0)!=10||Control.pvpRank(1)!=25||!Control.pvpKeepConfig().equals("P2|0|25|10|150"))throw new AssertionError("PvP keep settings lost across process restart");
         // Pending off-thread writes must reach disk before this process exits, or the restart cannot see them.
         Control.flushSettings(5000);

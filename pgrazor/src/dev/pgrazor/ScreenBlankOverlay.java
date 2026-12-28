@@ -42,6 +42,7 @@ final class ScreenBlankOverlay {
     private TextView catchNotice,clocks,secondClock,managerInfo;
     private View dashboardView, pureBlackOverlay, pureBlackControls;
     private TextView pureBlackDate, pureBlackTime;
+    private TextView pureBlackRotation;
     private boolean pureBlack;
     private long pureBlackClockMinute=Long.MIN_VALUE;
     private final Runnable hidePureBlackControls = () -> {
@@ -1657,6 +1658,7 @@ final class ScreenBlankOverlay {
         updatePureBlackClock(nowMs);
         // Keep observations live behind the clock. Back to AMOLED refreshes the views.
         if(pureBlack){
+            if(pureBlackControls.getVisibility()==View.VISIBLE)refreshPureBlackRotation();
             boolean battleActive=Control.aodBattles.active(now);
             if(map!=null&&!battleActive)map.observe();
             updateLevel(now,false);
@@ -1848,8 +1850,6 @@ final class ScreenBlankOverlay {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(8), dp(6), dp(8), dp(6));
         bar.setBackground(Theme.shape(activity, 0xFF101514, 0xFF202927, 28));
-        bar.setVisibility(View.GONE);
-        bar.setAlpha(0f);
 
         Button backBtn = new Button(activity);
         backBtn.setAllCaps(false);
@@ -1878,11 +1878,26 @@ final class ScreenBlankOverlay {
         returnBtn.setOnClickListener(v -> returnToGame());
         bar.addView(returnBtn, new LinearLayout.LayoutParams(-2, dp(42)));
 
-        FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        barLp.bottomMargin = dp(40);
-        overlay.addView(bar, barLp);
+        LinearLayout controls = new LinearLayout(activity);
+        controls.setOrientation(LinearLayout.VERTICAL);
+        controls.setGravity(Gravity.CENTER_HORIZONTAL);
+        controls.setPadding(dp(16), 0, dp(16), 0);
+        controls.setVisibility(View.GONE);
+        controls.setAlpha(0f);
+        pureBlackRotation = new TextView(activity);
+        pureBlackRotation.setGravity(Gravity.CENTER);
+        pureBlackRotation.setTextColor(WHITE);
+        size(pureBlackRotation, 13);
+        LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(-2, -2);
+        statusLp.bottomMargin = dp(8);
+        controls.addView(pureBlackRotation, statusLp);
+        controls.addView(bar, new LinearLayout.LayoutParams(-2, -2));
 
-        pureBlackControls = bar;
+        FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+        barLp.bottomMargin = dp(40);
+        overlay.addView(controls, barLp);
+
+        pureBlackControls = controls;
         pureBlackOverlay = overlay;
         dashboardHost.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
         updatePureBlackClock(System.currentTimeMillis());
@@ -1908,15 +1923,23 @@ final class ScreenBlankOverlay {
         pureBlackControls = null;
         pureBlackDate = null;
         pureBlackTime = null;
+        pureBlackRotation = null;
     }
 
     private void revealPureBlackControls() {
         if (pureBlackControls == null) return;
         handler.removeCallbacks(hidePureBlackControls);
         pureBlackControls.animate().cancel();
+        refreshPureBlackRotation();
         pureBlackControls.setVisibility(View.VISIBLE);
         pureBlackControls.animate().alpha(1f).setDuration(180L).start();
         handler.postDelayed(hidePureBlackControls, 4_000L);
+    }
+
+    private void refreshPureBlackRotation() {
+        boolean running = AutomationManagerMultiAccount.running();
+        pureBlackRotation.setVisibility(running ? View.VISIBLE : View.GONE);
+        if (running) textIfChanged(pureBlackRotation, AutomationManagerMultiAccount.status());
     }
 
     private void updatePureBlackClock(long nowMs) {

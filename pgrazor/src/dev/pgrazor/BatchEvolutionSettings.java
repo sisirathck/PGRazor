@@ -17,11 +17,13 @@ import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import org.json.JSONObject;
 
-/** Session-only controls for a manually previewed batch of tagged Pokemon. */
+/** Session-only controls for batch evolution of tagged Pokemon. */
 public final class BatchEvolutionSettings {
     private BatchEvolutionSettings() {}
 
     private static final Object LOCK=new Object();
+    private static final int BOOSTED_RUN=3;
+    private static final String BOOSTED_TAG="buddy";
     private static long nextToken=System.currentTimeMillis()>0?System.currentTimeMillis():1;
     private static long token;
     private static int mode;
@@ -32,13 +34,20 @@ public final class BatchEvolutionSettings {
     private static long total,completed,skipped,xp,elapsedMs;
     private static long candyCost=-1,itemCost=-1;
 
-    /** Polled by the transport daemon; mode 0 is idle/stop, 1 preview, 2 run. */
+    /** Polled by the transport daemon; mode 0 is idle/stop, 1 preview, 2 run, 3 boosted run. */
     public static String config() {
-        synchronized(LOCK) {return "2|"+token+"|"+mode+"|"+(removeTag?1:0)+"|"+tag;}
+        synchronized(LOCK) {
+            if(mode!=BOOSTED_RUN)return "2|"+token+"|"+mode+"|"+(removeTag?1:0)+"|"+tag;
+        }
+        boolean blocked=otherTaskRunning();
+        synchronized(LOCK) {
+            if(mode==BOOSTED_RUN&&blocked)return "2|0|0|0|"+BOOSTED_TAG;
+            return "2|"+token+"|"+mode+"|"+(removeTag?1:0)+"|"+tag;
+        }
     }
 
     public static boolean enabled() {
-        synchronized(LOCK) {return mode!=0||"stopping".equals(phase);}
+        synchronized(LOCK) {return (mode!=0&&!"waiting".equals(phase))||"stopping".equals(phase);}
     }
 
     /** A stale or malformed event must never change the current preview. */
@@ -129,6 +138,16 @@ public final class BatchEvolutionSettings {
         return value;
     }
 
+    private static boolean otherTaskRunning() {
+        return EzDailies.running()||AutoRaid.running()||AutoRocket.running()||AutoMax.running()
+            ||AutoGym.running()||StampRally.running()||OneShotAutomation.enabled()
+            ||GiftBatchSettings.running()||Friends.running()||Trade.running();
+    }
+
+    private static boolean editingLocked() {
+        return mode==BOOSTED_RUN||"scanning".equals(phase)||"running".equals(phase)||"stopping".equals(phase);
+    }
+
     public static void show(Activity activity) {
         if(activity==null||activity.isFinishing()||activity.isDestroyed())return;
         Context ui=Theme.wrap(activity);
@@ -147,6 +166,8 @@ public final class BatchEvolutionSettings {
         TextView status=new TextView(ui);body.addView(status);
         Button preview=new Button(ui);preview.setAllCaps(false);preview.setText("Preview batch");body.addView(preview);
         Button start=new Button(ui);start.setAllCaps(false);start.setText("Start batch");body.addView(start);
+        Button boosted=new Button(ui);boosted.setAllCaps(false);
+        boosted.setText("Auto-evolve #buddy with both boosts");body.addView(boosted);
         Button stop=new Button(ui);stop.setAllCaps(false);stop.setText("Stop (current evolution may finish)");body.addView(stop);
         ScrollView scroll=new ScrollView(ui);scroll.addView(body);
         AlertDialog dialog=Theme.builder(ui).setTitle("Batch evolution").setView(scroll)
@@ -154,33 +175,26 @@ public final class BatchEvolutionSettings {
         Handler handler=new Handler(Looper.getMainLooper());
         Runnable refresh=new Runnable(){public void run(){
             if(!dialog.isShowing())return;
-            synchronized(LOCK) {
-                boolean busy="scanning".equals(phase)||"running".equals(phase)||"stopping".equals(phase);
-                tagInput.setEnabled(!busy);remove.setEnabled(!busy);preview.setEnabled(!busy);
-                start.setEnabled(mode==1&&"ready".equals(phase)&&total>0);
-                stop.setEnabled(mode!=0);
-                status.setText(summary());
-            }
+            refreshControls(status,tagInput,remove,preview,start,boosted,stop);
             handler.postDelayed(this,1000);
         }};
         tagInput.addTextChangedListener(new TextWatcher(){
             public void beforeTextChanged(CharSequence s,int offset,int count,int after){}
             public void onTextChanged(CharSequence s,int offset,int before,int count){
-                synchronized(LOCK) {if(!"scanning".equals(phase)&&!"running".equals(phase)
-                    &&!"stopping".equals(phase))invalidate();}
-                refreshControls(status,tagInput,remove,preview,start,stop);
+                synchronized(LOCK) {if(!editingLocked())invalidate();}
+                refreshControls(status,tagInput,remove,preview,start,boosted,stop);
             }
             public void afterTextChanged(Editable s){}
         });
         remove.setOnCheckedChangeListener((button,checked)->{
             synchronized(LOCK) {
-                if("scanning".equals(phase)||"running".equals(phase)||"stopping".equals(phase))return;
+                if(editingLocked())return;
                 invalidate();removeTag=checked;
             }
-            refreshControls(status,tagInput,remove,preview,start,stop);
+            refreshControls(status,tagInput,remove,preview,start,boosted,stop);
         });
         preview.setOnClickListener(v->{
-            if(EzDailies.running()||AutoRaid.running()||AutoRocket.running()||AutoMax.running()||AutoGym.running()||StampRally.running()||OneShotAutomation.enabled()||GiftBatchSettings.running()||Friends.running()||Trade.running()){android.widget.Toast.makeText(activity,"Stop the current Automation task first.",android.widget.Toast.LENGTH_SHORT).show();return;}
+            if(otherTaskRunning()){android.widget.Toast.makeText(activity,"Stop the current Automation task first.",android.widget.Toast.LENGTH_SHORT).show();return;}
             String value;
             try {value=normalizedTag(tagInput.getText().toString());}
             catch(IllegalArgumentException e){tagInput.setError(e.getMessage());return;}
@@ -188,7 +202,7 @@ public final class BatchEvolutionSettings {
                 invalidate();tag=value;token=freshToken();mode=1;phase="scanning";
                 message="Scanning #"+tag+"...";
             }
-            refreshControls(status,tagInput,remove,preview,start,stop);
+            refreshControls(status,tagInput,remove,preview,start,boosted,stop);
         });
         start.setOnClickListener(v->{
             final long expectedToken;
@@ -212,7 +226,23 @@ public final class BatchEvolutionSettings {
                             mode=2;phase="running";message="Starting batch...";
                         }
                     }
-                    refreshControls(status,tagInput,remove,preview,start,stop);
+                    refreshControls(status,tagInput,remove,preview,start,boosted,stop);
+                }).create();
+            DialogLifecycle.bind(activity,confirm,null);
+            confirm.setOnShowListener(d->Theme.chrome(confirm));confirm.show();
+        });
+        boosted.setOnClickListener(v->{
+            AlertDialog confirm=Theme.builder(Theme.wrap(activity)).setTitle("Arm automatic #buddy evolution?")
+                .setMessage("Run one Mass Evolve batch in this game session when Lucky Egg and Star Piece are both active. Eligible #buddy Pokemon will evolve once using available candy and evolution items."
+                    +(remove.isChecked()?" The #buddy tag will be removed after each confirmed evolution.":""))
+                .setNegativeButton("Cancel",null).setPositiveButton("Arm batch",(d,which)->{
+                    synchronized(LOCK) {
+                        if(editingLocked())return;
+                        tagInput.setText(BOOSTED_TAG);
+                        tag=BOOSTED_TAG;token=freshToken();mode=BOOSTED_RUN;phase="waiting";
+                        message="Waiting for Lucky Egg and Star Piece on the map.";
+                    }
+                    refreshControls(status,tagInput,remove,preview,start,boosted,stop);
                 }).create();
             DialogLifecycle.bind(activity,confirm,null);
             confirm.setOnShowListener(d->Theme.chrome(confirm));confirm.show();
@@ -223,7 +253,7 @@ public final class BatchEvolutionSettings {
                 mode=0;phase="stopping";
                 message="Stopping. The current evolution may finish before the batch stops.";
             }
-            refreshControls(status,tagInput,remove,preview,start,stop);
+            refreshControls(status,tagInput,remove,preview,start,boosted,stop);
         });
         DialogLifecycle.bind(activity,dialog,()->handler.removeCallbacks(refresh));
         dialog.setOnShowListener(d->{Theme.style(body);Theme.chrome(dialog);
@@ -234,10 +264,11 @@ public final class BatchEvolutionSettings {
     }
 
     private static void refreshControls(TextView status,EditText tagInput,CheckBox remove,
-                                        Button preview,Button start,Button stop) {
+                                        Button preview,Button start,Button boosted,Button stop) {
         synchronized(LOCK) {
-            boolean busy="scanning".equals(phase)||"running".equals(phase)||"stopping".equals(phase);
+            boolean busy=editingLocked();
             tagInput.setEnabled(!busy);remove.setEnabled(!busy);preview.setEnabled(!busy);
+            boosted.setEnabled(!busy);
             start.setEnabled(mode==1&&"ready".equals(phase)&&total>0);
             stop.setEnabled(mode!=0);status.setText(summary());
         }

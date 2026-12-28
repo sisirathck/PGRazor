@@ -1,7 +1,6 @@
 // Area spin: a player's tap on a PokéStop the game has in range (blue, no Team GO Rocket) spins it and every
-// other PokéStop in range instead of opening it, with no zoom and no spin screen. map_catch.cpp's MapPokestop.OnTap
-// hook asks pgr_radius_spin_tap; purple, out-of-range and Rocket stops open as usual. The range is the game's own
-// (the server refused every stop past 80 m in testing, and the game's in-range flag matched each answer).
+// other PokéStop within both the configured radius and game reach instead of opening it.
+// map_catch.cpp's MapPokestop.OnTap hook asks pgr_radius_spin_tap; purple, out-of-range and Rocket stops open as usual.
 //
 // Each spin is the game's FortSearch request (the one Auto-spin Gym discs sends) with the player's position,
 // sent one at a time through IItemBag's IRpcHandler.SendRpc. A success sets the stop's cooldown time so it turns
@@ -238,8 +237,8 @@ void finish(const char *why){
  event(s);if(show_rewards)emit_rewards(batch.rewards);batch=Batch{};  // only spins the bubbles did not show
 }
 // --- Ring ----------------------------------------------------------------------------------
-// The spin range drawn like Area catch's ring (AreaRing in Java draws "area-ring"): a circle of the game's 80 m
-// around the player. The map's world units are fitted to metres from nearby PokéStops (their latitude/longitude
+// Draw the configured spin radius around the player like Area catch's ring ("area-ring" in Java).
+// The map's world units are fitted to metres from nearby PokéStops (their latitude/longitude
 // against their transform positions): world = s*geo + t over complex numbers, geo in metres east/north of the
 // player, so t is the player's spot and |s| the world units per metre. A poor fit draws nothing.
 struct Vec3 {float x,y,z;};
@@ -329,9 +328,10 @@ void start(Tap &tap,const Permission &p){
   {Fix f{};geo(p.lat,p.lon,t.fort.lat,t.fort.lon,f.east,f.north);const double d=std::hypot(f.east,f.north);
    if(d<=200)try{if(position(stop.get(),f.pos))near.push_back({d,f});}catch(const Failure&){}}
   if(t.fort.id==tapped.id)continue;
-  if(!place_flag(stop.get(),pgr_shared_meta::H_VGP_M_RANGE,false)){++far;continue;}
+  t.from_player=meters(p.lat,p.lon,t.fort.lat,t.fort.lon);
+  if(t.from_player>p.radius||!place_flag(stop.get(),pgr_shared_meta::H_VGP_M_RANGE,false)){++far;continue;}
   if(place_flag(stop.get(),pgr_shared_meta::H_VGP_M_COOLING,true)){++cooling;continue;}
-  t.from_player=meters(p.lat,p.lon,t.fort.lat,t.fort.lon);t.in_range=true;
+  t.in_range=true;
   t.stop=std::move(stop);others.push_back(std::move(t));
  }
  std::sort(others.begin(),others.end(),[](const Target &a,const Target &c){return a.from_player<c.from_player;});

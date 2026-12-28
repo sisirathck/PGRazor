@@ -41,6 +41,7 @@ public final class Control {
     public static void accountSessionSaved(){AccountProfiles.sessionSaved();}
     static Activity accountActivity(){return pad==null?null:pad.activity;}
     static void quiesceAccounts() throws IOException {
+        BatchEvolutionSettings.reset();
         AodSessionSnapshots.finish(AutomationManager.dashboardSession(), "Interrupted");
         setPowerMode(0);
         AodArchive.save(true);
@@ -1253,8 +1254,8 @@ public final class Control {
     public static int areaCatch(){return areaCatch;}
     static int validAreaCatch(int m){for(int r:AREA_CATCH_RADII)if(r==m)return m;return 0;}
     public static void setAreaCatch(int m){areaCatch=validAreaCatch(m);saveSettings();event("area-catch",areaCatch+" m");}
-    /** Area spin: tapping a PokéStop in range spins it and every other PokéStop in range (the game's 80 m), without opening it. */
-    public static final int RADIUS_SPIN_M=80;
+    /** Area spin: tapping a PokéStop spins it and nearby PokéStops within this radius of the player. */
+    public static final int RADIUS_SPIN_M=50;
     private static volatile boolean radiusSpin=true;
     public static boolean radiusSpin(){return radiusSpin;}
     public static void setRadiusSpin(boolean on){radiusSpin=on;saveSettings();event("radius-spin-setting",on?"ON":"OFF");}
@@ -1273,7 +1274,8 @@ public final class Control {
      * the live throw cooldown remaining in milliseconds (Math.max(0, Cooldown.remaining())). onMap applies only while Auto Throw is enabled.
      * preview (0/1) is Catch preview: the native catch observer reports caught/broke-free/fled on its own,
      * independent of Quick catch (off while the overlay is hidden). blockNonShiny (0/1) keeps a tapped
-     * non-shiny map Pokémon from opening. areaM is the Area catch radius in metres (0 off); spinM the Area spin reach in metres (0 off, 80 on); rewards is Show rewards (the game's bubbles over spun stops). C9 is always emitted.
+     * non-shiny map Pokémon from opening. areaM and spinM are the area radii in metres (0 off).
+     * Rewards is Show rewards (the game's bubbles over spun stops). C9 is always emitted.
      */
     public static String catchChanceConfig(){
         Application app=hostApplication;
@@ -1299,9 +1301,9 @@ public final class Control {
     public static void setPvpRank(int league,int rank){if(league<0||league>=3)return;pvpRanks[league]=rank>=1&&rank<=4096?rank:PVP_DEFAULT_RANKS[league];saveSettings();}
     /** "P2|great|ultra|master|meta" for the native transfer check (transport slot 16); 0 = league off. */
     public static String pvpKeepConfig(){return "P2|"+(pvpKeep(0)?pvpRanks[0]:0)+"|"+(pvpKeep(1)?pvpRanks[1]:0)+"|"+(pvpKeep(2)?pvpRanks[2]:0)+"|"+PVP_META;}
-    // Skip cutscenes (off by default): the native module bypasses the Pokemon cutscenes and the Team GO
+    // Skip cutscenes: the native module bypasses the Pokemon cutscenes and the Team GO
     // Rocket dialogue so they are never drawn. cutsceneSkipStatus is the module's last error, if any.
-    private static volatile boolean skipCutscenes;
+    private static volatile boolean skipCutscenes=true;
     private static volatile String cutsceneSkipStatus="";
     public static boolean skipCutscenes(){return skipCutscenes;}
     public static void setSkipCutscenes(boolean on){skipCutscenes=on;saveSettings();event("skip-cutscenes",on?"ON":"OFF");}
@@ -2244,6 +2246,7 @@ public final class Control {
             autoThrowOnMap=true;
             areaCatch=50;
             radiusSpin=true;
+            skipCutscenes=true;
             showRewards=true;
             pvpKeepLeagues=7;
             for(int i=0;i<3;i++)pvpRanks[i]=PVP_DEFAULT_RANKS[i];
@@ -2441,7 +2444,7 @@ public final class Control {
                 radiusSpin=Boolean.parseBoolean(p.getProperty("radiusSpin","true"));showRewards=Boolean.parseBoolean(p.getProperty("showRewards","true"));
                 int target=boundedSetting(p,"autoBallTarget",99);autoBallTarget=target>0?target:95;
                 pvpKeepLeagues=p.getProperty("pvpKeepLeagues")==null?7:boundedSetting(p,"pvpKeepLeagues",7);
-                skipCutscenes=Boolean.parseBoolean(p.getProperty("skipCutscenes","false"));
+                skipCutscenes=Boolean.parseBoolean(p.getProperty("skipCutscenes","true"));
                 friendLevelUpLuckyEgg=Boolean.parseBoolean(p.getProperty("friendLevelUpLuckyEgg","false"));
                 concealUsername=Boolean.parseBoolean(p.getProperty("concealUsername","false"));
                 bulkTransferSpecials=Boolean.parseBoolean(p.getProperty("bulkTransferSpecials","true"));

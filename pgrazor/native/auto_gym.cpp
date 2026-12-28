@@ -8,6 +8,7 @@
 #include "runtime_transport.h"
 #include "scene_cache.h"
 #include "shared_metadata.h"
+#include "smart_battle.h"
 #include "vgp_controller.h"
 #include "vgp_results.h"
 #include <cstdio>
@@ -35,7 +36,7 @@ extern "C" const void *pgrazor_gym_repeat_api(uint32_t version) __attribute__((w
 //   (SurrenderButton.TrySurrender, GymBattleContinueGuiController.LeaveBattle,
 //   GymBattlePrepUIController.ExitPressed, GymApproachGuiController.OnBackButtonPressed) and the gym skipped.
 // Everything is resolved by name with reflection; no hooks and no fixed addresses. Managed objects are
-// rooted only within a tick, except the Pokémon bag enumerator of the defender check.
+// rooted only within a tick, except asynchronous read requests.
 namespace {
 using namespace pgr_auto_gym;
 using namespace pgr_shared_meta;
@@ -195,9 +196,19 @@ constexpr int64_t kOpenTimeoutMs=15000,kApproachTimeoutMs=45000,kPrepTimeoutMs=3
 constexpr int64_t kGymTimeMs=900000,kSlowGymSkipMs=1800000,kMaxLockoutWaitMs=300000;
 constexpr int64_t kPrepStuckMs=12000,kRoundSettleMs=2500,kGoneMs=4000,kLeaveTimeoutMs=45000,kSettleMs=2500,kHealWaitMs=30000;
 constexpr int64_t kBattleTransitionTimeoutMs=15000;
+constexpr int64_t kScoutTimeoutMs=10000;
+constexpr int64_t kScoutWindowMs=16000;
+constexpr int kScoutAttempts=4;
 constexpr int64_t kDeployWaitMs=45000,kLongTravelSlackMs=180000,kVgpFinishMs=15000,kCheckMs=3000;
 constexpr int64_t kArriveCloseM=10,kArriveMaxWaitMs=12000,kArriveSettleMs=1000,kDefenderRescanMs=600000;
 constexpr int kMaxStarts=12;
+
+struct ScoutRequest {
+ Root promise;
+ std::string fort,account;
+ int slots=-1;
+ int64_t started=0;
+};
 
 struct Session {
  std::string selected;
@@ -218,6 +229,11 @@ struct Session {
  Why why=Why::Failed;std::string leave_message;
  int64_t deploy_from=0,deploy_started=0,lockout_end=0,winner_lock=0;bool won=false;
  Tally tally;
+ ScoutRequest scout;
+ std::map<std::string,ScoutAssessment> assessments;
+ std::string scout_account;
+ int scout_attempts=0;
+ int64_t scout_window=0;
  std::string phase,message,last_modal,approach_blocked_diag,leave_blocked_diag;
 };
 Session session;
@@ -436,6 +452,96 @@ void note_modal(){
 // The player's defenders, from the Pokémon bag: one CopyTo of get_AllPokemon (the path Smart healing
 // uses; the bag's enumerator failed on a live game), every kDefenderRescanMs. Always returns false.
 #include "defender_today.inc"
+
+bool scout_account_ready(){
+ try{
+  const std::string account=today_player();
+  if(account.empty())return false;
+  if(session.scout_account.empty())session.scout_account=account;
+  return session.scout_account==account;
+ }catch(const Failure&){return false;}
+}
+
+PgrGymEstimate estimate_roster(void *response,const ScoutRequest &request,double &seconds){
+ require(klass(response)==cls("Niantic.Holoholo","MapPlaceDetails"),"Gym details response");
+ Root details=today_object(response,"GymDetails");
+ Root status=today_object(details.get(),"Status");
+ require(klass(status.get())==cls("Holoholo.Rpc","GymStatusAndDefendersProto"),"Gym details status");
+ Root fort=today_object(status.get(),"PokemonFortProto");
+ require(klass(fort.get())==cls("Holoholo.Rpc","PokemonFortProto"),"Gym details fort");
+ require(text(read<void*>(fort.get(),fort_fields().id))==request.fort,"Gym details fort ID");
+ Root rows=today_object(status.get(),"GymDefender");
+ const int count=unbox<int>(call(rows.get(),"get_Count"));
+ require(count>=1&&count<=6,"Gym defender count");
+ if(request.slots>=0)require(count==6-request.slots,"Gym defender count changed");
+ std::set<uint64_t> ids;
+ Root pokemon[6];
+ PgrGymScoutDefender defenders[6]{};
+ for(int i=0;i<count;++i){
+  int index=i;void *args[]={&index};
+  Root row(call(rows.get(),"get_Item",1,args));
+  require(klass(row.get())==cls("Holoholo.Rpc","GymDefenderProto"),"Gym defender identity");
+  Root motivated=today_object(row.get(),"MotivatedPokemon");
+  require(klass(motivated.get())==cls("Holoholo.Rpc","MotivatedPokemonProto"),"Gym motivation identity");
+  pokemon[i]=today_object(motivated.get(),"Pokemon");
+  require(klass(pokemon[i].get())==cls("Holoholo.Rpc","PokemonProto"),"Gym Pokémon identity");
+  const uint64_t id=today_number<uint64_t>(pokemon[i].get(),"id_","UInt64");
+  require(id&&ids.insert(id).second,"Gym defender ID");
+  const int cp=today_number<int32_t>(motivated.get(),"CpNow","Int32");
+  const int full_cp=today_number<int32_t>(motivated.get(),"CpWhenDeployed","Int32");
+  require(cp>0&&full_cp>=cp,"Gym defender CP");
+  const double motivation=today_number<double>(motivated.get(),"MotivationNow","Double");
+  // Current CP guards against an omitted/default-zero motivation value.
+  const double cp_motivation=std::clamp((double(cp)/full_cp-0.2)/0.8,0.0,1.0);
+  require(std::isfinite(motivation)&&motivation>=0&&motivation<=1,"Gym defender motivation");
+  defenders[i]={pokemon[i].get(),std::max(motivation,cp_motivation)};
+ }
+ return pgr_smart_battle_gym_estimate(defenders,count,seconds);
+}
+
+void record_scout(const ScoutRequest &request,int64_t now,PgrGymEstimate estimate,double seconds=0){
+ const bool winnable=estimate==PgrGymEstimate::Winnable;
+ session.assessments[request.fort]={request.slots,request.started,winnable?0:now+kScoutRetryMs,winnable?seconds:0};
+ if(!winnable)diag("scout",estimate==PgrGymEstimate::TooStrong?"Current team unlikely to clear gym":"Gym defenders could not be assessed");
+}
+
+void poll_scout(int64_t now){
+ if(!session.scout.promise)return;
+ try{
+  auto api=static_cast<const PgrVgpResultsApi*>(pgrazor_vgp_results_api(1));
+  require(api&&api->poll,"Gym details observer");
+  PgrVgpResultsResult result{};
+  const int rc=api->poll(today_promise(session.scout.promise),PGR_VR_PHASE_ENCOUNTER,owner,&result);
+  Root response;response.h=result.value_handle;
+  if(rc==PGR_VR_PENDING&&now-session.scout.started<kScoutTimeoutMs)return;
+  require(rc==PGR_VR_DONE&&now-session.scout.started<kScoutTimeoutMs,"Gym details unavailable or timed out");
+  require(scout_account_ready()&&session.scout_account==session.scout.account,"Gym account changed");
+  double seconds=0;
+  const auto estimate=estimate_roster(response.get(),session.scout,seconds);
+  record_scout(session.scout,now,estimate,seconds);
+ }catch(const Failure &f){
+  record_scout(session.scout,now,PgrGymEstimate::Unavailable);
+  diag("scout",f.where);
+ }
+ session.scout=ScoutRequest{};
+}
+
+void start_scout(void *gym,const Gym &target,int64_t now){
+ session.scout.fort=target.fort_id;
+ session.scout.slots=target.slots;
+ session.scout.started=now;
+ try{
+  require(scout_account_ready(),"Gym account unavailable or changed");
+  session.scout.account=session.scout_account;
+  session.scout.promise=Root(call(gym,"GetGymDetailsFromServer"));
+  require(bool(session.scout.promise),"Gym details request");
+ }catch(const Failure &f){
+  record_scout(session.scout,now,PgrGymEstimate::Unavailable);
+  diag("scout",f.where);
+  session.scout=ScoutRequest{};
+ }
+}
+
 std::set<std::string> read_defending(int &scanned,std::string *roster=nullptr,const TodayData *data=nullptr,std::string *names=nullptr){
   Root bag=service("Niantic.Holoholo","IPokemonBag");require(bool(bag),"Pokémon bag");
   Root all(call(bag.get(),"get_AllPokemon"));require(bool(all),"Pokémon list");
@@ -629,11 +735,48 @@ void step_scan(const Permission &p,int64_t now){
  }
  for(auto it=quarantine.begin();it!=quarantine.end();)if(it->second<=now)it=quarantine.erase(it);else ++it;
  const int64_t wall=wall_ms();
+ poll_scout(now);
+ for(auto it=session.assessments.begin();it!=session.assessments.end();){
+  if(it->second.retry_ms<=now&&now-it->second.sampled_ms>=kScoutFreshMs)it=session.assessments.erase(it);
+  else ++it;
+ }
  Kind kind=Kind::Skip;
- const int pick=select_target(found,p.lat,p.lon,session.command,quarantine,now,wall,session.anchor_lat,session.anchor_lon,deploy_possible(),&kind);
+ const bool scouting=session.selected.empty();
+ const bool allow_scout=session.scout_attempts<kScoutAttempts&&
+                        (!session.scout_window||now-session.scout_window<kScoutWindowMs);
+ const int pick=select_target(found,p.lat,p.lon,session.command,quarantine,now,wall,session.anchor_lat,session.anchor_lon,
+                              deploy_possible(),&kind,scouting?&session.assessments:nullptr,allow_scout);
  if(pick>=0&&kind==Kind::WaitDeploy){
   if(session.message!="Waiting for a gym deployment lockout")status("waiting","Waiting for a gym deployment lockout");
   return;
+ }
+ if(scouting&&(kind==Kind::Scout||kind==Kind::Battle||(pick<0&&!allow_scout))){
+  if(checking){if(session.message!="Checking your defenders")status("waiting","Checking your defenders");return;}
+  if(session.scout.promise)return;
+  if(kind==Kind::Scout){
+   const auto &candidate=found[size_t(pick)];
+   Gym current;
+   Root gym=scan_gyms(nullptr,&candidate.fort_id,&current);
+   if(gym&&classify(current,wall,false)==Kind::Battle){
+    if(!session.scout_window)session.scout_window=now;
+    ++session.scout_attempts;
+    start_scout(gym.get(),current,now);
+   }
+   if(session.message!="Checking enemy gym defenders")status("waiting","Checking enemy gym defenders");
+   return;
+  }
+  session.scout_attempts=0;
+  session.scout_window=0;
+  if(pick<0)return; // Compare the next group of candidates on the next map scan.
+  if(!scout_account_ready()){
+   finish("stopped","Gym scouting account changed or became unavailable");
+   return;
+  }
+  // Battle may change inventory HP. Reassess positive estimates before choosing again.
+  for(auto it=session.assessments.begin();it!=session.assessments.end();){
+   if(it->second.clear_seconds>0)it=session.assessments.erase(it);
+   else ++it;
+  }
  }
  if(pick<0){
   if(!session.selected.empty()&&!checking){finish("stopped","Selected gym unavailable or ineligible");return;}
@@ -643,7 +786,8 @@ void step_scan(const Permission &p,int64_t now){
    session.travel_deadline=now+int64_t(distance_m(p.lat,p.lon,session.anchor_lat,session.anchor_lon)/0.8*1000)+kLongTravelSlackMs;
    enter(Stage::Travel,now);return;
   }
-  const std::string msg=checking&&session.command.deploy?"Checking your defenders":"No gyms to battle or fill nearby; waiting";
+  const std::string msg=checking&&session.command.deploy?"Checking your defenders":
+      "No gym to fill or suitable battle found; waiting";
   if(session.message!=msg){
    int battle=0,fill=0,raid=0,held=0;
    for(const Gym &g:found){

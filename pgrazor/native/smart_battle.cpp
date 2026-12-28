@@ -891,6 +891,47 @@ std::string side_json(const SideInfo &s){
 }
 }  // namespace
 
+PgrGymEstimate pgr_smart_battle_gym_estimate(const PgrGymScoutDefender *defenders,int count,double &seconds){
+ if(!defenders||count<1||count>6||owner.load(std::memory_order_acquire)!=uint64_t(gettid()))
+  return PgrGymEstimate::Unavailable;
+ try{
+  if(!initialized){
+   auto api=static_cast<const PgrBootApi*>(pgrazor_runtime_bootstrap_api(1));
+   boot.version=1;boot.size=sizeof(boot);
+   require(api&&api->snapshot(&boot)==0,"Runtime unavailable");
+   initialized=true;
+  }
+  if(!tables_ready()){
+   const uint64_t now=clock_ms();
+   if(now>=next_table_try){next_table_try=now+kTableRetryMs;load_tables();}
+   if(!tables_ready())return PgrGymEstimate::Unavailable;
+  }
+  load_proto_fields();
+  std::vector<GymDefender> roster;
+  for(int i=0;i<count;++i){
+   const auto &row=defenders[i];
+   Foe foe;
+   if(!row.pokemon||klass(row.pokemon)!=pf.k||!foe_of(row.pokemon,foe)||foe.defense<=0||
+      !foe.fast.known||!foe.charged.known||!std::isfinite(row.motivation)||row.motivation<0||row.motivation>1)
+    return PgrGymEstimate::Unavailable;
+   const Stats stats=stats_of(row.pokemon);
+   const double cpm=double(at<float>(row.pokemon,pf.cpm))+double(at<float>(row.pokemon,pf.extra));
+   const double hp=std::max(10.0,std::floor((stats.sp->stamina+at<int32_t>(row.pokemon,pf.ivs))*cpm));
+   roster.push_back({foe,hp,row.motivation});
+  }
+  Root hold;
+  std::vector<Fighter> fighters;
+  for(void *pokemon:storage(hold)){
+   if(at<bool>(pokemon,pf.egg)||has_text(pokemon,pf.fort)||has_text(pokemon,pf.station)||
+      at<int32_t>(pokemon,pf.hp)<=0||fused_in(pokemon))continue;
+   Fighter fighter;
+   if(fighter_of(pokemon,fighter)&&fighter.defense>0&&fighter.fast.known)fighters.push_back(fighter);
+  }
+  seconds=gym_clear_seconds(fighters,roster);
+  return seconds>0?PgrGymEstimate::Winnable:PgrGymEstimate::TooStrong;
+ }catch(...){return PgrGymEstimate::Unavailable;}
+}
+
 bool pgr_smart_battle_enabled(){return enabled.load(std::memory_order_acquire)&&!fill_only.load(std::memory_order_acquire);}
 
 int pgr_smart_battle_pick_prompt(void *const *buttons,int count){

@@ -90,7 +90,7 @@ struct Gym {
     bool defending = false;           // one of the player's Pokémon already defends it
 };
 
-enum class Kind { Skip, Battle, Deploy, WaitDeploy };
+enum class Kind { Skip, Battle, Deploy, WaitDeploy, Scout };
 
 // An egg that hatches this soon is not worth travelling to: the boss would take the gym mid battle.
 constexpr int64_t kEggSoonMs = 120000;
@@ -121,6 +121,24 @@ inline Kind classify(const Gym& g, int64_t wall_ms, bool deploy) {
 
 // Defenders an enemy gym has, from its free slots (6 when unknown).
 inline int defenders_of(const Gym& g) { return g.slots >= 0 && g.slots <= 5 ? 6 - g.slots : 6; }
+constexpr int64_t kScoutFreshMs = 30000;
+constexpr int64_t kScoutRetryMs = 120000;
+
+// A changed slot count invalidates a previously assessed lineup immediately.
+struct ScoutAssessment {
+    int slots = -1;
+    int64_t sampled_ms = 0, retry_ms = 0;
+    double clear_seconds = 0;
+
+    bool can_battle(const Gym& gym, int64_t now) const {
+        return clear_seconds > 0 && slots == gym.slots && sampled_ms > 0 &&
+               sampled_ms <= now && now - sampled_ms < kScoutFreshMs;
+    }
+    bool deferred(const Gym& gym, int64_t now) const {
+        return slots == gym.slots && retry_ms > now;
+    }
+};
+
 // Each defender to beat counts as this much extra walking, so a weak gym a little farther away wins
 // over a full one next door.
 constexpr double kDefenderCostM = 100.0;
@@ -129,14 +147,14 @@ constexpr double kDefenderCostM = 100.0;
 // or neutral) within the radius always takes priority over Battle gyms; among Deploy gyms pick the
 // nearest. Otherwise wait on the map for an eligible deployment locked for under three minutes
 // if no raid will block placement when the lock expires.
-// If none qualifies, fall back to Battle gyms (distance,
-// plus kDefenderCostM per defender). Returns -1 when none. `deploy` is whether a defender can be placed
-// at all right now.
+// With scouting, request unchecked gyms in distance/defender order, then choose the fastest predicted
+// clear. Without scouting (a selected gym), keep the original distance/defender ordering.
 inline int select_target(const std::vector<Gym>& gyms, double lat, double lon, const Command& cmd,
                          const std::map<std::string, int64_t>& quarantine, int64_t now_ms, int64_t wall_ms,
-                         double anchor_lat, double anchor_lon, bool deploy, Kind* kind_out = nullptr) {
-    int best_deploy = -1, best_wait = -1, best_battle = -1;
-    double best_deploy_d = 0.0, best_battle_d = 0.0;
+                         double anchor_lat, double anchor_lon, bool deploy, Kind* kind_out = nullptr,
+                         const std::map<std::string, ScoutAssessment>* scouting = nullptr, bool allow_scout = true) {
+    int best_deploy = -1, best_wait = -1, best_battle = -1, best_scout = -1;
+    double best_deploy_d = 0.0, best_battle_d = 0.0, best_scout_d = 0.0, best_seconds = 0.0;
     for (size_t i = 0; i < gyms.size(); ++i) {
         const Gym& g = gyms[i];
         if (!valid_coordinates(g.lat, g.lon)) continue;
@@ -159,9 +177,23 @@ inline int select_target(const std::vector<Gym>& gyms, double lat, double lon, c
             if (best_wait < 0) best_wait = static_cast<int>(i);
         } else {
             const double d = dist + kDefenderCostM * defenders_of(g);
-            if (best_battle < 0 || d < best_battle_d) {
+            double seconds = 0;
+            if (scouting) {
+                const auto scout = scouting->find(g.fort_id);
+                if (scout != scouting->end() && scout->second.deferred(g, now_ms)) continue;
+                if (scout == scouting->end() || !scout->second.can_battle(g, now_ms)) {
+                    if (allow_scout && (best_scout < 0 || d < best_scout_d)) {
+                        best_scout = static_cast<int>(i);
+                        best_scout_d = d;
+                    }
+                    continue;
+                }
+                seconds = scout->second.clear_seconds;
+            }
+            if (best_battle < 0 || seconds < best_seconds || (seconds == best_seconds && d < best_battle_d)) {
                 best_battle = static_cast<int>(i);
                 best_battle_d = d;
+                best_seconds = seconds;
             }
         }
     }
@@ -172,6 +204,10 @@ inline int select_target(const std::vector<Gym>& gyms, double lat, double lon, c
     if (best_wait >= 0) {
         if (kind_out) *kind_out = Kind::WaitDeploy;
         return best_wait;
+    }
+    if (best_scout >= 0) {
+        if (kind_out) *kind_out = Kind::Scout;
+        return best_scout;
     }
     if (kind_out) *kind_out = best_battle >= 0 ? Kind::Battle : Kind::Skip;
     return best_battle;

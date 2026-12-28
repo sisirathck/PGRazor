@@ -9,6 +9,13 @@ struct PgrSharedMetadataOutput;
 void pgr_smart_battle_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata);
 void pgr_smart_battle_stop(uint64_t tid);
 bool pgr_smart_battle_enabled();
+struct PgrGymScoutDefender {
+    void *pokemon;
+    double motivation;
+};
+enum class PgrGymEstimate { Unavailable, TooStrong, Winnable };
+// Estimate from the current bag on the Unity thread. The caller roots the defender protos.
+PgrGymEstimate pgr_smart_battle_gym_estimate(const PgrGymScoutDefender *defenders, int count, double &seconds);
 // Rocket "choose your next Pokemon" prompt: of these SwapButtonVNext buttons (all usable), the index
 // of the best counter to the current opponent, or -1 when that cannot be worked out.
 int pgr_smart_battle_pick_prompt(void *const *buttons,int count);

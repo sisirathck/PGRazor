@@ -104,6 +104,26 @@ int main() {
         check(pick_team(s, 0, 3).empty() && pick_team(s, 2, 0).empty(), "no foes or no slots");
     }
 
+    // Scouting uses current HP and the whole lineup, including repeat fights at high motivation.
+    {
+        Foe defender = foe(NORMAL);
+        defender.fast = move(NORMAL, 12, 1, 10);
+        defender.charged = move(NORMAL, 90, 3, 50);
+        const Fighter weak = fighter(FIGHTING, 0, FIGHTING, 45, 45, 50);
+        const Fighter strong = fighter(FIGHTING, 0, FIGHTING, 240, 240, 250);
+        const GymDefender tired{defender, 180, 0.05};
+        const GymDefender fresh{defender, 180, 1};
+        const double easy = gym_clear_seconds({strong}, {tired});
+        const double hard = gym_clear_seconds({strong}, {fresh});
+        check(easy > 0 && hard > easy, "current motivation changes predicted clear time");
+        check(gym_clear_seconds({weak}, {fresh}) == 0, "weak account skips strong defender");
+        Fighter wounded = strong;
+        wounded.hp = 2;
+        check(gym_clear_seconds({wounded}, {tired}) == 0, "remaining HP limits the party");
+        check(gym_clear_seconds({strong}, {fresh, fresh, fresh, fresh, fresh, fresh}) == 0,
+              "strong lead cannot necessarily clear a full lineup");
+    }
+
     // Swapping.
     check(choose_swap({10, 14, 5}, 0) == 1, "swap when at least 30% better");
     check(choose_swap({10, 12, 5}, 0) == -1, "stay when the gain is small");
