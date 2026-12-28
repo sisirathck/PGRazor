@@ -9,6 +9,7 @@ struct ManualThrowSession {
     bool golden_unavailable=false, razz_unavailable=false, premium_berry=false;
     bool blocked=false,uncertain=false,berry_prepared=false;
     int64_t next_ms=0,promise_ms=0;
+    uint64_t go_pass_encounter=0;
 };
 ManualThrowSession manual_throw;
 uint64_t manual_throw_generation=0;
@@ -198,17 +199,25 @@ void step_manual_throw(uint64_t tid,bool raid_owns_game) {
         if(manual_throw.uncertain&&!manual_throw.blocked)throw_block("Automation ownership or foreground lost while request pending; no retry");
         return;
     }
-    if(!manual_throw.interaction||manual_throw.blocked)return;
-    const uint64_t bird=pgr_incense_throw_id(tid);
-    if(!permission.config.autothrow&&!bird&&!manual_throw.promise)return;
+    if(step_go_pass_summary())return;
+    if(!manual_throw.interaction){
+        step_go_pass_modal(tid);
+        return;
+    }
+    if(manual_throw.blocked)return;
     const int64_t now=clock_ms();if(now<manual_throw.next_ms)return;
     manual_throw.next_ms=now+250;
+    const uint64_t bird=pgr_incense_throw_id(tid);
+    const bool ordinary_allowed=permission.config.autothrow||bird||bool(manual_throw.promise);
+    if(!ordinary_allowed&&!go_pass_catch_enabled())return;
     if(!manual_throw_owner()){
         if(manual_throw.state)throw_block("Encounter or account changed; request ownership lost");
         else throw_wait("Waiting for encounter owner");
         return;
     }
     if(manual_throw.promise){poll_manual_throw(tid,now);return;}
+    const bool reward=obj_class_name(manual_throw.pokemon.get())=="QuestMapPokemon";
+    if(!ordinary_allowed&&!reward)return;
     // The observer checks the Galarian form before opening. Authorize only that
     // encounter, including retries. Never fall through to a different target.
     if(bird||manual_throw.bird_id){
@@ -218,15 +227,34 @@ void step_manual_throw(uint64_t tid,bool raid_owns_game) {
         if(unbox_val<uint64_t>(call_obj(manual_throw.pokemon.get(),"get_EncounterId"))!=bird)return;
         manual_throw.bird_id=bird;
     }
-    // A reward Pokemon collected from a menu (Go Pass, research) is thrown by hand. Ending that
-    // encounter directly, as finish_manual_throw does, skips the game's own ending; with another
-    // reward still waiting, the screen it returned to stopped responding (MuMu, 2026-11-13).
+    // Reward catches must keep the game's ending so queued rewards can advance.
     // Tap and hold on the map opens an encounter for the player to throw in.
     if(!manual_throw.attempts&&pgr_map_held_encounter&&pgr_map_held_encounter(manual_throw.pokemon.get())){
         manual_throw.blocked=true;throw_event("manual","Held open on the map: throw by hand");return;
     }
-    if(!manual_throw.attempts&&obj_class_name(manual_throw.pokemon.get())=="QuestMapPokemon"){
-        manual_throw.blocked=true;throw_event("manual","Reward Pokemon: throw by hand; Auto Throw skips these");return;
+    if(reward){
+        const uint64_t encounter=go_pass_encounter_id(manual_throw.pokemon.get());
+        if(!encounter){
+            if(!ordinary_allowed)return;
+            manual_throw.blocked=true;
+            throw_event("manual","Research reward Pokémon: throw by hand");
+            return;
+        }
+        if(manual_throw.go_pass_encounter&&manual_throw.go_pass_encounter!=encounter){
+            throw_block("GO Pass reward encounter changed");
+            return;
+        }
+        manual_throw.go_pass_encounter=encounter;
+        if(!go_pass_catch_enabled()||permission.config.cooldown_ms>0)return;
+        if(manual_throw.attempts>=12){throw_block("GO Pass throw limit reached");return;}
+        const auto generation=manual_throw_generation;
+        if(launch_go_pass_ball(tid,manual_throw.state,manual_throw.interaction,manual_throw.pokemon,
+                              manual_throw.account,encounter)&&generation==manual_throw_generation){
+            ++manual_throw.attempts;
+            manual_throw.next_ms=now+kThrowCadenceMs;
+            throw_event("throw","GO Pass reward Pokémon");
+        }
+        return;
     }
     // Auto Rocket catching only chosen Pokemon confirms the reward first, and leaves one it does not want.
     if(pgr_auto_rocket_may_throw&&!pgr_auto_rocket_may_throw(manual_throw.pokemon.get())){

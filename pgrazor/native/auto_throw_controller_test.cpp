@@ -43,7 +43,7 @@ int64_t clock_ms(){return now;}
 unsigned sample_count=0;
 int sample(PgrRuntimeTransportSample* out){*out={};out->snapshot_fresh=fresh;out->snapshot_seq=coherent?1:++sample_count;return 0;}
 int get_string(uint32_t slot,char* out,uint32_t cap,uint32_t* len){assert(slot==15&&cap>settings.size());*len=settings.size();std::memcpy(out,settings.data(),*len);return 0;}
-int get_bool(uint32_t slot,int* out){assert(slot==3||slot==7||slot==41);*out=slot==41?premium_setting:slot==7?berries_allowed:foreground;return 0;}
+int get_bool(uint32_t slot,int* out){assert(slot==3||slot==7||slot==43);*out=slot==43?premium_setting:slot==7?berries_allowed:foreground;return 0;}
 int emit(uint32_t,const int64_t*,uint32_t,const PgrRuntimeTransportString*,uint32_t){return 0;}
 PgrRuntimeTransportApi tr{};
 const PgrRuntimeTransportApi* transport(){return &tr;}
@@ -105,6 +105,18 @@ int pgr_auto_rocket_keeps_catches(){return rocket_keeps;}
 int rocket_may_throw=1;
 int pgr_auto_rocket_may_throw(void* p){assert(p==&pokemon);return rocket_may_throw;}
 void live_catch_record(void*,void*,const char* =nullptr){}
+bool pass_enabled=false,pass_reward=false,lucky_egg=false,star_piece=false;
+int game_launches=0;
+uint64_t go_pass_encounter_id(void* target){return target==&pokemon&&pass_reward?encounter:0;}
+bool go_pass_catch_enabled(){return pass_enabled;}
+bool step_go_pass_summary(){return false;}
+void step_go_pass_modal(uint64_t){}
+bool launch_go_pass_ball(uint64_t,Root& s,Root& i,Root& p,const std::string& owner,uint64_t id){
+ assert(s.get()==&state&&i.get()==&interaction&&p.get()==&pokemon&&owner==account&&id==encounter);
+ if(!lucky_egg||!star_piece)return false;
+ ++game_launches;
+ return true;
+}
 #include "auto_throw_controller.inc"
 int map_real_transfer(void* r,uint64_t){assert(r==&response);++transfers;return transfer_rc;}
 std::string obj_class_name(void* o){return o==&pokemon?pokemon_class:o==&berry_response?"UseItemEncounterOutProto":"CatchPokemonOutProto";}
@@ -114,6 +126,7 @@ void reset(){
  bird=0;expected_ball=berry_sent=0;golden=razz=berry_status=1;best=3;
  fresh=foreground=coherent=ownership=ready=true;in_play=photo=false;selected=1;stock=10;active_berry=0;
  attempts=polls=completions=rearm=0;poll_rc=PGR_VR_PENDING;result=2;now=10000;account="account";
+ pass_enabled=pass_reward=lucky_egg=star_piece=false;game_launches=0;encounter=999;
  settings="C3|1|1|75|0|0|1|0";
  premium_setting=expect_excellent=false;berries_allowed=true;species=150;
 }
@@ -155,8 +168,25 @@ int main(){
   reset();if(wait==0)in_play=true;if(wait==1)photo=true;if(wait==2)ready=false;if(wait==3)selected=4;if(wait==4)stock=0;if(wait==5)settings="C3|1|1|75|0|0|1|100";
   tick();tick();assert(attempts==0&&!manual_throw.blocked);
  }
- // A reward Pokemon collected from a menu is never thrown at or completed by Auto Throw.
+ // Generic research rewards stay manual in the visible encounter.
  reset();pokemon_class="QuestMapPokemon";tick();tick();assert(!attempts&&!completions&&manual_throw.blocked);pokemon_class="WildMapPokemon";
+ // GO Pass uses the stock ball path even with generic Auto Throw off.
+ reset();pokemon_class="QuestMapPokemon";pass_enabled=true;pass_reward=true;
+ settings="C3|1|1|75|0|0|0|0";
+ tick();assert(!game_launches);
+ lucky_egg=true;tick();assert(!game_launches);
+ lucky_egg=false;star_piece=true;tick();assert(!game_launches);
+ lucky_egg=true;tick();assert(game_launches==1&&!attempts&&!completions);
+ star_piece=false;tick();assert(game_launches==1); // breakout retry checks buffs again
+ star_piece=true;tick();assert(game_launches==2);
+ account="changed";tick();assert(game_launches==2&&manual_throw.blocked);
+ reset();pokemon_class="QuestMapPokemon";pass_enabled=pass_reward=lucky_egg=star_piece=true;
+ tick();++encounter;tick();assert(game_launches==1&&manual_throw.blocked);
+ // A second, independently presented reward owns its own attempt budget.
+ manual_throw=ManualThrowSession{};manual_throw.interaction=Root(&interaction);
+ tick();assert(game_launches==2&&manual_throw.attempts==1&&!completions);
+ reset();pokemon_class="QuestMapPokemon";pass_enabled=lucky_egg=star_piece=true;
+ tick();assert(!game_launches&&manual_throw.blocked);
  // A Rocket reward Auto Rocket refuses gets no berry and no throw; an allowed one does.
  reset();selected=5;pokemon_class="IncidentMapPokemon";settings="C3|1|1|75|705|0|1|0";rocket_may_throw=0;
  for(int i=0;i<3;i++){tick();assert(!attempts&&!manual_throw.promise&&!manual_throw.berry_prepared&&!manual_throw.blocked);}

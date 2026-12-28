@@ -11,6 +11,8 @@
 #include "pulse_perf.h"
 #include "scene_cache.h"
 #include "auto_throw.h"
+#include "auto_boost.h"
+#include "research_policy.h"
 #include "incense_guard.h"
 #include "vgp_controller.h"
 extern int pgrazor_hook(void*,void*,void**);
@@ -1579,6 +1581,7 @@ bool step_controller(uint64_t tid) {
     return session.active;
 }
 
+#include "go_pass_catch.inc"
 #include "auto_throw_controller.inc"
 int map_real_transfer(void* raw_response,uint64_t tid){return pgr_map_catch_transfer?pgr_map_catch_transfer(raw_response,tid):-1;}
 
@@ -2042,6 +2045,8 @@ void pgr_auto_throw_tick(uint64_t tid,const PgrSharedMetadataOutput* metadata,bo
 void pgr_auto_throw_enter(void* interaction) {
     if(!boot_ready||!interaction||owner!=static_cast<uint64_t>(gettid()))return;
     if(manual_throw.interaction.get()==interaction)return;
+    go_pass_modal_pressed.reset();
+    go_pass_modal_action.reset();
     ++manual_throw_generation;manual_throw=ManualThrowSession{};
     manual_throw.interaction=Root(interaction);manual_throw.next_ms=clock_ms()+1200;
 }
@@ -2050,7 +2055,20 @@ void pgr_auto_throw_exit(void* interaction) {
     if(manual_throw.interaction.get()==interaction){++manual_throw_generation;manual_throw=ManualThrowSession{};}
 }
 void pgr_auto_throw_stop() {
-    if(owner&&owner==static_cast<uint64_t>(gettid())){++manual_throw_generation;manual_throw=ManualThrowSession{};}
+    if(owner&&owner==static_cast<uint64_t>(gettid())){
+        ++manual_throw_generation;
+        manual_throw=ManualThrowSession{};
+        go_pass_catch={};
+        go_pass_modal_pressed.reset();
+        go_pass_modal_action.reset();
+        go_pass_modal_check=0;
+    }
+}
+// Quick Catch must let a GO Pass catch use the game's own result and return.
+bool pgr_go_pass_owns_result(void* object) {
+    if(!boot_ready||owner!=static_cast<uint64_t>(gettid()))return false;
+    try{return go_pass_result_owner(object);}
+    catch(...){return false;}
 }
 // map_catch.cpp: its tap hook leaves taps made by these ticks to the game, as when it lived here.
 extern "C" bool pgr_auto_raid_busy(){return busy;}

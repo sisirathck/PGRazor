@@ -34,6 +34,7 @@
 
 // Live map catch record (auto_raid.cpp): takes the caught Pokemon before a transfer can release it.
 extern "C" void pgr_catch_record_pokemon(uint64_t caught_id,void *pokemon) __attribute__((weak));
+bool pgr_go_pass_owns_result(void *object) __attribute__((weak));
 namespace {
 using namespace pgr_shared_meta;
 template<class T>const T *table(const void *p){return static_cast<const T*>(p);}
@@ -156,6 +157,7 @@ void cancel(Record &r,int reason=8){if(!r.slot||r.cancelled||r.invoked)return;r.
 void *skipped_summary=nullptr;
 uint64_t skipped_at=0;
 Record *create(void *gui,bool details=false){if(gui)if(auto r=by_gui(gui))return r;
+ if(gui&&!details&&pgr_go_pass_owns_result&&pgr_go_pass_owns_result(gui))return nullptr;
  if(gui&&skipped_summary&&target(skipped_summary)==gui)return nullptr;
  auto g=gate();if(!g.remaining)return nullptr;
  // A Max Battle, raid or Rocket catch summary is left to the game: its own exit restores the map (see max_catch_flag.h).
@@ -358,6 +360,7 @@ int install_leaves(){
 }
 void hide_opening(Record &r){if(!(capabilities&PGR_SHH_CANVAS)||!r.gui||!current(r.epoch)||(gate().flags&PGR_SHH_DISMISS)==0)return;auto req=details_request(r);if(dc->validate(&req)!=1)return;uint64_t token=0;const int rc=cv->hide_opening(r.gui,r.epoch,tid(),&token);if(rc==1)r.canvas=token;}
 Record *recover(void *gui){if(!(capabilities&PGR_SHH_RECOVERY)||!pending.response||!pending.returned||!current(pending.epoch)||now()>=pending.expires||invoking||!exact(gui,k(OC_DGUI)))return nullptr;
+ if(pgr_go_pass_owns_result&&pgr_go_pass_owns_result(gui))return nullptr;
  if(auto r=by_gui(gui))return r;void *gui_root=hold(gui);if(!gui_root)return nullptr;
  PgrDetailsRecoveryRequest q{1,sizeof(q)};std::memcpy(q.expected_key,&pending.id,8);q.epoch=pending.epoch;q.tid=tid();const auto remaining_now=now();q.remaining_ms=remaining_now<pending.expires?std::min(gate().remaining,pending.expires-remaining_now):0;q.gui=gui_root;q.response=pending.response;
  PgrDetailsRecoveryOutput out{};const int rc=dr->recover(&q,&out);free_root(gui_root);if(rc!=1){dr->release(&out);return nullptr;}
@@ -367,7 +370,8 @@ Record *recover(void *gui){if(!(capabilities&PGR_SHH_RECOVERY)||!pending.respons
 }
 using Present=void(*)(void*,void*,void*,bool,const void*);
 void hook_present(void *self,void *pokemon,void *awards,bool flag,const void *info){auto fn=reinterpret_cast<Present>(original(5));HookFrame frame(self,pokemon);void *awards_root=frame.observe?hold(awards,1):nullptr;uint64_t slot=0;
- if(frame.active()&&exact(target(frame.a),k(OC_VIEW))&&exact(target(frame.b),k(OC_PK))){
+ if(frame.active()&&exact(target(frame.a),k(OC_VIEW))&&exact(target(frame.b),k(OC_PK))&&
+    !(pgr_go_pass_owns_result&&pgr_go_pass_owns_result(target(frame.a)))){
   for(auto &r:records)if(r.slot&&r.details)cancel(r);
   void *response=field<void*>(target(frame.a),h(H_DET_VIEW_RESP));const uint64_t id=exact(response,c(3))?field<uint64_t>(response,f(0)):0;
   if(exact(response,c(3))&&field<int32_t>(response,f(5))==md.success&&id&&field<uint64_t>(target(frame.b),h(H_DET_ID))==id){

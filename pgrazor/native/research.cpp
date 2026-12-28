@@ -158,6 +158,7 @@ struct State {
  bool claims_waiting=false;  // logged once each time claims start waiting on the game
  bool capped=false;          // the action limit pause was reported for this window
  Root pass_screen;
+ std::set<uint64_t> pass_encounter_attempted;
  std::set<std::string> pass_claims;  // one tap per page on the current presentation
  bool pass_error=false;
  Root map_pass_promise;
@@ -187,6 +188,72 @@ bool services(){
 constexpr const char *kPassNamespace="Niantic.Holoholo.UI.TodayView.EventPass";
 bool pass_claim_allowed(const pgr_research::Config &c){
  return c.valid&&(c.story&pgr_research::kStoryOther);
+}
+
+// Claim All grants map rewards without opening a pass page. Open only encounters
+// already in the pass inventory, through the same interaction service as GO Pass.
+bool open_waiting_pass_encounter(uint64_t tid){
+ Root map(pgr_menu_settled_map_controls());
+ if(!map||!pass_claim_allowed(config(true))||!pgr_auto_boost_both_active(tid,md))return false;
+ if(unbox<bool>(call(st.quests.get(),"get_ExclusiveQuestCompletionInProgress")))return false;
+ Root service=resolve(kPassNamespace,"IEventPassService");
+ Root interaction=resolve("Niantic.Holoholo.Quests","IQuestRewardInteractionService");
+ if(!service||klass(service.get())!=cls(kPassNamespace,"EventPassService")||
+    !interaction||klass(interaction.get())!=cls("Niantic.Holoholo.Quests","QuestRewardInteractionService")||
+    unbox<bool>(call(service.get(),"get_IsFtueActive"))||
+    unbox<bool>(call(service.get(),"get_IsMicroActionModalShowing"))||
+    unbox<bool>(call(interaction.get(),"IsEventPassReturnFlowActive"))||
+    !text(object_field(interaction.get(),"dfae","System.String")).empty())return false;
+ Root passes(call(service.get(),"GetCurrentInventoryEventPasses"));
+ if(!passes)return false;
+ const int n=count(passes.get(),kMaxQuests);
+ for(int i=0;i<n;++i){
+  Root pass=item(passes.get(),i);
+  if(!pass||klass(pass.get())!=cls("Holoholo.Rpc","EventPassStateProto"))continue;
+  Root rewards(object_field(pass.get(),"Encounters","Niantic.Protobuf.Collections.RepeatedField<Holoholo.Rpc.QuestPokemonEncounterProto>"));
+  if(!rewards)continue;
+  const int size=count(rewards.get(),kMaxQuests);
+  for(int j=0;j<size;++j){
+   Root reward=item(rewards.get(),j);
+   if(!reward||klass(reward.get())!=cls("Holoholo.Rpc","QuestPokemonEncounterProto"))continue;
+   void *source_class=nullptr;
+   int source=enum_field(reward.get(),"EncounterType","Holoholo.Rpc.EncounterType",&source_class);
+   if(source!=literal(source_class,"EventPassReward"))continue;
+   Root pokemon(object_field(reward.get(),"Pokemon","Holoholo.Rpc.PokemonProto"));
+   if(!pokemon)continue;
+   const uint64_t encounter=field<uint64_t>(pokemon.get(),PGR_GAME_SHARED_METADATA_CPP_H_DET_ID_NAME,"System.UInt64");
+   if(!encounter||st.pass_encounter_attempted.count(encounter))continue;
+   Root id(object_field(reward.get(),"QuestId","System.String"));
+   if(text(id.get()).empty())continue;
+   void *tier_args[]={id.get()};
+   Root listed(call(service.get(),"GetEventPassPokemonEncounter",1,tier_args));
+   if(!listed||listed.get()!=reward.get())continue;
+   void *open=method(interaction.get(),"StartRewardInteraction",4);
+   auto param=fn<void*(*)(void*,uint32_t)>(exp("method_get_param"));
+   auto type_class=fn<void*(*)(void*)>(boot.meta.class_from_type);
+   require(typename_of(fn<void*(*)(void*)>(exp("method_get_return_type"))(open))=="System.Boolean"&&
+           typename_of(param(open,0))=="System.String"&&
+           typename_of(param(open,1))=="Holoholo.Rpc.QuestRewardProto.Types.Type"&&
+           typename_of(param(open,2))=="System.Nullable<Holoholo.Rpc.EncounterType>"&&
+           typename_of(param(open,3))=="Niantic.Holoholo.UI.TodayView.EventPass.EventPassEncounterOrigin",
+           "GO Pass encounter opener signature");
+   int reward_type=literal(type_class(param(open,1)),"PokemonEncounter");
+   int origin=literal(type_class(param(open,3)),"Default");
+   // The game's GO Pass branch reads HasValue in byte 0 and the enum in bytes 4–7.
+   struct NullableSource {uint8_t present;uint8_t padding[3];int32_t value;} encounter_type{1,{},source};
+   void *args[]={id.get(),&reward_type,&encounter_type,&origin};
+   Root player=resolve("Niantic.Holoholo","IPlayerService");
+   if(!player||st.account!=text(call(player.get(),"get_PlayerId"))||
+      pgr_menu_settled_map_controls()!=map.get()||!pass_claim_allowed(config(true))||
+      !pgr_auto_boost_both_active(tid,md))return false;
+   if(st.pass_encounter_attempted.size()>=kMaxQuests)return false;
+   st.pass_encounter_attempted.insert(encounter);
+   const bool opened=unbox<bool>(invoke(open,interaction.get(),args));
+   status(opened?"encounter":"waiting",opened?"Opening GO Pass reward Pokémon":"GO Pass reward encounter was unavailable");
+   return true;
+  }
+ }
+ return false;
 }
 
 // Claim All already owns the game's inventory, reward display and follow-up flow.
@@ -766,6 +833,7 @@ bool begin_encounter(bool field_rewards,bool story_rewards){
   Root e=item(list.get(),i);require(e&&class_name(e.get())=="QuestPokemonEncounterProto","Encounter identity");
   const std::string id=text(object_field(e.get(),"QuestId","System.String"));if(id.empty()||st.enc_handled.count(id))continue;
   void *k=nullptr;const int type=enum_field(e.get(),"EncounterType","Holoholo.Rpc.EncounterType",&k);
+  if(literal_name(k,type)=="EventPassReward")continue; // rank rewards keep their game-owned result and return
   const bool of_story=type!=literal(k,"ChallengeQuest");
   if(of_story){if(!story_rewards||literal_name(k,type)=="TutorialEncounter")continue;}
   else if(!field_rewards)continue;
@@ -955,6 +1023,9 @@ void step(uint64_t tid){
  // Pokemon waits for the shared transfer slot to be free.
  if(c.catch_encounters&&begin_encounter(true,false))return;
  if(claim_pass_reward(c,tid)){++st.actions;st.next_action=now+kGapMs;}
+ else if(!st.map_pass_promise&&pass_claim_allowed(c)&&open_waiting_pass_encounter(tid)){
+  ++st.actions;st.next_action=now+kGapMs;
+ }
 }
 }  // namespace
 void pgr_research_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata){
