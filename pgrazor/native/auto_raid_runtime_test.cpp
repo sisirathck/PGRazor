@@ -131,6 +131,8 @@ int dummy_resolve_ui_obj    = 206;
 int dummy_coord_enc_obj     = 207;
 int dummy_raid_pokemon_obj  = 208;
 int dummy_catch_promise_obj = 209;
+int dummy_reopened_enc_obj  = 210;
+int dummy_reopened_pokemon  = 211;
 
 struct FakeWorld {
     bool map_ready = true;
@@ -139,6 +141,7 @@ struct FakeWorld {
     std::vector<pgr_auto_raid::RaidCandidate> gyms;
     bool gym_alive = true;
     unsigned gym_clicks = 0;
+    void* last_gym_clicked = nullptr;
     bool map_prompt_open = false;
     bool approach_ready = true;
     bool approach_costs_ready = true;
@@ -173,6 +176,8 @@ struct FakeWorld {
 
     bool encounter_open = false;
     bool encounter_shiny = false;
+    bool encounter_reopened = false;
+    uint64_t encounter_id = 42;
     int encounter_ball = 5;
     unsigned throws_submitted = 0;
     unsigned catch_polls = 0;
@@ -205,7 +210,10 @@ void fake_scan_gyms(std::vector<pgr_auto_raid::RaidCandidate>& out_candidates,
 }
 
 bool fake_is_gym_alive(void*) { return world.gym_alive; }
-void fake_click_gym_poi(void*) { ++world.gym_clicks; }
+void fake_click_gym_poi(void* gym) {
+    ++world.gym_clicks;
+    world.last_gym_clicked = gym;
+}
 
 bool fake_advance_to_raid_approach(void*, Root& out_gr, Root& out_rs, Root& out_app) {
     if (!world.approach_ready) return false;
@@ -299,20 +307,23 @@ bool fake_poll_resolve_state(Root& out_resolve_ui, int& out_battle_status, bool&
     return true;
 }
 
-bool fake_poll_raid_encounter(Root& io_coord, Root& io_pk, bool& out_shiny, int& out_ball) {
+bool fake_poll_raid_encounter(Root& out_coord, Root& out_pk, bool& out_shiny, int& out_ball, uint64_t& out_id) {
     ++world.encounter_polls;
     if (!world.encounter_open) return false;
-    io_coord = Root(&dummy_coord_enc_obj);
-    io_pk = Root(&dummy_raid_pokemon_obj);
+    out_coord = Root(world.encounter_reopened ? &dummy_reopened_enc_obj : &dummy_coord_enc_obj);
+    out_pk = Root(world.encounter_reopened ? &dummy_reopened_pokemon : &dummy_raid_pokemon_obj);
     out_shiny = world.encounter_shiny;
     out_ball = world.encounter_ball;
+    out_id = world.encounter_id;
     return true;
 }
 
-Root fake_submit_raid_throw(void*, void*, int ball) {
+Root fake_submit_raid_throw(void* state, void* pokemon, int ball) {
     auto value = pgr_raid_throw_value(ball);
     assert(value.item == ball && value.radius == 0.1f && value.bullseye == 1 && value.spinning == 1 && value.missed == 0);
     assert(!session.berry_promise);
+    assert(state == (world.encounter_reopened ? &dummy_reopened_enc_obj : &dummy_coord_enc_obj));
+    assert(pokemon == (world.encounter_reopened ? &dummy_reopened_pokemon : &dummy_raid_pokemon_obj));
     ++world.throws_submitted;
     return Root(&dummy_catch_promise_obj);
 }
@@ -1034,6 +1045,70 @@ int main() {
     world.catch_status=3;assert(tick() && session.stage==RaidStage::CatchSummary);
     assert(t_events.back().find("\"outcome\":\"fled\"")!=std::string::npos);
     pgr_auto_raid_stop(tid);
+
+    // BlueStacks returned to the map after two confirmed breakouts and opened a medal popup.
+    // Recover the same encounter with new managed objects and one gym tap.
+    for (const bool matching_id : {true, false}) {
+        start_berry_encounter(0);
+        session.target_key = "gym#raid";
+        session.target_gym = Root(&dummy_gym_objs[0]);
+        world.map_ready = false;
+        world.catch_status = 2;
+        assert(tick() && world.throws_submitted == 1);
+        assert(tick() && later() && world.throws_submitted == 2);
+        assert(tick() && world.catch_polls == 2);
+        world.encounter_open = false;
+        world.map_ready = true;
+        assert(later() && world.gym_clicks == 0); // map appears briefly before the popup
+        world.map_prompt_open = true;
+        test_clock_override_ms += kEncounterRecoveryMs;
+        assert(tick() && world.gym_clicks == 0 && tracker.completed_raids == 0);
+        world.map_prompt_open = false;
+        assert(later() && world.gym_clicks == 0); // a fresh map settle interval is required
+        test_clock_override_ms += kMapSettleMs;
+        assert(tick() && world.gym_clicks == 1 && world.last_gym_clicked == &dummy_gym_objs[0]);
+        assert(later() && world.gym_clicks == 1 && world.join_presses == 0 && world.modal_confirms == 0);
+        world.encounter_open = true;
+        world.encounter_reopened = true;
+        if (!matching_id) {
+            ++world.encounter_id;
+            assert(!later() && world.throws_submitted == 2 && tracker.completed_raids == 0);
+            assert(t_events.back().find("Raid encounter changed") != std::string::npos && test_roots.empty());
+            continue;
+        }
+        world.catch_status = 1;
+        assert(later() && world.throws_submitted == 3);
+        assert(tick() && session.stage == RaidStage::CatchSummary);
+        test_clock_override_ms += kMapSettleMs;
+        assert(tick() && tracker.completed_raids == 1 && world.gym_clicks == 1);
+        pgr_auto_raid_stop(tid);
+        assert(test_roots.empty());
+    }
+
+    // A rejected or unresolved request must never trigger a gym tap.
+    start_berry_encounter(0);
+    session.target_gym = Root(&dummy_gym_objs[0]);
+    assert(tick() && world.throws_submitted == 1);
+    world.encounter_open = false;
+    world.poll_rc = PGR_VR_PENDING;
+    test_clock_override_ms += kPromiseTimeoutMs;
+    assert(!tick() && world.gym_clicks == 0 && test_roots.empty());
+
+    // A tap that does not reopen the encounter ends unresolved at the recovery deadline.
+    start_berry_encounter(0);
+    session.target_gym = Root(&dummy_gym_objs[0]);
+    world.catch_status = 2;
+    assert(tick() && tick() && world.throws_submitted == 1);
+    world.encounter_open = false;
+    assert(later() && world.gym_clicks == 0);
+    test_clock_override_ms += kMapSettleMs;
+    assert(tick() && world.gym_clicks == 1);
+    test_clock_override_ms += kEncounterRecoveryMs;
+    assert(!tick() && world.gym_clicks == 1 && world.throws_submitted == 1 && test_roots.empty());
+    assert(t_events.back().find("Raid bonus encounter did not reopen") != std::string::npos);
+    assert(t_events.back().find("\"outcome\":\"unresolved\"") != std::string::npos);
+    assert(t_events.back().find("\"cleanupFailed\":true") != std::string::npos);
+
     start_berry_encounter(706);world.encounter_open=false;
     assert(tick() && world.berries.empty());
     test_clock_override_ms+=kEncounterRecoveryMs;
