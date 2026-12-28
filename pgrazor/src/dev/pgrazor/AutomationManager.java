@@ -840,7 +840,8 @@ public final class AutomationManager {
                 return status.startsWith("No Team GO Rocket stops nearby")
                     || status.startsWith("No reachable Rocket battles nearby") ? "no-rocket" : null;
             case GYM:
-                return status.startsWith("No gyms to battle or fill nearby") ? "no-gym" : null;
+                return status.startsWith("No gym to fill or suitable battle found")
+                    || status.startsWith("No gyms to battle or fill nearby") ? "no-gym" : null;
             default:
                 return null;
         }
@@ -1647,9 +1648,13 @@ public final class AutomationManager {
                     nextActivity(null);
                 }
             } else {
-                String idleReason = idleTargetReason(ownedController, controllerStatus(ownedController));
+                String status = controllerStatus(ownedController);
+                String idleReason = idleTargetReason(ownedController, status);
                 if (idleReason == null) {
-                    idleTargetSince = 0;
+                    // Enemy gyms can be scouted again before the manager's no-target wait expires.
+                    // Keep that wait until scouting finds work or the controller changes state.
+                    if (ownedController != AutomationManagerPlan.Kind.GYM || status == null
+                        || !status.startsWith("Checking enemy gym defenders")) idleTargetSince = 0;
                     raidEmptySince = 0;
                 } else {
                     long now = android.os.SystemClock.elapsedRealtime();

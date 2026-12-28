@@ -25,6 +25,7 @@ public class AutoGym {
     private static String status;
     static int dashboardCount(){return 0;}
     public static String status(){return status;}
+    static void setTestStatus(String value){status=value;}
     public static void stop(){} // The terminal event releases the controller.
     static void finish(String result, boolean failedCleanup){
         finish(result, failedCleanup, failedCleanup);

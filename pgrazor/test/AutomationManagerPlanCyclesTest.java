@@ -185,6 +185,7 @@ public final class AutomationManagerPlanCyclesTest {
         dashboardBlocksHandoffWhenBattleScreenStaysOpen(Kind.RAID);
         dashboardBlocksHandoffWhenBattleScreenStaysOpen(Kind.MAX);
         dashboardSkipsGymWhenCoinCapCannotBeVerified();
+        dashboardDefersGymWithNoSuitableTargets();
         dashboardMarksSniperInterruptedByUser();
         dashboardResetsOnNextCycle();
         individualActivityPickerHasOneEntryPerKind();
@@ -485,6 +486,43 @@ public final class AutomationManagerPlanCyclesTest {
             check(AutoRocket.running(), "The plan advances to Rocket after skipping Gym");
         } finally {
             AutoGym.todayReady = true;
+            AutoGym.reset();
+            AutomationManager.stop();
+            AutoRocket.allowStart = false;
+            AutomationManager.setPlanCycles(0);
+            AutomationManager.replaceActivities(List.of());
+        }
+    }
+
+    private static void dashboardDefersGymWithNoSuitableTargets() {
+        AutomationManager.setPlanCycles(1);
+        AutoRocket.allowStart = true;
+        AutomationManager.replaceActivities(List.of(activity(Kind.GYM, 0), activity(Kind.ROCKET, 0)));
+        try {
+            AutomationManager.setPresetEnabled(true, null);
+            AutoGym.setTestStatus("Checking enemy gym defenders · 0/1 won · 0 placed");
+            AutomationManager.tickPlan(false);
+            SystemClock.now += 300_000;
+            AutomationManager.tickPlan(false);
+            check(AutoGym.running() && AutomationManager.activityDashboard().steps.get(0).state == ActivityState.RUNNING,
+                "An ongoing scout does not defer Gym");
+
+            String idle = "No gym to fill or suitable battle found; waiting · 0/1 won · 0 placed";
+            AutoGym.setTestStatus(idle);
+            AutomationManager.tickPlan(false);
+            SystemClock.now += 120_000;
+            AutoGym.setTestStatus("Checking enemy gym defenders · 0/1 won · 0 placed");
+            AutomationManager.tickPlan(false);
+            SystemClock.now += 180_000;
+            AutoGym.setTestStatus(idle);
+            AutomationManager.tickPlan(false);
+            check(AutomationManager.activityDashboard().steps.get(0).state == ActivityState.DEFERRED
+                && !AutoRocket.running(), "Gym defers after the no-target wait and drains before advancing");
+
+            AutoGym.finish("Stopped", false);
+            AutomationManager.tickPlan(false);
+            check(AutoRocket.running(), "The plan advances to Rocket once Gym stops");
+        } finally {
             AutoGym.reset();
             AutomationManager.stop();
             AutoRocket.allowStart = false;
