@@ -136,13 +136,16 @@ constexpr uint64_t kRaidStepMs=250,kRaidWatchMs=30000,kRaidRecoveryMs=60000;
 // rewards are requested by PlayerService itself when the level changes (its Claim Rewards button only
 // runs a UI callback), medals are awarded by the server before the pop-up opens, and the weekly summary
 // is opened from the response to its own GetFitnessRewards request (BgModeWeeklyFitnessNotification).
-enum class PopupScope { Cutscenes, CutscenesOrAutomation, Automation, GymOrRaid };
+enum class PopupScope { Cutscenes, CutscenesOrAutomation, Automation, WeeklyFollowup, GymRaidOrWeeklyFollowup };
 struct DismissKind{
  const char *ns,*name,*event;bool step;void *klass;PopupScope scope=PopupScope::Cutscenes;
  // Some prompts require their own button callback to finish the flow.
  const char *button=nullptr;void *action=nullptr;
+ bool starts_weekly_followup=false;
 };
 void *weekly_buttons=nullptr,*weekly_alpha=nullptr,*weekly_interactable=nullptr;
+constexpr uint64_t kWeeklyFollowupMs=30000;
+uint64_t weekly_followup_until=0;
 DismissKind dismiss_kinds[]={{"Niantic.Holoholo.Map","SpeedModal","speed-warning",false,nullptr,PopupScope::CutscenesOrAutomation},
  {"Niantic.Holoholo.UI","LevelUpV3GuiController","level-up",true,nullptr,PopupScope::CutscenesOrAutomation},
  {"Niantic.Holoholo.UI","BadgeAwardGuiController","medal",false,nullptr,PopupScope::CutscenesOrAutomation},
@@ -157,15 +160,16 @@ DismissKind dismiss_kinds[]={{"Niantic.Holoholo.Map","SpeedModal","speed-warning
  // level-up, "Trading Unlocked", ...). Closed through the same GuiController.Dismiss as the others.
  // Not yet known: whether every caller treats that as the card having been read.
  {"Niantic.Holoholo.Tutorial","ComposableTutorialGuiController","unlock-card",false,nullptr,PopupScope::CutscenesOrAutomation},
- // Only the unsolicited prompts. The news reader, player profile and group picker belong to the player.
+ // Only the unsolicited news prompt. The news reader and player profile belong to the player.
  {"Niantic.Holoholo.UI.News","NewsStartupEntryGuiController","startup-news",false,nullptr,PopupScope::Automation},
  // Initial referral reward ("friend joined" / "friend returned"). Run its own Continue action.
  {"Niantic.Holoholo.Referral","ReferralInitialRewardGuiController","referral-initial-reward",false,nullptr,PopupScope::Automation,"ContinuePressed"},
- {"","NewChallengeModal","weekly-challenge",false,nullptr,PopupScope::Automation},
- // The weekly progress card ("Let's Go!") can cover the map after the group was chosen.
- {"Niantic.Holoholo.Parties","ChallengeMilestoneGuiController","weekly-challenge-progress",false,nullptr,PopupScope::Automation},
- {"Niantic.Holoholo.Parties","ChallengeCompleteGuiController","weekly-challenge-complete",false,nullptr,PopupScope::GymOrRaid,"ClaimRewards"},
- {"Niantic.Holoholo.Social.UI","AddFriendFromRewardsGuiController","weekly-challenge-continue",false,nullptr,PopupScope::GymOrRaid,"SkipButtonPressed"},
+ {"","NewChallengeModal","weekly-challenge",false,nullptr,PopupScope::Automation,"OpenChooseGroup",nullptr,true},
+ {"Niantic.Holoholo.Parties","ChallengeEntryGuiController","weekly-challenge-join",false,nullptr,PopupScope::Automation,"ClickJoinGroupButton",nullptr,true},
+ {"Niantic.Holoholo.Parties","ChallengeActiveGuiController","weekly-challenge-active",false,nullptr,PopupScope::WeeklyFollowup},
+ {"Niantic.Holoholo.Parties","ChallengeMilestoneGuiController","weekly-challenge-progress",false,nullptr,PopupScope::Automation,"ConfirmationButtonClicked",nullptr,true},
+ {"Niantic.Holoholo.Parties","ChallengeCompleteGuiController","weekly-challenge-complete",false,nullptr,PopupScope::Automation,"ClaimRewards",nullptr,true},
+ {"Niantic.Holoholo.Social.UI","AddFriendFromRewardsGuiController","weekly-challenge-continue",false,nullptr,PopupScope::GymRaidOrWeeklyFollowup,"SkipButtonPressed"},
  // A previous day's recap can already cover the map when the next account starts walking.
  {"Items.PlayerBuffs.Incense","DailyIncenseRecapGuiController","daily-incense-recap",false,nullptr,PopupScope::Automation},
  // The courtesy reminder shown in a crowded raid lobby, separate from pass confirmation.
@@ -239,8 +243,8 @@ void *xp_award_class=nullptr,*xp_award_skip=nullptr,*xp_award_tap=nullptr,*xp_aw
 uintptr_t pending_xp_award=0;uint64_t pending_xp_since=0,pending_xp_next=0;int pending_xp_taps=0,pending_xp_egg_skips=0;
 constexpr uint64_t kXpAwardStepMs=300,kXpAwardWatchMs=15000;constexpr int kXpAwardMaxSteps=24;
 void *gui_dismiss=nullptr;
-// Only the inventory created by the hatch-result dismiss callback is eligible. Manual Eggs
-// access never arms this policy. Inventory stays interactive while opening. Use the same
+// Only the inventory created by the hatch-result dismiss callback is eligible for hatch cleanup.
+// Inventory stays interactive while opening. Use the same
 // ClickDismiss -> MaybeDismiss path as its X button, so input/selection cleanup runs normally.
 void *inventory_class=nullptr,*inventory_egg_page=nullptr,*inventory_tabs=nullptr;
 void *hatch_inventory_service=nullptr,*inventory_current=nullptr;
@@ -255,7 +259,8 @@ int32_t inventory_default_context=-1;
 uintptr_t pending_inventory=0;uint64_t inventory_settled=0,inventory_clicked_at=0;
 uint64_t inventory_since=0;bool inventory_opened=false;
 const char *inventory_wait="not-sampled";
-constexpr uint64_t kAmInventoryIdleMs=8000;
+constexpr uint64_t kAmInventoryIdleMs=3*60*1000;
+void *inventory_touch_count=nullptr,*inventory_mouse_button=nullptr;
 uintptr_t am_inventory=0;uint64_t am_inventory_since=0,am_inventory_clicked_at=0;
 int32_t am_inventory_tab=-1;bool am_inventory_given_up=false;
 constexpr uint64_t kPopupWatchMs=15000;
@@ -743,9 +748,10 @@ void hook_gui_open(void *self,const void *m){
  }
 }
 void *object_field(void *o,void *f){void *v=nullptr;fn<void(*)(void*,void*,void*)>(boot.runtime.field_get_value)(o,f,&v);return v;}
-template<class T>T inventory_value(void *m,void *o){
- void *boxed=invoke(m,o);require(boxed,"Egg inventory state");
- return *static_cast<T*>(fn<void*(*)(void*)>(boot.runtime.object_unbox)(boxed));
+template<class T>T inventory_value(void *m,void *o,void **args=nullptr){
+ void *boxed=invoke(m,o,args);require(boxed,"Egg inventory state");
+ void *value=fn<void*(*)(void*)>(boot.runtime.object_unbox)(boxed);require(value,"Egg inventory value");
+ return *static_cast<T*>(value);
 }
 void advance_inventory(){
  if(!pending_inventory)return;
@@ -792,8 +798,9 @@ void release_am_inventory(){
  if(am_inventory)fn<void(*)(uintptr_t)>(boot.runtime.gchandle_free)(am_inventory);
  am_inventory=0;am_inventory_since=am_inventory_clicked_at=0;am_inventory_tab=-1;am_inventory_given_up=false;
 }
-void advance_am_inventory(){
- if(!automation_enabled.load(std::memory_order_acquire)||!live_tick()||!inventory_class||!inventory_close||!gui_state){
+void advance_am_inventory(uint64_t now){
+ if(!automation_enabled.load(std::memory_order_acquire)||!live_tick()||!inventory_class||!inventory_close||
+    !inventory_touch_count||!inventory_mouse_button||!gui_state){
   if(am_inventory)release_am_inventory();
   return;
  }
@@ -804,7 +811,6 @@ void advance_am_inventory(){
    const int state=int_field(tracked,gui_state);
    if(state!=2){release_am_inventory();return;}
    if(am_inventory_given_up)return;
-   const uint64_t now=clock_ms();
    if(am_inventory_clicked_at){
     if(now-am_inventory_clicked_at>3000){
      am_inventory_given_up=true;
@@ -815,6 +821,13 @@ void advance_am_inventory(){
    if(!inventory_value<bool>(inventory_active,tracked)||!inventory_value<bool>(inventory_top,tracked)||
       !inventory_value<bool>(inventory_visible,tracked)||
       inventory_value<int32_t>(inventory_context,tracked)!=inventory_default_context){
+    am_inventory_since=now;return;
+   }
+   // Touches include stationary holds and vertical list swipes. BlueStacks can also forward a mouse press.
+   int32_t primary_button=0;
+   void *args[]={&primary_button};
+   if(inventory_value<int32_t>(inventory_touch_count,nullptr)>0||
+      inventory_value<bool>(inventory_mouse_button,nullptr,args)){
     am_inventory_since=now;return;
    }
    void *tabs=object_field(tracked,inventory_tabs);
@@ -836,7 +849,7 @@ void advance_am_inventory(){
   if(!top||klass(top)!=inventory_class||int_field(top,gui_state)!=2)return;
   const uintptr_t h=fn<uintptr_t(*)(void*,int)>(boot.runtime.gchandle_new)(top,0);
   if(!h)return;
-  am_inventory=h;am_inventory_since=clock_ms();am_inventory_clicked_at=0;am_inventory_given_up=false;
+  am_inventory=h;am_inventory_since=now;am_inventory_clicked_at=0;am_inventory_given_up=false;
   void *tabs=object_field(top,inventory_tabs);
   am_inventory_tab=tabs?inventory_value<int32_t>(inventory_tab_index,tabs):-1;
  }catch(...){release_am_inventory();}
@@ -1084,6 +1097,8 @@ void release_taps(){
 uint64_t next_prompt_check=0;
 uintptr_t recovered_presentation=0;
 void check_open_prompt(const SkipPolicy &policy,uint64_t now,bool gym_or_raid){
+ if(weekly_followup_until&&
+    (!policy.automation||weekly_followup_until<=now||pgr_menu_map_clear_ms()>=1000))weekly_followup_until=0;
  if((!policy.automation&&!policy.cutscenes)||!gui_dismiss||!gui_state||pending_popup_count>=kPendingPopups||now<next_prompt_check)return;
  next_prompt_check=now+250;
  void *gui=pgr_menu_open_top_gui();
@@ -1108,7 +1123,8 @@ void check_open_prompt(const SkipPolicy &policy,uint64_t now,bool gym_or_raid){
    if(kind.scope==PopupScope::Cutscenes&&!policy.cutscenes)return;
    if(kind.step&&!levelup_top)return;
    if(!policy.automation&&kind.scope!=PopupScope::Cutscenes&&kind.scope!=PopupScope::CutscenesOrAutomation)return;
-   if(kind.scope==PopupScope::GymOrRaid&&!gym_or_raid)return;
+   if(kind.scope==PopupScope::WeeklyFollowup&&!weekly_followup_until)return;
+   if(kind.scope==PopupScope::GymRaidOrWeeklyFollowup&&!gym_or_raid&&!weekly_followup_until)return;
    for(int j=0;j<pending_popup_count;++j)
     if(pending_popups[j].kind==i&&fn<void*(*)(uintptr_t)>(boot.runtime.gchandle_get_target)(pending_popups[j].handle)==gui)return;
    if(int_field(gui,gui_state)!=2)return;
@@ -1132,6 +1148,7 @@ void check_open_prompt(const SkipPolicy &policy,uint64_t now,bool gym_or_raid){
     // submitted a claim, so watch for closure without scheduling another tap.
     popup.closing=true;popup.closing_since=now;
     invoke(kind.action,gui);
+    if(kind.starts_weekly_followup)weekly_followup_until=now+kWeeklyFollowupMs;
     event(std::string("{\"phase\":\"skipped\",\"kind\":\"")+kind.event+"\"}");
    }
    return;
@@ -1656,7 +1673,7 @@ void install(){
 
  // The auto-incubation inventory policy captures only the post-hatch callback's new GUI. Resolve tab
  // ownership structurally: no hardcoded tab index, and no assumption that a hidden egg page
- // means the user is looking at it. All views of Pokemon/Tags/party selection remain untouched.
+ // means the user is looking at it. The separate idle guard applies to the default inventory context.
  try{
   require(gui_state,"Inventory GUI state");
   void *inventory=class_of(api,"Niantic.Holoholo.UI.Pokemon","PokemonInventoryGuiController");
@@ -1682,6 +1699,14 @@ void install(){
   hatch_inventory_service=method(hatch_state,PGR_GAME_CUTSCENE_SKIP_CPP_HATCH_INVENTORY_SERVICE_NAME,0);
   inventory_current=method(class_of(api,"Niantic.Holoholo.UI.Pokemon","PokemonInventoryGuiService"),"get_ActivePokemonInventoryGui",0);
  }catch(const Failure &f){inventory_class=nullptr;status("warning",std::string("Egg inventory dismissal fallback unavailable: ")+f.where);}
+ try{
+  void *input=class_of(api,"UnityEngine","Input");
+  inventory_touch_count=method(input,"get_touchCount",0);
+  inventory_mouse_button=method(input,"GetMouseButton",1);
+ }catch(const Failure &f){
+  inventory_touch_count=inventory_mouse_button=nullptr;
+  status("warning",std::string("Pokemon inventory idle dismissal unavailable: ")+f.where);
+ }
  // Bind the completion action independently of optional inventory UI bindings. OutOfScope
  // is a different callback used by ExitState; it must never be substituted here.
  try{
@@ -1796,7 +1821,7 @@ void pgr_cutscene_skip_tick(uint64_t tid,const PgrSharedMetadataOutput *,bool gy
  if(pending_friend){if(on||policy.automation||policy.friend_egg)advance_friend();else release_friend();}
  if(pending_xp_award){if(on||policy.automation)advance_xp_award();else release_xp_award();}
  if(pending_inventory){advance_inventory();if(am_inventory)release_am_inventory();}
- else advance_am_inventory();
+ else advance_am_inventory(clock_ms());
  if(on&&ready&&!faulted.load(std::memory_order_acquire))mark_safety_seen();
  if((!on&&!policy.inventory&&!policy.friend_egg&&!policy.login&&!policy.automation)||tried||faulted.load(std::memory_order_acquire))return;
  tried=true;
@@ -1823,7 +1848,8 @@ void pgr_cutscene_skip_stop(uint64_t tid){
   if(pending_friend)release_friend();
   if(pending_xp_award)release_xp_award();
   if(pending_inventory)release_inventory();
- if(am_inventory)release_am_inventory();
+  if(am_inventory)release_am_inventory();
+  weekly_followup_until=0;
   if(pending_raid){
    // Keep roots on restoration failure; the next valid tick retries without advancing the sequence.
    raid_recovering=true;

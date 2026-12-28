@@ -83,7 +83,7 @@ final class ScreenBlankOverlay {
         inSettings=false;
         for(Runnable update:layoutUpdates)update.run();
         if(!Control.screenBlankActive()||closed||dialog==null||activity.isDestroyed()||activity.isFinishing())return;
-        if(renderedMode!=Control.powerMode()){
+        if(renderedMode!=Control.powerMode()||pureBlack!=Control.pureBlackAod()){
             closeHistoryPages();
             renderMode(dashboardHost);
         }
@@ -269,7 +269,10 @@ final class ScreenBlankOverlay {
                 split?"Show matte black dashboard":"Show detailed map");
         switchView.setOnClickListener(v->switchMode(host,split?1:2));
         View batteryIcon=new AodIcon(activity,AodIcon.Symbol.BATTERY,"Pure black clock screen");
-        batteryIcon.setOnClickListener(v->showPureBlack());
+        batteryIcon.setOnClickListener(v->{
+            Control.setPureBlackAod(true);
+            showPureBlack();
+        });
         View historyIcon=new AodIcon(activity,AodIcon.Symbol.HISTORY,"Saved session history");
         historyIcon.setOnClickListener(v->openArchive(root));
         FrameLayout managerIcon=new FrameLayout(activity);
@@ -621,6 +624,7 @@ final class ScreenBlankOverlay {
         dashboardView=root;
         host.removeAllViews();
         host.addView(root, new FrameLayout.LayoutParams(-1, -1));
+        if(Control.pureBlackAod())showPureBlack();
         updateDisplayAndSchedule();
     }
 
@@ -1855,6 +1859,7 @@ final class ScreenBlankOverlay {
         backBtn.setBackground(Theme.shape(activity, 0xFF10241F, 0xFF29493F, 20));
         backBtn.setPadding(dp(16), 0, dp(16), 0);
         backBtn.setOnClickListener(v -> {
+            Control.setPureBlackAod(false);
             hidePureBlack();
             updateDisplayAndSchedule();
         });

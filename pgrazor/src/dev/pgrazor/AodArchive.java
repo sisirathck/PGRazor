@@ -35,7 +35,15 @@ final class AodArchive {
     private static volatile long next;
     private static volatile String failedAccount;
     private static final long SWITCH_MAX_MS=5*60_000L;
-    private static volatile int pendingMode;
+    static final class SwitchView {
+        final int mode;
+        final boolean pureBlack;
+        SwitchView(int mode, boolean pureBlack) {
+            this.mode = mode;
+            this.pureBlack = pureBlack;
+        }
+    }
+    private static volatile SwitchView pendingView;
     private static volatile boolean manualChoice;
 
     static boolean verified(String account){
@@ -56,7 +64,7 @@ final class AodArchive {
     private static File switchFile(){
         return new File(Control.application().getFilesDir(),"pgrazor-amoled-switch.json");
     }
-    static void prepareSwitch(String destination,int mode){
+    static void prepareSwitch(String destination,int mode,boolean pureBlack){
         if(Control.application()==null)return;
         try{
             File file=switchFile();
@@ -65,31 +73,35 @@ final class AodArchive {
                 return;
             }
             write(file,new JSONObject().put("profile",destination).put("mode",mode)
+                .put("pureBlack",pureBlack)
                 .put("time",System.currentTimeMillis()));
         }catch(Exception error){android.util.Log.w("PGRazor","Could not save AMOLED view for account switch");}
     }
-    static int takeSwitch(File file,String account,long now)throws Exception{
-        if(!file.isFile())return 0;
+    static SwitchView takeSwitch(File file,String account,long now)throws Exception{
+        if(!file.isFile())return null;
         JSONObject state;
         try{state=read(file);}finally{Files.deleteIfExists(file.toPath());}
         long age=now-state.getLong("time");
         int mode=state.optInt("mode");
         return account.equals(state.optString("profile"))&&age>=0&&age<=SWITCH_MAX_MS
-            &&(mode==1||mode==2)?mode:0;
+            &&(mode==1||mode==2)?new SwitchView(mode,state.optBoolean("pureBlack",false)):null;
     }
     static void loadSwitch(){
         IO.execute(()->{
-            try{pendingMode=takeSwitch(switchFile(),AccountProfiles.currentId(),System.currentTimeMillis());}
+            try{pendingView=takeSwitch(switchFile(),AccountProfiles.currentId(),System.currentTimeMillis());}
             catch(Exception error){android.util.Log.w("PGRazor","Could not read AMOLED switch state");}
         });
     }
-    static void chooseManually(){manualChoice=true;pendingMode=0;}
+    static void chooseManually(){manualChoice=true;pendingView=null;}
     static void restoreView(){
-        int mode=pendingMode;
-        if(mode==0||manualChoice||!Control.accountManagementAllowed()
+        SwitchView view=pendingView;
+        if(view==null||manualChoice||!Control.accountManagementAllowed()
                 ||!verified(AccountProfiles.currentId()))return;
-        pendingMode=0;
-        if(Control.powerMode()==0)Control.setPowerMode(mode);
+        pendingView=null;
+        if(Control.powerMode()==0){
+            Control.setPowerMode(view.mode);
+            Control.setPureBlackAod(view.pureBlack);
+        }
     }
 
     // AccountProfiles calls this on its I/O thread before launching the restart.

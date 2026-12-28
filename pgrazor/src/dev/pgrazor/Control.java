@@ -1356,15 +1356,19 @@ public final class Control {
     private static volatile boolean batteryNoWorld, aodUltraLow;
     private static volatile boolean amoledIconVisible = true, amoledResetOnReturn = true;
     private static volatile int powerMode;
+    private static volatile boolean pureBlackAod;
     static final AodCatches aodCatches = new AodCatches();
     static final AodBoosts aodBoosts = new AodBoosts();
     static final AodBoosts activityBoosts = new AodBoosts();
     static final BattleFeed aodBattles = new BattleFeed();
     static int powerMode() { return powerMode; }
     static void setPowerMode(int mode) {
+        pureBlackAod = false;
         powerMode = mode >= 1 && mode <= 2 ? mode : 0;
         if (powerMode == 0) { aodCatchCommand = ""; aodCatchStatus = ""; aodDetails = null; }
     }
+    static boolean pureBlackAod() { return pureBlackAod; }
+    static void setPureBlackAod(boolean on) { pureBlackAod = powerMode != 0 && on; }
     static boolean screenBlankActive() { return powerMode != 0 && foreground; }
     public static boolean batteryNoWorld(){return batteryNoWorld;}
     public static void setBatteryNoWorld(boolean on){batteryNoWorld=on;saveSettings();event("battery","hide 3D world "+(on?"ON":"OFF"));}

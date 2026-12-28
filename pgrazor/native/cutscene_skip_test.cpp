@@ -1,6 +1,7 @@
 // Exercises the production raid lifecycle with managed-call failures, not a second implementation.
 #include <cassert>
 #include <cstdio>
+#include <iterator>
 #include <map>
 #include <vector>
 #include "cutscene_skip.cpp"
@@ -20,7 +21,8 @@ Obj gui,canvas,base,anim,action,confirm,rowroot,button;
 int ids[40];
 enum{ALIVE,ROOT,ALPHA,RAY_GET,RAY_SET,SPEED_GET,SPEED_SET,TAP,LEADER,METHOD,TARGET,INVOKE,
  STATE,RESULT,CANVAS,ANIM,ACTION,CONFIRM,ROWROOT,ACTIVE,COMPONENT,BUTTON_ACTIVE,INTERACTABLE,PRESS,TYPE,
- SUMMARY,REWARDS,VISIBILITY,ALPHA_GET,CLAIM,REWARD_CLICK,GUI_DISMISS,WEEKLY_CLAIM,WEEKLY_CONTINUE,REFERRAL_CONTINUE};
+ SUMMARY,REWARDS,VISIBILITY,ALPHA_GET,CLAIM,REWARD_CLICK,GUI_DISMISS,WEEKLY_CLAIM,WEEKLY_CONTINUE,REFERRAL_CONTINUE,
+ WEEKLY_CHOOSE,WEEKLY_JOIN,WEEKLY_MILESTONE,TOUCH_COUNT,MOUSE_BUTTON};
 std::map<uintptr_t,void*> roots;uintptr_t serial=0;int allocations=0,frees=0;
 std::vector<std::string> events;
 std::string policy_text;
@@ -42,6 +44,8 @@ void *fixture_evolve(void*,void*,void*,const void*){++evolve_calls;return &origi
 void fixture_result(void*,void *callback,const void*){result_bypassed=bypass_show_info(nullptr,nullptr,nullptr,callback);}
 void *fail_method=nullptr;void *fail_object=nullptr;int failures=0;
 bool fail_reveal=false,research_on_top=false;
+int32_t touch_count=0;
+bool mouse_pressed=false;
 uintptr_t new_root(void *o,int){++allocations;roots[++serial]=o;return serial;}
 void *get_root(uintptr_t h){auto it=roots.find(h);return it==roots.end()?nullptr:it->second;}
 void free_root(uintptr_t h){assert(roots.erase(h)==1);++frees;}
@@ -93,7 +97,12 @@ void *call(void *m,void *o,void **args,void **ex){
  if(m==&ids[PRESS]){assert(x->active&&x->interactable);++x->taps;return nullptr;}
  if(m==&ids[ALPHA_GET])return &x->alpha;
  if(m==&ids[CLAIM]||m==&ids[REWARD_CLICK]){++x->taps;return nullptr;}
- if(m==&ids[WEEKLY_CLAIM]||m==&ids[WEEKLY_CONTINUE]||m==&ids[REFERRAL_CONTINUE]){x->method=m;++x->taps;return nullptr;}
+ if(m==&ids[WEEKLY_CLAIM]||m==&ids[WEEKLY_CONTINUE]||m==&ids[REFERRAL_CONTINUE]||
+    m==&ids[WEEKLY_CHOOSE]||m==&ids[WEEKLY_JOIN]||m==&ids[WEEKLY_MILESTONE]){
+  x->method=m;++x->taps;return nullptr;
+ }
+ if(m==&ids[TOUCH_COUNT]){assert(!o);return &touch_count;}
+ if(m==&ids[MOUSE_BUTTON]){assert(!o&&*static_cast<int32_t*>(args[0])==0);return &mouse_pressed;}
  if(m==&ids[GUI_DISMISS]){++x->taps;return nullptr;}  // base GuiController.Dismiss()
  if(m==&egg_ids[E_CONTEXT])return &x->context;
  if(m==&egg_ids[E_TOP])return &x->top;
@@ -162,6 +171,8 @@ const void *pgrazor_runtime_metadata_api(uint32_t){return nullptr;}
 int pgrazor_hook(void*,void*,void**){return -1;}
 static Obj *top_prompt=nullptr;
 void *pgr_menu_open_top_gui(){return top_prompt;}
+static int64_t map_clear_ms=0;
+int64_t pgr_menu_map_clear_ms(){return map_clear_ms;}
 bool pgr_menu_research_toast_on_top(void *self){assert(self==&gui&&!gui.top);return research_on_top;}
 bool pgr_catch_presentation_attached(const void*){return false;}
 int pgr_catch_presentation_set_bypass(PgrCatchBypass,void*){return -1;}
@@ -400,15 +411,21 @@ int main(){
   const bool claim=std::string(kind.name)=="ChallengeCompleteGuiController";
   const bool friends=std::string(kind.name)=="AddFriendFromRewardsGuiController";
   const bool referral=std::string(kind.name)=="ReferralInitialRewardGuiController";
-  assert((kind.scope==PopupScope::GymOrRaid)==(claim||friends));
-  assert(bool(kind.button)==(claim||friends||referral));
+  const bool choose=std::string(kind.name)=="NewChallengeModal";
+  const bool join=std::string(kind.name)=="ChallengeEntryGuiController";
+  const bool progress=std::string(kind.name)=="ChallengeMilestoneGuiController";
+  const bool active_challenge=std::string(kind.name)=="ChallengeActiveGuiController";
+  assert((kind.scope==PopupScope::GymRaidOrWeeklyFollowup)==friends);
+  assert((kind.scope==PopupScope::WeeklyFollowup)==active_challenge);
+  assert(bool(kind.button)==(claim||friends||referral||choose||join||progress));
   assert((std::string(kind.ns)=="Niantic.Holoholo.UI.News"&&std::string(kind.name)=="NewsStartupEntryGuiController")||
          (claim&&std::string(kind.ns)=="Niantic.Holoholo.Parties"&&std::string(kind.button)=="ClaimRewards")||
          (friends&&std::string(kind.ns)=="Niantic.Holoholo.Social.UI"&&std::string(kind.button)=="SkipButtonPressed")||
          (referral&&std::string(kind.ns)=="Niantic.Holoholo.Referral"&&std::string(kind.button)=="ContinuePressed")||
-         (std::string(kind.ns).empty()&&std::string(kind.name)=="NewChallengeModal")||
-         (std::string(kind.ns)=="Niantic.Holoholo.Parties"&&std::string(kind.name)=="ChallengeMilestoneGuiController"&&
-          std::string(kind.event)=="weekly-challenge-progress")||
+         (choose&&std::string(kind.ns).empty()&&std::string(kind.button)=="OpenChooseGroup")||
+         (join&&std::string(kind.ns)=="Niantic.Holoholo.Parties"&&std::string(kind.button)=="ClickJoinGroupButton")||
+         (progress&&std::string(kind.ns)=="Niantic.Holoholo.Parties"&&std::string(kind.button)=="ConfirmationButtonClicked")||
+         (active_challenge&&std::string(kind.ns)=="Niantic.Holoholo.Parties")||
          (std::string(kind.ns)=="Items.PlayerBuffs.Incense"&&std::string(kind.name)=="DailyIncenseRecapGuiController"&&
           std::string(kind.event)=="daily-incense-recap")||
          (std::string(kind.ns).empty()&&std::string(kind.name)=="LargePlayerWarningModal"&&
@@ -430,7 +447,12 @@ int main(){
   if(kind.button){
    ++button_actions;
    tick(true);assert(!pending_popup_count&&!prompt.taps); // missing callback never falls back to Dismiss
-   kind.action=&ids[referral?REFERRAL_CONTINUE:claim?WEEKLY_CLAIM:WEEKLY_CONTINUE];
+   if(referral)kind.action=&ids[REFERRAL_CONTINUE];
+   if(claim)kind.action=&ids[WEEKLY_CLAIM];
+   if(friends)kind.action=&ids[WEEKLY_CONTINUE];
+   if(choose)kind.action=&ids[WEEKLY_CHOOSE];
+   if(join)kind.action=&ids[WEEKLY_JOIN];
+   if(progress)kind.action=&ids[WEEKLY_MILESTONE];
    if(claim){
     weekly_buttons=&ids[CANVAS];weekly_alpha=&ids[ALPHA_GET];weekly_interactable=&ids[INTERACTABLE];
     tick(true);assert(!pending_popup_count&&!prompt.taps);
@@ -441,7 +463,7 @@ int main(){
     group.interactable=true;
    }
   }
-  if(kind.scope==PopupScope::GymOrRaid){
+  if(friends){
    tick(false);tick(true,false);assert(!pending_popup_count&&!prompt.taps);
    // Reproduce an already-open screen when the current account starts Auto-Raid.
    session_tick("K3|1|0|0",true);
@@ -449,6 +471,10 @@ int main(){
    assert(!pending_popup_count&&!prompt.taps);
    session_tick("K6|1|0|0|0|1",true);
    assert(pending_popup_count==1&&prompt.taps==1);
+  }
+  if(active_challenge){
+   tick(true,false);assert(!pending_popup_count&&!prompt.taps);
+   weekly_followup_until=now+kWeeklyFollowupMs;
   }
   tick(true,false);tick(true,false);
   assert(pending_popup_count==1&&prompt.taps==1&&contains(kind.event));
@@ -461,7 +487,34 @@ int main(){
   top_prompt=nullptr;prompt.state=0;tick(false);
   assert(!pending_popup_count&&prompt.taps==1);kind.klass=nullptr;cleared();
  }
- assert(prompts==8&&button_actions==3);enabled.store(true);
+ assert(prompts==10&&button_actions==6);enabled.store(true);
+ // Walk the weekly UI chain with neither Gym nor Raid active. A manual challenge
+ // status or unrelated friend prompt is left alone after the map is back.
+ {
+  wire_gym();
+  struct Step { const char *event; int method; };
+  const Step steps[]={{"weekly-challenge",WEEKLY_CHOOSE},{"weekly-challenge-join",WEEKLY_JOIN},
+   {"weekly-challenge-active",GUI_DISMISS},{"weekly-challenge-progress",WEEKLY_MILESTONE},
+   {"weekly-challenge-complete",WEEKLY_CLAIM},{"weekly-challenge-continue",WEEKLY_CONTINUE}};
+  weekly_followup_until=0;
+  for(const auto &step:steps){
+   auto match=std::find_if(std::begin(dismiss_kinds),std::end(dismiss_kinds),
+    [&](const DismissKind &kind){return std::strcmp(kind.event,step.event)==0;});
+   assert(match!=std::end(dismiss_kinds));
+   Obj prompt,group;int type=0;prompt.cls=match->klass=&type;prompt.canvas=&group;
+   match->action=match->button?&ids[step.method]:nullptr;
+   top_prompt=&prompt;
+   session_tick("K6|0|0|0|0|1");session_tick("K6|0|0|0|0|1");
+   assert(pending_popup_count==1&&prompt.taps==1&&contains(step.event));
+   if(match->button)assert(prompt.method==&ids[step.method]);
+   prompt.state=0;top_prompt=nullptr;session_tick("K6|0|0|0|0|1");
+   assert(!pending_popup_count);match->klass=nullptr;match->action=nullptr;
+  }
+  map_clear_ms=1000;
+  session_tick("K6|0|0|0|0|1");
+  assert(!weekly_followup_until);
+  map_clear_ms=0;cleared();
+ }
  // Automation can finish an already-open level-up without enabling general cutscene skipping.
  {
   setup();advance_raid(false);cleared();
@@ -479,7 +532,7 @@ int main(){
   top_prompt=nullptr;lv.state=0;pending_popups[0].opened=true;advance_popups();
   assert(pending_popup_count==0);dismiss_kinds[lv_idx].klass=nullptr;levelup_top=nullptr;cleared();
  }
- std::puts("PASS automation prompts: referral reward Continue, news, weekly invitation and progress, gym/raid-only weekly claim and friend skip, incense recap and raid courtesy, readiness, one button press, manual screens preserved");
+ std::puts("PASS automation prompts: referral, news, weekly join and follow-up, incense recap and raid courtesy, button readiness and one press per screen");
  // Either setting enables hatch cleanup, never a blanket inventory dismiss.
  assert(parse_policy("K1|1",4).cutscenes&&parse_policy("K1|1",4).inventory);
  assert(!parse_policy("K2|0|1",6).cutscenes&&parse_policy("K2|0|1",6).inventory);
@@ -669,15 +722,27 @@ int main(){
  release_inventory();cleared();
  // AM idle-return guard: off leaves manual inventory open; active AM closes after idle window without spamming.
  wire_inventory(false);top_prompt=&inv;
- automation_enabled.store(false);advance_am_inventory();am_inventory_since=clock_ms()-kAmInventoryIdleMs-1;advance_am_inventory();
+ inventory_touch_count=&ids[TOUCH_COUNT];inventory_mouse_button=&ids[MOUSE_BUTTON];
+ const uint64_t opened=1000000, timeout=3*60*1000;
+ automation_enabled.store(false);advance_am_inventory(opened);advance_am_inventory(opened+timeout);
  assert(!am_inventory&&inv.taps==0);
- automation_enabled.store(true);advance_am_inventory();assert(am_inventory&&inv.taps==0);
- am_inventory_since=clock_ms()-kAmInventoryIdleMs-1;tab.dragging=true;advance_am_inventory();assert(inv.taps==0);
- tab.dragging=false;am_inventory_since=clock_ms()-kAmInventoryIdleMs-1;tab.index=1;advance_am_inventory();assert(inv.taps==0);
- am_inventory_since=clock_ms()-kAmInventoryIdleMs-1;advance_am_inventory();assert(inv.taps==1&&contains("am-idle-inventory-close"));
- am_inventory_clicked_at=clock_ms()-3001;advance_am_inventory();assert(am_inventory_given_up&&inv.taps==1);
- advance_am_inventory();assert(inv.taps==1); // never retries the same stuck controller
- top_prompt=nullptr;advance_am_inventory();assert(!am_inventory);
+ automation_enabled.store(true);advance_am_inventory(opened);assert(am_inventory&&inv.taps==0);
+ advance_am_inventory(opened+timeout-1);assert(!inv.taps);
+ touch_count=1;advance_am_inventory(opened+timeout);assert(!inv.taps&&am_inventory_since==opened+timeout);
+ const uint64_t swiped=opened+timeout+500;
+ advance_am_inventory(swiped);assert(!inv.taps&&am_inventory_since==swiped);
+ touch_count=0;mouse_pressed=true;
+ advance_am_inventory(swiped+timeout);assert(!inv.taps&&am_inventory_since==swiped+timeout);
+ mouse_pressed=false;tab.dragging=true;
+ advance_am_inventory(swiped+2*timeout);assert(!inv.taps);
+ tab.dragging=false;tab.index=1;
+ const uint64_t tab_changed=swiped+3*timeout;
+ advance_am_inventory(tab_changed);assert(!inv.taps);
+ advance_am_inventory(tab_changed+timeout-1);assert(!inv.taps);
+ advance_am_inventory(tab_changed+timeout);assert(inv.taps==1&&contains("am-idle-inventory-close"));
+ advance_am_inventory(tab_changed+timeout+3001);assert(am_inventory_given_up&&inv.taps==1);
+ advance_am_inventory(tab_changed+timeout+4000);assert(inv.taps==1); // never retries the same stuck controller
+ top_prompt=nullptr;advance_am_inventory(tab_changed+timeout+4001);assert(!am_inventory);
  automation_enabled.store(false);cleared();
  wire_inventory();tab.dragging=true;settle_inventory();assert(!pending_inventory&&inv.taps==0);cleared();
  wire_inventory();tab.distance=0.5f;settle_inventory();assert(inv.taps==0);

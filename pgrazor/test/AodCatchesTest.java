@@ -63,14 +63,26 @@ public final class AodCatchesTest {
             java.io.File sw = new java.io.File(dir, "switch.json");
             long now = 1_000_000L;
             AodArchive.write(sw, new org.json.JSONObject().put("profile", "acct-b").put("mode", 2).put("time", now));
-            assert AodArchive.takeSwitch(sw, "acct-a", now + 1000) == 0 && !sw.exists();
+            assert AodArchive.takeSwitch(sw, "acct-a", now + 1000) == null && !sw.exists();
             AodArchive.write(sw, new org.json.JSONObject().put("profile", "acct-b").put("mode", 2).put("time", now));
-            assert AodArchive.takeSwitch(sw, "acct-b", now + 6 * 60_000L) == 0 && !sw.exists();
+            assert AodArchive.takeSwitch(sw, "acct-b", now + 6 * 60_000L) == null && !sw.exists();
             AodArchive.write(sw, new org.json.JSONObject().put("profile", "acct-b").put("mode", 3).put("time", now));
-            assert AodArchive.takeSwitch(sw, "acct-b", now + 1000) == 0 && !sw.exists();
+            assert AodArchive.takeSwitch(sw, "acct-b", now + 1000) == null && !sw.exists();
             AodArchive.write(sw, new org.json.JSONObject().put("profile", "acct-b").put("mode", 2).put("time", now));
-            assert AodArchive.takeSwitch(sw, "acct-b", now + 1000) == 2 && !sw.exists();
-            assert AodArchive.takeSwitch(sw, "acct-b", now + 1000) == 0;
+            AodArchive.SwitchView legacy = AodArchive.takeSwitch(sw, "acct-b", now + 1000);
+            assert legacy.mode == 2 && !legacy.pureBlack && !sw.exists();
+            for (int mode : new int[] {1, 2}) {
+                AodArchive.write(sw, new org.json.JSONObject().put("profile", "acct-b").put("mode", mode)
+                    .put("pureBlack", true).put("time", now));
+                AodArchive.SwitchView black = AodArchive.takeSwitch(sw, "acct-b", now + 1000);
+                assert black.mode == mode && black.pureBlack && !sw.exists();
+                Control.setPowerMode(black.mode);
+                Control.setPureBlackAod(black.pureBlack);
+                assert Control.powerMode() == mode && Control.pureBlackAod();
+                Control.setPowerMode(0);
+                assert !Control.pureBlackAod();
+            }
+            assert AodArchive.takeSwitch(sw, "acct-b", now + 1000) == null;
         } finally {
             java.nio.file.Files.deleteIfExists(first.toPath());
             java.nio.file.Files.deleteIfExists(second.toPath());

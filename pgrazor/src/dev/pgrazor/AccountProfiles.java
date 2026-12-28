@@ -154,12 +154,13 @@ final class AccountProfiles {
         if(store==null||!canSwitch())return;
         final boolean restartNeeded=settingsChangeNeedsRestart(on,syncLocation,mainProfile);
         final int amoledMode=Control.powerMode();
+        final boolean pureBlack=Control.pureBlackAod();
         if(restartNeeded)switching=true;
         io.execute(()->{
             try{
                 if(restartNeeded){
                     flush();
-                    AodArchive.prepareSwitch(startupId,amoledMode);
+                    AodArchive.prepareSwitch(startupId,amoledMode,pureBlack);
                 }
                 store.setGlobalSettings(on,syncLocation,mainProfile);
                 diag("account-settings",(on?"global settings on":"global settings off")
@@ -167,7 +168,7 @@ final class AccountProfiles {
                     +(restartNeeded?"; restarting to load them":""));
                 main.post(()->{switching=false;saved.run();if(restartNeeded){message="Restarting to load settings...";restart();}});
             }catch(Exception error){
-                if(restartNeeded)AodArchive.prepareSwitch(null,0);
+                if(restartNeeded)AodArchive.prepareSwitch(null,0,false);
                 main.post(()->{switching=false;message="Could not save the global settings choice";diag("account-settings","save failed");});
             }
         });
@@ -287,13 +288,14 @@ final class AccountProfiles {
     static void switchTo(Activity activity,String id) {
         if(!canSwitch())return;
         final int amoledMode=Control.powerMode();
+        final boolean pureBlack=Control.pureBlackAod();
         switching=true;verified=false;generation++;diag("account-command","switch requested");
         try{Control.quiesceAccounts();}catch(IOException error){fail("Could not save outgoing location. Reopen the game.");return;}
         message="Saving account...";
         io.execute(()->{
             try{
                 flush();store.prepareSwitch(id);
-                AodArchive.prepareSwitch(id,amoledMode);
+                AodArchive.prepareSwitch(id,amoledMode,pureBlack);
                 main.post(()->{
                     commands.issue("save-session:"+java.util.UUID.randomUUID());message="Saving sign-in...";
                     final String request=commands.current();diag("account-command","issued "+AccountCommandState.kind(request));
@@ -311,11 +313,16 @@ final class AccountProfiles {
         if(store==null||!available||verified||switching||restarting||deleting||id==null||id.equals(startupId)||store.get(id)==null)return;
         // Only a profile that has never been tied to a trainer: a verified one's saved sign-in is never replaced this way.
         if(!PtcImport.leavable(store,startupId))return;
+        final int amoledMode=Control.powerMode();
+        final boolean pureBlack=Control.pureBlackAod();
         switching=true;generation++;message="Switching account...";diag("account-command","leaving an unverified imported account");
         try{Control.quiesceAccounts();}catch(IOException ignored){}
         io.execute(()->{
-            try{flush();store.prepareSwitch(id);main.post(()->restart(true));}
-            catch(Exception error){main.post(()->{switching=false;diag("account-command","could not leave the imported account");});}
+            try{
+                flush();store.prepareSwitch(id);
+                AodArchive.prepareSwitch(id,amoledMode,pureBlack);
+                main.post(()->restart(true));
+            }catch(Exception error){main.post(()->{switching=false;diag("account-command","could not leave the imported account");});}
         });
     }
     /** Restarts the game on the same, not yet signed-in, imported profile (to try its sign-in another way). Main thread. */
@@ -326,7 +333,7 @@ final class AccountProfiles {
     static void logoutFailed(){main.post(()->{
         commands.clear(); observed="";
         io.execute(()->{
-            try{if(store!=null)store.cancelPending();AodArchive.prepareSwitch(null,0);main.post(()->{
+            try{if(store!=null)store.cancelPending();AodArchive.prepareSwitch(null,0,false);main.post(()->{
                 switching=false;message="Sign-out did not finish. Return to the map to retry, or sign in if prompted.";diag("account-command","sign-out did not finish");
             });}catch(IOException error){main.post(()->fail("Could not cancel switching. Reopen the game."));}
         });

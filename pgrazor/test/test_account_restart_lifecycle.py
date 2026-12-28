@@ -28,18 +28,23 @@ public static void next(){queue.remove().run();}}''',
     'android/os/StrictMode.java': '''package android.os; public class StrictMode {
 public static class ThreadPolicy{} public static ThreadPolicy allowThreadDiskWrites(){return null;}
 public static void setThreadPolicy(ThreadPolicy p){}}''',
-    'dev/pgrazor/AodArchive.java': 'package dev.pgrazor; class AodArchive {static void prepareSwitch(String id,int mode){}}',
+    'dev/pgrazor/AodArchive.java': '''package dev.pgrazor; class AodArchive {
+static String destination; static int viewMode; static boolean black;
+static void prepareSwitch(String id,int mode,boolean pureBlack){destination=id;viewMode=mode;black=pureBlack;}}''',
     'dev/pgrazor/Control.java': '''package dev.pgrazor; public class Control {
 static android.app.Activity activity; static java.util.List<String> events=new java.util.ArrayList<>();
 static android.app.Activity accountActivity(){return activity;}
-static int powerMode(){return 0;}
+static int viewMode; static boolean black;
+static int powerMode(){return viewMode;}
+static boolean pureBlackAod(){return black;}
 static void event(String k,String d){events.add(k+":"+d);}
 static void retargetSettings(java.io.File f){}
 static void retargetState(java.io.File f){}
 static void flushAccountWrites() throws java.io.IOException{}
-static void quiesceAccounts() throws java.io.IOException{}}''',
+static void quiesceAccounts() throws java.io.IOException{viewMode=0;black=false;}
+static void saveAmSettingsNow(){}}''',
     'dev/pgrazor/AccountProfileStore.java': '''package dev.pgrazor; class AccountProfileStore {
-static class Profile {String id="default",label="Default";}
+static class Profile {String id="default",label="Default";int level;}
 AccountProfileStore(java.io.File f){} Profile selected(){return new Profile();}
 void cancelPending() throws java.io.IOException{} String pendingId(){return "";}
 java.util.List<Profile> list(){return java.util.Collections.emptyList();}
@@ -50,7 +55,8 @@ void prepareSwitch(String id){} Profile add(String name){return new Profile();}
 java.io.File dataFile(String id,String name) throws java.io.IOException{return null;}
 String preferenceName(String id,String scope){return scope;}
 static final String DEFAULT_ID="default";boolean globalSettings(){return false;}boolean globalLocation(){return false;}String mainId(){return DEFAULT_ID;}
-String settingsOwner(String id){return id;}String locationOwner(String id){return id;}void setGlobalSettings(boolean on,boolean loc,String main){}}''',
+String settingsOwner(String id){return id;}String locationOwner(String id){return id;}void setGlobalSettings(boolean on,boolean loc,String main){}
+boolean globalAm(){return false;}String amOwner(String id){return id;}void setGlobalAm(boolean on,String id){}}''',
     'dev/pgrazor/AccountSessions.java': '''package dev.pgrazor; class AccountSessions {
 static void deleteProfile(android.content.Context c,AccountProfileStore s,String id){}
 static String appliedTarget(){return "";} static void clearApplied(){} static void discardWrong(String id,String label){}
@@ -92,6 +98,17 @@ field("switching",true);require(!AccountProfiles.allowed());field("switching",fa
 field("restarting",true);require(!AccountProfiles.allowed());field("restarting",false);
 support.invoke(null,true);require(!AccountProfiles.allowed()); // supported: wait for the verified identity as before
 field("verified",true);require(AccountProfiles.allowed());
+// Capture the actual switch request before quiescing the outgoing account clears its view.
+field("initialized",false);AccountProfiles.init(new android.app.Application());
+Control.viewMode=2;Control.black=true;
+Field ioField=AccountProfiles.class.getDeclaredField("io");ioField.setAccessible(true);
+java.util.concurrent.ExecutorService io=(java.util.concurrent.ExecutorService)ioField.get(null);
+try{
+    AccountProfiles.switchTo(new Activity(),"next");
+    io.submit(()->{}).get(2,java.util.concurrent.TimeUnit.SECONDS);
+    require(Control.viewMode==0&&!Control.black);
+    require("next".equals(AodArchive.destination)&&AodArchive.viewMode==2&&AodArchive.black);
+}finally{io.shutdown();}
 System.out.println("PASS account restart lifecycle: resume gap, duplicate request, timeout, destroyed activity, unavailable helper, immediate handoff");
 }}
 ''',
