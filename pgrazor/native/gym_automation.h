@@ -41,7 +41,7 @@ struct History {
 };
 }
 // Called only by the existing proven Unity owner; never starts a worker thread.
-void pgr_gym_tick(uint64_t,const PgrSharedMetadataOutput*);
+void pgr_gym_tick(uint64_t,const PgrSharedMetadataOutput*,const char *placement_target=nullptr);
 void pgr_gym_stop(uint64_t);
 
 // Auto Gym (auto_gym.cpp) places defenders through this automation. While a session runs, a neutral gym

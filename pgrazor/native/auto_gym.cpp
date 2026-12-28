@@ -1359,6 +1359,7 @@ bool pgr_auto_gym_between_battles(){
 bool pgr_auto_gym_vgp_window(){
  return pgr_auto_gym_between_battles()&&session.command.walk&&!session.vgp_closed;
 }
-bool pgr_auto_gym_deploy_window(){
- return session.active&&session.stage==Stage::Deploy&&session.command.cooldown_ms==0;
+const char *pgr_auto_gym_deploy_target(){
+ if(!session.active||session.stage!=Stage::Deploy||session.command.cooldown_ms!=0||session.target.fort_id.empty())return nullptr;
+ return session.target.fort_id.c_str();
 }

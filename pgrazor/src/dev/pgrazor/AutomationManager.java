@@ -1281,7 +1281,9 @@ public final class AutomationManager {
             while (true) {
                 // A rejected start can advance again within this same call.
                 finishActivityTiming();
-                if (managedPlayRemainingMs() == 0L) {
+                boolean restoringWalk = walkToResume != null && walkToResume.pass > 0
+                    && walkToResume.cursor == cursor + 1 && walkToResume.cycle == planCycle;
+                if (managedPlayRemainingMs() == 0L && !restoringWalk) {
                     endPlan(PLAY_TIME_COMPLETE);
                     return;
                 }

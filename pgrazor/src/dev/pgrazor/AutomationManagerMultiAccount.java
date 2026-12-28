@@ -55,6 +55,7 @@ public final class AutomationManagerMultiAccount {
     static final String PHASE_SWITCHING = "switching";
     static final String PHASE_WAITING_READY = "waiting_ready";
     static final String PHASE_RESUMING = "resuming_plan";
+    static final String PHASE_RESUMING_WALK = "resuming_walk";
     static final String PHASE_RUNNING = "running_plan";
     static final String PHASE_RECOVERING = "recovering_ui";
     static final String PHASE_RETURNING = "returning";
@@ -477,7 +478,7 @@ public final class AutomationManagerMultiAccount {
             load();
             if (!running || !PHASE_INTERRUPTED.equals(phase) || index < 0 || index >= order.size()
                     || !order.get(index).equals(AccountSwitcher.current())) return false;
-            enter(PHASE_RESUMING, "Resuming " + profileLabel(order.get(index)) + " at current location");
+            enter(PHASE_RESUMING_WALK, "Resuming " + profileLabel(order.get(index)) + " at current location");
             save();
             return true;
         }
@@ -517,9 +518,13 @@ public final class AutomationManagerMultiAccount {
 
     private static boolean hasTimedVisit(String accountId) {
         return running && playMinutesPerAccountCfg > 0
-            && (PHASE_RUNNING.equals(phase) || PHASE_RESUMING.equals(phase) || PHASE_INTERRUPTED.equals(phase))
+            && (PHASE_RUNNING.equals(phase) || resumingVisit() || PHASE_INTERRUPTED.equals(phase))
             && index >= 0 && index < order.size() && order.get(index).equals(accountId)
             && verifiedCurrent(accountId);
+    }
+
+    private static boolean resumingVisit() {
+        return PHASE_RESUMING.equals(phase) || PHASE_RESUMING_WALK.equals(phase);
     }
 
     private static long visitElapsedMs() {
@@ -578,7 +583,8 @@ public final class AutomationManagerMultiAccount {
                 switch (phase) {
                     case PHASE_RUNNING: return "Running";
                     case PHASE_RECOVERING: return "Recovering";
-                    case PHASE_RESUMING: return "Resuming";
+                    case PHASE_RESUMING:
+                    case PHASE_RESUMING_WALK: return "Resuming";
                     case PHASE_INTERRUPTED: return "Paused · Resume";
                     case PHASE_WAITING_READY: return "Preparing";
                     case PHASE_SWITCHING: return "Switching";
@@ -734,7 +740,7 @@ public final class AutomationManagerMultiAccount {
             load();
             if (!running) return;
             stopPlan = PHASE_RUNNING.equals(phase);
-            if ((stopPlan || PHASE_RESUMING.equals(phase) || PHASE_INTERRUPTED.equals(phase))
+            if ((stopPlan || resumingVisit() || PHASE_INTERRUPTED.equals(phase))
                     && index >= 0 && index < order.size()) {
                 AodSessionSnapshots.finish(AutomationManager.dashboardSession(), "Stopped");
                 String accountId = order.get(index);
@@ -1007,8 +1013,10 @@ public final class AutomationManagerMultiAccount {
                     break;
                 }
                 case PHASE_RESUMING:
+                case PHASE_RESUMING_WALK:
                 case PHASE_WAITING_READY: {
-                    boolean resuming = PHASE_RESUMING.equals(phase);
+                    boolean resuming = resumingVisit();
+                    boolean resumingWalk = PHASE_RESUMING_WALK.equals(phase);
                     if (index < 0 || index >= order.size()) {
                         beginReturn("Stopped · invalid rotation slot");
                         return;
@@ -1029,7 +1037,10 @@ public final class AutomationManagerMultiAccount {
                     startPlayBudgetMs = playMinutesPerAccountCfg * 60_000L;
                     if (resuming && startPlayBudgetMs > 0L && switchReady && Control.accountManagementAllowed()) {
                         startPlayBudgetMs -= savedPlayElapsed;
-                        if (startPlayBudgetMs <= 0L) {
+                        if (resumingWalk) {
+                            // Finish the saved activity even if the visit reached its time limit before teleport.
+                            startPlayBudgetMs = Math.max(1L, startPlayBudgetMs);
+                        } else if (startPlayBudgetMs <= 0L) {
                             recordEvent(EV_PLAY_TIME_DONE, index, order.size(), playMinutesPerAccountCfg + "m · expired during interruption");
                             advance("Play time reached · during interruption");
                             return;
@@ -1079,8 +1090,10 @@ public final class AutomationManagerMultiAccount {
                         return;
                     }
                     long cooldown = Cooldown.remaining();
-                    if (cooldown > 0L) {
-                        if (cooldownMode == COOLDOWN_SKIP && !resuming) {
+                    // This account already started its visit. The plan's own cooldown rules
+                    // still control catch and spin while the saved walk runs.
+                    if (cooldown > 0L && !resumingWalk) {
+                        if (cooldownMode == COOLDOWN_SKIP) {
                             recordEvent(EV_COOLDOWN_SKIP, index, order.size(), "cooldown=" + formatClock(cooldown));
                             recordEvent(EV_SKIP, index, order.size(), "Skipping " + name + " (cooldown)");
                             advance("skipped (cooldown " + formatClock(cooldown) + ")");
@@ -1268,7 +1281,7 @@ public final class AutomationManagerMultiAccount {
                         failVisit(reason);
                     }
                 } else {
-                    boolean resuming = PHASE_RESUMING.equals(phase);
+                    boolean resuming = resumingVisit();
                     if (!resuming) savedPlayElapsed = 0L;
                     playElapsedBeforeStart = savedPlayElapsed;
                     recordEvent(resuming ? EV_PLAN_RESUME : EV_PLAN_START, index, order.size(),

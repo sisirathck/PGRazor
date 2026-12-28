@@ -127,16 +127,29 @@ std::string result_words(void *o){
 }
 int count(Root &list,int cap){int n=boxed<int>(call(list.get(),"get_Count"),"System.Int32");require(n>=0&&n<=cap,"collection bound");return n;}
 Root item(Root &list,int index){void *args[]={&index};return Root(call(list.get(),"get_Item",1,args));}
-struct Permission {Settings settings;std::string config;double lat=0,lon=0;uint64_t seq=0;bool allowed=false,valid_config=false,game_ready=false;};
-Permission permission(){Permission p;auto tr=static_cast<const PgrRuntimeTransportApi*>(pgrazor_runtime_transport_api(1));if(!tr)return p;
+struct Permission {
+ Settings settings;
+ std::string config,target;
+ double lat=0,lon=0;
+ uint64_t seq=0;
+ bool allowed=false,valid_config=false,game_ready=false;
+ bool matches(const std::string &fort)const{return target.empty()||target==fort;}
+};
+Permission permission(const char *placement_target=nullptr){
+ Permission p;if(placement_target)p.target=placement_target;
+ auto tr=static_cast<const PgrRuntimeTransportApi*>(pgrazor_runtime_transport_api(1));if(!tr)return p;
  PgrRuntimeTransportSample a{},z{};if(tr->sample(&a)||!a.snapshot_fresh||a.fault)return p;
  char text[kMaxConfig+1]{};uint32_t len=0;int active=0,ready=0,map=0,has=0;
  if(tr->get_string(8,text,sizeof(text),&len)||len>kMaxConfig||!parse(text,len,p.settings))return p;p.config.assign(text,len);
  tr->get_bool(3,&active);tr->get_bool(16,&ready);tr->get_bool(38,&map);
  bool coords=tr->get_double(0,&p.lat,&has)==0&&has;has=0;coords=(tr->get_double(1,&p.lon,&has)==0&&has)&&coords;
  if(tr->sample(&z)||!z.snapshot_fresh||z.snapshot_seq!=a.snapshot_seq)return p;p.seq=a.snapshot_seq;p.valid_config=true;
- p.game_ready=pgr_automation_map_ready(active&&ready,map!=0);
- p.allowed=p.game_ready&&coords&&(p.settings.deploy||p.settings.feed||p.settings.spin)&&std::isfinite(distance(p.lat,p.lon,p.lat,p.lon));return p;
+ // Auto Gym owns the selected fort. Use the settled game UI even if the
+ // camera visibility sample has gone stale while travelling to it.
+ const int64_t clear_ms=p.target.empty()?-1:pgr_menu_map_clear_ms();
+ p.game_ready=clear_ms>=0?active&&ready&&clear_ms>=350:pgr_automation_map_ready(active&&ready,map!=0);
+ const bool enabled=p.target.empty()?p.settings.deploy||p.settings.feed||p.settings.spin:p.settings.deploy;
+ p.allowed=p.game_ready&&coords&&enabled&&std::isfinite(distance(p.lat,p.lon,p.lat,p.lon));return p;
 }
 void *virtual_call(Root &o,void *m,void **args=nullptr){void *v=fn<void*(*)(void*,void*)>(exp("object_get_virtual_method"))(o.get(),m);require(v,"virtual method");return invoke(v,o.get(),args);}
 Root fort(Root &gym){void *m=fn<void*(*)(void*,void*)>(exp("object_get_virtual_method"))(gym.get(),h(H_VGP_M_FORT));return Root(invoke(m,gym.get()));}
@@ -197,7 +210,7 @@ bool spin_bag_room(){
  int maximum=boxed<int>(invoke(h(H_VGP_M_MAX_ITEMS),player.get()),"System.Int32");
  return total>=0&&maximum>0&&total<maximum;
 }
-Root send(Root &request,const char *out_name,const char *rpc_name,Root &reflection){
+Root send(Root &request,const char *out_name,const char *rpc_name,Root &reflection,const Permission &source){
  Root bag=resolve("Niantic.Holoholo","IItemBag");require(bool(bag),"item bag unavailable");
  Root rpc(field<void*>(bag.get(),PGR_GAME_GYM_RUNTIME_CPP_ERHP_NAME,"Niantic.Holoholo.Rpc.IRpcHandler"));require(bool(rpc),"RPC unavailable");
  void *open=method(klass(rpc.get()),"SendRpc",5);require(fn<bool(*)(void*)>(boot.meta.method_is_generic)(open),"generic RPC");
@@ -207,7 +220,8 @@ Root send(Root &request,const char *out_name,const char *rpc_name,Root &reflecti
  for(int i=0;i<2;i++){Root t=type_object(ks[i]);void **slot=reinterpret_cast<void**>(static_cast<char*>(types.get())+32+i*8);fn<void(*)(void*,void**,void*)>(exp("gc_wbarrier_set_field"))(types.get(),slot,t.get());}
  void *args[]={types.get()};reflection=Root(call(reflected.get(),"MakeGenericMethod",1,args));
  void *closed=fn<void*(*)(void*)>(exp("method_get_from_reflection"))(reflection.get());require(closed&&fn<bool(*)(void*)>(boot.meta.method_is_inflated)(closed),"closed RPC");
- auto p=permission();require_unsent(p.allowed,"map readiness changed");
+ const char *target=source.target.empty()?nullptr:source.target.c_str();
+ auto p=permission(target);require_unsent(p.allowed&&p.matches(pending.id),"map readiness or target changed");
  require_unsent(p.config==pending.config,"settings changed");
  require_unsent(gym_valid(pending.gym,p,nullptr,nullptr,!strcmp(rpc_name,"GymDeploy"),!strcmp(rpc_name,"FortSearch")),"gym eligibility changed");
  // Deployment and disc spin retain their typed RPC paths. Feeding uses the item-bag service.
@@ -218,12 +232,19 @@ Root send(Root &request,const char *out_name,const char *rpc_name,Root &reflecti
  }
  if(!strcmp(rpc_name,"FortSearch"))require(p.settings.spin&&spin_bag_room(),"spin bag full or disabled");
  put(request.get(),"PlayerLatDegrees","System.Double",p.lat);put(request.get(),"PlayerLngDegrees","System.Double",p.lon);
- auto final_permission=permission();require_unsent(final_permission.allowed,"map readiness changed before request");
+ auto final_permission=permission(target);
+ require_unsent(final_permission.allowed&&final_permission.matches(pending.id),"map readiness or target changed before request");
  require_unsent(final_permission.config==pending.config,"settings changed before request");
  require_unsent(gym_valid(pending.gym,final_permission,nullptr,nullptr,!strcmp(rpc_name,"GymDeploy"),!strcmp(rpc_name,"FortSearch")),"gym eligibility changed before request");
  int id=literal(cls("Holoholo.Rpc","Method"),rpc_name),zero=0,timeout=10000;void *rpc_args[]={&id,request.get(),&zero,&timeout,&zero};
  if(!strcmp(rpc_name,"FortSearch"))require(history.spin_attempt(pending.id,clock_ms()),"spin already attempted");
- if(!strcmp(rpc_name,"GymDeploy"))reserved[pending.defender]=clock_ms()+1800000;
+ if(!strcmp(rpc_name,"GymDeploy")){
+  const auto now=clock_ms();
+  require_unsent(history.deploy_attempt(pending.id,now),"deployment already attempted");
+  pending.phase=2;pending.since=now;
+  reserved[pending.defender]=now+1800000;
+  note_placed(pending.defender);
+ }
  return Root(invoke(closed,rpc.get(),rpc_args));
 }
 Root request(const char *name){Root r(fn<void*(*)(void*)>(boot.runtime.object_new)(cls("Holoholo.Rpc",name)));require(bool(r),"request allocation");call(r.get(),".ctor");return r;}
@@ -326,7 +347,7 @@ bool prepare_selection(const Settings &settings){
  Root all(call(pending.bag.get(),"get_AllPokemon"));pending.enumerator=Root(virtual_call(all,h(H_INC_M_ENUMERATE)));require(bool(pending.enumerator),"inventory enumerator");pending.phase=4;return true;
 }
 bool snapshot_valid(const Permission &p){
- if(!p.allowed||p.config!=pending.config||!gym_valid(pending.gym,p))return false;
+ if(!p.allowed||!p.matches(pending.id)||p.config!=pending.config||!gym_valid(pending.gym,p))return false;
  Root fresh=fort(pending.gym),reported(field<void*>(pending.details.get(),"PokemonFortProto","Holoholo.Rpc.PokemonFortProto"));
  return fresh&&reported&&string(field<void*>(fresh.get(),"FortId","System.String"))==pending.id&&string(field<void*>(reported.get(),"FortId","System.String"))==pending.id&&field<int>(fresh.get(),"Team","System.Int32")==field<int>(reported.get(),"Team","System.Int32");
 }
@@ -341,8 +362,8 @@ void issue_deploy(uint64_t id,const Permission &p){
  if(choose({d},species,p.settings.fallback)!=id||!snapshot_valid(p))return;
  Root req=request("GymDeployProto");Root fid(fn<void*(*)(const char*)>(boot.runtime.string_new)(pending.id.c_str()));
  putref(req.get(),"FortId","System.String",fid.get());put(req.get(),"PokemonId","System.UInt64",id);put(req.get(),"PlayerLatDegrees","System.Double",p.lat);put(req.get(),"PlayerLngDegrees","System.Double",p.lon);
- if(!history.deploy_attempt(pending.id,clock_ms()))return;pending.phase=2;pending.since=clock_ms();pending.defender=id;note_placed(id);
- pending.promise=send(req,"GymDeployOutProto","GymDeploy",pending.reflection);require(bool(pending.promise),"deployment outcome unknown");event("Deploying defender"+placement_source());
+ pending.defender=id;
+ pending.promise=send(req,"GymDeployOutProto","GymDeploy",pending.reflection,p);require(bool(pending.promise),"deployment outcome unknown");event("Deploying defender"+placement_source());
 }
 // quiet: a placement reason is on show, so reaching the reserves is not announced over it.
 bool issue_feed(const Permission &p,bool quiet=false){
@@ -440,7 +461,7 @@ bool find_open_gym(const Permission &p,uint64_t now,const std::string &skip,Root
  for(size_t i=0;i<n;i++){Root gym(*reinterpret_cast<void**>(static_cast<char*>(gyms.get())+32+i*8));
   if(!gym_valid(gym,p,nullptr,nullptr,true))continue;
   Root f=fort(gym);std::string id=string(field<void*>(f.get(),"FortId","System.String"));
-  if(!won_fort.empty()&&id!=won_fort)continue;
+  if(!p.matches(id)||(!won_fort.empty()&&id!=won_fort))continue;
   if(id.empty()||id==skip||inspected.count(id)||!deploy_first(p.settings,open_slots(gym),history.deploy_allowed(id,now)))continue;
   *out=std::move(gym);*out_id=id;return true;
  }
@@ -453,7 +474,7 @@ bool observe_feed_stock(int stock,uint64_t now){
  return false;
 }
 void poll(const Permission &p){
- auto now=clock_ms();if(paused||p.config!=pending.config||!p.allowed)pending.canceled=true;
+ auto now=clock_ms();if(paused||p.config!=pending.config||!p.allowed||!p.matches(pending.id))pending.canceled=true;
  // Opening a manual gym screen cancels discovery, not an inventory mutation.
  // Release read-only details immediately; its UI-owned promise may never finish.
  if(pending.phase==1&&(pending.canceled||now-pending.since>15000)){
@@ -542,7 +563,7 @@ void issue_spin(const Permission &p){
  put(req.get(),"FortLatDegrees","System.Double",field<double>(f.get(),"Latitude","System.Double"));
  put(req.get(),"FortLngDegrees","System.Double",field<double>(f.get(),"Longitude","System.Double"));
  pending.phase=6;pending.since=clock_ms();
- pending.promise=send(req,"FortSearchOutProto","FortSearch",pending.reflection);
+ pending.promise=send(req,"FortSearchOutProto","FortSearch",pending.reflection,p);
  require(bool(pending.promise),"spin outcome unknown");event("Spinning gym disc",0,0,true);
 }
 // Whether a berry above the reserves is in the bag; read locally, without a server request.
@@ -564,12 +585,14 @@ void discover(const Permission &p){
  size_t n=fn<size_t(*)(void*)>(exp("array_length"))(gyms.get());require(n<=2048,"gym array bound");
  std::string nearest_reason;double nearest=1e30;bool nearby_waiting=false,reserves_held=false;int can_feed=-1;  // -1: not read yet
  for(size_t i=0;i<n;i++){Root gym(*reinterpret_cast<void**>(static_cast<char*>(gyms.get())+32+i*8));std::string why;double meters=1e30;
-  if(!won_fort.empty()){
+  if(!p.target.empty()||!won_fort.empty()){
    if(!gym||klass(gym.get())!=cls("Niantic.Holoholo.Gym","MapGym"))continue;
    Root f=fort(gym);
-   if(!f||string(field<void*>(f.get(),"FortId","System.String"))!=won_fort)continue;
+   if(!f)continue;
+   const auto id=string(field<void*>(f.get(),"FortId","System.String"));
+   if(!p.matches(id)||(!won_fort.empty()&&id!=won_fort))continue;
   }
-  if(won_fort.empty()&&p.settings.spin&&gym_valid(gym,p,nullptr,nullptr,false,true)){
+  if(p.target.empty()&&won_fort.empty()&&p.settings.spin&&gym_valid(gym,p,nullptr,nullptr,false,true)){
    Root sf=fort(gym);std::string sid=string(field<void*>(sf.get(),"FortId","System.String"));
    if(history.spin_allowed(sid,now)){
     if(spin_bag_room()){
@@ -677,18 +700,18 @@ void record_manual_spins(){
  for(;n;--n){__android_log_print(ANDROID_LOG_INFO,"PGRazorGym","Manual gym spin recorded");cooldown("Gym disc spin");manual_log("Spin counted for cooldown");}
 }
 }
-void pgr_gym_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata){
+void pgr_gym_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata,const char *placement_target){
  if(busy||!tid||tid!=uint64_t(gettid())||(owner&&owner!=tid))return;
  struct Guard{Guard(){busy=true;}~Guard(){busy=false;}} guard;
  release_gyms();
  try{
-  auto p=permission();if(remote_hold)p.allowed=false;if(p.valid_config&&!p.settings.deploy&&!p.settings.feed&&!p.settings.spin){paused=false;resume_at=0;}
+  auto p=permission(placement_target);if(remote_hold)p.allowed=false;if(p.valid_config&&!p.settings.deploy&&!p.settings.feed&&!p.settings.spin){paused=false;resume_at=0;}
   if(paused&&resume_at&&clock_ms()>=resume_at){paused=false;resume_at=0;}
   if(!initialized){if(!(p.allowed||p.game_ready)||paused)return;auto api=static_cast<const PgrBootApi*>(pgrazor_runtime_bootstrap_api(1));boot.version=1;boot.size=sizeof(boot);require(api&&api->snapshot(&boot)==0,"runtime bootstrap");md=metadata;require(md,"shared metadata");owner=tid;validate_bindings();initialized=true;}
   require(fn<void*(*)()>(boot.runtime.thread_current)()!=nullptr,"owner not attached");
   if(!spin_hook_tried)install_spin_hook();
   record_manual_spins();
-  if(p.game_ready&&!pending.phase)watch_manual();
+  if(p.target.empty()&&p.game_ready&&!pending.phase)watch_manual();
   if(p.allowed){
    // The account check walks the scene to find the player service: once a second, not every frame.
    static uint64_t account_checked=0;static bool account_ok=false;const uint64_t checked_at=clock_ms();
@@ -700,7 +723,11 @@ void pgr_gym_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata){
    }else if(!account_ok)return;
   }
   if(pending.phase){poll(p);return;}
-  if(paused)return;if(!p.allowed&&remote_hold)return;if(!p.allowed){event(p.settings.deploy||p.settings.feed||p.settings.spin?"Waiting for map readiness":"Off");return;}
+  if(paused)return;if(!p.allowed&&remote_hold)return;if(!p.allowed){
+   if(!p.target.empty())event(p.settings.deploy?"Waiting for map readiness at the selected gym":"Waiting for Auto Gym placement settings");
+   else event(p.settings.deploy||p.settings.feed||p.settings.spin?"Waiting for map readiness":"Off");
+   return;
+  }
   auto now=clock_ms();if(now<next_scan)return;
   if(!pgr_scene_claim())return;  // another scene search already ran this frame: next frame
   next_scan=now+3000;

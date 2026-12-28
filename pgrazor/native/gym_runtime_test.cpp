@@ -210,8 +210,24 @@ int main() {
  test_active=false;assert(!permission().allowed);test_active=true;
  test_coordinates=false;assert(!permission().allowed);test_coordinates=true;
  map_fixture::masked=false;assert(!permission().allowed);
+
+ // Auto Gym uses the settled controls of the selected gym on a visible or masked map.
+ assert(permission("neutral-gym").allowed);
+ assert(permission("neutral-gym").matches("neutral-gym"));
+ assert(!permission("neutral-gym").matches("other-gym"));
+ test_coordinates=false;assert(!permission("neutral-gym").allowed);test_coordinates=true;
+ test_active=false;assert(!permission("neutral-gym").allowed);test_active=true;
+ map_fixture::clear_ms=349;assert(!permission("neutral-gym").allowed);
  test_map = true;
+ assert(!permission("neutral-gym").allowed); // A recent camera sample can outlive the map screen.
  assert(permission().allowed);
+ map_fixture::clear_ms=350;assert(permission("friendly-gym").allowed);
+ map_fixture::clear_ms=-1;assert(permission("friendly-gym").allowed); // Older bindings still use the camera.
+ test_map=false;assert(!permission("friendly-gym").allowed);test_map=true;
+ auto wrong_fort=test_setup(1);
+ wrong_fort.target="other-gym";
+ poll(wrong_fort);
+ test_cleared(0,1);
  // A selection miss is local to this roster. It never consumes a deployment attempt.
  auto check_miss=[](bool tag_found,bool fallback,std::vector<Defender> candidates,const char *reason){
   auto p=test_setup(4);pending.promise.reset();p.settings.feed=false;inspected.clear();

@@ -757,6 +757,7 @@ public final class AutomationManagerMultiAccountTest {
             assertTrue(!AutomationManager.active(), "the walk stays paused after teleport");
             assertEq(1, saved.getInt("index", -1), "teleport holds the second slot");
             rotationTick();
+            Cooldown.remaining = 60_000L;
             assertTrue(AutomationManagerMultiAccount.resumeCurrentVisit(), "Resume continues the current account");
             SystemClock.now += 1000L;
             settleMap();
@@ -767,6 +768,8 @@ public final class AutomationManagerMultiAccountTest {
             assertEq(0.001, Control.engine.latitude, "the resumed route starts at the teleported latitude");
             assertEq(0.001, Control.engine.longitude, "the resumed route starts at the teleported longitude");
             assertTrue(AutomationManager.liveAction().contains("1/5 spun"), "Resume restores walk progress");
+            assertTrue(AutomationManager.cooldownPaused(), "the plan still pauses catching and spinning during cooldown");
+            Cooldown.remaining = 0;
 
             Control.teleportByUser(0.002, 0.002);
             rotationTick();
@@ -790,6 +793,7 @@ public final class AutomationManagerMultiAccountTest {
             AccountSwitcher.runPrefs = null;
             setRuntimeFlag("loaded", false);
             mapShown.setBoolean(null, oldMapShown);
+            Cooldown.remaining = 0;
         }
     }
 

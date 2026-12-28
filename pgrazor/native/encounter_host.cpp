@@ -2957,6 +2957,10 @@ static int api_tick(uint64_t proven_tid) {
   // Keep Today/defender readings fresh while another controller owns the map.
   const bool gym_only=pgr_auto_gym_tick(os_tid,&g_md,!raid_block&&!rocket_block&&!max_only);
   PGR_LAP(lap,"auto_gym");
+  if(gym_only){
+    if(const char *fort=pgr_auto_gym_deploy_target())pgr_gym_tick(os_tid,&g_md,fort);
+    PGR_LAP(lap,"gym_deploy");
+  }
   // Stamp Rally owns the map only while it stamps a point; between points the map is free (Java keeps
   // VGP+ off for a teleporting rally).
   const bool stamp_block=!raid_block&&!rocket_block&&!max_only&&!gym_only&&pgr_stamp_rally_tick(os_tid,&g_md);
@@ -3047,10 +3051,6 @@ static int api_tick(uint64_t proven_tid) {
   PGR_LAP(lap,"gym");
     pgr_evolution_tick(os_tid, &g_md);
   PGR_LAP(lap,"evolution");
-  }else if(gym_only&&pgr_auto_gym_deploy_window()){
-    // Auto Gym waits on the map while Gym automation places its defender.
-    pgr_gym_tick(os_tid, &g_md);
-  PGR_LAP(lap,"gym");
   }
   // Evolve-first catches queued by Auto Rocket are worked through between its battles.
   if(!raid_block&&(!rocket_block||pgr_auto_rocket_between_battles())&&

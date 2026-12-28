@@ -15,6 +15,5 @@ void pgr_auto_gym_stop(uint64_t tid);
 bool pgr_auto_gym_between_battles();
 // True while a walking session is between gyms and VGP+ may catch and spin; it closes on arrival.
 bool pgr_auto_gym_vgp_window();
-// True while a session waits on the map for Gym automation to place a defender: the host must keep
-// ticking gym_runtime.cpp then.
-bool pgr_auto_gym_deploy_window();
+// The fort selected for placement, or nullptr outside the deployment window. Borrowed on Unity's thread.
+const char *pgr_auto_gym_deploy_target();
