@@ -26,6 +26,7 @@ final class AccountProfiles {
     private static volatile boolean supportKnown, storageMissingNoted;
     private static volatile long generation;
     private static long restartGeneration = -1;
+    private static String rotationSwitchTarget;
     private static volatile String message = "Waiting for game account";
     private static final AccountCommandState commands = new AccountCommandState();
     private static String observed = "";
@@ -286,7 +287,11 @@ final class AccountProfiles {
         io.execute(()->{try{flush();main.post(()->restart(true));}catch(IOException error){logoutFailed();}});
     });}
     static void switchTo(Activity activity,String id) {
+        switchTo(activity,id,null);
+    }
+    static void switchTo(Activity activity,String id,String requester) {
         if(!canSwitch())return;
+        rotationSwitchTarget=AutomationManagerMultiAccount.OWNER.equals(requester)?id:null;
         final int amoledMode=Control.powerMode();
         final boolean pureBlack=Control.pureBlackAod();
         switching=true;verified=false;generation++;diag("account-command","switch requested");
@@ -313,6 +318,7 @@ final class AccountProfiles {
         if(store==null||!available||verified||switching||restarting||deleting||id==null||id.equals(startupId)||store.get(id)==null)return;
         // Only a profile that has never been tied to a trainer: a verified one's saved sign-in is never replaced this way.
         if(!PtcImport.leavable(store,startupId))return;
+        rotationSwitchTarget=null;
         final int amoledMode=Control.powerMode();
         final boolean pureBlack=Control.pureBlackAod();
         switching=true;generation++;message="Switching account...";diag("account-command","leaving an unverified imported account");
@@ -331,6 +337,7 @@ final class AccountProfiles {
         diag("account-command","restarting to retry an imported account's sign-in");restart();
     }
     static void logoutFailed(){main.post(()->{
+        rotationSwitchTarget=null;
         commands.clear(); observed="";
         io.execute(()->{
             try{if(store!=null)store.cancelPending();AodArchive.prepareSwitch(null,0,false);main.post(()->{
@@ -443,7 +450,9 @@ final class AccountProfiles {
             fail("Account saved. Close and reopen the game to finish switching.");return;
         }
         diag("account-command","restarting app to apply account change");
-        if(!AccountRestartActivity.launch(activity,switchSession)){
+        String handoff=switchSession?AutomationManagerMultiAccount.prepareAccountHandoff(rotationSwitchTarget):null;
+        rotationSwitchTarget=null;
+        if(!AccountRestartActivity.launch(activity,switchSession,handoff)){
             restarting=false;fail("Account saved. Close and reopen the game to finish switching.");
         }
     }

@@ -25,7 +25,7 @@ import java.util.Properties;
  * first profile in the selected list at the end or on fatal failure.
  *
  * <p>All run state and a bounded structured lifecycle debug log are persisted in device-wide
- * preferences ({@value #PREFS}) so progress survives every account-switch restart. No passwords,
+ * preferences ({@value #PREFS}) so progress survives rotation-owned account handoffs. No passwords,
  * tokens, or raw game IDs are ever stored or logged.
  */
 public final class AutomationManagerMultiAccount {
@@ -94,6 +94,9 @@ public final class AutomationManagerMultiAccount {
     private static final Object LOCK = new Object();
     private static final long TICK_MS = 1000L;
     private static final long PLAY_CHECKPOINT_MS = 5_000L;
+    static final String EXTRA_HANDOFF = "dev.pgrazor.AM_ROTATION_HANDOFF";
+    private static final String KEY_HANDOFF = "accountHandoff";
+    private static final String PHASE_STOPPED_CHECKPOINT = "stopped_at_checkpoint";
 
     // Persisted run state (device-wide).
     private static boolean loaded;
@@ -125,6 +128,7 @@ public final class AutomationManagerMultiAccount {
     private static String[] turnOutcomes = new String[0];
 
     // Transient per-process state.
+    private static boolean launchChecked;
     private static int bootCount;
     private static long lastTick;
     private static long readyAt;
@@ -144,7 +148,6 @@ public final class AutomationManagerMultiAccount {
         if (loaded) return;
         SharedPreferences p = prefs();
         if (p == null) return;
-        running = p.getBoolean("running", false);
         phase = p.getString("phase", PHASE_IDLE);
         homeId = p.getString("homeId", "");
         planSnapshot = p.getString("planSnapshot", "");
@@ -184,9 +187,52 @@ public final class AutomationManagerMultiAccount {
         for (String line : p.getString("events", "").split("\n")) {
             if (!line.isEmpty()) events.add(line);
         }
-        if (order.isEmpty()) running = false;
         loaded = true;
-        busyFlag = running;
+    }
+
+    /** The first host activity supplies a one-use token only on a rotation-requested switch. */
+    static void onProcessLaunch(String handoff) {
+        synchronized (LOCK) {
+            if (launchChecked) return;
+            SharedPreferences p = prefs();
+            if (p == null) return;
+            load();
+            launchChecked = true;
+            String expected = p.getString(KEY_HANDOFF, "");
+            boolean consumed = expected.isEmpty() || p.edit().remove(KEY_HANDOFF).commit();
+            if (!p.getBoolean("running", false)) return;
+            String current = AccountSwitcher.current();
+            if (consumed && !order.isEmpty() && !expected.isEmpty() && expected.equals(handoff)
+                    && current.equals(switchDestination())) {
+                // The normal switching tick still waits for the game to verify the account.
+                running = true;
+                busyFlag = true;
+                return;
+            }
+            boolean savedVisit = (PHASE_RUNNING.equals(phase) || resumingVisit() || PHASE_INTERRUPTED.equals(phase))
+                && index >= 0 && index < order.size() && current.equals(order.get(index))
+                && AutomationWalkCheckpoint.load(true) != null;
+            phase = savedVisit ? PHASE_STOPPED_CHECKPOINT : PHASE_IDLE;
+            lastMessage = "Stopped · app reopened";
+            recordEvent(EV_STOP, index, order.size(), "App reopened · waiting for Play");
+            save();
+        }
+    }
+
+    /** Called at the actual account restart, after the outgoing saved-session request completed. */
+    static String prepareAccountHandoff(String target) {
+        synchronized (LOCK) {
+            if (!running || target == null || target.isEmpty() || !target.equals(switchDestination())) return null;
+            SharedPreferences p = prefs();
+            if (p == null) return null;
+            String token = java.util.UUID.randomUUID().toString();
+            return p.edit().putString(KEY_HANDOFF, token).commit() ? token : null;
+        }
+    }
+
+    private static String switchDestination() {
+        if (PHASE_RETURNING.equals(phase)) return homeId;
+        return PHASE_SWITCHING.equals(phase) && index >= 0 && index < order.size() ? order.get(index) : "";
     }
 
     private static void save() {
@@ -218,6 +264,7 @@ public final class AutomationManagerMultiAccount {
             .putString("results", String.join("\n", results))
             .putString("events", String.join("\n", events))
             .putBoolean("hasTurnProgress", true);
+        if (!running) edit.remove(KEY_HANDOFF);
         for (int slot = 0; slot < order.size(); slot++) {
             edit.putInt("completedTurns." + slot, completedTurns[slot]);
             edit.putString("turnOutcome." + slot, turnOutcomes[slot]);
@@ -478,6 +525,21 @@ public final class AutomationManagerMultiAccount {
             load();
             if (!running || !PHASE_INTERRUPTED.equals(phase) || index < 0 || index >= order.size()
                     || !order.get(index).equals(AccountSwitcher.current())) return false;
+            enter(PHASE_RESUMING_WALK, "Resuming " + profileLabel(order.get(index)) + " at current location");
+            save();
+            return true;
+        }
+    }
+
+    /** Explicit Play can restore a cold-stopped rotation at its saved activity. */
+    static boolean resumeStoppedVisit() {
+        synchronized (LOCK) {
+            load();
+            if (running || !PHASE_STOPPED_CHECKPOINT.equals(phase) || !enabled()
+                    || !AccountProfiles.globalLocation() || !AccountSwitcher.ready()
+                    || index < 0 || index >= order.size() || !verifiedCurrent(order.get(index))
+                    || AutomationWalkCheckpoint.load(true) == null) return false;
+            running = true;
             enter(PHASE_RESUMING_WALK, "Resuming " + profileLabel(order.get(index)) + " at current location");
             save();
             return true;

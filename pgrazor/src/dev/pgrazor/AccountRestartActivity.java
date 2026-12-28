@@ -62,13 +62,19 @@ public final class AccountRestartActivity extends Activity {
      * caller can fall back to asking the user to reopen the game.
      */
     public static boolean launch(Activity activity, boolean switchSession) {
+        return launch(activity, switchSession, null);
+    }
+
+    static boolean launch(Activity activity, boolean switchSession, String handoff) {
         if (activity == null) return false;
-        if (PgAssets.rooted()) return RootedRestart.restart(activity, switchSession);
+        if (PgAssets.rooted()) return RootedRestart.restart(activity, switchSession, handoff);
         try {
-            activity.startActivity(new Intent(activity, AccountRestartActivity.class)
+            Intent restart = new Intent(activity, AccountRestartActivity.class)
                     .putExtra(EXTRA_SOURCE_PID, Process.myPid())
                     .putExtra("switchSession", switchSession)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (handoff != null) restart.putExtra(AutomationManagerMultiAccount.EXTRA_HANDOFF, handoff);
+            activity.startActivity(restart);
             return true;
         } catch (RuntimeException error) {
             return false;
@@ -159,6 +165,8 @@ public final class AccountRestartActivity extends Activity {
             Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
             if (launch == null) throw new IllegalStateException("No launcher activity for this package.");
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            String handoff = getIntent().getStringExtra(AutomationManagerMultiAccount.EXTRA_HANDOFF);
+            if (handoff != null) launch.putExtra(AutomationManagerMultiAccount.EXTRA_HANDOFF, handoff);
             startActivity(launch);
             launched = true;
             finish();
@@ -181,7 +189,7 @@ public final class AccountRestartActivity extends Activity {
                 back.setOnClickListener(v->{
                     if(processing)return;processing=true;
                     new Thread(()->{
-                        try{AccountSessions.cancelSwitch(getApplicationContext());handler.post(()->{processing=false;sessionApplied=true;if(!isDestroyed())launchGame();});}
+                        try{AccountSessions.cancelSwitch(getApplicationContext());handler.post(()->{processing=false;sessionApplied=true;getIntent().removeExtra(AutomationManagerMultiAccount.EXTRA_HANDOFF);if(!isDestroyed())launchGame();});}
                         catch(Exception error){handler.post(()->{processing=false;if(!isDestroyed())status.setText("Couldn't restore the previous account. Saved sessions have been kept.");});}
                     },"pgrazor-session-return").start();
                 });layout.addView(back);

@@ -115,11 +115,13 @@ final class AccountSwitcher {
         }
         main.post(() -> {
             Activity activity = Control.accountActivity();
+            String requester;
             synchronized (LOCK) {
                 if (!id.equals(target)) return; // Cancelled or replaced after posting.
+                requester = owner;
             }
             if (MultiAccount.running(MultiAccount.Kind.RAID) && (MultiAccount.raidPaused() || Control.catchScreenVisible())) return;
-            if (activity != null && AccountProfiles.canSwitch()) AccountProfiles.switchTo(activity, id);
+            if (activity != null && AccountProfiles.canSwitch()) AccountProfiles.switchTo(activity, id, requester);
         });
     }
 

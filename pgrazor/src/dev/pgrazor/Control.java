@@ -1837,6 +1837,9 @@ public final class Control {
         if (activity.isFinishing() || activity.isDestroyed()) return;
         if (pad != null && pad.activity == activity) return;
         if (pad != null) detachPad();
+        android.content.Intent launch = activity.getIntent();
+        AutomationManagerMultiAccount.onProcessLaunch(launch == null ? null
+            : launch.getStringExtra(AutomationManagerMultiAccount.EXTRA_HANDOFF));
         foreground = true;
         if (AutomationManager.hasPausedWalk()) checkLease();
         restoreRuntime("foreground");
@@ -2317,6 +2320,14 @@ public final class Control {
                     if(savedPlan!=null)fresh.setProperty(AutomationManagerPlan.KEY,savedPlan);
                     String savedCatalog=p.getProperty("itemCatalog");
                     if(savedCatalog!=null)fresh.setProperty("itemCatalog",savedCatalog);
+                    for (String key : new String[]{AutomationManagerPreferences.KEY_WALK_SPEED_KMH,
+                            AutomationManagerPreferences.KEY_RANDOMIZE_WALK_SPEED,
+                            AutomationManagerPreferences.KEY_WALK_SPEED_RANDOM_MIN_KMH,
+                            AutomationManagerPreferences.KEY_WALK_SPEED_RANDOM_MAX_KMH,
+                            AutomationManagerPreferences.KEY_WALK_SPEED_INTERVAL_S}) {
+                        String savedValue = p.getProperty(key);
+                        if (savedValue != null) fresh.setProperty(key, savedValue);
+                    }
                     p=fresh;
                     migratedDefaults=true;
                 }

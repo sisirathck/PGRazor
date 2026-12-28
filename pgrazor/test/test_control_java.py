@@ -117,9 +117,18 @@ public class SharedPreferences {
   public boolean commit(){apply();return true;}
  }
 }''',
+    'android/content/Intent.java': '''package android.content;
+public class Intent {
+ private final java.util.Map<String,String> extras=new java.util.HashMap<>();
+ public Intent putExtra(String key,String value){extras.put(key,value);return this;}
+ public String getStringExtra(String key){return extras.get(key);}
+}''',
     'android/app/Activity.java': '''package android.app;
 public class Activity extends android.content.Context {
  public boolean finishing, destroyed;
+ private android.content.Intent intent=new android.content.Intent();
+ public android.content.Intent getIntent(){return intent;}
+ public void setIntent(android.content.Intent value){intent=value;}
  public boolean isFinishing(){return finishing;} public boolean isDestroyed(){return destroyed;}
  public void runOnUiThread(Runnable r){r.run();}
  public void onBackPressed(){}
@@ -547,6 +556,12 @@ class ControlJavaTests(unittest.TestCase):
             tested = subprocess.run([str(runtime), '-cp', str(classes), 'dev.pgrazor.AutomationManagerMultiAccountTest'],
                                     capture_output=True, text=True, timeout=15)
             self.assertEqual(tested.returncode, 0, tested.stdout + tested.stderr)
+            for scenario in ('outgoing', 'cold-launch', 'cold-visit', 'cold-return', 'wrong-profile',
+                             'verified-handoff', 'verified-return'):
+                with self.subTest(am_lifecycle=scenario):
+                    tested = subprocess.run([str(runtime), '-cp', str(classes), 'dev.pgrazor.AutomationManagerMultiAccountTest',
+                                             scenario, str(work)], capture_output=True, text=True, timeout=15)
+                    self.assertEqual(tested.returncode, 0, tested.stdout + tested.stderr)
             tested = subprocess.run([str(runtime), '-cp', str(classes), 'dev.pgrazor.ControlIdleWalkingTest'], capture_output=True, text=True, timeout=15)
             self.assertEqual(tested.returncode, 0, tested.stdout + tested.stderr)
             tested = subprocess.run([str(runtime), '-cp', str(classes), 'dev.pgrazor.MotionLoopTest'], capture_output=True, text=True, timeout=15)

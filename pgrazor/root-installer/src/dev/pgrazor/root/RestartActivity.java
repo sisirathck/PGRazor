@@ -9,6 +9,7 @@ import android.widget.TextView;
 
 /** Foreground handoff for a game-requested cold restart. Performs no root or account operations. */
 public final class RestartActivity extends Activity {
+    private static final String EXTRA_AM_HANDOFF = "dev.pgrazor.AM_ROTATION_HANDOFF";
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean scheduled;
     private final Runnable reopen = () -> {
@@ -16,6 +17,8 @@ public final class RestartActivity extends Activity {
         Intent launch = getPackageManager().getLaunchIntentForPackage(InstallerConfig.GAME_PACKAGE);
         if (launch != null) {
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            String handoff = getIntent().getStringExtra(EXTRA_AM_HANDOFF);
+            if (handoff != null) launch.putExtra(EXTRA_AM_HANDOFF, handoff);
             try { startActivity(launch); finish(); return; } catch (RuntimeException ignored) {}
         }
         TextView text = new TextView(this);

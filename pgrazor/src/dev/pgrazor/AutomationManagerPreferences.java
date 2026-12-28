@@ -22,12 +22,12 @@ public final class AutomationManagerPreferences {
     public static final int AUTO_AREA_RANDOM_MIN_M = 15;
     public static final int WALK_SPEED_MIN_KMH = 0;
     public static final int WALK_SPEED_MAX_KMH = 30;
-    public static final int WALK_SPEED_DEFAULT_KMH = 10;
-    public static final int WALK_SPEED_RANDOM_MIN_DEFAULT_KMH = 7;
-    public static final int WALK_SPEED_RANDOM_MAX_DEFAULT_KMH = 12;
+    public static final int WALK_SPEED_DEFAULT_KMH = 8;
+    public static final int WALK_SPEED_RANDOM_MIN_DEFAULT_KMH = 6;
+    public static final int WALK_SPEED_RANDOM_MAX_DEFAULT_KMH = 9;
     public static final int WALK_SPEED_INTERVAL_MIN_S = 10;
     public static final int WALK_SPEED_INTERVAL_MAX_S = 600;
-    public static final int WALK_SPEED_INTERVAL_DEFAULT_S = 40;
+    public static final int WALK_SPEED_INTERVAL_DEFAULT_S = 27;
     public static final int AUTO_WALK_POI_MIN = 1;
     public static final int AUTO_WALK_POI_MAX = AutoWalkPlanner.MAX_STOPS;
     public static final int AUTO_WALK_POI_DEFAULT = 150;

@@ -62,9 +62,12 @@ static void deleteProfile(android.content.Context c,AccountProfileStore s,String
 static String appliedTarget(){return "";} static void clearApplied(){} static void discardWrong(String id,String label){}
 static String takeNotice(){return "";} static void toast(android.app.Activity a,String t){}}''',
     'dev/pgrazor/PtcImport.java': 'package dev.pgrazor; class PtcImport {static void startup(android.app.Application a,AccountProfileStore s){} static boolean imported(String id){return false;} static boolean leavable(AccountProfileStore s,String id){return false;} static void forgetDeleted(String id){}}',
+    'dev/pgrazor/AutomationManagerMultiAccount.java': '''package dev.pgrazor; class AutomationManagerMultiAccount {
+static final String OWNER="am-multi";
+static String prepareAccountHandoff(String target){return "next".equals(target)?"handoff":null;}}''',
     'dev/pgrazor/AccountRestartActivity.java': '''package dev.pgrazor; class AccountRestartActivity {
-static int launches; static boolean result=true,lastSwitch;
-static boolean launch(android.app.Activity a,boolean s){launches++;lastSwitch=s;return result;}}''',
+static int launches; static boolean result=true,lastSwitch; static String token;
+static boolean launch(android.app.Activity a,boolean s,String handoff){launches++;lastSwitch=s;token=handoff;return result;}}''',
     'dev/pgrazor/RestartLifecycleTest.java': '''package dev.pgrazor;
 import android.os.Handler; import android.app.Activity; import java.lang.reflect.*;
 public class RestartLifecycleTest {
@@ -75,7 +78,7 @@ static void reset()throws Exception{field("initialized",true);field("verified",f
 public static void main(String[] args)throws Exception{
 reset();restart(true);require(!AccountProfiles.allowed()&&AccountRestartActivity.launches==0&&Handler.queue.size()==1);
 restart(false);require(Handler.queue.size()==1); // duplicate request cannot replace session intent
-Control.activity=new Activity();Handler.next();require(AccountRestartActivity.launches==1&&AccountRestartActivity.lastSwitch&&Handler.queue.isEmpty());
+Control.activity=new Activity();Handler.next();require(AccountRestartActivity.launches==1&&AccountRestartActivity.lastSwitch&&Handler.queue.isEmpty()&&AccountRestartActivity.token==null);
 require(!AccountProfiles.allowed()); // only the fresh process may verify the new namespace
 reset();restart(false);for(int i=0;i<20;i++)Handler.next();
 require(Handler.queue.isEmpty()&&AccountRestartActivity.launches==0&&AccountProfiles.status().contains("Close and reopen"));
@@ -108,6 +111,19 @@ try{
     io.submit(()->{}).get(2,java.util.concurrent.TimeUnit.SECONDS);
     require(Control.viewMode==0&&!Control.black);
     require("next".equals(AodArchive.destination)&&AodArchive.viewMode==2&&AodArchive.black);
+    Handler.next(); // Issue the saved-session command on the main thread.
+    Control.activity=new Activity();
+    AccountProfiles.sessionSaved();Handler.queue.removeLast().run();
+    io.submit(()->{}).get(2,java.util.concurrent.TimeUnit.SECONDS);
+    Handler.queue.removeLast().run();
+    require(AccountRestartActivity.lastSwitch&&AccountRestartActivity.token==null);
+    field("restarting",false);field("switching",false);field("verified",true);Handler.queue.clear();
+    AccountProfiles.switchTo(Control.activity,"next",AutomationManagerMultiAccount.OWNER);
+    io.submit(()->{}).get(2,java.util.concurrent.TimeUnit.SECONDS);
+    Handler.next();AccountProfiles.sessionSaved();Handler.queue.removeLast().run();
+    io.submit(()->{}).get(2,java.util.concurrent.TimeUnit.SECONDS);
+    Handler.queue.removeLast().run();
+    require(AccountRestartActivity.lastSwitch&&"handoff".equals(AccountRestartActivity.token));
 }finally{io.shutdown();}
 System.out.println("PASS account restart lifecycle: resume gap, duplicate request, timeout, destroyed activity, unavailable helper, immediate handoff");
 }}

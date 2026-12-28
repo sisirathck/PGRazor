@@ -252,8 +252,7 @@ public final class AutomationManagerMultiAccountTest {
             .putInt("playMinutesPerAccountRun", 45)
             .putLong("savedPlayElapsed", elapsedMs)
             .commit();
-        setRuntimeFlag("loaded", false);
-        AutomationManagerMultiAccount.reset();
+        reloadRun();
         return saved;
     }
 
@@ -287,7 +286,7 @@ public final class AutomationManagerMultiAccountTest {
             .putString("results", "Z: skipped (cooldown)\nB: Plan complete · 3 cycles\n"
                 + "A: failed: cleanup error\nZ: " + AutomationManager.PLAY_TIME_COMPLETE)
             .commit();
-        setRuntimeFlag("loaded", false);
+        reloadRun();
         try {
             List<AodSessionSnapshots.RotationRow> rows = AutomationManagerMultiAccount.snapshotRows("acct-B");
             assertEq(3, rows.size(), "all frozen slots are shown without stats");
@@ -304,7 +303,7 @@ public final class AutomationManagerMultiAccountTest {
             assertTrue(!rows.get(2).hasSnapshot, "upcoming slot does not invent statistics");
         } finally {
             AccountSwitcher.runPrefs = null;
-            setRuntimeFlag("loaded", false);
+            reloadRun();
         }
     }
 
@@ -330,7 +329,8 @@ public final class AutomationManagerMultiAccountTest {
             AutomationManager.recordSpin();
             AutomationManager.recordSpin();
             AutomationManager.tickPlan(false);
-            assertEq(1, AutomationManager.currentActivity(), "the Gym step starts after Auto-walk completes");
+            assertEq(1, AutomationManager.currentActivity(), "the plan reaches Gym after Auto-walk completes");
+            AutomationManager.tickPlan(false); // Resolve the team check before starting Gym.
             assertTrue(AutoGym.running() && AutoGym.startedWith.maintainFiveDefenders && !AutoGym.startedWith.walk,
                 "the Gym step keeps the defender goal and defaults to teleport");
         } finally {
@@ -460,16 +460,14 @@ public final class AutomationManagerMultiAccountTest {
             assertEq(0, saved.getInt("consecutiveFailures", -1), "successful play clears the failure streak");
             assertTrue(saved.getString("events", "").contains(AutomationManagerMultiAccount.EV_PLAY_TIME_DONE),
                 "timed completion has a distinct switch-log entry");
-            setRuntimeFlag("loaded", false);
-            AutomationManagerMultiAccount.reset();
+            reloadRun();
             AutomationManagerMultiAccount.tick();
             assertEq(1, AutomationManagerMultiAccount.snapshotRows(AccountSwitcher.current()).get(0).completedTurns,
                 "the completed turn survives process reload without being counted again");
 
             saved = loadRunningAccount(0L);
             saved.edit().putInt("maxMinutesPerAccountRun", 60).commit();
-            setRuntimeFlag("loaded", false);
-            AutomationManagerMultiAccount.reset();
+            reloadRun();
             setRuntimeFlag("startedHere", true);
             assertTrue(AutomationManager.startManagedSnapshot(plan, null, 45 * 60_000L), "second managed plan starts");
             SystemClock.now += 61 * 60_000L;
@@ -485,8 +483,7 @@ public final class AutomationManagerMultiAccountTest {
                 "watchdog stop is not a completed turn");
 
             saved = loadRunningAccount(46 * 60_000L);
-            setRuntimeFlag("loaded", false);
-            AutomationManagerMultiAccount.reset();
+            reloadRun();
             AutomationManagerMultiAccount.tick();
             assertEq(0, saved.getInt("index", -1), "restart keeps the same slot until the game is ready");
             assertEq(AutomationManagerMultiAccount.PHASE_RESUMING, saved.getString("phase", ""),
@@ -511,8 +508,7 @@ public final class AutomationManagerMultiAccountTest {
                 .putInt("rotationCycle", 2)
                 .putString("results", "Account: Plan complete · 1 cycle\nNext: skipped (cooldown)").commit();
             // Reload after writing the frozen plan, as a new process would.
-            setRuntimeFlag("loaded", false);
-            AutomationManagerMultiAccount.reset();
+            reloadRun();
             AutomationManagerMultiAccount.tick();
             SystemClock.now += 1000L;
             settleMap();
@@ -598,8 +594,7 @@ public final class AutomationManagerMultiAccountTest {
             AutomationManager.stop();
             SystemClock.now += 90 * 60_000L;
             AodSessionSnapshots.updateOutcome("acct-next", "Running"); // Model a process exit with an unfinished visit.
-            setRuntimeFlag("loaded", false);
-            AutomationManagerMultiAccount.reset();
+            reloadRun();
             Control.renewLease();
             AutomationManagerMultiAccount.tick();
             assertEq(12 * 60_000L, AutomationManagerMultiAccount.playElapsedMs("acct-next"),
@@ -624,8 +619,7 @@ public final class AutomationManagerMultiAccountTest {
 
             saved = loadRunningAccount(1000L);
             saved.edit().putInt("playMinutesPerAccountRun", 0).commit();
-            setRuntimeFlag("loaded", false);
-            AutomationManagerMultiAccount.reset();
+            reloadRun();
             AutomationManagerMultiAccount.tick();
             assertTrue(saved.getString("results", "").contains("interrupted"), "untimed restart still advances as interrupted");
         } finally {
@@ -648,8 +642,14 @@ public final class AutomationManagerMultiAccountTest {
         return saved;
     }
 
-    private static void reloadRun() throws Exception {
+    // Install a runner fixture in this process. Cold starts use Control's lifecycle entry point below.
+    static void reloadRun() throws ReflectiveOperationException {
         setRuntimeFlag("loaded", false);
+        setRuntimeFlag("launchChecked", true);
+        SharedPreferences saved = AccountSwitcher.runPrefs;
+        boolean active = saved != null && saved.getBoolean("running", false);
+        setRuntimeFlag("running", active);
+        setRuntimeFlag("busyFlag", active);
         AutomationManagerMultiAccount.reset();
     }
 
@@ -753,7 +753,7 @@ public final class AutomationManagerMultiAccountTest {
             AccountSwitcher.ready = false;
             AccountSwitcher.profiles.clear();
             AccountSwitcher.runPrefs = null;
-            setRuntimeFlag("loaded", false);
+            reloadRun();
         }
     }
 
@@ -827,13 +827,134 @@ public final class AutomationManagerMultiAccountTest {
             AccountSwitcher.profiles.clear();
             AccountSwitcher.ready = false;
             AccountSwitcher.runPrefs = null;
-            setRuntimeFlag("loaded", false);
+            reloadRun();
             mapShown.setBoolean(null, oldMapShown);
             Cooldown.remaining = 0;
         }
     }
 
+    private static void testColdLifecycle(String scenario, java.nio.file.Path directory) throws Exception {
+        class App extends Application {
+            ActivityLifecycleCallbacks callbacks;
+            @Override public void registerActivityLifecycleCallbacks(ActivityLifecycleCallbacks c) { callbacks = c; }
+            @Override public java.io.File getFilesDir() { return directory.resolve(scenario).toFile(); }
+        }
+
+        App app = new App();
+        java.nio.file.Files.createDirectories(app.getFilesDir().toPath());
+        AutomationManagerPlan.Step first = AutomationManagerPlan.Step.presetStep("first", AutomationManagerPlan.Kind.BREAK, 60, false, null);
+        AutomationManagerPlan.Step second = AutomationManagerPlan.Step.presetStep("second", AutomationManagerPlan.Kind.BREAK, 60, false, null);
+        Properties plan = new Properties();
+        AutomationManagerPlan.write(plan, List.of(first, second));
+        plan.setProperty("defaultProfileVersion", String.valueOf(Control.DEFAULT_PROFILE_VERSION));
+        plan.setProperty(AutomationManagerPreferences.KEY_PLAN_CYCLES, "1");
+        Properties profile = new Properties();
+        profile.putAll(plan);
+        profile.setProperty(AutomationManagerPreferences.KEY_AUTO_RESUME, "true");
+        profile.setProperty(AutomationManagerPreferences.KEY_RESUME_PENDING, "true");
+        profile.setProperty(AutomationManagerPreferences.KEY_RESUME_PRESET_MODE, "true");
+        profile.setProperty(AutomationManagerPreferences.KEY_RESUME_CURSOR, "1");
+        try (java.io.OutputStream out = java.nio.file.Files.newOutputStream(app.getFilesDir().toPath()
+                .resolve("pgrazor-settings-v1.properties"))) {
+            profile.store(out, null);
+        }
+
+        SharedPreferences run = new SharedPreferences();
+        AccountSwitcher.runPrefs = run;
+        AccountSwitcher.ready = true;
+        AccountSwitcher.accept = true;
+        AccountSwitcher.profiles.put("acct-next", new AccountProfileStore.Profile("acct-next", "Next", null, 0L));
+        run.edit().putBoolean("enabled", true).putString("selectedIds", "acct-next,default").commit();
+        Activity game = new Activity();
+        java.nio.file.Path tokenFile = directory.resolve("handoff.txt");
+        boolean outgoing = scenario.equals("outgoing");
+        boolean verifiedHandoff = scenario.equals("verified-handoff");
+        boolean verifiedReturn = scenario.equals("verified-return");
+        boolean savedVisit = scenario.equals("cold-visit");
+        if (!outgoing) {
+            String token = java.nio.file.Files.readString(tokenFile);
+            String phase = savedVisit ? AutomationManagerMultiAccount.PHASE_RUNNING
+                : scenario.equals("cold-return") || verifiedReturn ? AutomationManagerMultiAccount.PHASE_RETURNING
+                : AutomationManagerMultiAccount.PHASE_SWITCHING;
+            run.edit().putBoolean("running", true).putString("phase", phase)
+                .putLong("phaseWall", System.currentTimeMillis())
+                .putString("homeId", "acct-next").putString("order", "acct-next,default")
+                .putString("planSnapshot", AutomationManagerMultiAccount.writeProperties(plan))
+                .putString("accountHandoff", token).commit();
+            if (!scenario.equals("wrong-profile")) AccountProfiles.profile = "acct-next";
+            if (verifiedHandoff || verifiedReturn || scenario.equals("wrong-profile")) {
+                game.getIntent().putExtra(AutomationManagerMultiAccount.EXTRA_HANDOFF, token);
+            }
+            if (savedVisit) AutomationWalkCheckpoint.saveActivity(second, 1, 1);
+            AccountProfiles.confirmed = !verifiedHandoff && !verifiedReturn;
+        }
+
+        Control.begin(app);
+        assertTrue(!AutomationManagerMultiAccount.running(), "Bootstrap has not started the persisted rotation");
+        app.callbacks.onActivityResumed(game);
+        Control.connect();
+        android.os.Handler.drain();
+        Control.engine.enabled = true;
+        Control.configureQuickSummary(true);
+        Control.setQuickSummaryReady(true, "Ready");
+        Control.setItemReady(true, "Ready");
+        Control.event("joystick-menu", SystemClock.now + "|1");
+
+        if (outgoing) {
+            AutomationManagerMultiAccount.start();
+            rotationTick();
+            assertEq("acct-next", AccountSwitcher.requested, "The active rotation requests its target");
+            assertEq(null, AutomationManagerMultiAccount.prepareAccountHandoff("default"), "Wrong destination gets no handoff");
+            String token = AutomationManagerMultiAccount.prepareAccountHandoff("acct-next");
+            assertTrue(token != null && !token.isEmpty(), "The outgoing rotation persists its handoff token");
+            java.nio.file.Files.writeString(tokenFile, token);
+            return;
+        }
+
+        assertEq("", run.getString("accountHandoff", ""), "The first launch consumes or invalidates the handoff");
+        rotationTick();
+        assertTrue(!AutomationManager.active(), "The plan cannot start before a verified handoff or Play");
+        assertEq("", AccountSwitcher.requested, "The process cannot issue a new switch on startup");
+        if (verifiedHandoff) {
+            assertEq(AutomationManagerMultiAccount.PHASE_SWITCHING, run.getString("phase", ""), "Profile selection alone is insufficient");
+            AccountProfiles.confirmed = true;
+            rotationTick();
+            assertTrue(!AutomationManager.active(), "Verified sign-in still waits for the map to settle");
+            rotationTick();
+            settleMap();
+            assertTrue(AutomationManager.hasManagedVisit(), "Verified incoming profile automatically starts its visit: "
+                + AutomationManagerMultiAccount.status());
+            assertEq(0, AutomationManager.currentActivity(), "The new visit starts from its own first activity");
+        } else if (verifiedReturn) {
+            assertTrue(AutomationManagerMultiAccount.running(), "The rotation waits for verification on its return");
+            AccountProfiles.confirmed = true;
+            rotationTick();
+            assertTrue(!AutomationManagerMultiAccount.running() && !AutomationManager.active(),
+                "A verified return finishes the rotation without another visit");
+        } else {
+            assertTrue(!AutomationManagerMultiAccount.running() && !run.getBoolean("running", true), "A cold launch stays stopped");
+            rotationTick();
+            assertTrue(!AutomationManager.active(), "A later settled tick still waits for Play");
+            assertTrue(AutomationManager.autoResume() && AutomationManager.resumePending(), "Standalone settings and checkpoint remain available");
+            if (savedVisit) {
+                assertTrue(AutomationManagerMultiAccount.resumeStoppedVisit(), "Play restores the saved rotation visit");
+                rotationTick();
+                settleMap();
+                assertTrue(AutomationManager.hasManagedVisit(), "The explicit resume runs under the rotation: "
+                    + AutomationManagerMultiAccount.status());
+            } else {
+                assertTrue(AutomationManager.resumePlan(null), "Play restores the standalone checkpoint");
+            }
+            assertEq(1, AutomationManager.currentActivity(), "Explicit Play resumes the saved step");
+        }
+        System.out.println("PASS AM cold lifecycle: " + scenario);
+    }
+
     public static void main(String[] args) throws Exception {
+        if (args.length > 0) {
+            testColdLifecycle(args[0], java.nio.file.Path.of(args[1]));
+            return;
+        }
         testHappyPathReturnsToFirst();
         testSwitchFailureAndTimeoutSkipAndReturn();
         testCooldownWaitVsSkip();

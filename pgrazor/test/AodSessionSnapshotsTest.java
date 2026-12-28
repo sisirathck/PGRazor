@@ -35,7 +35,7 @@ public final class AodSessionSnapshotsTest {
         AccountSwitcher.runPrefs = prefs;
         prefs.edit().putBoolean("running", true).putString("order", "first,next")
             .putString("phase", AutomationManagerMultiAccount.PHASE_RUNNING).commit();
-        AutomationManagerMultiAccount.status();
+        AutomationManagerMultiAccountTest.reloadRun();
 
         AccountProfiles.profile = "first";
         AccountProfiles.trainerLevel = 18;

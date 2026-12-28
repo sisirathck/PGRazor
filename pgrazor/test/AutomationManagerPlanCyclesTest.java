@@ -194,6 +194,7 @@ public final class AutomationManagerPlanCyclesTest {
         scheduledConsumablesReleaseRequestsOnSkip();
         scheduledIncenseTimesOutAndKeepsTheSessionMoving();
         randomizedAttemptRadiusRespectsConfiguredMax();
+        freshWalkingDefaults();
         amFloatingBarAndAutoResumePreferencesAndLifecycle();
         prioritizeCatchWhenBagFullAndReserves();
         requireBoostsForCatchAndClaimGating();
@@ -1005,6 +1006,7 @@ public final class AutomationManagerPlanCyclesTest {
             AutomationManager.endPlanForResume(AutomationManager.WALK_INTERRUPTED);
             check(AutomationManager.resumePending() && AutomationManager.autoResumePending(),
                 "same-process walk interruption keeps transient auto-resume armed");
+            SystemClock.now += 2500L; // Let the automatic resume retry interval elapse.
             check(AutomationManager.maybeAutoResume(null) && AutomationManager.active()
                     && AutomationManager.currentActivity() == 1,
                 "same-process walk interruption resumes at its saved activity");
@@ -1067,6 +1069,35 @@ public final class AutomationManagerPlanCyclesTest {
             AutomationManager.stop();
             AutomationManager.replaceActivities(List.of());
         }
+    }
+
+    private static void verifyWalkingDefaults(AutomationManagerPreferences p) {
+        check(p.savedWalkSpeedKmh() == 8 && p.randomizeWalkSpeed() && p.walkSpeedRandomMinKmh() == 6
+                && p.walkSpeedRandomMaxKmh() == 9 && p.walkSpeedIntervalS() == 27,
+            "Fresh walking defaults are 8 km/h with 6–9 km/h randomization every 27 seconds");
+    }
+
+    private static void freshWalkingDefaults() {
+        AutomationManagerPreferences p = new AutomationManagerPreferences();
+        verifyWalkingDefaults(p);
+        Properties olderProfile = new Properties();
+        p.read(olderProfile);
+        verifyWalkingDefaults(p);
+        p.setWalkSpeedKmh(10);
+        p.setRandomizeWalkSpeed(false);
+        p.setWalkSpeedRandomMinKmh(7);
+        p.setWalkSpeedRandomMaxKmh(12);
+        p.setWalkSpeedIntervalS(40);
+        p.write(olderProfile);
+        p.read(null);
+        verifyWalkingDefaults(p);
+        p.setActive(true);
+        p.activity = new AutomationManagerPlan.Step("speed-override", 0, 3, false, -1, -1, 12);
+        check(p.resolveWalkSpeedKmh() == 12, "An activity's explicit speed takes precedence over randomization");
+        p.read(olderProfile);
+        check(p.savedWalkSpeedKmh() == 10 && !p.randomizeWalkSpeed() && p.walkSpeedRandomMinKmh() == 7
+                && p.walkSpeedRandomMaxKmh() == 12 && p.walkSpeedIntervalS() == 40,
+            "Explicit values are preserved, including the former default numbers");
     }
 
     private static void prioritizeCatchWhenBagFullAndReserves() {

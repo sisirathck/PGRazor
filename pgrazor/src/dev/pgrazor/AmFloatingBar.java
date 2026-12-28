@@ -504,13 +504,10 @@ final class AmFloatingBar extends LinearLayout {
         } else if (AutomationManagerMultiAccount.awaitingResume()) {
             AutomationManagerMultiAccount.resumeCurrentVisit();
         } else if (!AutomationManagerMultiAccount.running()
+                && !AutomationManagerDialog.resumeSavedActivity()
                 && !AutomationManagerDialog.startMultiAccountIfEnabled(activity)) {
             Control.leaseMapPoi();
-            if (AutomationManager.resumePending()) {
-                AutomationManager.resumePlan(ManagerPois.current().points);
-            } else {
-                AutomationManager.setPresetEnabled(true, ManagerPois.current().points);
-            }
+            AutomationManager.setPresetEnabled(true, ManagerPois.current().points);
         }
         onRefresh.run();
     }

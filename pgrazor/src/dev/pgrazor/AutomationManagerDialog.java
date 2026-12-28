@@ -37,6 +37,14 @@ import java.util.List;
 public final class AutomationManagerDialog {
     private AutomationManagerDialog() {}
 
+    static boolean resumeSavedActivity() {
+        if (AutomationManagerMultiAccount.resumeStoppedVisit()) return true;
+        if (!AutomationManager.resumePending()) return false;
+        Control.leaseMapPoi();
+        AutomationManager.resumePlan(ManagerPois.current().points);
+        return true;
+    }
+
     /** Handles a start request whenever Multi-Account mode is enabled. */
     static boolean startMultiAccountIfEnabled(Context ui) {
         if (!AutomationManagerMultiAccount.enabled()) return false;
@@ -2602,15 +2610,11 @@ public final class AutomationManagerDialog {
                 return;
             }
             boolean checked = !AutomationManager.active();
-            if (checked && startMultiAccountIfEnabled(ui)) {
+            if (checked && (resumeSavedActivity() || startMultiAccountIfEnabled(ui))) {
                 update.run();
                 return;
             }
-            if (checked && AutomationManager.resumePending()) {
-                AutomationManager.resumePlan(ManagerPois.current().points);
-            } else {
-                AutomationManager.setPresetEnabled(checked, checked ? ManagerPois.current().points : null);
-            }
+            AutomationManager.setPresetEnabled(checked, checked ? ManagerPois.current().points : null);
             update.run();
         });
         if (rules.multiAccount.headerToggle != null) {

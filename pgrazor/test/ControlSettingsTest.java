@@ -12,6 +12,14 @@ public final class ControlSettingsTest {
         if(args[0].equals("save")) {
             if(!Control.skipCutscenes()||AutomationManager.savedAutoAreaCatchRadiusM()!=50||
                 AutomationManager.savedAutoAreaSpinRadiusM()!=50)throw new AssertionError("Cutscene and area defaults");
+            if (AutomationManager.savedWalkSpeedKmh() != 8 || !AutomationManager.randomizeWalkSpeed()
+                    || AutomationManager.walkSpeedRandomMinKmh() != 6 || AutomationManager.walkSpeedRandomMaxKmh() != 9
+                    || AutomationManager.walkSpeedIntervalS() != 27) throw new AssertionError("Fresh profile walking defaults");
+            AutomationManager.setWalkSpeedKmh(10);
+            AutomationManager.setRandomizeWalkSpeed(false);
+            AutomationManager.setWalkSpeedRandomMaxKmh(12);
+            AutomationManager.setWalkSpeedRandomMinKmh(7);
+            AutomationManager.setWalkSpeedIntervalS(40);
             Control.setSkipCutscenes(false);
             Control.setGiftOptions(3);
             Control.setGiftStickers(true);
@@ -45,6 +53,9 @@ public final class ControlSettingsTest {
             Control.setVgpStatusOverlay(false);
             Control.setQuickBallReady(false,"Loading"); Control.setQuickSummaryReady(false,"Loading");
         }
+        if (AutomationManager.savedWalkSpeedKmh() != 10 || AutomationManager.randomizeWalkSpeed()
+                || AutomationManager.walkSpeedRandomMinKmh() != 7 || AutomationManager.walkSpeedRandomMaxKmh() != 12
+                || AutomationManager.walkSpeedIntervalS() != 40) throw new AssertionError("Saved walking choices lost");
         if(!Control.itemTransferEnabled()||!Control.itemRules().equals("1:100;101:0;")||!Control.itemLimits().equals("1:100;101:0;2:250;")||!Control.itemCatalog().contains("Poke Ball"))throw new AssertionError("Item limits not persisted");
         if(!Control.idleWalking()||Control.engine.idleWalkingActive())throw new AssertionError("Idle preference persistence without active motion");
         if(!Control.spawnBooster()||Control.spawnAllowed())throw new AssertionError("Spawn persistence/readiness");
