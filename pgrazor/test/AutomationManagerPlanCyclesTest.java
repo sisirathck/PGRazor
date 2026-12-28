@@ -947,7 +947,7 @@ public final class AutomationManagerPlanCyclesTest {
             teamRestored.read(teamProps);
             check(teamRestored.autoTeamMode() == TrainerTeam.Mode.RANDOM, "Invalid auto team mode falls back to RANDOM");
 
-            // Manual resume via setPresetEnabled(true) resumes at saved cursor instead of step 1
+            // A saved checkpoint on cold launch requires Play and resumes at its saved cursor.
             AutomationManager.setAutoResume(true);
             AutomationManager.setPresetEnabled(true, null);
             AutomationManager.skipActivity();
@@ -955,6 +955,14 @@ public final class AutomationManagerPlanCyclesTest {
             check(AutomationManager.active() && AutomationManager.currentActivity() == 1, "Moved to second activity before manual resume");
             AutomationManager.onConnectionLost();
             check(AutomationManager.resumePending(), "Resume snapshot pending after disconnect");
+            Properties checkpoint = new Properties();
+            AutomationManager.write(checkpoint);
+            AutomationManager.read(checkpoint);
+            check(AutomationManager.autoResume() && AutomationManager.resumePending(),
+                "Cold launch loads the saved auto-resume setting and checkpoint");
+            check(!AutomationManager.autoResumePending() && !AutomationManager.maybeAutoResume(null)
+                    && !AutomationManager.active(),
+                "Cold launch must wait for Play even with a saved task and Auto-resume enabled");
             AutomationManager.setPresetEnabled(true, null);
             check(AutomationManager.active() && AutomationManager.currentActivity() == 1,
                 "setPresetEnabled(true) resumes at saved cursor instead of restarting from step 1");

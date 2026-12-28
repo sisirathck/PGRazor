@@ -425,6 +425,7 @@ final class AmFloatingBar extends LinearLayout {
         // Dynamic live text updates
         String cycleLabel = AutomationManager.liveCycleLabel();
         String resumeStep = pendingResume ? AutomationManager.resumeStepLabel() : "";
+        boolean automaticResume = pendingResume && AutomationManager.autoResumePending();
         String badge = paused ? "PAUSED"
             : pendingResume ? "RESUME"
             : multiRunning && !active ? "RUN"
@@ -434,7 +435,7 @@ final class AmFloatingBar extends LinearLayout {
             : active ? AutomationManager.liveActivityDetail()
             : pendingResume ? (!resumeStep.isEmpty()
                 ? resumeStep
-                : (AutomationManager.autoResume()
+                : (automaticResume
                     ? "Waiting to resume previous task…"
                     : "Interrupted · tap play to resume"))
             : AutomationManager.liveAction();
@@ -444,7 +445,7 @@ final class AmFloatingBar extends LinearLayout {
         String catchInfo = active ? catchDetail(paused) : "";
 
         setTextIfChanged(headerTitle, pendingResume
-            ? (AutomationManager.autoResume() ? "Auto-resume" : "Resume ready")
+            ? (automaticResume ? "Auto-resume" : "Resume ready")
             : "Activity Manager");
         setTextIfChanged(cyclePill, badge);
         setTextIfChanged(statusDetail, detail);

@@ -607,8 +607,7 @@ public final class Pad {
             int wanted=Control.vgpOptionsSetting()&Control.VGP_LANES,running=Control.vgpEnabled()?Control.vgpRunningLanes():0;
             setDescriptionIfChanged(vgpToggle,"Autopilot "+(Control.vgpEnabled()?"on":"off")+" ("+vgpModeLabel(wanted&3)+"); tap to turn "+(Control.vgpEnabled()?"off":"on")+", long press to cycle mode. "+Control.vgpStatus()+powerSpotsDescription());
             int look=(Control.vgpEnabled()?1:0)|(Theme.dark()?2:0)|(wanted<<2)|(running<<6);if(look!=vgpToggleLook){vgpToggleLook=look;vgpToggle.wanted=wanted;vgpToggle.running=running;vgpToggle.invalidate();}}
-        if (AutomationManager.autoResume() && AutomationManager.resumePending()
-                && !AutomationManager.active() && Control.connected()) {
+        if (AutomationManager.autoResumePending() && !AutomationManager.active() && Control.connected()) {
             AutomationManager.maybeAutoResume(ManagerPois.current().points);
         }
         if (amToggle != null) amToggle.sync(!gameCovered && AutomationManager.showActionButton()

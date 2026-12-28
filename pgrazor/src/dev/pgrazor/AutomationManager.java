@@ -110,6 +110,7 @@ public final class AutomationManager {
     private static final int BEGINNER_RESTOCK_TARGET = 20;
     static final String BEGINNER_LEVEL_COMPLETE = "Beginner level cutoff reached";
     private static long lastAutoResumeAttemptAt;
+    private static volatile boolean autoResumeArmed;
 
     private static volatile long pausedAt;
     private static volatile boolean pausedByBackground;
@@ -421,6 +422,7 @@ public final class AutomationManager {
         finishedDashboard = null;
         lastResult = "";
         lastAutoResumeAttemptAt = 0;
+        autoResumeArmed = false;
         prefs.read(p);
         autoTag.read(p);
         plan = AutomationManagerPlan.read(p);
@@ -2047,6 +2049,8 @@ public final class AutomationManager {
 
     private static void setActive(boolean on, boolean actionPreset, String result, boolean preserveResume) {
         if (prefs.active() == on) return;
+        boolean resumeInThisProcess = !on && preserveResume && !hasManagedVisit();
+        autoResumeArmed = false;
         if (!on && preserveResume) {
             checkpointWalk(true);
             if (cursor >= 0) {
@@ -2187,6 +2191,9 @@ public final class AutomationManager {
             }
             restoreManagedSnapshot();
         }
+        // A saved checkpoint can auto-resume only after an in-process interruption.
+        // Multi-Account has its own start and recovery path.
+        autoResumeArmed = resumeInThisProcess && prefs.resumePending();
         Control.event("automation-manager", on
             ? "ON; autoAreaCatch=" + prefs.savedAutoAreaCatchRadiusM() + " m; autoAreaSpin=" + prefs.savedAutoAreaSpinRadiusM() + " m; walkSpeed=" + prefs.resolveWalkSpeedKmh() + " km/h"
             : "OFF; temporary overrides released");
@@ -2331,6 +2338,10 @@ public final class AutomationManager {
 
     public static boolean resumePending() { return prefs.resumePending(); }
 
+    static boolean autoResumePending() {
+        return autoResumeArmed && prefs.autoResume() && prefs.resumePending();
+    }
+
     public static boolean amBarExpanded() { return prefs.amBarExpanded(); }
 
     public static synchronized void setAmBarExpanded(boolean expanded) {
@@ -2429,7 +2440,7 @@ public final class AutomationManager {
     }
 
     private static boolean resumeFromSnapshot(double[][] poiPoints, boolean automatic) {
-        if (automatic && (!prefs.autoResume() || AutomationManagerMultiAccount.running())) return false;
+        if (automatic && (!autoResumePending() || AutomationManagerMultiAccount.running())) return false;
         if (!prefs.resumePending() || prefs.active()) return false;
         if (EzDailies.running()) return false;
         long now = android.os.SystemClock.elapsedRealtime();
@@ -2753,7 +2764,10 @@ public final class AutomationManager {
         if (prefs.active()) applyCurrentWalkSpeed();
     }
 
-    public static void resetRuntime() { setActive(false); }
+    public static synchronized void resetRuntime() {
+        autoResumeArmed = false;
+        setActive(false);
+    }
 
     /** Saved global manager default (0..50 m; 0 means Off). */
     public static int savedAutoAreaCatchRadiusM() { return prefs.savedAutoAreaCatchRadiusM(); }

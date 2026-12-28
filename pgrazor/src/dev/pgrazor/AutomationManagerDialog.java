@@ -915,7 +915,7 @@ public final class AutomationManagerDialog {
         container.addView(autoResume);
 
         final TextView resumeHint = new TextView(ui);
-        resumeHint.setText("Automatically resumes the active AM task after connection loss, unexpected stop, or app restart. Manual Stop clears the saved task.");
+        resumeHint.setText("Automatically resumes an interrupted AM task while the app stays open. After reopening the app, tap Play to resume a saved task.");
         resumeHint.setTextSize(11f);
         resumeHint.setPadding(Theme.dp(ui, 8), 0, Theme.dp(ui, 6), Theme.dp(ui, 6));
         resumeHint.setLineSpacing(Theme.dp(ui, 1.5f), 1.05f);
