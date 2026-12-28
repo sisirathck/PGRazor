@@ -91,7 +91,7 @@ final class AutomationManagerPlan {
         ROCKET("auto_rocket", "Auto Rocket", "Number of battles", 3, 999),
         RAID("auto_raid", "Auto Raid", "Number of raids", 1, 300),
         MAX("auto_max", "Auto Max", "Number of battles", 3, 999),
-        GYM("auto_gym", "Auto Gym", "Number of gyms", 10, 1000),
+        GYM("auto_gym", "Auto Gym", "Number of gyms", 3, 1000),
         ROUTE("route_map", "Route Map", "Number of Routes", 1, 50),
         GIFTS("gifts", "Send & Open Gifts", "", 1, 1),
         RESEARCH("research", "Research", "", 1, 1),

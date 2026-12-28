@@ -438,6 +438,7 @@ bool find_open_gym(const Permission &p,uint64_t now,const std::string &skip,Root
  for(size_t i=0;i<n;i++){Root gym(*reinterpret_cast<void**>(static_cast<char*>(gyms.get())+32+i*8));
   if(!gym_valid(gym,p,nullptr,nullptr,true))continue;
   Root f=fort(gym);std::string id=string(field<void*>(f.get(),"FortId","System.String"));
+  if(!won_fort.empty()&&id!=won_fort)continue;
   if(id.empty()||id==skip||inspected.count(id)||!deploy_first(p.settings,open_slots(gym),history.deploy_allowed(id,now)))continue;
   *out=std::move(gym);*out_id=id;return true;
  }
@@ -561,7 +562,12 @@ void discover(const Permission &p){
  size_t n=fn<size_t(*)(void*)>(exp("array_length"))(gyms.get());require(n<=2048,"gym array bound");
  std::string nearest_reason;double nearest=1e30;bool nearby_waiting=false,reserves_held=false;int can_feed=-1;  // -1: not read yet
  for(size_t i=0;i<n;i++){Root gym(*reinterpret_cast<void**>(static_cast<char*>(gyms.get())+32+i*8));std::string why;double meters=1e30;
-  if(p.settings.spin&&gym_valid(gym,p,nullptr,nullptr,false,true)){
+  if(!won_fort.empty()){
+   if(!gym||klass(gym.get())!=cls("Niantic.Holoholo.Gym","MapGym"))continue;
+   Root f=fort(gym);
+   if(!f||string(field<void*>(f.get(),"FortId","System.String"))!=won_fort)continue;
+  }
+  if(won_fort.empty()&&p.settings.spin&&gym_valid(gym,p,nullptr,nullptr,false,true)){
    Root sf=fort(gym);std::string sid=string(field<void*>(sf.get(),"FortId","System.String"));
    if(history.spin_allowed(sid,now)){
     if(spin_bag_room()){
@@ -704,7 +710,10 @@ void pgr_gym_stop(uint64_t tid){if(initialized&&tid==owner&&tid==uint64_t(gettid
 void pgr_gym_remote_hold(bool hold){remote_hold=hold;}
 void pgr_gym_remote_status(const std::string &message,int dust,bool feeding){remote_active_until=feeding?clock_ms()+5000:0;event(message,0,dust);}
 void pgr_gym_allow_neutral(bool allow){allow_neutral=allow;if(!allow)won_fort.clear();}
-void pgr_gym_battle_won(const char *fort_id){won_fort=fort_id?fort_id:"";}
+void pgr_gym_battle_won(const char *fort_id){
+ won_fort=fort_id?fort_id:"";
+ if(!won_fort.empty()){inspected.erase(won_fort);next_scan=0;}
+}
 PgrGymDeployNote pgr_gym_last_deploy(){return deploy_note;}
 pgr_gym::History *pgr_gym_remote_history(const std::string &player){
  if(player.empty()||pending.phase)return nullptr;

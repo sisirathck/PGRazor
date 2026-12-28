@@ -236,5 +236,19 @@ int main(){
  session.command.deploy=false;assert(!deploy_possible());
  finish("done","Done");
  assert(session.completed_rounds==0&&session.activity_completed_rounds==0);
+
+ // Even at the win limit, finish the just-won gym's placement before ending the run.
+ session.active=true;
+ session.command.token=8;
+ session.command.deploy=true;
+ session.command.max_gyms=1;
+ session.target=b;
+ assert(!deploy_possible());  // The earlier defender inventory scan is unavailable.
+ after_clear(now+40,true);
+ assert(session.active&&session.stage==Stage::Deploy&&session.tally.defeated==1);
+ reported={"A",1,now+41};step_deploy(Permission{},now+41);
+ assert(session.active&&session.stage==Stage::Deploy&&session.tally.deployed==0);
+ reported={"B",1,now+42};step_deploy(Permission{},now+42);
+ assert(!session.active&&finished_token==8);
  std::puts("PASS Auto Gym: battle recovery, round totals and defender placement");
 }

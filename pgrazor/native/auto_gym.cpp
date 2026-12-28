@@ -279,7 +279,12 @@ void next(int64_t now,const std::string &why){
  if(!session.selected.empty()){finish("done",why);return;}
  switch(end_rule(session.command,session.tally)){
   case End::Losses:finish("error","Lost "+std::to_string(kMaxLossesInRow)+" battles in a row");return;
-  case End::Done:finish("done","Finished: "+gyms_text(session.tally.defeated)+" defeated");return;
+  case End::Done:
+   if(session.command.deploy)
+    finish("done","Finished: "+gyms_text(session.tally.defeated)+" defeated, "+
+           std::to_string(session.tally.deployed)+" defenders placed. "+why);
+   else finish("done","Finished: "+gyms_text(session.tally.defeated)+" defeated");
+   return;
   default:break;
  }
  if(session.stop_requested){finish("stopped","Stopped after "+gyms_text(session.tally.defeated));return;}
@@ -656,7 +661,7 @@ void raid_took(int64_t now,int64_t raid_end){
 void after_clear(int64_t now,bool ours){
  if(ours){on_defeated(session.tally);diag("defeated",session.target.fort_id);}
  session.won=ours;pgr_gym_battle_won(ours?session.target.fort_id.c_str():"");
- if(deploy_possible()){
+ if(deploy_possible()||(ours&&session.command.deploy)){
   session.deploy_from=now;session.deploy_started=0;enter(Stage::Deploy,now);
   status("deploying",ours?"Gym defeated; placing a defender":"Placing a defender");return;
  }
