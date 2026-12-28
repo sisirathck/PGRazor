@@ -740,6 +740,7 @@ public final class AutomationManagerMultiAccountTest {
                 AutomationManagerPlan.Kind.WALK, 0, 5, 2, -1, 0, 30, -1, -1, -1, 0);
             Properties plan = new Properties();
             AutomationManagerPlan.write(plan, List.of(walk));
+            plan.setProperty(AutomationManagerPreferences.KEY_AUTO_RESUME, "true");
             saved.edit().putInt("playMinutesPerAccountRun", 0)
                 .putString("planSnapshot", AutomationManagerMultiAccount.writeProperties(plan)).commit();
             reloadRun();
@@ -752,6 +753,8 @@ public final class AutomationManagerMultiAccountTest {
             AutomationManager.togglePause();
             assertTrue(AutomationManager.pauseRequested(), "Pause holds the current walk");
             Control.teleportByUser(0.001, 0.001);
+            assertTrue(!AutomationManager.autoResumePending(),
+                "explicit teleport keeps the saved checkpoint manual even with Auto-resume enabled");
             rotationTick();
             assertTrue(AutomationManagerMultiAccount.awaitingResume(), "teleport leaves the visit waiting for Resume");
             assertTrue(!AutomationManager.active(), "the walk stays paused after teleport");

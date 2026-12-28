@@ -735,14 +735,18 @@ public final class AutomationManager {
     static final String WALK_INTERRUPTED = "Walk interrupted";
 
     static synchronized void interruptWalkForTeleport() {
-        if (active() && managerStartedWalk) endPlanForResume(WALK_INTERRUPTED);
+        if (active() && managerStartedWalk) {
+            endPlanForResume(WALK_INTERRUPTED);
+            // A user teleport is an explicit interruption; keep the checkpoint for Play,
+            // but don't treat it like a transient runtime failure.
+            autoResumeArmed = false;
+        }
     }
 
-    private static void endPlanForResume(String result) {
+    static void endPlanForResume(String result) {
         endedWithCleanupFailure = false;
         lastResult = result;
         setActive(false, false, result, true);
-        autoResumeArmed = false;
     }
 
     static synchronized String lastResult() { return lastResult; }

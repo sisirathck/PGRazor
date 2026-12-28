@@ -962,6 +962,13 @@ public final class AutomationManagerPlanCyclesTest {
             check(resumed && AutomationManager.active() && AutomationManager.currentActivity() == 1,
                 "Auto-resume restarts at the interrupted second activity");
 
+            AutomationManager.endPlanForResume(AutomationManager.WALK_INTERRUPTED);
+            check(AutomationManager.resumePending() && AutomationManager.autoResumePending(),
+                "same-process walk interruption keeps transient auto-resume armed");
+            check(AutomationManager.maybeAutoResume(null) && AutomationManager.active()
+                    && AutomationManager.currentActivity() == 1,
+                "same-process walk interruption resumes at its saved activity");
+
             AutomationManager.setPresetEnabled(false, null);
             check(!AutomationManager.active() && !AutomationManager.resumePending(),
                 "Manual stop clears pending auto-resume snapshot");
