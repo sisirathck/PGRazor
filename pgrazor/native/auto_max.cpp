@@ -195,7 +195,10 @@ Permission read_permission(){
  if(tr->get_string(12,raw,sizeof(raw),&n)||n>=sizeof(raw))return p;
  if(tr->get_bool(3,&fg)||tr->get_bool(16,&item)||tr->get_bool(38,&vis)||tr->get_bool(41,&paused)||tr->get_double(0,&lat,&hl)||tr->get_double(1,&lon,&ho))return p;
  if(tr->sample(&z)||!z.snapshot_fresh||z.fault||a.snapshot_seq!=z.snapshot_seq)return p;
- p.coherent=true;p.foreground=fg==1;p.item_ready=item==1;p.map_visible=vis==1;p.map_ready=p.item_ready&&p.map_visible;p.paused=paused==1;
+ p.coherent=true;p.foreground=fg==1;p.item_ready=item==1;p.map_visible=vis==1;p.paused=paused==1;
+ // The camera sample can expire while the game's map controls are still usable.
+ const int64_t clear_ms=pgr_menu_map_clear_ms();
+ p.map_ready=p.foreground&&p.item_ready&&(clear_ms>=0?clear_ms>=350:p.map_visible);
  p.coords=hl==1&&ho==1&&valid_coordinates(lat,lon);p.lat=lat;p.lon=lon;
  if(!n){p.empty=true;return p;}
  p.valid=parse_command(raw,n,p.command);

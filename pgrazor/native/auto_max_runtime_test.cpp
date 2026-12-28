@@ -25,6 +25,8 @@ PgrRuntimeTransportApi transport_api{};
 std::string last_event;
 Object *top=nullptr;
 unsigned roots=0,ok_presses=0,tips_presses=0;
+int64_t map_clear_ms=0;
+bool camera_visible=false,foreground=true,item_ready=true;
 
 bool is(void *p,const char *s){return !std::strcmp(static_cast<const char*>(p),s);}
 uintptr_t pin(void *o,int){++roots;return reinterpret_cast<uintptr_t>(o);}
@@ -102,6 +104,24 @@ void setup(){
  };
  metadata.resolve_class=[](const PgrMetaClassQuery *q,PgrMetaClassResult *r){r->klass=q->name;return 0;};
 }
+void check_map_readiness(){
+ transport_api.sample=[](PgrRuntimeTransportSample *out){*out={};out->snapshot_fresh=1;return 0;};
+ transport_api.get_string=[](uint32_t,char*,uint32_t,uint32_t *len){*len=0;return 0;};
+ transport_api.get_double=[](uint32_t id,double *value,int *has){*value=id==0?37.0:-122.0;*has=1;return 0;};
+ transport_api.get_bool=[](uint32_t id,int *value){
+  assert(id==3||id==16||id==38||id==41);
+  *value=id==3?foreground:id==16?item_ready:id==38?camera_visible:false;
+  return 0;
+ };
+ map_clear_ms=349;assert(!read_permission().map_ready);
+ map_clear_ms=350;assert(read_permission().map_ready);
+ foreground=false;assert(!read_permission().map_ready);foreground=true;
+ item_ready=false;assert(!read_permission().map_ready);item_ready=true;
+ camera_visible=true;map_clear_ms=0;assert(!read_permission().map_ready);
+ map_clear_ms=-1;assert(read_permission().map_ready);
+ camera_visible=false;assert(!read_permission().map_ready);
+ map_clear_ms=0;
+}
 void start(Stage s,int64_t now,int max=3){
  session=Session{};
  session.active=true;session.command.token=1;session.command.max_battles=max;
@@ -130,10 +150,11 @@ extern "C" const void *pgrazor_vgp_controller_api(uint32_t){return nullptr;}
 extern "C" const void *pgrazor_vgp_results_api(uint32_t){return nullptr;}
 int pgr_heal_busy(){return 0;}
 void *pgr_menu_open_top_gui(){return top;}
-int64_t pgr_menu_map_clear_ms(){return 0;}
+int64_t pgr_menu_map_clear_ms(){return map_clear_ms;}
 
 int main(){
  setup();
+ check_map_readiness();
  const int64_t started=100000;
  Permission p;
  for(Stage s:{Stage::Lobby,Stage::Leave,Stage::Battle,Stage::Resolve}){
