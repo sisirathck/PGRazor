@@ -12,7 +12,7 @@
 #include "scene_cache.h"
 #include "auto_throw.h"
 #include "auto_boost.h"
-#include "research_policy.h"
+#include "research.h"
 #include "incense_guard.h"
 #include "vgp_controller.h"
 extern int pgrazor_hook(void*,void*,void**);

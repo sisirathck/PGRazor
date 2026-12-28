@@ -108,12 +108,12 @@ void live_catch_record(void*,void*,const char* =nullptr){}
 bool pass_enabled=false,pass_reward=false,lucky_egg=false,star_piece=false;
 int game_launches=0;
 uint64_t go_pass_encounter_id(void* target){return target==&pokemon&&pass_reward?encounter:0;}
-bool go_pass_catch_enabled(){return pass_enabled;}
+bool pgr_research_go_pass_enabled(){return pass_enabled;}
+bool go_pass_boosted(uint64_t){return lucky_egg&&star_piece;}
 bool step_go_pass_summary(){return false;}
 void step_go_pass_modal(uint64_t){}
 bool launch_go_pass_ball(uint64_t,Root& s,Root& i,Root& p,const std::string& owner,uint64_t id){
  assert(s.get()==&state&&i.get()==&interaction&&p.get()==&pokemon&&owner==account&&id==encounter);
- if(!lucky_egg||!star_piece)return false;
  ++game_launches;
  return true;
 }
@@ -179,6 +179,8 @@ int main(){
  lucky_egg=true;tick();assert(game_launches==1&&!attempts&&!completions);
  star_piece=false;tick();assert(game_launches==1); // breakout retry checks buffs again
  star_piece=true;tick();assert(game_launches==2);
+ pass_enabled=false;tick();assert(game_launches==2);
+ pass_enabled=true;
  account="changed";tick();assert(game_launches==2&&manual_throw.blocked);
  reset();pokemon_class="QuestMapPokemon";pass_enabled=pass_reward=lucky_egg=star_piece=true;
  tick();++encounter;tick();assert(game_launches==1&&manual_throw.blocked);
@@ -267,5 +269,5 @@ int main(){
  assert(!premium_for_hand_throw(nullptr,&ball,nullptr,5));
  selected=1;expect_excellent=false;tick();assert(berry_sent==705);tick();tick();assert(attempts==1);
  manual_throw=ManualThrowSession{};assert(roots.empty());
- puts("PASS Auto Throw production controller: reward encounters left manual, toggle, raid exclusion, pending, breakout, success/flee, exhausted supply, timeout/rejection/unknown, lifecycle/account, cooldown, Master Ball, stock, Auto Rocket and Max Battle transfer hand-off and roots, raid premium five Golden Razz then five Razz and unassisted throw, stock/permission/setting fallbacks, berry-effect and normal-encounter pass-through");
+ puts("PASS Auto Throw production controller: GO Pass provenance, live boost gating, account and encounter ownership, consecutive rewards, manual research rewards, toggle, raid exclusion, pending, breakout, success/flee, exhausted supply, timeout/rejection/unknown, lifecycle/account, cooldown, Master Ball, stock, Auto Rocket and Max Battle transfer hand-off and roots, raid premium berry and stock fallbacks");
 }

@@ -16,19 +16,8 @@ uint64_t go_pass_encounter_id(void* pokemon) {
     } catch(const Failure&) { return 0; }
 }
 
-bool go_pass_catch_enabled() {
-    auto tr=transport();
-    if(!tr||!tr->sample||!tr->get_string||!tr->get_bool)return false;
-    PgrRuntimeTransportSample before{},after{};
-    static char raw[pgr_research::kMaxTemplates*(pgr_research::kMaxTemplateBytes+1)+16];
-    uint32_t length=0;
-    int account_ready=0,foreground=0;
-    if(tr->sample(&before)||!before.snapshot_fresh||before.fault||
-       tr->get_bool(3,&foreground)||foreground!=1||tr->get_bool(16,&account_ready)||account_ready!=1||
-       tr->get_string(13,raw,sizeof(raw),&length)||length>=sizeof(raw)||
-       tr->sample(&after)||!after.snapshot_fresh||after.fault||before.snapshot_seq!=after.snapshot_seq)return false;
-    pgr_research::Config config;
-    return pgr_research::parse(raw,length,config)&&(config.story&pgr_research::kStoryOther);
+bool go_pass_boosted(uint64_t tid) {
+    return pgr_auto_boost_both_active(tid,md);
 }
 
 struct GoPassCatch {
@@ -47,6 +36,7 @@ void step_go_pass_modal(uint64_t tid) {
     const int64_t now=clock_ms();
     if(now<go_pass_modal_check)return;
     go_pass_modal_check=now+250;
+    if(!pgr_research_go_pass_enabled())return;
     Root gui(pgr_menu_open_top_gui());
     if(!gui||obj_klass(gui.get())!=resolve_class("Niantic.Holoholo.Quests","EventPassRewardsGuiController")){
         go_pass_modal_pressed.reset();
@@ -76,7 +66,7 @@ void step_go_pass_modal(uint64_t tid) {
            !unbox_val<bool>(call_obj(button.get(),"IsInteractable")))return;
     }
     void* open=require_map_method(obj_klass(gui.get()),preview?"OnOpenEncounterButton":"OnItemRewardsClaimedButton",0,"System.Void");
-    if(pgr_menu_open_top_gui()!=gui.get()||!go_pass_catch_enabled()||!pgr_auto_boost_both_active(tid,md))return;
+    if(pgr_menu_open_top_gui()!=gui.get()||!pgr_research_go_pass_enabled()||!go_pass_boosted(tid))return;
     go_pass_modal_pressed=Root(gui.get());
     go_pass_modal_action=std::move(action);
     invoke_method(open,gui.get());
@@ -202,13 +192,13 @@ bool launch_go_pass_ball(uint64_t tid,Root& state,Root& interaction,Root& pokemo
                call_obj(owned_interaction.get(),"get_Pokeball")==ball.get()&&
                go_pass_encounter_id(owned_pokemon.get())==encounter&&real_read_account_id()==owned_account;
     };
-    if(!current()||!pgr_auto_boost_both_active(tid,md))return false;
+    if(!current())return false;
     struct Vector2 {float x,y;};
     Vector2 start{0.5f,0.18f};
     void* args[]={&start};
     if(!unbox_val<bool>(invoke_method(drag,ball.get(),args)))return false;
     if(!current())return false;
-    if(!go_pass_catch_enabled()||!pgr_auto_boost_both_active(tid,md)){
+    if(!pgr_research_go_pass_enabled()||!go_pass_boosted(tid)){
         invoke_method(release,ball.get());
         return false;
     }
@@ -220,6 +210,7 @@ bool launch_go_pass_ball(uint64_t tid,Root& state,Root& interaction,Root& pokemo
     invoke_method(launch,ball.get(),args);
     if(current()&&unbox_val<bool>(call_obj(owned_interaction.get(),"get_PokeballInPlay")))return true;
     if(current()){
+        go_pass_catch={};
         invoke_method(release,ball.get());
         throw Failure{"GO Pass ball did not enter play"};
     }

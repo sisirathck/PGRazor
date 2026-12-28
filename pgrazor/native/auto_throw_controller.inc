@@ -209,7 +209,7 @@ void step_manual_throw(uint64_t tid,bool raid_owns_game) {
     manual_throw.next_ms=now+250;
     const uint64_t bird=pgr_incense_throw_id(tid);
     const bool ordinary_allowed=permission.config.autothrow||bird||bool(manual_throw.promise);
-    if(!ordinary_allowed&&!go_pass_catch_enabled())return;
+    if(!ordinary_allowed&&!pgr_research_go_pass_enabled())return;
     if(!manual_throw_owner()){
         if(manual_throw.state)throw_block("Encounter or account changed; request ownership lost");
         else throw_wait("Waiting for encounter owner");
@@ -245,7 +245,7 @@ void step_manual_throw(uint64_t tid,bool raid_owns_game) {
             return;
         }
         manual_throw.go_pass_encounter=encounter;
-        if(!go_pass_catch_enabled()||permission.config.cooldown_ms>0)return;
+        if(!pgr_research_go_pass_enabled()||permission.config.cooldown_ms>0||!go_pass_boosted(tid))return;
         if(manual_throw.attempts>=12){throw_block("GO Pass throw limit reached");return;}
         const auto generation=manual_throw_generation;
         if(launch_go_pass_ball(tid,manual_throw.state,manual_throw.interaction,manual_throw.pokemon,

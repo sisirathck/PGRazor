@@ -246,7 +246,6 @@ bool open_waiting_pass_encounter(uint64_t tid){
    if(!player||st.account!=text(call(player.get(),"get_PlayerId"))||
       pgr_menu_settled_map_controls()!=map.get()||!pass_claim_allowed(config(true))||
       !pgr_auto_boost_both_active(tid,md))return false;
-   if(st.pass_encounter_attempted.size()>=kMaxQuests)return false;
    st.pass_encounter_attempted.insert(encounter);
    const bool opened=unbox<bool>(invoke(open,interaction.get(),args));
    status(opened?"encounter":"waiting",opened?"Opening GO Pass reward Pokémon":"GO Pass reward encounter was unavailable");
@@ -1037,6 +1036,9 @@ void pgr_research_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata){
   if(st.enc!=E_IDLE)enc_done(e.where,false);else if(st.snapping)finish_snapshot(false,e.where);else if(st.pending!=pgr_research::NONE)finish(false,e.where);else status("error",e.where);
   st.next_scan=clock_ms()+kRetryMs;
  }catch(...){st.promise.reset();st.pending=pgr_research::NONE;st.snapping=false;st.enc=E_IDLE;st.encounter.reset();st.catch_response.reset();status("error","Research stopped: native failure");st.next_scan=clock_ms()+kRetryMs;}
+}
+bool pgr_research_go_pass_enabled(){
+ return pass_claim_allowed(config(true));
 }
 bool pgr_research_evolve_pending(){
  return owner==uint64_t(gettid())&&st.quests&&st.evolution_scan&&clock_ms()-st.evolution_scan<2*kScanMs&&st.evolutions.needed();
