@@ -105,7 +105,7 @@ public final class ResearchSettings {
         CheckBox claimOther = new CheckBox(ui); claimOther.setText(NewFeatures.label("Auto-claim GO Pass rewards, weekly and other tasks"));
         claimOther.setChecked(preferences.claimOther()); body.addView(claimOther);
         TextView storyHelp = new TextView(ui);
-        storyHelp.setText("Claims finished tasks and pages. Open GO Pass to auto-claim available rank rewards. Research with a reward choice stays manual.");
+        storyHelp.setText("Claims finished tasks and pages. GO Pass rank rewards auto-claim from the map, including AMOLED, while Lucky Egg and Star Piece are both active. Research with a reward choice stays manual.");
         body.addView(storyHelp);
 
         CheckBox doTasks = new CheckBox(ui); doTasks.setText(NewFeatures.label("Complete tasks automatically"));

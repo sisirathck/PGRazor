@@ -1,4 +1,5 @@
 #include "research.h"
+#include "auto_boost.h"
 #include "auto_tag.h"
 #include "scene_cache.h"
 #include "game_bindings.h"
@@ -113,11 +114,15 @@ void event(const std::string &json){auto tr=transport();if(!tr)return;PgrRuntime
 void status(const char *phase,const std::string &message,const std::string &templ=""){
  event("{\"kind\":\"research\",\"phase\":"+quote(phase)+",\"template\":"+quote(templ)+",\"message\":"+quote(message)+"}");}
 // The snapshot config, read between two equal fresh samples. Invalid or stale means no actions.
-pgr_research::Config config(){
+pgr_research::Config config(bool require_playable=false){
  pgr_research::Config c;auto tr=transport();if(!tr)return c;PgrRuntimeTransportSample a{},z{};
  if(tr->sample(&a)||!a.snapshot_fresh||a.fault)return c;
  static char s[pgr_research::kMaxTemplates*(pgr_research::kMaxTemplateBytes+1)+16];uint32_t n=0;
  if(tr->get_string(13,s,sizeof(s),&n)||n>=sizeof(s))return c;
+ if(require_playable){
+  int foreground=0,account_ready=0;
+  if(tr->get_bool(3,&foreground)||!foreground||tr->get_bool(16,&account_ready)||!account_ready)return c;
+ }
  if(tr->sample(&z)||!z.snapshot_fresh||z.fault||a.snapshot_seq!=z.snapshot_seq)return c;
  pgr_research::Config parsed;if(n&&pgr_research::parse(s,n,parsed))c=parsed;return c;
 }
@@ -155,13 +160,16 @@ struct State {
  Root pass_screen;
  std::set<std::string> pass_claims;  // one tap per page on the current presentation
  bool pass_error=false;
+ Root map_pass_promise;
+ uint64_t map_pass_since=0;
+ std::map<std::string,int> map_pass_attempted_ranks;
 };
 State st;
 constexpr uint64_t kRecheckMs=60000;
 bool services(){
  if(st.quests&&st.rpc&&st.player){
   // The game can rebuild its services in a running session; a stale quest service lists stale quests.
-  const uint64_t now=clock_ms();if(st.enc!=E_IDLE||st.promise||now<st.recheck)return true;st.recheck=now+kRecheckMs;
+  const uint64_t now=clock_ms();if(st.enc!=E_IDLE||st.promise||st.map_pass_promise||now<st.recheck)return true;st.recheck=now+kRecheckMs;
   Root current=resolve("Niantic.Holoholo.Quests","IQuestService");
   if(!current||current.get()==st.quests.get())return true;
   // Services are looked up again; the quests already requested stay recorded (ids are per account).
@@ -176,15 +184,89 @@ bool services(){
  st.account=text(call(st.player.get(),"get_PlayerId"));require(!st.account.empty(),"Account identity unavailable");
  return true;
 }
+constexpr const char *kPassNamespace="Niantic.Holoholo.UI.TodayView.EventPass";
+bool pass_claim_allowed(const pgr_research::Config &c){
+ return c.valid&&(c.story&pgr_research::kStoryOther);
+}
+
+// Claim All already owns the game's inventory, reward display and follow-up flow.
+// Its scope is the open map controls, which the game takes out of scope on dismissal.
+void claim_map_pass_reward(uint64_t tid,Root &scope){
+ if(!pass_claim_allowed(config(true)))return;
+ auto assignable=fn<bool(*)(void*,void*)>(exp("class_is_assignable_from"));
+ require(assignable(cls("Niantic.Holoholo","IScope"),klass(scope.get())),"Map GUI scope");
+ Root service=resolve(kPassNamespace,"IEventPassService");
+ if(!service)return;
+ require(klass(service.get())==cls(kPassNamespace,"EventPassService"),"GO Pass service identity");
+ if(unbox<bool>(call(st.quests.get(),"get_ExclusiveQuestCompletionInProgress"))||
+    unbox<bool>(call(service.get(),"get_IsFtueActive"))||
+    unbox<bool>(call(service.get(),"get_IsMicroActionModalShowing")))return;
+ Root passes(call(service.get(),"GetCurrentInventoryEventPasses"));
+ if(!passes)return;
+ const int n=count(passes.get(),kMaxQuests);
+ void *state_class=cls("Holoholo.Rpc","EventPassStateProto");
+ for(int i=0;i<n;++i){
+  Root pass=item(passes.get(),i);
+  if(!pass)continue;
+  require(klass(pass.get())==state_class,"GO Pass inventory state");
+  Root id(object_field(pass.get(),"PassId","System.String"));
+  const std::string key=text(id.get());
+  if(key.empty())continue;
+  void *id_args[]={id.get()};
+  if(!unbox<bool>(call(service.get(),"IsRewardClaimable",1,id_args))){
+   st.map_pass_attempted_ranks.erase(key);
+   continue;
+  }
+  const int rank=field<int>(pass.get(),"CurrentRank","System.Int32");
+  const auto attempt=st.map_pass_attempted_ranks.find(key);
+  if(attempt!=st.map_pass_attempted_ranks.end()&&attempt->second==rank)continue;
+  if(!pgr_auto_boost_both_active(tid,md)||pgr_menu_settled_map_controls()!=scope.get()||
+     !pass_claim_allowed(config(true)))return;
+  bool show_xp_toast=true;
+  void *claim_args[]={id.get(),scope.get(),&show_xp_toast};
+  st.map_pass_attempted_ranks[key]=rank; // Reserve even if the invoke reports an exception.
+  st.map_pass_since=clock_ms();
+  ++st.actions;
+  st.next_action=st.map_pass_since+kGapMs;
+  st.map_pass_promise=Root(call(service.get(),"ClaimAllRewards",3,claim_args));
+  require(bool(st.map_pass_promise),"GO Pass claim outcome unknown");
+  st.pass_error=false;
+  status("claiming","Requested GO Pass rank rewards from the map",key);
+  return;
+ }
+}
+
+void poll_map_pass_reward(uint64_t now){
+ const char *phase="error";
+ std::string message;
+ try{
+  void *promise=st.map_pass_promise.get();
+  if(field<bool>(promise,"errorCalled","System.Boolean"))message="GO Pass claim failed";
+  else if(field<bool>(promise,"completeCalled","System.Boolean")){
+   void *result_class=nullptr;
+   const int result=enum_field(promise,"completedValue","Holoholo.Rpc.ClaimEventPassRewardsResponseProto.Types.Status",&result_class);
+   if(result==literal(result_class,"Success")){
+    phase="claimed";message="Claimed GO Pass rank rewards";
+   }else message="GO Pass claim refused: "+literal_name(result_class,result);
+  }else if(now-st.map_pass_since<kTimeoutMs)return;
+  else message="GO Pass claim outcome unknown";
+ }catch(const Failure &e){message=std::string("GO Pass claim outcome unknown: ")+e.where;}
+ st.map_pass_promise.reset();
+ st.next_action=now+kGapMs;
+ status(phase,message);
+}
+
 // GO Pass ranks are not QuestProto entries. Use the same claim action the game
 // exposes on its selected Today page or standalone Pass, with its visible button.
-bool claim_pass_reward(const pgr_research::Config &c){
+bool claim_pass_reward(const pgr_research::Config &c,uint64_t tid){
  if(st.pass_screen&&pgr_menu_map_clear_ms()>=1000){
   st.pass_screen.reset();
   st.pass_claims.clear();
  }
- if(!c.valid||!(c.story&pgr_research::kStoryOther))return false;
+ if(!pass_claim_allowed(c))return false;
  try{
+  Root scope(pgr_menu_settled_map_controls());
+  if(scope){claim_map_pass_reward(tid,scope);return false;}
   Root screen(pgr_menu_open_top_gui());
   if(!screen)return false;
   Root page;
@@ -236,6 +318,7 @@ bool claim_pass_reward(const pgr_research::Config &c){
       !unbox<bool>(call(button.get(),"IsInteractable")))return false;
   if(pgr_menu_open_top_gui()!=st.pass_screen.get())return false;
   if(unbox<bool>(call(st.quests.get(),"get_ExclusiveQuestCompletionInProgress")))return false;
+  if(!pgr_auto_boost_both_active(tid,md)||!pass_claim_allowed(config(true)))return false;
   st.pass_claims.insert(id);
   // Reserve before calling. A managed exception can arrive after submission.
   call(page.get(),action);
@@ -786,7 +869,10 @@ void step(uint64_t tid){
  if(!services())return;
  if(st.enc!=E_IDLE){poll_encounter(tid);return;}
  if(st.promise){poll(tid);return;}
- const uint64_t now=clock_ms();if(now<st.next_scan)return;st.next_scan=now+kScanMs;
+ const uint64_t now=clock_ms();
+ if(st.map_pass_promise){poll_map_pass_reward(now);return;}
+ if(now<st.next_scan)return;
+ st.next_scan=now+kScanMs;
  // A switched account rebuilds every service and forgets its quests. Checked with each scan (every 5 s),
  // not every frame: a managed call and a string copy per frame for something that rarely changes.
  if(text(call(st.player.get(),"get_PlayerId"))!=st.account){st=State{};return;}
@@ -868,7 +954,7 @@ void step(uint64_t tid){
  // Then the waiting research encounters, one at a time. VGP may run alongside: the caught
  // Pokemon waits for the shared transfer slot to be free.
  if(c.catch_encounters&&begin_encounter(true,false))return;
- if(claim_pass_reward(c)){++st.actions;st.next_action=now+kGapMs;}
+ if(claim_pass_reward(c,tid)){++st.actions;st.next_action=now+kGapMs;}
 }
 }  // namespace
 void pgr_research_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata){
@@ -916,4 +1002,4 @@ extern "C" void pgr_research_wild_seen(void *map_pokemon){
  }catch(const Failure &e){if(st.snapping)finish_snapshot(false,e.where);}
  catch(...){st.promise.reset();st.snapping=false;st.snap_wild=false;}
 }
-void pgr_research_stop(){if(owner&&owner!=uint64_t(gettid()))return;if(!busy){st.evolution_scan=0;st.promise.reset();st.pending=pgr_research::NONE;st.snapping=false;st.enc=E_IDLE;st.encounter.reset();st.catch_response.reset();}}
+void pgr_research_stop(){if(owner&&owner!=uint64_t(gettid()))return;if(!busy){st.map_pass_promise.reset();st.evolution_scan=0;st.promise.reset();st.pending=pgr_research::NONE;st.snapping=false;st.enc=E_IDLE;st.encounter.reset();st.catch_response.reset();}}

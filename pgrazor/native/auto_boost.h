@@ -13,6 +13,8 @@ struct PgrSharedMetadataOutput;
 // Unity owner thread only.
 void pgr_auto_boost_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata);
 void pgr_auto_boost_stop(uint64_t tid);
+// Read the live game buffs for a claim. Independent of boost settings and UI observations.
+bool pgr_auto_boost_both_active(uint64_t tid,const PgrSharedMetadataOutput *metadata);
 
 namespace pgr_auto_boost {
 static constexpr int kMaxReserve = 100000;

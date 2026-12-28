@@ -14,3 +14,6 @@ void *pgr_menu_open_top_gui();
 // allowed), as of the last sample: 0 while anything else is on top or the sample is over 1 s old,
 // -1 when this observer is unsupported. Unity thread only.
 int64_t pgr_menu_map_clear_ms();
+// Borrow the open map controls (the game's GUI scope) on the Unity thread. Requires
+// a settled map sample and a current clear stack, including when AOD hides the world.
+void *pgr_menu_settled_map_controls();

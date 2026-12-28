@@ -95,6 +95,7 @@ struct Boost {
 };
 struct State {
  Root buffs_service,items,daily_service;
+ void *buff_service_class=nullptr;
  void *buff_iface=nullptr,*buff_base=nullptr,*is_active=nullptr;
  void *incense_class=nullptr,*server_now=nullptr;
  void *activate_buff_item=nullptr,*get_active_incense=nullptr,*daily_is_usable=nullptr;
@@ -109,22 +110,28 @@ struct State {
  uint64_t next_poll=0;
 } st;
 
+void prepare_buff_types(){
+ if(st.buff_service_class)return;
+ st.buff_iface=cls("Niantic.Holoholo.Items","IPlayerBuff");
+ st.buff_base=cls("Niantic.Holoholo.Items","ItemBuffBase");
+ st.is_active=method(st.buff_base,"get_IsActive",0);
+ st.boost[0].klass=cls("Niantic.Holoholo.Items","LuckyEgg");
+ st.boost[1].klass=cls("Niantic.Holoholo.Items","StarPiece");
+ st.buff_service_class=cls("Niantic.Holoholo.Items","IPlayerBuffService");
+}
+
 void prepare(){
  if(st.buffs_service&&st.items&&st.boost[3].item>0)return;
- st.buffs_service=resolve(cls("Niantic.Holoholo.Items","IPlayerBuffService"));
+ prepare_buff_types();
+ st.buffs_service=resolve(st.buff_service_class);
  st.items=resolve(cls("Niantic.Holoholo","IItemBag"));
  require(st.buffs_service&&st.items,"buff service, item bag or game data unavailable");
  if(!st.boost[3].item){
-  st.buff_iface=cls("Niantic.Holoholo.Items","IPlayerBuff");
-  st.buff_base=cls("Niantic.Holoholo.Items","ItemBuffBase");
-  st.is_active=method(st.buff_base,"get_IsActive",0);
   st.activate_buff_item=method(klass(st.buffs_service.get()),"ActivateBuffItem",1);
   st.get_active_incense=method(klass(st.buffs_service.get()),"get_ActiveIncense",0);
   void *item=cls("Holoholo.Rpc","Item");
   st.incense_class=cls_opt("Niantic.Holoholo.Items","Incense");
   st.server_now=method_opt(cls_opt("Niantic.Holoholo","TimeUtil"),"ServerNowMs",0);
-  st.boost[0].klass=cls("Niantic.Holoholo.Items","LuckyEgg");
-  st.boost[1].klass=cls("Niantic.Holoholo.Items","StarPiece");
   for(auto &b:st.boost){b.item=literal(item,b.item_field);require(b.item>0,b.item_field);}
  }
 }
@@ -159,41 +166,43 @@ int aod_seconds_left(void *buff){
   return int((end-wall+999)/1000);
  }catch(const Failure&){return -1;}
 }
-void running(bool active[4],int *left){
- active[0]=active[1]=active[2]=active[3]=false;
- const int inc=unbox<int32_t>(invoke(st.get_active_incense,st.buffs_service.get()));
- const int incenseIndex=inc==st.boost[2].item?2:inc==st.boost[3].item?3:-1;
- active[2]=active[3]=inc!=0;
- if(incenseIndex>=0)left[incenseIndex]=-1;
- Root list(call(st.buffs_service.get(),"get_ActiveBuffs"));
+void running_buffs(void *service,int incense_index,int incense,bool active[4],int *left){
+ Root list(call(service,"get_ActiveBuffs"));
  require(bool(list),"Active buffs unavailable");
- if(list){
-  void *k=klass(list.get());
-  const int n=unbox<int32_t>(invoke(method(k,"get_Count",0),list.get()));require(n>=0&&n<=256,"buff list size");
-  if(n>0){
-   Root array(fn<void*(*)(void*,uintptr_t)>(exp("array_new"))(st.buff_iface,uintptr_t(n)));require(bool(array),"buff list copy");
-   int zero=0;void *args[]={array.get(),&zero};invoke(method(k,"CopyTo",2),list.get(),args);
-   for(int i=0;i<n;++i){
-    void *b=at<void*>(array.get(),0x20+size_t(i)*8);if(!b)continue;
-    void *bk=klass(b);
-    if(incenseIndex>=0&&st.incense_class)try{
-     if(bk==st.incense_class||fn<bool(*)(void*,void*,bool)>(exp("class_is_subclass_of"))(bk,st.incense_class,false)){
-      auto field=fn<void*(*)(void*,const char*)>(boot.meta.class_get_field_from_name)(bk,"itemId");
-      if(field){
-       int32_t item=0;
-       fn<void(*)(void*,void*,void*)>(boot.runtime.field_get_value)(b,field,&item);
-       if(item==inc)left[incenseIndex]=aod_seconds_left(b);
-      }
-     }
-    }catch(const Failure&){}
-    for(int j=0;j<2;++j)if(bk==st.boost[j].klass&&unbox<bool>(invoke(st.is_active,b))){
-     active[j]=true;
-     if(left)left[j]=aod_seconds_left(b);
+ void *k=klass(list.get());
+ const int n=unbox<int32_t>(invoke(method(k,"get_Count",0),list.get()));
+ require(n>=0&&n<=256,"buff list size");
+ if(!n)return;
+ Root array(fn<void*(*)(void*,uintptr_t)>(exp("array_new"))(st.buff_iface,uintptr_t(n)));
+ require(bool(array),"buff list copy");
+ int zero=0;void *args[]={array.get(),&zero};invoke(method(k,"CopyTo",2),list.get(),args);
+ for(int i=0;i<n;++i){
+  void *b=at<void*>(array.get(),0x20+size_t(i)*8);if(!b)continue;
+  void *bk=klass(b);
+  if(left&&incense_index>=0&&st.incense_class)try{
+   if(bk==st.incense_class||fn<bool(*)(void*,void*,bool)>(exp("class_is_subclass_of"))(bk,st.incense_class,false)){
+    auto field=fn<void*(*)(void*,const char*)>(boot.meta.class_get_field_from_name)(bk,"itemId");
+    if(field){
+     int32_t item=0;
+     fn<void(*)(void*,void*,void*)>(boot.runtime.field_get_value)(b,field,&item);
+     if(item==incense)left[incense_index]=aod_seconds_left(b);
     }
    }
+  }catch(const Failure&){}
+  for(int j=0;j<2;++j)if(bk==st.boost[j].klass&&unbox<bool>(invoke(st.is_active,b))){
+   active[j]=true;
+   if(left)left[j]=aod_seconds_left(b);
   }
  }
+}
 
+void running(bool active[4],int *left){
+ active[0]=active[1]=false;
+ const int inc=unbox<int32_t>(invoke(st.get_active_incense,st.buffs_service.get()));
+ const int incense_index=inc==st.boost[2].item?2:inc==st.boost[3].item?3:-1;
+ active[2]=active[3]=inc!=0;
+ if(incense_index>=0)left[incense_index]=-1;
+ running_buffs(st.buffs_service.get(),incense_index,inc,active,left);
 }
 
 int stock(const Boost &b){
@@ -287,6 +296,20 @@ void pgr_auto_boost_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata){
   if(new_request)st.last_request=serial;
   status("error",std::string("Auto boosts paused: ")+f.where);
  }catch(...){faulted=true;status("error","Auto boosts stopped after an unexpected error");}
+}
+
+bool pgr_auto_boost_both_active(uint64_t tid,const PgrSharedMetadataOutput *metadata){
+ if(busy||!tid||tid!=uint64_t(gettid())||(owner&&owner!=tid))return false;
+ try{
+  ensure_init(metadata,tid);
+  prepare_buff_types();
+  // Use the current map container even if boost automation has a cached service.
+  Root service=resolve(st.buff_service_class);
+  if(!service)return false;
+  bool active[4]{};
+  running_buffs(service.get(),-1,0,active,nullptr);
+  return active[0]&&active[1];
+ }catch(const Failure&){return false;}
 }
 
 void pgr_auto_boost_stop(uint64_t tid){

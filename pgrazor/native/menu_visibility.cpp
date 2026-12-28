@@ -255,6 +255,10 @@ int64_t pgr_menu_map_clear_ms(){
  if(!clear_since||!last_sample||t-last_sample>1000)return 0;
  return int64_t(t-clear_since);
 }
+void *pgr_menu_settled_map_controls(){
+ if(pgr_menu_map_clear_ms()<350||menu_open.load(std::memory_order_acquire)||!map_controls_on_top())return nullptr;
+ return gc_target(controller_handle);
+}
 void pgr_menu_visibility_tick(uint64_t now_ms){
  if(!attempted)install();
  if(now_ms-last_emit<200)return;
