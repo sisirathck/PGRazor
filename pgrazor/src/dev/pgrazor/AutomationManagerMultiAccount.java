@@ -517,7 +517,7 @@ public final class AutomationManagerMultiAccount {
 
     private static boolean hasTimedVisit(String accountId) {
         return running && playMinutesPerAccountCfg > 0
-            && (PHASE_RUNNING.equals(phase) || PHASE_RESUMING.equals(phase))
+            && (PHASE_RUNNING.equals(phase) || PHASE_RESUMING.equals(phase) || PHASE_INTERRUPTED.equals(phase))
             && index >= 0 && index < order.size() && order.get(index).equals(accountId)
             && verifiedCurrent(accountId);
     }
@@ -734,17 +734,21 @@ public final class AutomationManagerMultiAccount {
             load();
             if (!running) return;
             stopPlan = PHASE_RUNNING.equals(phase);
-            if ((stopPlan || PHASE_RESUMING.equals(phase)) && index >= 0 && index < order.size()) {
+            if ((stopPlan || PHASE_RESUMING.equals(phase) || PHASE_INTERRUPTED.equals(phase))
+                    && index >= 0 && index < order.size()) {
                 AodSessionSnapshots.finish(AutomationManager.dashboardSession(), "Stopped");
                 String accountId = order.get(index);
                 String outcome = AodSessionSnapshots.outcomeAfterRestart(accountId);
+                if (accountId.equals(AccountSwitcher.current())) AutomationWalkCheckpoint.clear(true);
                 if (completedTurn(outcome)) {
                     // The plan can finish before the runner's next tick observes its result.
                     completedTurns[index]++;
                     turnOutcomes[index] = outcome;
                 } else {
                     turnOutcomes[index] = "Stopped";
-                    if ("interrupted".equals(outcome)) AodSessionSnapshots.updateOutcome(accountId, "Stopped");
+                    if ("interrupted".equals(outcome) || AutomationManager.WALK_INTERRUPTED.equals(outcome)) {
+                        AodSessionSnapshots.updateOutcome(accountId, "Stopped");
+                    }
                 }
             }
             recordEvent(EV_STOP, index, order.size(), "Stopped by user");
@@ -1023,7 +1027,7 @@ public final class AutomationManagerMultiAccount {
                     }
                     boolean switchReady = verifiedCurrent(target) && AccountSwitcher.ready();
                     startPlayBudgetMs = playMinutesPerAccountCfg * 60_000L;
-                    if (resuming && switchReady && Control.accountManagementAllowed()) {
+                    if (resuming && startPlayBudgetMs > 0L && switchReady && Control.accountManagementAllowed()) {
                         startPlayBudgetMs -= savedPlayElapsed;
                         if (startPlayBudgetMs <= 0L) {
                             recordEvent(EV_PLAY_TIME_DONE, index, order.size(), playMinutesPerAccountCfg + "m · expired during interruption");
@@ -1076,7 +1080,7 @@ public final class AutomationManagerMultiAccount {
                     }
                     long cooldown = Cooldown.remaining();
                     if (cooldown > 0L) {
-                        if (cooldownMode == COOLDOWN_SKIP) {
+                        if (cooldownMode == COOLDOWN_SKIP && !resuming) {
                             recordEvent(EV_COOLDOWN_SKIP, index, order.size(), "cooldown=" + formatClock(cooldown));
                             recordEvent(EV_SKIP, index, order.size(), "Skipping " + name + " (cooldown)");
                             advance("skipped (cooldown " + formatClock(cooldown) + ")");
@@ -1136,7 +1140,8 @@ public final class AutomationManagerMultiAccount {
                     }
 
                     String result = AodSessionSnapshots.outcomeAfterRestart(target);
-                    if (startedHere && "Walk interrupted".equals(AutomationManager.lastResult())) {
+                    if (AutomationManager.WALK_INTERRUPTED.equals(result)
+                            || (startedHere && AutomationManager.WALK_INTERRUPTED.equals(AutomationManager.lastResult()))) {
                         recordEvent(EV_PLAN_INTERRUPTED, index, order.size(), "Walk interrupted · waiting for Resume");
                         enter(PHASE_INTERRUPTED, "Paused · tap Resume to continue on " + profileLabel(target));
                         save();
@@ -1183,7 +1188,6 @@ public final class AutomationManagerMultiAccount {
                     break;
                 }
                 case PHASE_INTERRUPTED: {
-                    lastMessage = "Paused · tap Resume to continue on " + profileLabel(order.get(index));
                     return;
                 }
                 case PHASE_RETURNING: {

@@ -51,8 +51,9 @@ final class ManagerLiveStatus {
             startStop.setText(buttonText);
             applyTheme(running);
         }
-        pause.setVisibility(state.active ? View.VISIBLE : View.GONE);
-        setText(pause, AutomationManager.pauseRequested() ? "Resume" : "Pause");
+        boolean visitInterrupted = AutomationManagerMultiAccount.awaitingResume();
+        pause.setVisibility(state.active || visitInterrupted ? View.VISIBLE : View.GONE);
+        setText(pause, AutomationManager.pauseRequested() || visitInterrupted ? "Resume" : "Pause");
         skip.setVisibility(state.active ? View.VISIBLE : View.GONE);
         skip.setEnabled(AutomationManager.canSkip());
         skip.setAlpha(skip.isEnabled() ? 1f : .45f);

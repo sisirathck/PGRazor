@@ -685,14 +685,6 @@ public final class AutomationManagerMultiAccountTest {
             }
 
             AccountProfiles.profile = "acct-first";
-            saved = productionPhase(AutomationManagerMultiAccount.PHASE_INTERRUPTED, 0, 0L);
-            assertTrue(AutomationManagerMultiAccount.awaitingResume(), "interrupted visit waits for explicit Resume");
-            assertTrue(AutomationManagerMultiAccount.resumeCurrentVisit(), "Resume continues the current account visit");
-            assertEq(AutomationManagerMultiAccount.PHASE_RESUMING, saved.getString("phase", ""),
-                "Resume returns to the interrupted visit without switching accounts");
-            assertEq("", AccountSwitcher.requested, "resuming current location makes no account-switch request");
-            AutomationManagerMultiAccount.stop();
-
             saved = productionPhase(AutomationManagerMultiAccount.PHASE_RECOVERING, 0, 0L);
             saved.edit().putString("cleanupFailure", "Raid recap did not close").commit();
             reloadRun();
@@ -732,6 +724,75 @@ public final class AutomationManagerMultiAccountTest {
         }
     }
 
+    private static void testTeleportResumeAndFreshStart() throws Exception {
+        String originalProfile = AccountProfiles.profile;
+        Field mapShown = Control.class.getDeclaredField("mapShownOnce");
+        mapShown.setAccessible(true);
+        boolean oldMapShown = mapShown.getBoolean(null);
+        AccountSwitcher.profiles.put("acct-first", new AccountProfileStore.Profile("acct-first", "First", null, 0L));
+        AccountSwitcher.profiles.put("acct-next", new AccountProfileStore.Profile("acct-next", "Next", null, 0L));
+        try {
+            AccountProfiles.profile = "acct-next";
+            readyHost();
+            mapShown.setBoolean(null, true);
+            SharedPreferences saved = productionPhase(AutomationManagerMultiAccount.PHASE_RUNNING, 1, 0L);
+            AutomationManagerPlan.Step walk = new AutomationManagerPlan.Step("teleport-walk",
+                AutomationManagerPlan.Kind.WALK, 0, 5, 2, -1, 0, 30, -1, -1, -1, 0);
+            Properties plan = new Properties();
+            AutomationManagerPlan.write(plan, List.of(walk));
+            saved.edit().putInt("playMinutesPerAccountRun", 0)
+                .putString("planSnapshot", AutomationManagerMultiAccount.writeProperties(plan)).commit();
+            reloadRun();
+            setRuntimeFlag("startedHere", true);
+            Control.engine.position(0, 0);
+            double[][] stops = {{0.0001, 0}, {0.0002, 0}, {0.0003, 0}, {0.0004, 0}, {0.0005, 0}};
+            assertTrue(AutomationManager.startManagedSnapshot(plan, stops, 0L), "untimed walk starts");
+            AutomationManager.recordSpin();
+            double[] next = Control.currentRouteTarget();
+            AutomationManager.togglePause();
+            assertTrue(AutomationManager.pauseRequested(), "Pause holds the current walk");
+            Control.teleportByUser(0.001, 0.001);
+            rotationTick();
+            assertTrue(AutomationManagerMultiAccount.awaitingResume(), "teleport leaves the visit waiting for Resume");
+            assertTrue(!AutomationManager.active(), "the walk stays paused after teleport");
+            assertEq(1, saved.getInt("index", -1), "teleport holds the second slot");
+            rotationTick();
+            assertTrue(AutomationManagerMultiAccount.resumeCurrentVisit(), "Resume continues the current account");
+            SystemClock.now += 1000L;
+            settleMap();
+            assertEq(AutomationManagerMultiAccount.PHASE_RUNNING, saved.getString("phase", ""), "untimed visit resumes");
+            assertEq(1, saved.getInt("index", -1), "Resume keeps the second slot");
+            assertEq("acct-next", AccountSwitcher.current(), "Resume keeps the current account");
+            assertTrue(Arrays.equals(next, Control.currentRouteTarget()), "Resume restores the saved waypoint");
+            assertEq(0.001, Control.engine.latitude, "the resumed route starts at the teleported latitude");
+            assertEq(0.001, Control.engine.longitude, "the resumed route starts at the teleported longitude");
+            assertTrue(AutomationManager.liveAction().contains("1/5 spun"), "Resume restores walk progress");
+
+            Control.teleportByUser(0.002, 0.002);
+            rotationTick();
+            assertTrue(AutomationManagerMultiAccount.awaitingResume(), "another teleport holds the same visit");
+            AutomationManagerMultiAccount.stop();
+            assertTrue(!AutomationManagerMultiAccount.running(), "Stop ends an interrupted rotation");
+            assertTrue(AutomationWalkCheckpoint.load(true) == null, "Stop clears the saved walk");
+            AutomationManager.replaceActivities(List.of(walk));
+            AutomationManager.setPlanCycles(1);
+            AutomationManagerMultiAccount.setSelectedIds(List.of("acct-first", "acct-next"));
+            AutomationManagerMultiAccount.start();
+            assertEq(0, saved.getInt("index", -1), "a fresh Start starts from the first selected slot");
+            assertEq(AutomationManagerMultiAccount.PHASE_SWITCHING, saved.getString("phase", ""),
+                "a fresh Start schedules the switch to the first selected account");
+        } finally {
+            AutomationManagerMultiAccount.stop();
+            AutomationManager.stop();
+            AccountProfiles.profile = originalProfile;
+            AccountSwitcher.profiles.clear();
+            AccountSwitcher.ready = false;
+            AccountSwitcher.runPrefs = null;
+            setRuntimeFlag("loaded", false);
+            mapShown.setBoolean(null, oldMapShown);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         testHappyPathReturnsToFirst();
         testSwitchFailureAndTimeoutSkipAndReturn();
@@ -743,6 +804,7 @@ public final class AutomationManagerMultiAccountTest {
         testPlayTimeConfigAndRuntimeHandoff();
         testInterruptedWalkProgress();
         testProductionVerificationAndRecovery();
+        testTeleportResumeAndFreshStart();
         System.out.println("PASS: AutomationManagerMultiAccount lifecycle tests");
     }
 }

@@ -307,7 +307,8 @@ final class AmFloatingBar extends LinearLayout {
 
         boolean active = AutomationManager.active();
         boolean multiRunning = AutomationManagerMultiAccount.running();
-        boolean paused = AutomationManager.pauseRequested();
+        boolean visitInterrupted = AutomationManagerMultiAccount.awaitingResume();
+        boolean paused = AutomationManager.pauseRequested() || visitInterrupted;
         boolean pendingResume = !active && !multiRunning && AutomationManager.resumePending();
         boolean expanded = AutomationManager.amBarExpanded();
         boolean dark = Theme.dark();
@@ -334,7 +335,8 @@ final class AmFloatingBar extends LinearLayout {
         // Dynamic outer border + surface styling
         int look = (active ? 1 : 0) | (paused ? 2 : 0) | (dark ? 4 : 0)
             | (pendingResume ? 8 : 0) | (expanded ? 16 : 0) | (canSkip ? 32 : 0)
-            | (localTimeOn ? 64 : 0) | (autoResumeOn ? 128 : 0) | (multiRunning ? 256 : 0);
+            | (localTimeOn ? 64 : 0) | (autoResumeOn ? 128 : 0) | (multiRunning ? 256 : 0)
+            | (visitInterrupted ? 512 : 0);
 
         List<BarIcon> enabledIcons = AutomationManager.enabledBarIcons();
         String iconKey = buildIconKey(enabledIcons);
@@ -362,7 +364,7 @@ final class AmFloatingBar extends LinearLayout {
 
             // Compact pill
             compactPlayBtn.setGlyph(active && !paused ? GLYPH_PAUSE : GLYPH_PLAY);
-            compactPlayBtn.setEnabled(active || !multiRunning);
+            compactPlayBtn.setEnabled(active || !multiRunning || visitInterrupted);
             compactPlayBtn.setColors(
                 paused || pendingResume ? AutomationDesign.amber() : Theme.accentFill(),
                 active && dark && !paused ? 0xFF0A1F1B : Color.WHITE,
@@ -381,7 +383,7 @@ final class AmFloatingBar extends LinearLayout {
             controlRail.setBackground(rail);
 
             playPauseBtn.setGlyph(active && !paused ? GLYPH_PAUSE : GLYPH_PLAY);
-            playPauseBtn.setEnabled(active || !multiRunning);
+            playPauseBtn.setEnabled(active || !multiRunning || visitInterrupted);
             playPauseBtn.setColors(
                 paused || pendingResume ? AutomationDesign.amber() : Theme.accentFill(),
                 active && dark && !paused ? 0xFF0A1F1B : Color.WHITE,

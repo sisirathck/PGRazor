@@ -732,10 +732,17 @@ public final class AutomationManager {
         setActive(false, false, result, true);
     }
 
+    static final String WALK_INTERRUPTED = "Walk interrupted";
+
+    static synchronized void interruptWalkForTeleport() {
+        if (active() && managerStartedWalk) endPlanForResume(WALK_INTERRUPTED);
+    }
+
     private static void endPlanForResume(String result) {
         endedWithCleanupFailure = false;
         lastResult = result;
         setActive(false, false, result, true);
+        autoResumeArmed = false;
     }
 
     static synchronized String lastResult() { return lastResult; }
@@ -1484,6 +1491,11 @@ public final class AutomationManager {
         }
         prefs.maintenanceActive = maintenanceWalk != null;
         prefs.waitingForActivity = waitingAfterSniper || gymReadDeadline != 0 || routeStartDeadline != 0 || teamCheck != null || skipping || draining != null;
+        if (managerStartedWalk && maintenanceWalk == null && !skipping && draining == null
+                && Control.engine.routeGeneration() != walkGeneration) {
+            endPlanForResume(WALK_INTERRUPTED);
+            return;
+        }
         if (pauseRequested()) {
             syncManagerVgp();
             return;
@@ -1727,9 +1739,7 @@ public final class AutomationManager {
             resumedPassFinished = false;
             finishWalkPass();
         } else if (managerStartedWalk) {
-            if (Control.engine.routeGeneration() != walkGeneration) {
-                endPlanForResume("Walk interrupted");
-            } else if (walkSpunCount + restoredCatchOnlyVisits + Control.engine.routeProgress().catchOnlyVisits >= spinTarget()
+            if (walkSpunCount + restoredCatchOnlyVisits + Control.engine.routeProgress().catchOnlyVisits >= spinTarget()
                     || Control.engine.routeDistanceLimitReached()) {
                 Control.stopManagedWalk();
                 finishWalkPass();
@@ -2680,7 +2690,6 @@ public final class AutomationManager {
     private static void checkpointWalk(boolean flush) {
         Step step = prefs.activity;
         if (!managerStartedWalk || managerWalkRoute == null || step == null || !step.walk() || cursor < 0) return;
-        if (multiAccountRestoreBackup != null && managedPlayDeadline == 0L) return;
         long now = android.os.SystemClock.elapsedRealtime();
         if (!flush && now < nextWalkCheckpoint) return;
         nextWalkCheckpoint = now + 2_000L;

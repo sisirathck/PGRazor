@@ -1887,6 +1887,13 @@ public final class Control {
     static void stampRallyTravel(long session,long travel,double latitude,double longitude) {
         synchronized(stateLock) { StampRally.travel(session,travel,latitude,longitude); }
     }
+    static void teleportByUser(double latitude, double longitude) {
+        if (!CooldownState.valid(latitude, longitude)) throw new IllegalArgumentException("Invalid coordinates");
+        AutomationManagerMultiAccount.checkpointPlayTime(true);
+        AutomationManager.interruptWalkForTeleport();
+        teleport(latitude, longitude);
+    }
+
     public static void teleport(double latitude, double longitude) {
         gameRoutes.stop("Destination changed");
         synchronized (engine) {

@@ -891,7 +891,7 @@ public final class Pad {
         WorldMapDialog.show(worldMap,previous,activity, Control.engine.latitude, Control.engine.longitude, (lat, lon) -> {
             if (!Control.canEnable()) { Toast.makeText(activity,"Location adapter is not ready",Toast.LENGTH_SHORT).show(); return false; }
             try {
-                stick.release(); Control.teleport(lat, lon);
+                stick.release(); Control.teleportByUser(lat, lon);
                 Control.event("map-teleport", String.format(Locale.US,"lat=%.7f lon=%.7f",lat,lon));
                 refresh(); return true;
             } catch (IllegalArgumentException error) { Toast.makeText(activity,"Select valid coordinates",Toast.LENGTH_SHORT).show(); return false; }
@@ -927,7 +927,7 @@ public final class Pad {
     private boolean quickTeleport(double latitude, double longitude) {
         if (!Control.canEnable()) { Toast.makeText(activity,"Location adapter is not ready",Toast.LENGTH_SHORT).show(); return false; }
         try {
-            stick.release(); Control.teleport(latitude, longitude);
+            stick.release(); Control.teleportByUser(latitude, longitude);
             Control.event("quick-teleport", String.format(Locale.US,"lat=%.7f lon=%.7f",latitude,longitude));
             refresh(); return true;
         } catch (IllegalArgumentException error) { Toast.makeText(activity,"Enter valid coordinates",Toast.LENGTH_SHORT).show(); return false; }

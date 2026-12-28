@@ -613,8 +613,7 @@ public final class AutomationManagerDialog {
         stopBtn.setTextColor(Color.WHITE);
         stopBtn.setBackground(SettingsUi.ripple(AutomationDesign.primaryButtonBackground(ui, true)));
         stopBtn.setOnClickListener(v -> {
-            if (AutomationManagerMultiAccount.awaitingResume()) AutomationManagerMultiAccount.resumeCurrentVisit();
-            else AutomationManagerMultiAccount.stop();
+            AutomationManagerMultiAccount.stop();
             if (refreshRef[0] != null) refreshRef[0].run();
         });
         LinearLayout.LayoutParams stopLp = new LinearLayout.LayoutParams(-1, Theme.dp(ui, 38));
@@ -832,8 +831,6 @@ public final class AutomationManagerDialog {
                 statusTv.setVisibility(statusText.isEmpty() ? View.GONE : View.VISIBLE);
                 statusTv.setText(statusText);
                 statusTv.setTextColor(multiRunning ? AutomationDesign.teal() : AutomationDesign.textMuted());
-                stopBtn.setText(AutomationManagerMultiAccount.awaitingResume()
-                    ? "Resume current account" : "Stop Multi-Account run");
                 stopBtn.setVisibility(multiRunning ? View.VISIBLE : View.GONE);
 
                 int logCount = AutomationManagerMultiAccount.debugLog().size();
@@ -2591,7 +2588,11 @@ public final class AutomationManagerDialog {
         picker.setOnClickListener(v -> presets.open(picker, update));
         saveBtn.setOnClickListener(v -> presets.saveAs(activity, ui, update));
         overflowBtn.setOnClickListener(v -> presets.openOverflow(overflowBtn, activity, ui, update));
-        pausePlan.setOnClickListener(v -> { AutomationManager.togglePause(); update.run(); });
+        pausePlan.setOnClickListener(v -> {
+            if (AutomationManagerMultiAccount.awaitingResume()) AutomationManagerMultiAccount.resumeCurrentVisit();
+            else AutomationManager.togglePause();
+            update.run();
+        });
         skipPlan.setOnClickListener(v -> { AutomationManager.skipActivity(); update.run(); });
         enabled.setOnClickListener(v -> {
             if (refreshing[0]) return;

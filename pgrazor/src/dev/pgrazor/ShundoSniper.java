@@ -631,7 +631,7 @@ public final class ShundoSniper {
                     case "missing": {
                         // A direct refusal tells us nothing about whether the map loaded.
                         if (o.optInt("closed_replies", 0) > 0) {
-                            missed++;
+                            recordActivity(4);
                             done(name + " · encounter closed repeatedly");
                             return;
                         }

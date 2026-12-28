@@ -42,7 +42,7 @@ final class SettingsPanel {
 
     private final Activity activity;
     private final Context ui;
-    private int scalePercent;
+    final int scalePercent;
     private final Host host;
     private final PokemonSpeciesDialog.Session speciesEditors = new PokemonSpeciesDialog.Session();
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -81,7 +81,6 @@ final class SettingsPanel {
     private Switch incubatorSwitch, eggPreviewSwitch;
     private Button incubatorPriority;
     private Button uiScale;
-    private Button settingsScaleButton;
     private TextView incubatorStatus, eggPreviewStatus;
     // Primary action and cycle/dialog rows.
     private Button mapTap, throwGrade, throwVariety, storageIv, ivCatchMode, ivOwnedMode, itemSettings, cameraSample, interactionCapture, transferKeepList, concealUsernameValue;
@@ -119,7 +118,7 @@ final class SettingsPanel {
     private TextView state, steeringStatus, defaultSpawnStatus, spawnStatus, quickSummaryStatus, transferStatus, quickSpinStatus,
         buddyStatus, giftStatus, itemStatus, rocketStatus, battleStatus, quickBallStatus, ivStatus, cameraStatus, interactionStatus;
     // Multi-option groups keep checkboxes / radios.
-    private final CheckBox[] transferProtection=new CheckBox[Control.TRANSFER_PROTECTION_COUNT];
+    private final CheckBox[] transferProtection=new CheckBox[14];
     private final Switch[] pvpKeep=new Switch[3];
     private final Button[] pvpRank=new Button[3];
     private final CheckBox[] giftChoices=new CheckBox[3];
@@ -781,8 +780,8 @@ final class SettingsPanel {
 
         LinearLayout keepC = group(transfer, "Always keep");
         // Indexed by protection bit; costume (7), shadow (8), Dynamax (9), Gigantamax (10), raid (11), research (12), Max Battle (13) and hatch (14) are listed next to event.
-        String[] protections={"Keep legendary / mythical / Ultra Beasts","Keep shiny Pokemon","Keep event Pokemon","Keep background Pokemon","Keep XXS","Keep XXL","Keep 0% IV (0/0/0)","Keep costume Pokemon","Keep shadow Pokemon","Keep Dynamax Pokemon","Keep Gigantamax Pokemon","Keep raid Pokemon","Keep research Pokemon","Keep Max Battle Pokemon","Keep hatched Pokémon"};
-        for(int i:new int[]{0,1,2,7,8,9,10,11,13,12,14,3,4,5,6}){final int bit=1<<i;CheckBox box=new CheckBox(ui);box.setText(protections[i]);box.setChecked((Control.transferProtect()&bit)!=0);transferProtection[i]=box;keepC.addView(box);
+        String[] protections={"Keep legendary / mythical / Ultra Beasts","Keep shiny Pokemon","Keep event Pokemon","Keep background Pokemon","Keep XXS","Keep XXL","Keep 0% IV (0/0/0)","Keep costume Pokemon","Keep shadow Pokemon","Keep Dynamax Pokemon","Keep Gigantamax Pokemon","Keep raid Pokemon","Keep research Pokemon","Keep Max Battle Pokemon"};
+        for(int i:new int[]{0,1,2,7,8,9,10,11,13,12,3,4,5,6}){final int bit=1<<i;CheckBox box=new CheckBox(ui);box.setText(protections[i]);box.setChecked((Control.transferProtect()&bit)!=0);transferProtection[i]=box;keepC.addView(box);
             box.setOnClickListener(v->Control.setTransferProtect(box.isChecked()?Control.transferProtect()|bit:Control.transferProtect()&~bit));
             if(i==13)caption(keepC,"Also keeps new Pokémon when the game doesn't say where they came from. Auto-transfer never touches Pokémon already in your storage.");}
         transferKeepList = button("Custom keep list"); keepC.addView(transferKeepList);
@@ -1099,11 +1098,9 @@ final class SettingsPanel {
             Control.setUiScalePercent(value);
             host.refresh();
         }));
-        settingsScaleButton=button("Settings scale: "+scalePercent+"%");look.addView(settingsScaleButton);
+        Button settingsScaleButton=button("Settings scale: "+scalePercent+"%");look.addView(settingsScaleButton);
         settingsScaleButton.setOnClickListener(v -> chooseScale("Settings scale", scalePercent, new int[]{70,80,90,100,110,120}, value -> {
-            scalePercent=value;
             Control.setSettingsScalePercent(value);
-            set(settingsScaleButton,"Settings scale: "+value+"%");
             host.refresh();
         }));
         Button positions=button("Overlay positions");look.addView(positions);
