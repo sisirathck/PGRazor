@@ -23,8 +23,9 @@ public final class AutoGymPreferences {
     /** Place a defender in defeated gyms and in nearby gyms with a free slot. */
     public boolean deploy = true;
     /** Feed berries to the player's defenders in gyms it comes near (the slotter's berry reserves apply). */
-    public boolean feed = false;
-    public boolean maintainFiveDefenders, skipAtCoinCap;
+    public boolean feed = true;
+    public boolean maintainFiveDefenders = true;
+    public boolean skipAtCoinCap;
 
     public static boolean validRadius(int m) {
         for (int choice : RADIUS_CHOICES_M) if (choice == m) return true;
@@ -64,8 +65,8 @@ public final class AutoGymPreferences {
         maxGyms = number(p, "MaxGyms", 0, MAX_GYMS_MIN, MAX_GYMS_MAX);
         walk = flag(p, "Walk", true);
         deploy = flag(p, "Deploy", true);
-        feed = flag(p, "Feed", false);
-        maintainFiveDefenders = flag(p, "MaintainFiveDefenders", false);
+        feed = flag(p, "Feed", true);
+        maintainFiveDefenders = flag(p, "MaintainFiveDefenders", true);
         skipAtCoinCap = flag(p, "SkipAtCoinCap", false);
     }
 

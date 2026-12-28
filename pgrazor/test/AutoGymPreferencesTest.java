@@ -17,7 +17,9 @@ public final class AutoGymPreferencesTest {
     public static void main(String[] args) {
         AutoGymPreferences p = new AutoGymPreferences();
         eq(10000, p.radiusM); eq(0, p.maxGyms); eq(true, p.walk); eq(true, p.deploy);
-        eq(false, p.maintainFiveDefenders); eq(false, p.skipAtCoinCap);
+        eq(true, p.feed); eq(true, p.maintainFiveDefenders); eq(false, p.skipAtCoinCap);
+        p.read(new Properties());
+        eq(true, p.feed); eq(true, p.maintainFiveDefenders);
         p.validate();
         eq("250 m", AutoGymPreferences.radiusSummary(250)); eq("2 km", AutoGymPreferences.radiusSummary(2000));
         eq("10 km", AutoGymPreferences.radiusSummary(10000));
@@ -29,14 +31,14 @@ public final class AutoGymPreferencesTest {
 
         AutoGymPreferences set = new AutoGymPreferences();
         set.radiusM = 5000; set.maxGyms = 12; set.walk = false; set.deploy = false;
-        set.maintainFiveDefenders = true; set.skipAtCoinCap = true;
+        set.feed = false; set.maintainFiveDefenders = false; set.skipAtCoinCap = true;
         Properties saved = new Properties(); set.write(saved); eq(7, saved.size());
         AutoGymPreferences back = new AutoGymPreferences(); back.read(saved);
         eq(5000, back.radiusM); eq(12, back.maxGyms); eq(false, back.walk); eq(false, back.deploy);
 
-        eq(true, back.maintainFiveDefenders); eq(true, back.skipAtCoinCap);
+        eq(false, back.feed); eq(false, back.maintainFiveDefenders); eq(true, back.skipAtCoinCap);
         AutoGymPreferences copy = back.copy(); copy.radiusM = 250; eq(5000, back.radiusM);
-        eq(true, copy.maintainFiveDefenders); eq(true, copy.skipAtCoinCap);
+        eq(false, copy.feed); eq(false, copy.maintainFiveDefenders); eq(true, copy.skipAtCoinCap);
 
         Properties corrupt = new Properties();
         corrupt.setProperty("autoGymRadiusM", "300"); corrupt.setProperty("autoGymMaxGyms", "x");

@@ -6,7 +6,8 @@ import java.util.Properties;
 /** Pure Java account configuration and native wire serialization for the Gym Slotter & Berry Feeder. */
 public final class GymAutomationPreferences {
     // The map overlay is opt-in; a saved choice, on or off, is kept.
-    private boolean deploy, feed, feedRemote, fallback, overlay, running;
+    private boolean deploy, feed, feedRemote, overlay, running;
+    private boolean fallback = true;
     private int nanabReserve=50, razzReserve=50;
     /** The storage tag that marks gym defenders, without its #. */
     static final String DEFAULT_TAG="Gym";
@@ -40,7 +41,7 @@ public final class GymAutomationPreferences {
     }
     public synchronized void read(Properties p){
         running=false;
-        deploy=flag(p,"Deploy",false);feed=flag(p,"Feed",false);fallback=flag(p,"Fallback",false);
+        deploy=flag(p,"Deploy",false);feed=flag(p,"Feed",false);fallback=flag(p,"Fallback",true);
         feedRemote=flag(p,"FeedRemote",false);tag=tag(p);
         overlay=flag(p,"Overlay",false);
         nanabReserve=number(p,"NanabReserve",50,0,1000);razzReserve=number(p,"RazzReserve",50,0,1000);

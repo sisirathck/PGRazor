@@ -9,8 +9,9 @@ public final class GymAutomationPreferencesTest {
 
     public static void main(String[] args){
         GymAutomationPreferences p=new GymAutomationPreferences();
-        String defaults="3;0;0;0;50;50;0;0;Gym";
+        String defaults="3;0;0;1;50;50;0;0;Gym";
         eq(defaults,p.config());eq(false,p.running());eq(false,p.overlay());
+        eq("3;1;1;1;50;50;0;0;Gym",p.autoGymConfig(true,true,false));
         p.set("Overlay","true");eq(true,p.overlay());p.set("Overlay","false");
         eq(false,p.start());
 
