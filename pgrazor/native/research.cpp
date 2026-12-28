@@ -2,6 +2,7 @@
 #include "auto_tag.h"
 #include "scene_cache.h"
 #include "game_bindings.h"
+#include "menu_visibility.h"
 #include "research_policy.h"
 #include "shared_metadata.h"
 #include "runtime_bootstrap.h"
@@ -12,6 +13,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <dlfcn.h>
 #include <unistd.h>
@@ -150,6 +152,9 @@ struct State {
  std::string catalog;uint64_t next_scan=0,next_action=0,retry=0,window=0,recheck=0;unsigned actions=0;
  bool claims_waiting=false;  // logged once each time claims start waiting on the game
  bool capped=false;          // the action limit pause was reported for this window
+ Root pass_screen;
+ std::set<std::string> pass_claims;  // one tap per page on the current presentation
+ bool pass_error=false;
 };
 State st;
 constexpr uint64_t kRecheckMs=60000;
@@ -170,6 +175,77 @@ bool services(){
  require(class_name(st.quests.get())=="QuestService"&&class_name(st.rpc.get())=="QuestRpcService","Quest service identity");
  st.account=text(call(st.player.get(),"get_PlayerId"));require(!st.account.empty(),"Account identity unavailable");
  return true;
+}
+// GO Pass ranks are not QuestProto entries. Use the same claim action the game
+// exposes on its selected Today page or standalone Pass, with its visible button.
+bool claim_pass_reward(const pgr_research::Config &c){
+ if(st.pass_screen&&pgr_menu_map_clear_ms()>=1000){
+  st.pass_screen.reset();
+  st.pass_claims.clear();
+ }
+ if(!c.valid||!(c.story&pgr_research::kStoryOther))return false;
+ try{
+  Root screen(pgr_menu_open_top_gui());
+  if(!screen)return false;
+  Root page;
+  std::string id;
+  const char *action=nullptr,*visibility_field=nullptr;
+  if(klass(screen.get())==cls("Niantic.Holoholo.Quests","TodayViewGuiController")){
+   Root tab(call(screen.get(),"get_SelectedOuterTab"));
+   if(!tab)return false;
+   Root pages(call(tab.get(),"get_TabPages"));
+   if(!pages)return false;
+   int index=unbox<int>(call(tab.get(),"get_CurrentSelectedTabIndex"));
+   if(index<0||index>=count(pages.get(),kMaxQuests))return false;
+   page=item(pages.get(),index);
+   if(!page||klass(page.get())!=cls("Niantic.Holoholo.Quests","TodayViewTabPageWidget")||
+       !unbox<bool>(call(page.get(),"get_IsPageLoaded")))return false;
+   Root pass_id(call(page.get(),"EventPassId"));
+   id=text(pass_id.get());
+   if(id.empty())return false;
+   void *args[]={page.get()};
+   if(!unbox<bool>(call(tab.get(),"IsPageOnScreen",1,args)))return false;
+   action="ClaimAllSelected";
+   visibility_field="claimAllVisibilityController";
+  }else if(klass(screen.get())==cls("Niantic.Holoholo.UI.TodayView.EventPass","EventPassGuiController")){
+   page=Root(screen.get());
+   action="OnClaimAllPressed";
+   visibility_field="claimAllButtonVisibilityController";
+  }else{
+   return false;
+  }
+  if(screen.get()!=st.pass_screen.get()){
+   st.pass_screen=std::move(screen);
+   st.pass_claims.clear();
+  }
+  if(st.pass_claims.count(id))return false;
+  constexpr const char *visibility_type="Niantic.Holoholo.UI.VisibilityController";
+  Root visibility(object_field(page.get(),visibility_field,visibility_type));
+  if(!visibility||!unbox<bool>(call(visibility.get(),"get_IsVisible")))return false;
+  Root canvas(object_field(visibility.get(),"canvasGroup","UnityEngine.CanvasGroup"));
+  if(!canvas||!unbox<bool>(call(canvas.get(),"get_interactable")))return false;
+  const float alpha=unbox<float>(call(canvas.get(),"get_alpha"));
+  if(!std::isfinite(alpha)||alpha<0.99f)return false;
+  Root game_object(call(visibility.get(),"get_gameObject"));
+  if(!game_object)return false;
+  Root button_type(type_object(cls("UnityEngine.UI","Button")));
+  bool include_inactive=false;
+  void *args[]={button_type.get(),&include_inactive};
+  Root button(call(game_object.get(),"GetComponentInChildren",2,args));
+  if(!button||!unbox<bool>(call(button.get(),"get_isActiveAndEnabled"))||
+      !unbox<bool>(call(button.get(),"IsInteractable")))return false;
+  if(pgr_menu_open_top_gui()!=st.pass_screen.get())return false;
+  if(unbox<bool>(call(st.quests.get(),"get_ExclusiveQuestCompletionInProgress")))return false;
+  st.pass_claims.insert(id);
+  // Reserve before calling. A managed exception can arrive after submission.
+  call(page.get(),action);
+  st.pass_error=false;
+  status("claiming","Requested GO Pass rank rewards");
+  return true;
+ }catch(const Failure &e){
+  if(!st.pass_error){st.pass_error=true;status("error",std::string("GO Pass claim unavailable: ")+e.where);}
+  return false;
+ }
 }
 std::string localized(const std::string &key){
  if(!st.i18n||key.empty())return key;Root k=managed_string(key);void *args[]={k.get()};
@@ -791,7 +867,8 @@ void step(uint64_t tid){
   }
  // Then the waiting research encounters, one at a time. VGP may run alongside: the caught
  // Pokemon waits for the shared transfer slot to be free.
- if(c.catch_encounters)begin_encounter(true,false);
+ if(c.catch_encounters&&begin_encounter(true,false))return;
+ if(claim_pass_reward(c)){++st.actions;st.next_action=now+kGapMs;}
 }
 }  // namespace
 void pgr_research_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata){
