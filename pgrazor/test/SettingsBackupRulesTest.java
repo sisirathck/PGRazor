@@ -256,6 +256,16 @@ public class SettingsBackupRulesTest {
         areaSetting.getJSONObject("settings").put("areaCatch","-15");rejects(areaSetting);
         areaSetting.getJSONObject("settings").put("areaCatch","0");areaSetting.getJSONObject("settings").put("radiusSpin","80");rejects(areaSetting);areaSetting.getJSONObject("settings").put("radiusSpin","true");areaSetting.getJSONObject("settings").put("showRewards","1");rejects(areaSetting);
         for(int scale:new int[]{100,75,50,25}){JSONObject scaled=valid();scaled.getJSONObject("settings").put("uiScalePercent",String.valueOf(scale));SettingsBackupRules.validate(scaled);}
+        for(int scale:new int[]{70,80,90,100,110,120}){
+            JSONObject scaled=valid();
+            scaled.getJSONObject("settings").put("uiScalePercent","25").put("settingsScalePercent",String.valueOf(scale));
+            SettingsBackupRules.validate(scaled);
+        }
+        for(String scale:new String[]{"25","69","75","101","125","80.5","bad"}){
+            JSONObject scaled=valid();
+            scaled.getJSONObject("settings").put("settingsScalePercent",scale);
+            rejects(scaled);
+        }
         for(String scale:new String[]{"0","24","101","50.5","bad"}){JSONObject scaled=valid();scaled.getJSONObject("settings").put("uiScalePercent",scale);rejects(scaled);}
         for(int extra:new int[]{0,1,2,3,5}){JSONObject padded=valid();padded.getJSONObject("settings").put("cooldownExtraMin",String.valueOf(extra));SettingsBackupRules.validate(padded);}
         for(int extra:new int[]{0,1,2,3,5}){JSONObject padded=valid();padded.getJSONObject("settings").put("shundoExtraMin",String.valueOf(extra));SettingsBackupRules.validate(padded);}
@@ -317,6 +327,8 @@ public class SettingsBackupRulesTest {
         for(String tag:new String[]{"","#Gym"," Gym","a|b","a\nb"}){v=valid();v.getJSONObject("settings").put("gymAutomationTag",tag);rejects(v);}
         v=valid();v.getJSONObject("settings").put("ezBuddyCycle","true").put("ezBuddyTag","buddy");SettingsBackupRules.validate(v);
         v=valid();v.getJSONObject("settings").put("ezBuddyCycle","1");rejects(v);
+        for(String ok:new String[]{"true","false"}){v=valid();v.getJSONObject("settings").put("ezIncludeMaxMegas",ok);SettingsBackupRules.validate(v);}
+        v=valid();v.getJSONObject("settings").put("ezIncludeMaxMegas","1");rejects(v);
         for(String tag:new String[]{"","#buddy","a|b","a\nb"}){v=valid();v.getJSONObject("settings").put("ezBuddyTag",tag);rejects(v);}
         v=valid();v.getJSONObject("settings").put("gymAutomationSpin","true");SettingsBackupRules.validate(v);
         v=valid();v.getJSONObject("settings").put("gymAutomationSpin","false");SettingsBackupRules.validate(v);
@@ -366,6 +378,8 @@ public class SettingsBackupRulesTest {
         v=valid();v.getJSONObject("settings").put("shundoIPlateau","1");rejects(v);
         for(String ok:new String[]{"true","false"}){v=valid();v.getJSONObject("settings").put("shundoWalk",ok);SettingsBackupRules.validate(v);}
         v=valid();v.getJSONObject("settings").put("shundoWalk","1");rejects(v);
+        for(String ok:new String[]{"true","false"}){v=valid();v.getJSONObject("settings").put("shundoEncounterIdOnly",ok);SettingsBackupRules.validate(v);}
+        v=valid();v.getJSONObject("settings").put("shundoEncounterIdOnly","1");rejects(v);
         for(String bad:new String[]{"0","15","45","900","","5m"}){v=valid();v.getJSONObject("settings").put("shundoLiveInterval",bad);rejects(v);}
         for(String ok:new String[]{"world","na","oc","na,eu","na,sa,eu,af,as"}){v=valid();v.getJSONObject("settings").put("shundoLiveArea",ok);SettingsBackupRules.validate(v);}
         for(String bad:new String[]{"","EU","moon","0","na,","na,moon","world,eu","na,sa,eu,af,as,oc"}){v=valid();v.getJSONObject("settings").put("shundoLiveArea",bad);rejects(v);}

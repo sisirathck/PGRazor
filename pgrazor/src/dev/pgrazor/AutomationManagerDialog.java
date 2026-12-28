@@ -613,7 +613,8 @@ public final class AutomationManagerDialog {
         stopBtn.setTextColor(Color.WHITE);
         stopBtn.setBackground(SettingsUi.ripple(AutomationDesign.primaryButtonBackground(ui, true)));
         stopBtn.setOnClickListener(v -> {
-            AutomationManagerMultiAccount.stop();
+            if (AutomationManagerMultiAccount.awaitingResume()) AutomationManagerMultiAccount.resumeCurrentVisit();
+            else AutomationManagerMultiAccount.stop();
             if (refreshRef[0] != null) refreshRef[0].run();
         });
         LinearLayout.LayoutParams stopLp = new LinearLayout.LayoutParams(-1, Theme.dp(ui, 38));
@@ -831,6 +832,8 @@ public final class AutomationManagerDialog {
                 statusTv.setVisibility(statusText.isEmpty() ? View.GONE : View.VISIBLE);
                 statusTv.setText(statusText);
                 statusTv.setTextColor(multiRunning ? AutomationDesign.teal() : AutomationDesign.textMuted());
+                stopBtn.setText(AutomationManagerMultiAccount.awaitingResume()
+                    ? "Resume current account" : "Stop Multi-Account run");
                 stopBtn.setVisibility(multiRunning ? View.VISIBLE : View.GONE);
 
                 int logCount = AutomationManagerMultiAccount.debugLog().size();

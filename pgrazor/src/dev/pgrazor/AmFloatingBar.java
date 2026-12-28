@@ -499,6 +499,8 @@ final class AmFloatingBar extends LinearLayout {
     private void togglePlayPause() {
         if (AutomationManager.active()) {
             AutomationManager.togglePause();
+        } else if (AutomationManagerMultiAccount.awaitingResume()) {
+            AutomationManagerMultiAccount.resumeCurrentVisit();
         } else if (!AutomationManagerMultiAccount.running()
                 && !AutomationManagerDialog.startMultiAccountIfEnabled(activity)) {
             Control.leaseMapPoi();

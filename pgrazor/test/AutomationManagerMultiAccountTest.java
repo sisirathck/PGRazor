@@ -685,6 +685,14 @@ public final class AutomationManagerMultiAccountTest {
             }
 
             AccountProfiles.profile = "acct-first";
+            saved = productionPhase(AutomationManagerMultiAccount.PHASE_INTERRUPTED, 0, 0L);
+            assertTrue(AutomationManagerMultiAccount.awaitingResume(), "interrupted visit waits for explicit Resume");
+            assertTrue(AutomationManagerMultiAccount.resumeCurrentVisit(), "Resume continues the current account visit");
+            assertEq(AutomationManagerMultiAccount.PHASE_RESUMING, saved.getString("phase", ""),
+                "Resume returns to the interrupted visit without switching accounts");
+            assertEq("", AccountSwitcher.requested, "resuming current location makes no account-switch request");
+            AutomationManagerMultiAccount.stop();
+
             saved = productionPhase(AutomationManagerMultiAccount.PHASE_RECOVERING, 0, 0L);
             saved.edit().putString("cleanupFailure", "Raid recap did not close").commit();
             reloadRun();

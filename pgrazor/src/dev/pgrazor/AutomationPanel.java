@@ -79,7 +79,7 @@ public final class AutomationPanel {
                 AutoGym.running(), () -> AutoGymDialog.show(activity));
         category(ui, body, group, "Exploring", recolor);
         task(ui, group, holder, recolor, "auto-tour.png", false, "PokéStop Tour*",
-                "Visits a GPX list of PokéStops to stamp or spin them",
+                "Visits a GPX list of PokéStops and Gyms to collect stamps or spin PokéStops",
                 StampRally.running(), () -> StampRallyDialog.show(activity));
         category(ui, body, group, "Gyms, Friends & Pokémon", recolor);
         task(ui, group, holder, recolor, "auto-gym-feed.png", false, "Remote Gym Feeding",

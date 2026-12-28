@@ -20,7 +20,7 @@ public final class SavedPlaces {
     public static final int NAME_LIMIT = 40;
     private static final int JSON_LIMIT = 64 * 1024;
     private static final List<Entry> BUILT_INS = java.util.Arrays.asList(
-        new Entry("pgrazor:builtin:shinjuku", "Shinjuku", MotionEngine.SHINJUKU_LATITUDE, MotionEngine.SHINJUKU_LONGITUDE, ""),
+        new Entry("pgrazor:builtin:shinjuku", "Shinjuku", 35.6896, 139.7004, ""),
         new Entry("pgrazor:builtin:ikebukuro", "Ikebukuro", 35.72912, 139.71914, "Sunshine City"),
         new Entry("pgrazor:builtin:osaka", "Osaka", 34.665295, 135.501589, "Namba Square"),
         new Entry("pgrazor:builtin:ueno-akihabara", "Ueno to Akihabara", 35.707327, 139.774847, "Okachimachi Station"),

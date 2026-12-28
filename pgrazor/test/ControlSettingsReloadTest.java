@@ -48,7 +48,7 @@ public final class ControlSettingsReloadTest {
     private static void verifyBuiltInFavorites(android.app.Application app) throws Exception {
         String[] ids = {"shinjuku", "ikebukuro", "osaka", "ueno-akihabara", "umeda", "shibuya",
                 "minato-mirai", "shijo-kawaramachi", "osaka-castle", "fukuoka-parks", "sendai", "nakajima", "nagasaki"};
-        double[][] coordinates = {{35.693840, 139.703549}, {35.72912, 139.71914}, {34.665295, 135.501589},
+        double[][] coordinates = {{35.6896, 139.7004}, {35.72912, 139.71914}, {34.665295, 135.501589},
                 {35.707327, 139.774847}, {34.7009694, 135.496444}, {35.65950, 139.70056},
                 {35.4573, 139.6329}, {35.003750, 135.769306}, {34.687378, 135.525844},
                 {33.5868971, 130.3815658}, {38.2610, 140.8716}, {43.047346, 141.354378}, {32.740778, 129.868361}};
@@ -157,6 +157,7 @@ public final class ControlSettingsReloadTest {
             public java.io.File getFilesDir(){return new java.io.File(args[0]);}
         };
         Method load=Control.class.getDeclaredMethod("loadSettings",android.app.Application.class);
+        if(Control.settingsScalePercent()!=100)throw new AssertionError("Settings must default to 100%");
         if(!Control.gymRepeatEnabled())throw new AssertionError("Gym repeat should default on");
         if(!Control.raidPremiumCatch())throw new AssertionError("Raid premium catch should default on");
         if(!Control.transferHatchedEnabled())throw new AssertionError("Apply for hatched eggs should default on");

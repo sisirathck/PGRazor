@@ -732,6 +732,12 @@ public final class AutomationManager {
         setActive(false, false, result, true);
     }
 
+    private static void endPlanForResume(String result) {
+        endedWithCleanupFailure = false;
+        lastResult = result;
+        setActive(false, false, result, true);
+    }
+
     static synchronized String lastResult() { return lastResult; }
     static synchronized boolean endedWithCleanupFailure() { return endedWithCleanupFailure; }
 
@@ -1722,7 +1728,7 @@ public final class AutomationManager {
             finishWalkPass();
         } else if (managerStartedWalk) {
             if (Control.engine.routeGeneration() != walkGeneration) {
-                endPlanForRecovery("Walk interrupted");
+                endPlanForResume("Walk interrupted");
             } else if (walkSpunCount + restoredCatchOnlyVisits + Control.engine.routeProgress().catchOnlyVisits >= spinTarget()
                     || Control.engine.routeDistanceLimitReached()) {
                 Control.stopManagedWalk();

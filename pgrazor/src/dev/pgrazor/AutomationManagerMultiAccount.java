@@ -58,6 +58,7 @@ public final class AutomationManagerMultiAccount {
     static final String PHASE_RUNNING = "running_plan";
     static final String PHASE_RECOVERING = "recovering_ui";
     static final String PHASE_RETURNING = "returning";
+    static final String PHASE_INTERRUPTED = "interrupted_waiting_resume";
 
     // Structured lifecycle event stages.
     static final String EV_START = "START";
@@ -73,6 +74,7 @@ public final class AutomationManagerMultiAccount {
     static final String EV_SETTLE_WAIT = "SETTLE_WAIT";
     static final String EV_PLAN_START = "PLAN_START";
     static final String EV_PLAN_RESUME = "PLAN_RESUME";
+    static final String EV_PLAN_INTERRUPTED = "PLAN_INTERRUPTED";
     static final String EV_PLAN_DONE = "PLAN_DONE";
     static final String EV_PLAN_FAILED = "PLAN_FAILED";
     static final String EV_CLEANUP_RETRY = "CLEANUP_RETRY";
@@ -462,6 +464,25 @@ public final class AutomationManagerMultiAccount {
         return busyFlag;
     }
 
+    public static boolean awaitingResume() {
+        synchronized (LOCK) {
+            load();
+            return running && PHASE_INTERRUPTED.equals(phase);
+        }
+    }
+
+    /** Resumes the interrupted visit on its current account and from its saved plan checkpoint. */
+    public static boolean resumeCurrentVisit() {
+        synchronized (LOCK) {
+            load();
+            if (!running || !PHASE_INTERRUPTED.equals(phase) || index < 0 || index >= order.size()
+                    || !order.get(index).equals(AccountSwitcher.current())) return false;
+            enter(PHASE_RESUMING, "Resuming " + profileLabel(order.get(index)) + " at current location");
+            save();
+            return true;
+        }
+    }
+
     /** Elapsed play time for the current timed visit, or -1 when this account has no active timer. */
     static long playElapsedMs(String accountId) {
         synchronized (LOCK) {
@@ -558,6 +579,7 @@ public final class AutomationManagerMultiAccount {
                     case PHASE_RUNNING: return "Running";
                     case PHASE_RECOVERING: return "Recovering";
                     case PHASE_RESUMING: return "Resuming";
+                    case PHASE_INTERRUPTED: return "Paused · Resume";
                     case PHASE_WAITING_READY: return "Preparing";
                     case PHASE_SWITCHING: return "Switching";
                 }
@@ -1114,7 +1136,11 @@ public final class AutomationManagerMultiAccount {
                     }
 
                     String result = AodSessionSnapshots.outcomeAfterRestart(target);
-                    if (result.startsWith(CLEANUP_FAILURE_PREFIX) || (startedHere && AutomationManager.endedWithCleanupFailure())) {
+                    if (startedHere && "Walk interrupted".equals(AutomationManager.lastResult())) {
+                        recordEvent(EV_PLAN_INTERRUPTED, index, order.size(), "Walk interrupted · waiting for Resume");
+                        enter(PHASE_INTERRUPTED, "Paused · tap Resume to continue on " + profileLabel(target));
+                        save();
+                    } else if (result.startsWith(CLEANUP_FAILURE_PREFIX) || (startedHere && AutomationManager.endedWithCleanupFailure())) {
                         beginCleanupRecovery(result.startsWith(CLEANUP_FAILURE_PREFIX)
                             ? result.substring(CLEANUP_FAILURE_PREFIX.length()) : AutomationManager.lastResult());
                     } else if (completedTurn(result)) {
@@ -1155,6 +1181,10 @@ public final class AutomationManagerMultiAccount {
                     save();
                     doRestart = true;
                     break;
+                }
+                case PHASE_INTERRUPTED: {
+                    lastMessage = "Paused · tap Resume to continue on " + profileLabel(order.get(index));
+                    return;
                 }
                 case PHASE_RETURNING: {
                     if (waitForSniperReturn(now)) return;

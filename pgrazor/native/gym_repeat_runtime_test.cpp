@@ -18,6 +18,7 @@ extern "C" void *fixture_symbol(void *, const char *);
 #define dlsym fixture_symbol
 #define clock_gettime fixture_clock
 #include "gym_repeat.cpp"
+#include "automation_map_fixture.h"
 #undef dlsym
 #undef clock_gettime
 
@@ -332,6 +333,8 @@ extern "C" int fixture_clock(clockid_t,struct timespec *t){t->tv_sec=fixture_now
 int main(){
  api=static_cast<const PgrGymRepeatApi*>(pgrazor_gym_repeat_api(1));
  reset_world();PgrGymRepeatConfig cfg{1,sizeof(cfg),self_tid(),&fixture_md};fail_validation=true;
+ assert(!map_visible());map_fixture::masked=true;map_fixture::clear_ms=500;assert(map_visible());
+ map_fixture::clear_ms=0;assert(!map_visible());map_fixture::masked=false;
  assert(api->configure(&cfg)==PGR_GR_ERR_BINDING&&hooks.empty()&&!g_ready.load());fail_validation=false;fail_hook_at=3;
  assert(api->configure(&cfg)==PGR_GR_ERR_BINDING&&!g_ready.load()&&hooks.size()==3);
  fire2(&code_ao,approach_ui);assert(live_handles==0&&state()==ST_IDLE); // partial hook calls only original
@@ -376,7 +379,8 @@ int main(){
  reset_session();start_round();fr->data["BattleStatus"]=4;fire_results(st,fr,1);api->observe_scope(0,self_tid());tick();assert(state()==ST_IDLE&&back_calls==0);fr->data["BattleStatus"]=2;
  reset_session();win_round();neutral=true;fixture_now+=4500;tick();assert(g_last_end==END_DEFEATED&&tapped_calls==0&&live_handles==0);
  reset_session();win_round();fixture_now+=4500;tr_enabled=0;tick();assert(state()==ST_IDLE&&tapped_calls==0);
- reset_session();win_round();fixture_now+=4500;tr_fresh=false;tick();assert(state()==ST_IDLE&&tapped_calls==0);
+ reset_session();win_round();fixture_now+=kGateGraceMs;tr_fresh=false;tick();assert(state()==ST_WON&&tapped_calls==0);
+ ++fixture_now;tick();assert(state()==ST_IDLE&&g_last_end==END_STALE&&tapped_calls==0);
  reset_session();win_round();fixture_now+=4500;player_id="ACCOUNT_B";tick();assert(g_last_end==END_ACCOUNT&&tapped_calls==0);
  reset_session();win_round();fixture_now+=4500;++tr_generation;tick();assert(g_last_end==END_ACCOUNT&&tapped_calls==0);
  reset_session();win_round();fixture_now+=4500;reads_until_callback=2;on_player_read=[](){tr_enabled=0;};tick();assert(tapped_calls==0&&state()==ST_IDLE);
