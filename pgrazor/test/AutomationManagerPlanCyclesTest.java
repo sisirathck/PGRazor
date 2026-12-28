@@ -179,6 +179,7 @@ public final class AutomationManagerPlanCyclesTest {
         dashboardTracksDeferredRaid(true);
         dashboardTracksDeferredRaid(false);
         dashboardDrainsAsyncStopBeforeNextActivityAndRetry();
+        dashboardResumesRaidAfterBackground();
         dashboardHandlesGymHandoff(false, false);
         dashboardHandlesGymHandoff(true, false);
         dashboardHandlesGymHandoff(true, true);
@@ -460,6 +461,47 @@ public final class AutomationManagerPlanCyclesTest {
             AutoRaid.status = null;
             AutoMax.allowStart = false;
             AutoMax.stop();
+            AutomationManager.stop();
+            AutomationManager.setPlanCycles(0);
+            AutomationManager.replaceActivities(List.of());
+        }
+    }
+
+    private static void dashboardResumesRaidAfterBackground() {
+        AutomationManager.setPlanCycles(1);
+        AutoRaid.allowStart = true;
+        AutoRocket.allowStart = true;
+        Step raid = Step.presetStep("background-raid", Kind.RAID, 3, false, null);
+        AutomationManager.replaceActivities(List.of(raid, activity(Kind.ROCKET, 0)));
+        try {
+            AutomationManager.setPresetEnabled(true, null);
+            check(AutoRaid.running() && AutoRaid.lastLimit == 3, "The raid starts with the full activity goal");
+            AutoRaid.completed = 1;
+            AutomationManager.pauseForBackground();
+            AutoRaid.reset(); // Android background teardown clears the old controller.
+            check(AutomationManager.activityDashboard().steps.get(0).state == ActivityState.PAUSED,
+                "A foreground interruption pauses the raid activity");
+            Control.event("joystick-menu", "0|0");
+            AutomationManager.resumeFromBackground();
+            AutomationManager.tickPlan(false);
+            check(!AutoRaid.running() && !AutoRocket.running(), "The raid waits for the map before restarting");
+            Control.event("joystick-menu", SystemClock.now + "|1");
+            SystemClock.now += JoystickVisibilityState.SETTLE_MS;
+            Control.event("joystick-menu", SystemClock.now + "|1");
+            AutomationManager.tickPlan(false);
+            check(AutoRaid.running() && AutoRaid.lastLimit == 2 && !AutoRocket.running(),
+                "The same raid step restarts with the remaining goal");
+            check(AutomationManager.activityDashboard().steps.get(0).current == 1, "Completed raids remain credited");
+            AutoRaid.completed = 2;
+            AutoRaid.finishStop();
+            AutomationManager.tickPlan(false);
+            check(AutoRocket.running() && AutomationManager.activityDashboard().steps.get(0).total == 3,
+                "The plan advances after the full raid goal with no duplicate credit");
+        } finally {
+            Control.event("joystick-menu", "0|0");
+            AutoRaid.reset();
+            AutoRaid.allowStart = false;
+            AutoRocket.allowStart = false;
             AutomationManager.stop();
             AutomationManager.setPlanCycles(0);
             AutomationManager.replaceActivities(List.of());

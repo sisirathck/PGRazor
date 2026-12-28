@@ -144,12 +144,14 @@ public final class AutomationManager {
     private static volatile long lastSpinTime;
     private static boolean skipping;
     private static int countedStep=-1;
+    private static volatile boolean raidRestartPending;
+    private static int raidsCompletedBeforeRestart;
     private static final java.util.Map<Integer,Integer> totals=new java.util.HashMap<>();
 
     private static int dashboardCount(){
         if(countedStep<0 || countedStep>=runPlan.size())return 0;
         switch(runPlan.get(countedStep).kind){
-            case RAID:return AutoRaid.dashboardCount();
+            case RAID:return raidsCompletedBeforeRestart + (raidRestartPending ? 0 : AutoRaid.dashboardCount());
             case ROCKET:return AutoRocket.dashboardCount();
             case MAX:return AutoMax.dashboardCount();
             case GYM:return AutoGym.dashboardCount();
@@ -189,11 +191,16 @@ public final class AutomationManager {
         }
         // The game can close native interactions on backgrounding. Keep their
         // completed counts before Control resets the controllers.
-        if (countedStep >= 0) {
+        if (countedStep == cursor && countedStep >= 0 && !skipping && draining == null
+                && ownedController == AutomationManagerPlan.Kind.RAID && AutoRaid.running()) {
+            raidsCompletedBeforeRestart = dashboardCount();
+            raidRestartPending = true;
+            lastResult = "Auto Raid paused while the game is in the background";
+        } else if (countedStep >= 0 && !raidRestartPending) {
             totals.put(countedStep, totals.getOrDefault(countedStep, 0) + dashboardCount());
             countedStep = -1;
         }
-        if (!skipping && ((dailyOwner != null && EzDailies.running()) || (ownedController != null
+        if (!skipping && !raidRestartPending && ((dailyOwner != null && EzDailies.running()) || (ownedController != null
                 && ownedController != AutomationManagerPlan.Kind.SCANNER
                 && ownedController != AutomationManagerPlan.Kind.SNIPER && controllerRunning(ownedController)))) {
             skipCurrent("Interrupted when the app was minimized");
@@ -243,6 +250,8 @@ public final class AutomationManager {
         if (hasPausedWalk() && !Control.engine.enabled) return;
         togglePause();
     }
+
+    static boolean raidResumePending() { return raidRestartPending; }
 
     static synchronized boolean canSkip(){
         return active() && cursor>=0 && !pauseRequested() && !waitingAfterSniper && !skipping && draining==null;
@@ -1019,7 +1028,7 @@ public final class AutomationManager {
             case RAID: {
                 AutoRaidPreferences settings = AutoRaid.preferences();
                 if (!options.isEmpty()) settings.read(options);
-                settings.maxRaids = step.count;
+                settings.maxRaids = step.count - raidsCompletedBeforeRestart;
                 activeRaidFreePassOnly = settings.freePass && !settings.premiumPass;
                 AutoRaid.start(settings, false);
                 break;
@@ -1251,6 +1260,8 @@ public final class AutomationManager {
             totals.put(countedStep,totals.getOrDefault(countedStep,0)+dashboardCount());
             countedStep=-1;
         }
+        raidRestartPending = false;
+        raidsCompletedBeforeRestart = 0;
         if(cursor>=0 && cursor<runPlan.size() && !outcomes.containsKey(cursor)){
             if(skipping)recordSkip(runPlan.get(cursor).title()+" · manual");
             else{
@@ -1496,7 +1507,8 @@ public final class AutomationManager {
             return;
         }
         prefs.maintenanceActive = maintenanceWalk != null;
-        prefs.waitingForActivity = waitingAfterSniper || gymReadDeadline != 0 || routeStartDeadline != 0 || teamCheck != null || skipping || draining != null;
+        prefs.waitingForActivity = waitingAfterSniper || gymReadDeadline != 0 || routeStartDeadline != 0
+            || teamCheck != null || skipping || draining != null || raidRestartPending;
         if (managerStartedWalk && maintenanceWalk == null && !skipping && draining == null
                 && Control.engine.routeGeneration() != walkGeneration) {
             endPlanForResume(WALK_INTERRUPTED);
@@ -1631,6 +1643,21 @@ public final class AutomationManager {
             } else {
                 Control.retryManagedRouteDiscovery();
             }
+        } else if (raidRestartPending && !skipping && draining == null) {
+            if (raidsCompletedBeforeRestart >= prefs.activity.count) {
+                nextActivity(null);
+            } else if (Control.settledMapControls() && !AutoRaid.running()) {
+                try {
+                    startController(prefs.activity);
+                    raidRestartPending = false;
+                    idleTargetSince = 0;
+                    raidEmptySince = 0;
+                    lastResult = "Auto Raid resumed";
+                } catch (IllegalStateException | IllegalArgumentException refused) {
+                    skipCurrent(refused.getMessage());
+                    nextActivity(null);
+                }
+            } else lastResult = "Waiting for the map to resume Auto Raid";
         } else if (ownedController != null) {
             if (!controllerRunning(ownedController)) {
                 idleTargetSince = 0;
@@ -2096,6 +2123,8 @@ public final class AutomationManager {
         if(pausedAt!=0)Control.pauseRouteCommands(false);
         pausedAt=0;
         pausedByBackground=false;
+        raidRestartPending=false;
+        raidsCompletedBeforeRestart=0;
         prefs.resetPrioritizeCatchState();
         beginnerRestocking = false;
         skipping=false;

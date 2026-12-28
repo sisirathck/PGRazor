@@ -2150,7 +2150,8 @@ public final class Control {
     }
     /** UI-facing decisions stay on the main thread. Only MotionLoop advances the position. */
     static void tickAutomations(boolean joystickHeld){
-        if (AutomationManager.pauseRequested() && hostLive() && AutomationManager.hasManagedVisit()) {
+        if (AutomationManager.pauseRequested() && hostLive() && (AutomationManager.hasManagedVisit()
+                || (AutomationManager.raidResumePending() && automationReady() && settledMapControls()))) {
             AutomationManager.resumeFromBackground();
         }
         if (joystickHeld && AutomationManager.active()) AutomationManager.releaseTemporaryOverrides();
@@ -2190,6 +2191,7 @@ public final class Control {
         return batteryNoWorld||mapShownUnknown?automationMapReady():joystickMapState.visible(SystemClock.elapsedRealtime());
     }
     static boolean cleanupMapReady(){return joystickMapState.visible(SystemClock.elapsedRealtime());}
+    static boolean settledMapControls(){return joystickMapState.controlsSettled(SystemClock.elapsedRealtime());}
     static boolean joystickOnMap(){
         return joystickVisible&&desiredEnabled&&(preview||(hostLive()&&joystickMapState.visible(SystemClock.elapsedRealtime())));
     }
