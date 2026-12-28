@@ -119,10 +119,8 @@ public final class AutomationManagerPlanCyclesTest {
         gated.activity = new Step("walk-step", Kind.WALK, 0, 50, false, -1, -1, -1, -1, -1, -1);
         check(gated.resolveAutoAreaCatchRadiusM(false) == 30 && gated.resolveAutoAreaSpinRadiusM() == 40,
             "Auto-walk uses saved Catch and Spin radii");
-        gated.maintenanceActive = true;
-        check(gated.isCatchLaneHeld(false) && gated.isSpinLaneHeld(),
-            "Defender maintenance holds Catch and Spin during Auto-walk");
-        gated.maintenanceActive = false;
+        check(!gated.isCatchLaneHeld(false) && !gated.isSpinLaneHeld(),
+            "Auto-walk keeps the Catch and Spin lanes available");
         gated.activity = new Step("route-step", Kind.ROUTE, 0, 1, false, -1, -1, -1, -1, -1, -1);
         gated.waitingForActivity = true;
         check(gated.isCatchLaneHeld(false) && gated.isSpinLaneHeld(),
@@ -147,7 +145,7 @@ public final class AutomationManagerPlanCyclesTest {
         check(!gated.isCatchLaneHeld(false) && !gated.isSpinLaneHeld(),
             "EZ Dailies Incense step allows Catch and Spin");
         gated.setActive(false, false);
-        check(!gated.hasPlan && !gated.dailyIncenseActive && !gated.waitingForActivity && !gated.maintenanceActive,
+        check(!gated.hasPlan && !gated.dailyIncenseActive && !gated.waitingForActivity,
             "Deactivating clears plan gating state");
 
         // Startup through AutomationManager.setPresetEnabled with a RAID-only plan must not enable VGP+.

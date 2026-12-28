@@ -25,7 +25,6 @@ final class AutomationManagerPlan {
         Properties gymOpts = new Properties();
         gymOpts.setProperty("autoGymSkipAtCoinCap", "true");
         gymOpts.setProperty("autoGymDeploy", "true");
-        gymOpts.setProperty("autoGymWalk", "true");
 
         Properties raidOpts = new Properties();
         raidOpts.setProperty("autoRaidTierMask", "4"); // AutoRaidPreferences.TIER_FIVE_STAR

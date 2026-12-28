@@ -22,6 +22,7 @@ STUBS = {
 public class AutoGym {
     private static boolean active, cleanupFailed, endedInError, traveling;
     static boolean todayReady=true;
+    static AutoGymPreferences startedWith;
     private static String status;
     static int dashboardCount(){return 0;}
     public static String status(){return status;}
@@ -38,6 +39,7 @@ public class AutoGym {
     }
     public static AutoGymPreferences preferences(){return new AutoGymPreferences();}
     static void start(AutoGymPreferences value, boolean save){
+        startedWith = value.copy();
         cleanupFailed = false;
         endedInError = false;
         active = true;
@@ -45,7 +47,7 @@ public class AutoGym {
     static void startWithoutToday(AutoGymPreferences value){start(value, false);}
     public static final int BATTLE_OPTIONS=268;
     public static void travel(long s,long t,double a,double b){}
-    public static void reset(){finish(null, false);}
+    public static void reset(){finish(null, false);startedWith=null;}
     public static void read(java.util.Properties p){reset();}
     public static void write(java.util.Properties p){}
     public static String config(){return null;}
@@ -57,8 +59,6 @@ public class AutoGym {
     public static boolean deploys(){return false;}
     public static boolean feeds(){return false;}
     public static boolean pausesVgp(){return false;}
-    static void startMaintenance(AutoGymPreferences p){}
-    static boolean maintenanceInterrupted(){return false;}
     static String goalBlock(AutoGymPreferences p){return null;}
     static boolean goalReady(AutoGymPreferences p){return todayReady;}
     static void requestToday(){}

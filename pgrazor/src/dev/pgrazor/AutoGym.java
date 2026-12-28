@@ -28,7 +28,6 @@ public final class AutoGym {
     private static final DefenderGoal goal = new DefenderGoal();
     private static int initialDefenders;
     private static String selectedGym="";
-    private static boolean maintenanceVisit, maintenanceInterrupted;
     private static volatile long todayLease;
     static void requestToday() { todayLease = SystemClock.elapsedRealtime() + 10_000L; }
     static boolean todayRequested() { return SystemClock.elapsedRealtime() < todayLease; }
@@ -117,30 +116,17 @@ public final class AutoGym {
         value.validate();
     }
     /** save=false: a multi-account run uses its own settings without writing them into this account's. */
-    static void start(AutoGymPreferences value,boolean save){ start(value, save, false); }
-    static void startWithoutToday(AutoGymPreferences value){ start(value, false, false, "", true); }
+    static void start(AutoGymPreferences value,boolean save){ start(value, save, "", false); }
+    static void startWithoutToday(AutoGymPreferences value){ start(value, false, "", true); }
 
-    static void startMaintenance(AutoGymPreferences settings) {
-        synchronized (LOCK) { maintenanceInterrupted = false; }
-        start(settings, false, true);
-    }
-
-    static boolean maintenanceInterrupted() { synchronized (LOCK) { return maintenanceInterrupted; } }
-
-    private static void start(AutoGymPreferences value,boolean save,boolean maintenance){
-        start(value,save,maintenance,"");
-    }
     static void startSelected(String id){
         if(id==null||id.isEmpty()||id.length()>256||id.contains("|"))throw new IllegalArgumentException("Gym ID unavailable");
         if(AutomationManager.active())throw new IllegalStateException("Stop Automation Manager first.");
         AutoGymPreferences settings=preferences();
         settings.maxGyms=1;
-        start(settings,false,false,id);
+        start(settings,false,id,false);
     }
-    private static void start(AutoGymPreferences value,boolean save,boolean maintenance,String id){
-        start(value,save,maintenance,id,false);
-    }
-    private static void start(AutoGymPreferences value,boolean save,boolean maintenance,String id,boolean allowMissingToday){
+    private static void start(AutoGymPreferences value,boolean save,String id,boolean allowMissingToday){
         AutoGymPreferences copy=value.copy();validateStart(copy);
         String block = goalBlock(copy);
         if (block != null) throw new IllegalStateException(block);
@@ -152,7 +138,7 @@ public final class AutoGym {
         if (copy.maintainFiveDefenders) copy.deploy = true;
         int count = copy.maintainFiveDefenders ? Math.max(0, defenderDisplay().count) : 0;
         if(save)configure(copy);
-        synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Already running.");selectedGym=id;session=copy.copy();token++;defeated=deployed=completedRounds=0;activityCompletedRounds=-1;nextGoalCheck=0;initialDefenders=count;maintenanceVisit=maintenance;travelSerial=route=0;motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=cleanupFailed=endedInError=battlePhase=traveling=false;message="Looking for gyms";}
+        synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Already running.");selectedGym=id;session=copy.copy();token++;defeated=deployed=completedRounds=0;activityCompletedRounds=-1;nextGoalCheck=0;initialDefenders=count;travelSerial=route=0;motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=cleanupFailed=endedInError=battlePhase=traveling=false;message="Looking for gyms";}
         Control.event("auto-gym-session","Started; within "+AutoGymPreferences.radiusSummary(value.radiusM)+(value.walk?"; walking":"; teleporting")
             +(value.deploy?"; placing defenders":"")+(value.maxGyms>0?"; up to "+value.maxGyms+" gyms":""));
     }
@@ -172,13 +158,11 @@ public final class AutoGym {
         synchronized(LOCK){
         if(!running&&!stopping)return;
         if (running && session != null && ((current == session && block != null)
-                || (session.maintainFiveDefenders && initialDefenders + deployed >= 5)
-                || (maintenanceVisit && deployed > 0))) {
+                || (session.maintainFiveDefenders && initialDefenders + deployed >= 5))) {
             stop();
-            message = block != null ? block : maintenanceVisit ? "Defender placed" : "Five defenders deployed";
+            message = block != null ? block : "Five defenders deployed";
         }
         if(running&&(manual||Control.engine.routeGeneration()!=motionGeneration)){
-            if (maintenanceVisit) maintenanceInterrupted = true;
             stopMovement();running=false;stopping=true;message="Stopping: movement changed";
         }
         if(now-lastEvent>45000){

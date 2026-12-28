@@ -308,6 +308,39 @@ public final class AutomationManagerMultiAccountTest {
         }
     }
 
+    private static void testGymGoalDoesNotInterruptWalk() {
+        readyHost();
+        Control.engine.position(0, 0);
+        double[][] stops = {{0.001, 0}, {0.002, 0}};
+        Properties gymOptions = new Properties();
+        gymOptions.setProperty("autoGymMaintainFiveDefenders", "true");
+        AutomationManager.replaceActivities(List.of(
+            AutomationManagerPlan.Step.walk("before-gym", 2, 1, false),
+            AutomationManagerPlan.Step.presetStep("maintain-defenders", AutomationManagerPlan.Kind.GYM, 1, false, gymOptions)));
+        try {
+            AutomationManager.setPresetEnabled(true, stops);
+            assertTrue(Control.engine.walking, "the plan starts its normal Auto-walk route");
+            long generation = Control.engine.routeGeneration();
+            double[] waypoint = Control.currentRouteTarget();
+            AutomationManager.tickPlan(false);
+            assertEq(0, AutomationManager.currentActivity(), "Gym goal does not take over Auto-walk");
+            assertTrue(!AutoGym.running() && Control.engine.walking && Control.engine.routeGeneration() == generation
+                && Arrays.equals(waypoint, Control.currentRouteTarget()), "Auto-walk keeps its original route and waypoint");
+
+            AutomationManager.recordSpin();
+            AutomationManager.recordSpin();
+            AutomationManager.tickPlan(false);
+            assertEq(1, AutomationManager.currentActivity(), "the Gym step starts after Auto-walk completes");
+            assertTrue(AutoGym.running() && AutoGym.startedWith.maintainFiveDefenders && !AutoGym.startedWith.walk,
+                "the Gym step keeps the defender goal and defaults to teleport");
+        } finally {
+            AutomationManager.stop();
+            AutoGym.reset();
+            AutomationManager.replaceActivities(List.of());
+            AccountSwitcher.ready = false;
+        }
+    }
+
     private static void testInterruptedWalkProgress() throws Exception {
         readyHost();
         Field bag = Control.class.getDeclaredField("bagStock");
@@ -809,6 +842,7 @@ public final class AutomationManagerMultiAccountTest {
         testCircuitBreakerWatchdogRotationAndSniperGuard();
         testSnapshotOrderAndLegacyResults();
         testPlayTimeConfigAndRuntimeHandoff();
+        testGymGoalDoesNotInterruptWalk();
         testInterruptedWalkProgress();
         testProductionVerificationAndRecovery();
         testTeleportResumeAndFreshStart();

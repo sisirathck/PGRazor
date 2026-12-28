@@ -108,7 +108,6 @@ public final class AutomationManagerPreferences {
     volatile boolean dailyRouteActive;
     volatile boolean dailyIncenseActive;
     volatile boolean waitingForActivity;
-    volatile boolean maintenanceActive;
     private int savedAutoAreaCatchRadiusM = AUTO_AREA_CATCH_DEFAULT_M;
     private int savedAutoAreaSpinRadiusM = AUTO_AREA_SPIN_DEFAULT_M;
     private boolean randomizeRadii = true;
@@ -971,7 +970,6 @@ public final class AutomationManagerPreferences {
             dailyRouteActive = false;
             dailyIncenseActive = false;
             waitingForActivity = false;
-            maintenanceActive = false;
             runtimeAutoAreaCatchOverrideM = null;
             runtimeAutoAreaSpinOverrideM = null;
             runtimeWalkSpeedOverrideKmh = null;
@@ -1020,7 +1018,7 @@ public final class AutomationManagerPreferences {
 
     synchronized boolean activityBlocksCatchSpin(boolean traveling) {
         if (!active || !hasPlan) return false;
-        if (waitingForActivity || maintenanceActive) return true;
+        if (waitingForActivity) return true;
         AutomationManagerPlan.Step step = activity;
         if (step == null) return true;
         switch (step.kind) {

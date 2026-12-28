@@ -34,11 +34,6 @@ public final class AutomationManager {
     private static long activityDeadline, gymReadDeadline;
     private static TrainerTeam teamCheck;
     private static Step pendingTeamStep;
-    private static AutoGymPreferences gymMaintenance;
-    private static MotionEngine.RouteSnapshot maintenanceWalk;
-    private static double maintenanceDistance;
-    private static long nextMaintenanceCheck, nextMaintenanceVisit;
-    private static boolean maintenanceStopping;
     private static double[] sniperOrigin;
     private static boolean sniperFinishing;
     private static volatile boolean waitingAfterSniper;
@@ -69,7 +64,6 @@ public final class AutomationManager {
         final String id;
         final int start, end, count;
         final boolean once;
-        final AutoGymPreferences maintenance;
         int remaining;
 
         SetRun(int start, Step set) {
@@ -78,7 +72,6 @@ public final class AutomationManager {
             end = start + set.children.size() - 1;
             once = set.runOnce;
             count = remaining = set.count;
-            maintenance = planMaintenance(set.children);
         }
     }
     private static volatile int cursor = -1;
@@ -234,8 +227,6 @@ public final class AutomationManager {
             routeStartDeadline+=elapsed;
             Control.setManagedRouteDiscovery(true);
         }
-        if(nextMaintenanceCheck!=0)nextMaintenanceCheck+=elapsed;
-        if(nextMaintenanceVisit!=0)nextMaintenanceVisit+=elapsed;
         if(awaitingPresetPoisDeadline!=0)awaitingPresetPoisDeadline+=elapsed;
         Control.pauseRouteCommands(false);
         cycleStarted+=elapsed;
@@ -263,7 +254,7 @@ public final class AutomationManager {
         if (usingConsumables()) Control.activityBoosts.cancelRequest();
         prefs.waitingForActivity=true;
         syncManagerVgp();
-        if(ownedController==AutomationManagerPlan.Kind.SNIPER || maintenanceWalk!=null){
+        if(ownedController==AutomationManagerPlan.Kind.SNIPER){
             if(ownedController==AutomationManagerPlan.Kind.SNIPER)skipCurrent("interrupted by the user");
             activityDeadline=android.os.SystemClock.elapsedRealtime();
             return;
@@ -680,7 +671,6 @@ public final class AutomationManager {
 
     private static String liveActivityDetail(String prefix) {
         Step step = prefs.activity;
-        if (maintenanceWalk != null) return prefix + "Defender maintenance · " + AutoGym.status();
         if (teamCheck != null) return prefix + teamCheck.message;
         if (gymReadDeadline != 0) return prefix + "Auto Gym · Waiting for Today data";
         if (waitingAfterSniper) return prefix + "Back at starting position · " + Cooldown.label();
@@ -921,97 +911,6 @@ public final class AutomationManager {
         }
         startController(step);
         cycleMadeProgress = true;
-    }
-
-    private static AutoGymPreferences planMaintenance(List<Step> steps) {
-        for (Step step : steps) {
-            if (step.kind != AutomationManagerPlan.Kind.GYM) continue;
-            AutoGymPreferences settings = gymSettings(step);
-            if (!settings.maintainFiveDefenders) continue;
-            settings.walk = true;
-            settings.deploy = true;
-            settings.feed = false;
-            settings.maxGyms = 1;
-            return settings;
-        }
-        return null;
-    }
-
-    private static void checkDefenderMaintenance(long now) {
-        SetRun set = cursor < 0 ? null : activitySets.get(cursor);
-        AutoGymPreferences maintenance = set == null || set.maintenance == null ? gymMaintenance : set.maintenance;
-        if (maintenance == null || now < nextMaintenanceCheck || !Control.engine.walking
-                || managedPlayRemainingMs() == 0L) return;
-        nextMaintenanceCheck = now + 5000L;
-        AutoGym.requestToday();
-        if (now < nextMaintenanceVisit || Cooldown.remaining() > 0 || AutoGym.running()
-                || AutoGym.goalBlock(maintenance) != null || !AutoGym.goalReady(maintenance)) return;
-        if (activityDeadline != 0 && activityDeadline - now < 15_000L) return;
-
-        checkpointWalk(true);
-        synchronized (Control.engine) {
-            MotionEngine.RouteSnapshot route = Control.engine.routeSnapshot();
-            if (route == null || route.generation != walkGeneration || route.visited >= route.points.length) return;
-            double distance = Control.engine.routeDistanceRemaining();
-            MotionEngine.RouteProgress progress = Control.engine.routeProgress();
-            if (!Control.engine.stopRoute(route.generation)) return;
-            restoredWalkArrivals += progress.arrived;
-            restoredCatchOnlyVisits += progress.catchOnlyVisits;
-            maintenanceWalk = route;
-            maintenanceDistance = distance;
-        }
-        managerStartedWalk = false;
-        prefs.maintenanceActive = true;
-        syncManagerVgp();
-        // Leave time for the deployed roster to refresh before starting another visit.
-        nextMaintenanceVisit = now + 60_000L;
-        try {
-            AutoGym.startMaintenance(maintenance);
-        } catch (IllegalStateException | IllegalArgumentException unavailable) {
-            resumeMaintenanceWalk();
-        }
-    }
-
-    private static void resumeMaintenanceWalk() {
-        MotionEngine.RouteSnapshot route = maintenanceWalk;
-        maintenanceWalk = null;
-        maintenanceStopping = false;
-        prefs.maintenanceActive = false;
-        if (Control.engine.walking || AutoGym.maintenanceInterrupted()) {
-            endPlanForRecovery("Walk interrupted during defender maintenance");
-            return;
-        }
-        try {
-            prioritizeCatchHoldingSpin();
-            Control.startAutoWalk(java.util.Arrays.copyOfRange(route.points, route.visited, route.points.length), false);
-            walkGeneration = Control.engine.routeGeneration();
-            if (Double.isFinite(maintenanceDistance)) Control.engine.limitRouteDistance(walkGeneration, maintenanceDistance);
-            lastSpinSnapshot = null;
-            managerStartedWalk = true;
-            checkpointWalk(true);
-            syncManagerVgp();
-        } catch (IllegalArgumentException unavailable) {
-            endPlan(unavailable.getMessage());
-        }
-    }
-
-    private static void tickDefenderMaintenance(long now) {
-        boolean expired = activityDeadline != 0 && now >= activityDeadline;
-        if (AutoGym.running()) {
-            if (expired && !maintenanceStopping) {
-                AutoGym.stop();
-                maintenanceStopping = true;
-            }
-            return;
-        }
-        if (AutoGym.maintenanceInterrupted()) {
-            endPlanForRecovery("Walk interrupted during defender maintenance");
-        } else if (expired) {
-            maintenanceWalk = null;
-            maintenanceStopping = false;
-            managerWalkRoute = null;
-            nextActivity(null);
-        } else resumeMaintenanceWalk();
     }
 
     private static void startController(Step step) {
@@ -1506,10 +1405,9 @@ public final class AutomationManager {
             endPlan("Stopped · manual movement");
             return;
         }
-        prefs.maintenanceActive = maintenanceWalk != null;
         prefs.waitingForActivity = waitingAfterSniper || gymReadDeadline != 0 || routeStartDeadline != 0
             || teamCheck != null || skipping || draining != null || raidRestartPending;
-        if (managerStartedWalk && maintenanceWalk == null && !skipping && draining == null
+        if (managerStartedWalk && !skipping && draining == null
                 && Control.engine.routeGeneration() != walkGeneration) {
             endPlanForResume(WALK_INTERRUPTED);
             return;
@@ -1561,15 +1459,13 @@ public final class AutomationManager {
                 skipCurrent(done.message);
                 nextActivity(null);
             }
-        } else if ((skipping || draining != null) && maintenanceWalk==null && ownedController==null && !waitingAfterSniper) {
+        } else if ((skipping || draining != null) && ownedController==null && !waitingAfterSniper) {
             if(draining!=null && controllerRunning(draining))return;
             if(dailyOwner!=null && EzDailies.running())return;
             draining=null;
             nextActivity(null);
         } else if (usingConsumables()) {
             tickConsumables();
-        } else if (maintenanceWalk != null) {
-            tickDefenderMaintenance(android.os.SystemClock.elapsedRealtime());
         } else if (waitingAfterSniper) {
             if (Control.canEnable() && Cooldown.remaining() <= 0) {
                 waitingAfterSniper = false;
@@ -1778,9 +1674,8 @@ public final class AutomationManager {
                 finishWalkPass();
             } else if (!Control.engine.walking) {
                 finishWalkPass();
-            } else checkDefenderMaintenance(android.os.SystemClock.elapsedRealtime());
+            }
         }
-        prefs.maintenanceActive = maintenanceWalk != null;
         prefs.waitingForActivity = waitingAfterSniper || gymReadDeadline != 0 || routeStartDeadline != 0 || teamCheck != null || skipping || draining != null;
         syncManagerVgp();
     }
@@ -2183,7 +2078,6 @@ public final class AutomationManager {
         if (on) {
             prefs.hasPlan = actionPreset && !plan.isEmpty();
             prefs.waitingForActivity = prefs.hasPlan;
-            prefs.maintenanceActive = false;
             prefs.dailyRouteActive = false;
             prefs.dailyIncenseActive = false;
         }
@@ -2193,8 +2087,6 @@ public final class AutomationManager {
             bagCleanAttemptedSteps.clear();
             freeRaidPassExhausted = false;
             activeRaidFreePassOnly = false;
-            gymMaintenance = planMaintenance(plan);
-            nextMaintenanceCheck = nextMaintenanceVisit = 0;
             planCycle = 1;
             cycleMadeProgress = false;
             cycleYielded = false;
@@ -2206,10 +2098,6 @@ public final class AutomationManager {
             gymReadDeadline = 0;
             if (teamCheck != null) { teamCheck.release(); teamCheck = null; }
             pendingTeamStep = null;
-            if (maintenanceWalk != null) AutoGym.stop();
-            maintenanceWalk = null;
-            maintenanceStopping = false;
-            gymMaintenance = null;
             sniperOrigin = null;
             sniperFinishing = false;
             waitingAfterSniper = false;
@@ -2227,7 +2115,6 @@ public final class AutomationManager {
             prefs.dailyRouteActive = false;
             prefs.dailyIncenseActive = false;
             prefs.waitingForActivity = false;
-            prefs.maintenanceActive = false;
             prefs.hasPlan = false;
             prefs.activity = null;
             cancelPendingPresetWalk();

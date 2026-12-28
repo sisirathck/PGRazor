@@ -18,8 +18,8 @@ public final class AutoGymPreferences {
     public int radiusM = RADIUS_DEFAULT_M;
     /** Stop after this many gyms are taken down; 0 runs until stopped. */
     public int maxGyms = 0;
-    /** Walk between gyms (the default) instead of teleporting. */
-    public boolean walk = true;
+    /** Walk between gyms when selected. The default is teleport. */
+    public boolean walk = false;
     /** Place a defender in defeated gyms and in nearby gyms with a free slot. */
     public boolean deploy = true;
     /** Feed berries to the player's defenders in gyms it comes near (the slotter's berry reserves apply). */
@@ -63,7 +63,7 @@ public final class AutoGymPreferences {
         radiusM = number(p, "RadiusM", RADIUS_DEFAULT_M, 0, 100000);
         if (!validRadius(radiusM)) radiusM = RADIUS_DEFAULT_M;
         maxGyms = number(p, "MaxGyms", 0, MAX_GYMS_MIN, MAX_GYMS_MAX);
-        walk = flag(p, "Walk", true);
+        walk = flag(p, "Walk", false);
         deploy = flag(p, "Deploy", true);
         feed = flag(p, "Feed", true);
         maintainFiveDefenders = flag(p, "MaintainFiveDefenders", true);
