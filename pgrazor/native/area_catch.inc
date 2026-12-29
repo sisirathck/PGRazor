@@ -26,9 +26,12 @@ double area_meters(AreaLatLng a,AreaLatLng b){
     const double h=std::sin(dlat/2)*std::sin(dlat/2)+std::cos(a.lat*kRad)*std::cos(b.lat*kRad)*std::sin(dlon/2)*std::sin(dlon/2);
     return 2*kR*std::asin(std::min(1.0,std::sqrt(h)));
 }
-bool area_where(void* target,AreaLatLng& at,AreaVec3& pos){
+bool area_location(void* target,AreaLatLng& at){
     at=unbox_val<AreaLatLng>(call_obj(target,"get_Location"));
-    if(!std::isfinite(at.lat)||!std::isfinite(at.lon)||std::fabs(at.lat)>90||std::fabs(at.lon)>180)return false;
+    return std::isfinite(at.lat)&&std::isfinite(at.lon)&&std::fabs(at.lat)<=90&&std::fabs(at.lon)<=180;
+}
+bool area_where(void* target,AreaLatLng& at,AreaVec3& pos){
+    if(!area_location(target,at))return false;
     Root transform(call_obj(target,"get_transform"));if(!transform)return false;
     pos=unbox_val<AreaVec3>(call_obj(transform.get(),"get_position"));
     return std::isfinite(pos.x)&&std::isfinite(pos.y)&&std::isfinite(pos.z);
@@ -149,6 +152,54 @@ void area_catch(const AreaTap& a,uint64_t tid){
     }
     map_event("area",msg,started);
 }
+
+int authorized_batch_radius=0;
+
+int area_trainer_batch(void* array,const uint32_t* indices,size_t count,AreaLatLng center,int radius,int slots){
+    if(!array||!indices||!count||slots<=0||radius<=0||radius!=authorized_batch_radius||
+       !map_gate||!map_hook_ready||map_tap_count())return 0;
+    Root snapshot(array);
+    if(!snapshot||!map_command_free()||map_vgp_busy())return 0;
+    const auto p=map_permission();
+    if(!map_mode_on(p,radius)||p.config.cooldown_ms)return 0;
+    const auto account=real_read_account_id();
+    if(account.empty())return 0;
+    auto length=fn<size_t(*)(void*)>(exp_sym("array_length"));
+    const size_t size=length(snapshot.get());
+    std::vector<std::pair<double,Root>> near;
+    for(size_t i=0;i<count;++i){
+        if(indices[i]>=size)continue;
+        void** items=reinterpret_cast<void**>(static_cast<char*>(snapshot.get())+32);
+        Root target(items[indices[i]]);
+        try{
+            if(!target||!gate_kind(target.get())||!map_real_alive(target.get()))continue;
+            AreaLatLng at{};
+            if(!area_location(target.get(),at))continue;
+            const double meters=area_meters(center,at);
+            if(std::isfinite(meters)&&meters<=radius&&map_real_eligible(target.get()))
+                near.emplace_back(meters,std::move(target));
+        }catch(const Failure&){}
+    }
+    if(near.empty()||account!=real_read_account_id())return 0;
+    std::sort(near.begin(),near.end(),[](const auto& left,const auto& right){return left.first<right.first;});
+    const bool shiny_only=gate_on(p);
+    int started=0;
+    for(auto& candidate:near){
+        if(started>=slots||map_tap_count()>=kMapTaps)break;
+        const auto id=map_real_id(candidate.second.get());
+        if(map_finished.count({account,id}))continue;
+        if(shiny_only){
+            const auto known=account==gate_account?gate_known.find(id):gate_known.end();
+            if(known==gate_known.end()||!known->second)continue;
+        }
+        const auto before=map_tap_count();
+        map_tap_consume(candidate.second.get(),true,false,radius);
+        started+=map_tap_count()>before;
+    }
+    if(started)map_event("am-batch",std::to_string(started)+" started within "+std::to_string(radius)+" m of trainer",started);
+    return started;
+}
+
 // One waiting area tap per map tick.
 void area_tick(uint64_t tid){
     if(area_taps.empty())return;

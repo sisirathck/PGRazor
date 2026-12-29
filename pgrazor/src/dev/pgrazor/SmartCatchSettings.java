@@ -23,9 +23,9 @@ public final class SmartCatchSettings {
     private static long checkedAt,checkedStatsVersion=-1;
     private static String checkedKey="";
     // Listed slowest first; SPEED_VALUES holds the saved value of each name (3 and 4 were added after 0-2, 5 after that).
-    private static final String[] SPEED_NAMES={"Slowest (about 5 s)","Slow (about 3 s)","Normal (about 1.5 s)","Fast (about 1 s)","Fastest (about 0.5 s)","Ludicrous"};
-    private static final int[] SPEED_VALUES={4,3,0,1,2,5};
-    private static int speedIndex(int speed){for(int i=0;i<SPEED_VALUES.length;i++)if(SPEED_VALUES[i]==speed)return i;return 2;}
+    static final String[] SPEED_NAMES={"Slowest (about 5 s)","Slow (about 3 s)","Normal (about 1.5 s)","Fast (about 1 s)","Fastest (about 0.5 s)","Ludicrous"};
+    static final int[] SPEED_VALUES={4,3,0,1,2,5};
+    static int speedIndex(int speed){for(int i=0;i<SPEED_VALUES.length;i++)if(SPEED_VALUES[i]==speed)return i;return 2;}
     private static final BerryPriorityPicker.Source BERRIES=new BerryPriorityPicker.Source("Standard berry",
         new int[]{0,701,703,705,706,708},new String[]{"Off","Razz Berry","Nanab Berry","Pinap Berry","Golden Razz Berry","Silver Pinap Berry"},
         preferences::berries,BerryPriority::validVgpId,id->set("Berry",BerryPriority.select(preferences.berries(),id,BerryPriority::validVgpId)));
@@ -33,6 +33,7 @@ public final class SmartCatchSettings {
     public static void read(Properties p){preferences.read(p);triggers.read(p);}
     public static void write(Properties p){preferences.write(p);triggers.write(p);}
     public static String config(){return preferences.config();}
+    static String config(boolean forceEnabled){return preferences.config(forceEnabled);}
     /** Gym-disc spinning follows VGP's actual run/cooldown gate, not catch availability. */
     public static boolean gymSpinActive(){return preferences.enabled()&&preferences.spinGyms()&&Control.vgpEnabled()&&(vgpHeldLanes()&VgpTriggerPreferences.LANE_SPIN)==0;}
     public static String normalizeSpecies(String value){return SmartCatchPreferences.normalizeSpecies(value);}

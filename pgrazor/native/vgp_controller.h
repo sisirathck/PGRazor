@@ -118,6 +118,14 @@ enum PgrVgpControllerTickFlag {
   PGR_VGC_TF_MANUAL_READY    = 8   // s.vgpManualReady (encounter support initialised)
 };
 
+// Manager mode in the transport VGP options. Bits 8–13 carry the Batch Catch radius
+// and are forwarded to tick.flags once the host validates the options frame.
+constexpr uint32_t PGR_VGP_MANAGER_SMART = 1u << 4;
+constexpr uint32_t PGR_VGP_MANAGER_BATCH = 1u << 5;
+constexpr uint32_t PGR_VGP_MANAGER_MODE_MASK = PGR_VGP_MANAGER_SMART | PGR_VGP_MANAGER_BATCH;
+constexpr uint32_t PGR_VGP_BATCH_RADIUS_SHIFT = 8;
+constexpr uint32_t PGR_VGP_BATCH_RADIUS_MASK = 63u << PGR_VGP_BATCH_RADIUS_SHIFT;
+
 // out.phase / sample.phase: the controller's current lifecycle phase.
 enum PgrVgpControllerPhase {
   PGR_VGC_PH_NONE          = 0,

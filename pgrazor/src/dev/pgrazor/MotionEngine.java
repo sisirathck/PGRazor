@@ -9,6 +9,7 @@ public final class MotionEngine {
     private static final double SAME_POINT_RADIANS = 1e-14;
     public volatile double latitude = 37.7749, longitude = -122.4194;
     public volatile double speedKmh = 5.0, bearing;
+    private java.util.function.DoubleSupplier routeSpeed;
     public volatile boolean enabled;
     public volatile boolean walking;
     public volatile double targetLatitude, targetLongitude;
@@ -153,7 +154,7 @@ public final class MotionEngine {
         double[] legs=new double[copy.length];
         for(int i=copy.length-2;i>=0;i--)legs[i]=legs[i+1]
             +angle(unit(copy[i][0],copy[i][1]),unit(copy[i+1][0],copy[i+1][1]))*EARTH_RADIUS_METERS;
-        resetIdle();routeHeld=false;route=copy; remainingLegMeters=legs; visitedStops=0; looping=loop;plannedRoute=true;routeGeneration++;
+        resetIdle();routeHeld=false;route=copy;routeSpeed=null;remainingLegMeters=legs; visitedStops=0; looping=loop;plannedRoute=true;routeGeneration++;
         targetLatitude=route[0][0]; targetLongitude=route[0][1];
         east = north = 0;
         enabled = true;
@@ -174,15 +175,21 @@ public final class MotionEngine {
         if (Math.hypot(east, north) > 0.05)
             bearing = (Math.toDegrees(Math.atan2(east, north)) + 360) % 360;
     }
-    private void clearRoute() { routeHeld=false;plannedRoute=false;routeGeneration++;walking=false; route=new double[0][]; remainingLegMeters=new double[0]; visitedStops=0; looping=false; }
+    private void clearRoute() { routeHeld=false;plannedRoute=false;routeSpeed=null;routeGeneration++;walking=false; route=new double[0][]; remainingLegMeters=new double[0]; visitedStops=0; looping=false; }
     public synchronized void stop() { resetIdle();clearRoute(); east = north = 0; }
     /** Camera invalidation stops manual velocity without cancelling a walk or its arrival ownership. */
     public synchronized void stopManualMotion() { east = north = 0; }
     public synchronized void pause() { enabled = false; stop(); }
+    synchronized void setRouteSpeed(java.util.function.DoubleSupplier speed) {
+        if (walking) routeSpeed = speed;
+    }
     public synchronized double metersPerSecond() {
         if (routeHeld) return 0;
         if(idleWalkingActive())return idleSpeed();
-        return enabled ? speedKmh / 3.6 * (walking ? 1 : Math.hypot(east, north)) : 0;
+        if (!enabled) return 0;
+        double managed = walking && routeSpeed != null ? routeSpeed.getAsDouble() : Double.NaN;
+        double speed = Double.isFinite(managed) ? managed : speedKmh;
+        return speed / 3.6 * (walking ? 1 : Math.hypot(east, north));
     }
     public synchronized void step(double seconds) {
         if (!enabled) {resetIdle();return;}

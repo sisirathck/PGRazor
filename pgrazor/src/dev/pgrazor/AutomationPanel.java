@@ -44,6 +44,13 @@ public final class AutomationPanel {
         final AlertDialog[] holder = new AlertDialog[1];
         final java.util.List<Runnable> recolor = new java.util.ArrayList<>();
         final java.util.List<View> group = new java.util.ArrayList<>();
+        Button manager = new Button(ui);
+        manager.setText("Automation Manager");
+        manager.setOnClickListener(view -> {
+            if (holder[0] != null) holder[0].dismiss();
+            AutomationManagerDialog.show(activity);
+        });
+        body.addView(manager);
         category(ui, body, group, "Daily", recolor);
         task(ui, group, holder, recolor, "auto-dailies.png", false, "EZ Button Dailies", "Runs your daily tasks in one go",
             EzDailies.running(), () -> EzDailiesDialog.show(activity));

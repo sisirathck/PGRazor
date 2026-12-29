@@ -261,6 +261,7 @@ public final class SmartCatchSettings {
  private static final VgpTriggerPreferences triggers=new VgpTriggerPreferences();
  public static boolean gymSpinActive(){return prefs.enabled()&&prefs.spinGyms()&&Control.vgpEnabled();}
  public static String config(){return prefs.config();}
+ static String config(boolean managed){return prefs.config(managed);}
  static int speed(){return prefs.speed();}
  static boolean shinyOnly(){return prefs.shinyOnly();}
  static boolean backgroundOnly(){return prefs.backgroundOnly();}
@@ -325,7 +326,8 @@ class ControlJavaTests(unittest.TestCase):
                 source.write_text(text, encoding='utf-8')
                 sources.append(source)
             sources.extend(ROOT / 'src/dev/pgrazor' / name for name in (
-                'Control.java', 'RocketLineups.java', 'RaidLineup.java', 'AutoRaidPreferences.java',
+                'Control.java', 'AutomationManager.java', 'AutomationManagerPreferences.java',
+                'RocketLineups.java', 'RaidLineup.java', 'AutoRaidPreferences.java',
                 'MapCatchStatus.java', 'MotionEngine.java', 'MotionLoop.java', 'LocationState.java', 'GameRoutesController.java',
                 'CameraHeadingState.java', 'CameraSteering.java', 'JoystickVisibilityState.java',
                 'BerryPriority.java', 'MapTapSequence.java', 'CooldownState.java',
@@ -338,6 +340,7 @@ class ControlJavaTests(unittest.TestCase):
             sources.append(ROOT / 'test/ControlMapTapTest.java')
             sources.append(ROOT / 'test/ControlScreenResumeTest.java')
             sources.append(ROOT / 'test/MotionLoopTest.java')
+            sources.append(ROOT / 'test/AutomationManagerTest.java')
             classes = work / 'classes'
             sdk = Path(os.environ.get('ANDROID_HOME', str(Path(os.environ['LOCALAPPDATA']) / 'Android/Sdk')))
             json_sources = sorted((sdk / 'sources').glob('android-*/org/json'), reverse=True)
@@ -353,6 +356,9 @@ class ControlJavaTests(unittest.TestCase):
             compiled = subprocess.run([str(compiler), '-encoding', 'UTF-8', '-d', str(classes),
                                        *map(str, sources)], capture_output=True, text=True, timeout=30)
             self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
+            manager = subprocess.run([str(runtime), '-cp', str(classes), 'dev.pgrazor.AutomationManagerTest'],
+                                     capture_output=True, text=True, timeout=15)
+            self.assertEqual(manager.returncode, 0, manager.stdout + manager.stderr)
             taps = subprocess.run([str(runtime), '-cp', str(classes), 'dev.pgrazor.ControlMapTapTest'], capture_output=True, text=True, timeout=15)
             self.assertEqual(taps.returncode, 0, taps.stdout + taps.stderr)
             wild = subprocess.run([str(runtime), '-cp', str(classes), 'dev.pgrazor.ControlWildEventTest'], capture_output=True, text=True, timeout=15)

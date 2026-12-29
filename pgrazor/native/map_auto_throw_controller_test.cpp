@@ -92,6 +92,15 @@ int main(){
  for(auto raw:{"C4|1|0|75|0|0|1|0|2","C4|1|0|75|0|0|1|-1|1","C4|1|0|75|0|0|1|0|1x"})assert(!pgr_parse_catch_chance(raw).valid);
  // Not taken: mode off, gate closed, unsupported Pokemon, cooldown. The game's own tap runs then.
  reset();settings="C4|0|1|75|0|0|0|0|1";assert(!tap(0));
+ // Only a manager-created catch may use its radius in place of the manual switches.
+ assert(!map_tap_consume(&mon[0].self,true,false,51));
+ assert(map_tap_consume(&mon[0].self,true,false,50));
+ assert(map_last_tap_ms==0);
+ step_map_auto_throw(1,false,false,50);
+ assert(mon[0].encounters==1&&mon[0].captures==0);
+ step_map_auto_throw(1,false,false,0);
+ step_map_auto_throw(1,false,false,50);
+ assert(mon[0].captures==0&&map_taps.empty()&&roots.empty()&&!tap(1));
  reset();assert(!tap(0,false));eligible=false;assert(!tap(0));settings="C4|0|1|75|0|0|1|5000|1";eligible=true;assert(!tap(0));assert(roots.empty()&&!mon[0].encounters);
  // The throw goes out in the frame the encounter answer is seen, and the catch ends in the frame of its answer.
  reset();begin_capture();mon[0].rc=PGR_VR_DONE;tick();assert(mon[0].removes==1&&transfers==1&&map_taps.empty()&&roots.empty());

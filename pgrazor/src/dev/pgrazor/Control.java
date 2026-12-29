@@ -51,6 +51,7 @@ public final class Control {
         GiftBatchSettings.reset();Friends.reset();Trade.reset();AccountSwitcher.reset();
         EzDailies.reset();
         gameRoutes.stop("Account switch"); gameRoutesPlanning=false; gameRoutes.setPlanning(false); autoWalkPlanning=false;
+        AutomationManager.setActive(false);
         vgp.suspend();
         mapTapEpoch++; invalidateQuickBallOutcome();
         engine.stop(); saveState();
@@ -263,7 +264,7 @@ public final class Control {
     public static boolean vgpStatusOverlay(){return vgpStatusOverlay;}
     public static void setVgpStatusOverlay(boolean value){if(vgpStatusOverlay==value)return;vgpStatusOverlay=value;saveSettings();}
     /** The VGP+ options native runs with: the user's choice minus any lane an auto off trigger holds. */
-    public static int vgpOptions(){return vgpOptions&~SmartCatchSettings.vgpHeldLanes();}
+    public static int vgpOptions(){return AutomationManager.vgpOptions(vgpOptions,SmartCatchSettings.vgpHeldLanes());}
     /** VGP+ option bit 8: collect Max Particles at Power Spots in reach. An auto off trigger never holds it. */
     public static final int VGP_POWER_SPOTS=8;
     /** The lanes VGP+ acts on: catching (1), spinning (2) and Power Spots (8); push notifications (4) is not one. */
@@ -282,7 +283,7 @@ public final class Control {
      * guard is armed and a cooldown is live is refused with a visible reason; turning it off
      * clears any guard reason.
      */
-    public static void setVgpEnabled(boolean value){vgp.setEnabled(value);}
+    public static void setVgpEnabled(boolean value){AutomationManager.setActive(false);vgp.setEnabled(value);}
     /**
      * Arms or disarms the optional cooldown safety. Arming it while VGP is already active and a
      * cooldown is live switches VGP off immediately; disarming clears any lingering guard reason.
@@ -320,7 +321,21 @@ public final class Control {
     // An auto off trigger stops VGP+ only once every lane the user has on is held (a catch limit keeps spinning,
     // and Power Spots, which no trigger holds, keep collecting).
     private static boolean vgpTriggerHoldsAll(){int held=SmartCatchSettings.vgpHeldLanes();return held!=0&&(vgpOptions&VGP_LANES&~held)==0;}
-    public static boolean vgpAllowed(){if(!locationKnown())return false;guardVgpCooldown();return vgpEnabled&&vgpReady&&itemAccessAllowed()&&!ShundoSniper.active()&&!AutoRaid.running()&&!AutoRocket.pausesVgp()&&!AutoMax.pausesVgp()&&!AutoGym.pausesVgp()&&!StampRally.pausesVgp()&&!vgpTriggerHoldsAll();}  // Shiny Sniper pauses VGP+; walking Auto Rocket and Auto Max run it between stops; the VGP+ auto off trigger holds it off
+    public static boolean vgpAllowed(){
+        if(!locationKnown())return false;
+        guardVgpCooldown();
+        boolean catching=AutomationManager.active()
+            ? (vgpOptions()&1)!=0&&!ShinyScanner.enabled()&&(!vgpStopOnCooldown||Cooldown.remaining()<=0)
+            : vgpEnabled&&!vgpTriggerHoldsAll();
+        return catching&&vgpReady&&itemAccessAllowed()&&!ShundoSniper.active()&&!AutoRaid.running()
+            &&!AutoRocket.pausesVgp()&&!AutoMax.pausesVgp()&&!AutoGym.pausesVgp()&&!StampRally.pausesVgp();
+    }
+    static boolean startAutomationManager(){
+        if(!automationReady()||!vgpReady)return false;
+        vgp.setEnabled(false);
+        AutomationManager.setActive(true);
+        return true;
+    }
     public static void vgpResult(String action,boolean success){vgp.result(action,success);}
     private static volatile boolean autoIncubate, incubateLongest, incubatorReady;
     private static volatile String incubatorStatus="Waiting for incubation support";
@@ -343,7 +358,7 @@ public final class Control {
     public static void setBuddyStatus(String status){buddyStatus=status;}
     public static String buddyStatus(){return buddyStatus;}
     public static boolean buddyAvailable(){return buddyReady&&itemAccessAllowed();}
-    public static boolean buddySamplingRequested(){return (MultiAccount.raidPaused()||buddyBerry!=0||vgpEnabled||autoIncubate||healEnabled||ShundoSniper.active()||GymAutomationSettings.enabled()||AutoGym.running()||BatchEvolutionSettings.enabled()||OneShotAutomation.enabled())&&hostLive();}
+    public static boolean buddySamplingRequested(){return (MultiAccount.raidPaused()||buddyBerry!=0||vgpEnabled||AutomationManager.active()||autoIncubate||healEnabled||ShundoSniper.active()||GymAutomationSettings.enabled()||AutoGym.running()||BatchEvolutionSettings.enabled()||OneShotAutomation.enabled())&&hostLive();}
     // Legacy wire slot remains for ABI compatibility; Buddy Emotion owns all feeding.
     public static boolean buddyAllowed(){return false;}
     private static volatile boolean encounterBerryActive,encounterBerryBusy;
@@ -358,10 +373,13 @@ public final class Control {
     // catch-only-backgrounds flag (0/1), then independent high-IV premium catching, then legendary/mythical/Ultra Beast
     // premium catching. Version 11 is emitted.
     public static String smartCatchConfig(){
-        String base=SmartCatchSettings.config();
+        boolean managed=AutomationManager.active();
+        String base=SmartCatchSettings.config(managed);
         if(base.startsWith("5;"))base="12;"+base.substring(2);
+        int speed=managed?AutomationManager.get(AutomationManagerPreferences.Setting.SMART_SPEED):-1;
+        if(speed<0)speed=SmartCatchSettings.speed();
         Application app=hostApplication;
-        return base+";"+(app!=null&&dev.pgrazor.events.EventSettings.wildVgpSafari(app)?1:0)+";"+SmartCatchSettings.speed()+";"+(SmartCatchSettings.shinyOnly()?1:0)+";"+(SmartCatchSettings.backgroundOnly()?1:0)+";"+(SmartCatchSettings.premiumIv()?1:0)+";"+(SmartCatchSettings.premiumRare()?1:0)+";"+SmartCatchSettings.maxBall();
+        return base+";"+(app!=null&&dev.pgrazor.events.EventSettings.wildVgpSafari(app)?1:0)+";"+speed+";"+(SmartCatchSettings.shinyOnly()?1:0)+";"+(SmartCatchSettings.backgroundOnly()?1:0)+";"+(SmartCatchSettings.premiumIv()?1:0)+";"+(SmartCatchSettings.premiumRare()?1:0)+";"+SmartCatchSettings.maxBall();
     }
     /** Auto Gym places defenders through Gym automation, only while no cooldown is running. */
     public static String gymAutomationConfig(){boolean deploy=AutoGym.deploys(),feed=AutoGym.feeds();return (deploy||feed)&&Cooldown.remaining()<=0?GymAutomationSettings.autoGymConfig(deploy,feed):GymAutomationSettings.config();}
@@ -900,7 +918,7 @@ public final class Control {
             || StampRally.running() || OneShotAutomation.enabled() || GiftBatchSettings.running()
             || Friends.running() || Trade.running() || BatchEvolutionSettings.enabled()
             || ShundoSniper.active() || ShinyScanner.enabled() || GymAutomationSettings.enabled()
-            || vgpEnabled || gameRoutesRunning() || engine.walking || autoWalkPlanning || gameRoutesPlanning
+            || vgpEnabled || AutomationManager.active() || gameRoutesRunning() || engine.walking || autoWalkPlanning || gameRoutesPlanning
             || (autoThrow && autoThrowOnMap) || areaCatch > 0 || radiusSpin || ResearchSettings.automating()
             || autoIncubate || autoTransferEnabled || evolveTransferEnabled || itemTransferEnabled
             || healEnabled || buddyBerry != 0 || autoLuckyEgg || autoStarPiece;
@@ -1135,6 +1153,7 @@ public final class Control {
     public static boolean desiredEnabled() { return desiredEnabled; }
     public static synchronized void setLocationSpoofing(boolean enabled) {
         gameRoutes.stop("Location mode changed");
+        AutomationManager.setActive(false);
         desiredEnabled=enabled; if(!enabled){realLocation=null;realLatitude=Double.NaN;realLongitude=Double.NaN;} mapTapEpoch++; autoWalkPlanning=false;
         engine.pause(); invalidateCameraHeading("Location mode changed");
         restoreRuntime("location-setting"); saveSettings(); saveState();
@@ -1264,7 +1283,7 @@ public final class Control {
         }
     }
     public static void checkLease() {
-        if(!connected() && !leaseExpired) { leaseExpired=true; cameraSampleRequest.set(false); invalidateQuickBallOutcome(); invalidateCameraHeading("Connection lost"); engine.pause(); saveState(); connection="Adapter heartbeat late - suspended"; event("heartbeat-expired","Runtime suspended; saved enabled preference unchanged"); }
+        if(!connected() && !leaseExpired) { leaseExpired=true; AutomationManager.setActive(false); cameraSampleRequest.set(false); invalidateQuickBallOutcome(); invalidateCameraHeading("Connection lost"); engine.pause(); saveState(); connection="Adapter heartbeat late - suspended"; event("heartbeat-expired","Runtime suspended; saved enabled preference unchanged"); }
     }
     public static boolean connected() { return !instrumented || android.os.SystemClock.elapsedRealtime() <= leaseDeadline; }
     /** Shared host gate: foreground, with a ready backend whose connection lease is still live. */
@@ -1348,6 +1367,7 @@ public final class Control {
         catch (RuntimeException error) { suspendForBackground(); event("panel-error", error.toString()); }
     }
     public static void disconnect() {
+        AutomationManager.setActive(false);
         engine.pause(); backendReady = false;
         setQuickSummaryReady(false,"Catch summary support disconnected");
         setQuickBallReady(false,"Ball animation support disconnected");
@@ -1409,6 +1429,7 @@ public final class Control {
         synchronized (engine) {
             engine.walkRoute(waypoints,loop);
             autoWalkToken=engine.activeRouteToken();
+            engine.setRouteSpeed(() -> AutomationManager.walkSpeed(SystemClock.elapsedRealtime()));
         }
         saveState();
     }
@@ -1436,6 +1457,7 @@ public final class Control {
         EzDailies.reset();
         foreground = false; autoWalkPlanning=false;mapPoiOpen=false;mapPoiLeaseAt=0;mapPoiSnapshot="";mapPoiAt=0; mapTapEpoch++; invalidateQuickBallOutcome(); cameraSampleRequest.set(false); invalidateCameraHeading("App backgrounded");
         // Losing the foreground switches VGP off, clears any target, and never auto-resumes.
+        AutomationManager.setActive(false);
         vgp.suspend();
         engine.pause(); saveState();
         // Best effort: give any queued settings a bounded window to reach disk before a possible kill.
@@ -1687,6 +1709,7 @@ public final class Control {
                 encounterCounter=Boolean.parseBoolean(p.getProperty("encounterCounter","true"));encounterOverlay=Boolean.parseBoolean(p.getProperty("encounterOverlay","false"));
                 quickSummaryEnabled=Boolean.parseBoolean(p.getProperty("autoDismiss","false"));
                 spawnBooster=Boolean.parseBoolean(p.getProperty("spawnBooster","false"));
+                AutomationManager.load(p);
                 try{giftOptions=Integer.parseInt(p.getProperty("giftOptions","0"));}catch(NumberFormatException ignored){giftOptions=0;}
                 if(giftOptions<0||giftOptions>7)giftOptions=0;
                 // VGP active state is runtime only: always start OFF, ignoring any legacy persisted vgpEnabled.
@@ -1855,6 +1878,7 @@ public final class Control {
     /** Snapshot of every persisted preference; must be built while holding stateLock. */
     private static Properties settingsSnapshot() {
         Properties p=new Properties();
+        AutomationManager.write(p);
         SmartCatchSettings.write(p);
         GymAutomationSettings.write(p);
         AutoRaid.write(p);

@@ -64,11 +64,12 @@ public final class SmartCatchPreferences {
         p.setProperty("smartCatchCandySpecies",candySpecies);
         p.setProperty("smartCatchCatchSpecies",catchSpecies);
     }
-    public synchronized String config(){
+    public String config(){return config(false);}
+    synchronized String config(boolean forceEnabled){
         // Version 2 adds auto ball and its target before the species list; version 3 appends the
         // catch-only species list (empty catches every species); version 4 appends throw variety;
         // version 5 sends the ordered standard-berry list (empty is Off) in place of one berry.
-        return "5;"+(enabled?1:0)+";"+ball+";"+berries+";"+(premium?1:0)+";"+highCp+";"+highLevel+";"+grade+";"+(curve?1:0)+";"+(autoBall?1:0)+";"+autoBallTarget+";"+candySpecies+";"+catchSpecies+";"+variety;
+        return "5;"+(enabled||forceEnabled?1:0)+";"+ball+";"+berries+";"+(premium?1:0)+";"+highCp+";"+highLevel+";"+grade+";"+(curve?1:0)+";"+(autoBall?1:0)+";"+autoBallTarget+";"+candySpecies+";"+catchSpecies+";"+variety;
     }
     public static boolean matchesSpecies(int id,String name,String query){
         String q=query==null?"":query.trim().toLowerCase(java.util.Locale.US);

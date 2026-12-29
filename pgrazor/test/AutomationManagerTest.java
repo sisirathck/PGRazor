@@ -1,0 +1,83 @@
+package dev.pgrazor;
+
+import java.util.Properties;
+
+import static dev.pgrazor.AutomationManagerPreferences.Setting.*;
+
+public final class AutomationManagerTest {
+    private static void check(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
+    }
+
+    private static void catching() {
+        AutomationManager.load(new Properties());
+        check(!AutomationManager.active() && AutomationManager.get(BATCH_CATCH) == 1,
+            "Fresh profiles choose Batch Catch and wait for Start");
+        Control.setAreaCatch(30);
+        Control.setVgpOptions(3);
+        String standaloneConfig = Control.smartCatchConfig();
+        AutomationManager.setActive(true);
+        check((Control.vgpOptions() & 0x3f) == 0x21 && (Control.vgpOptions() >> 8) == 50,
+            "The managed catch lane sends the default 50 m Batch Catch radius");
+        AutomationManager.set(BATCH_RADIUS, 0);
+        check((Control.vgpOptions() & 1) == 0, "Zero radius holds Batch Catch");
+        AutomationManager.set(BATCH_CATCH, 0);
+        AutomationManager.set(SMART_SPEED, 5);
+        check(Control.vgpOptions() == 0x11, "Smart Catch runs even with a zero Batch Catch radius");
+        String[] config = Control.smartCatchConfig().split(";", -1);
+        check(config[1].equals("1") && config[15].equals("5"), "Smart Catch sends Ludicrous to native");
+        check(Control.areaCatch() == 30 && Control.vgpOptionsSetting() == 3,
+            "Manager changes preserve the manual catch radius and standalone Autopilot options");
+        Properties saved = new Properties();
+        AutomationManager.write(saved);
+        AutomationManager.load(saved);
+        check(!AutomationManager.active() && Control.vgpOptions() == 3 && Control.smartCatchConfig().equals(standaloneConfig),
+            "Reload stops the manager and restores the standalone runtime settings");
+        check(AutomationManager.get(BATCH_CATCH) == 0 && AutomationManager.get(BATCH_RADIUS) == 0
+            && AutomationManager.get(SMART_SPEED) == 5, "Reload retains the saved catch settings");
+    }
+
+    private static void walking() {
+        AutomationManager.load(new Properties());
+        check(AutomationManager.get(RANDOMIZE_SPEED) == 0 && AutomationManager.get(WALK_MIN) == 6
+            && AutomationManager.get(WALK_MAX) == 9 && AutomationManager.get(WALK_INTERVAL) == 27,
+            "Fresh walking settings");
+        AutomationManager.setActive(true);
+        check(AutomationManager.walkSpeed(100) == 7, "Fixed walking defaults to 7 km/h");
+        AutomationManager.set(RANDOMIZE_SPEED, 1);
+        double previous = AutomationManager.walkSpeed(100);
+        for (long now = 27100; now <= 2700100; now += 27000) {
+            check(AutomationManager.walkSpeed(now - 1) == previous, "Speed stays fixed until the interval ends");
+            double speed = AutomationManager.walkSpeed(now);
+            check(speed >= 6 && speed <= 9 && Math.abs(speed * 100 - Math.rint(speed * 100)) < 1e-8,
+                "Random speed stays within bounds at two-decimal precision");
+            check(speed != previous, "The next interval changes the speed");
+            previous = speed;
+        }
+        AutomationManager.set(WALK_INTERVAL, 12);
+        double speed = AutomationManager.walkSpeed(3000000);
+        check(AutomationManager.walkSpeed(3011999) == speed && AutomationManager.walkSpeed(3012000) != speed,
+            "The configured interval takes effect");
+        AutomationManager.set(WALK_MIN, 9);
+        check(AutomationManager.walkSpeed(3000000) == 9, "A one-speed range always selects its endpoint");
+        AutomationManager.set(RANDOMIZE_SPEED, 0);
+        MotionEngine engine = new MotionEngine();
+        engine.speed(5);
+        engine.walkTo(1, 1);
+        engine.setRouteSpeed(() -> AutomationManager.walkSpeed(0));
+        check(engine.metersPerSecond() == 7 / 3.6 && engine.speedKmh == 5,
+            "Managed walking uses the override without changing the saved speed");
+        AutomationManager.setActive(false);
+        check(engine.metersPerSecond() == 5 / 3.6, "Stop restores the ordinary speed on the current route");
+        AutomationManager.setActive(true);
+        engine.walkTo(2, 2);
+        check(engine.metersPerSecond() == 5 / 3.6, "Replacing the route clears the override");
+        Control.suspendForBackground();
+        check(!AutomationManager.active(), "Backgrounding stops Automation Manager");
+    }
+
+    public static void main(String[] args) {
+        catching();
+        walking();
+    }
+}

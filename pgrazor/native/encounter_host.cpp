@@ -208,6 +208,8 @@ static char g_last_berry_prio_str[128] = {};
 static char g_last_keep_species_str[10000] = {};
 static bool g_last_vgp_enabled = false;
 static uint32_t g_last_vgp_mask = 0;
+static uint32_t g_vgp_manager_mode = 0;
+static int g_vgp_batch_radius = 0;
 // VGP+ option bit 8 with VGP+ on: collect Max Particles at Power Spots in reach (auto_max.h). Kept from
 // the last fresh transport sample, so a dropped sample is not read as the option being turned off.
 static bool g_vgp_max_particles = false;
@@ -1211,7 +1213,7 @@ static void tick_vgp_controller(uint64_t tid, uint64_t now_ms, uint64_t lease_ms
   in.mask = (g_opts.vgp_catch_allowed ? 1u : 0u) |
             (g_opts.vgp_spin_allowed ? 2u : 0u);
 
-  uint32_t flags = 0;
+  uint32_t flags = static_cast<uint32_t>(g_vgp_batch_radius) << PGR_VGP_BATCH_RADIUS_SHIFT;
   if (g_opts.vgp_map_visible) flags |= PGR_VGC_TF_MAP_VISIBLE;
   if ((g_active_caps & PGR_EH_CAP_TRANSFER) && g_opts.auto_transfer_allowed) {
     flags |= PGR_VGC_TF_TRANSFER_ENABLED;
@@ -1717,8 +1719,22 @@ static void sync_from_transport(uint64_t tid) {
     next_opts.transfer_protect = 2047;
     next_opts.lease_remaining_ms = 0ULL;
     g_opts = next_opts;
+    g_vgp_manager_mode = 0;
+    g_vgp_batch_radius = 0;
     g_lease_deadline_ms = 0ULL;
   } else {
+    g_vgp_manager_mode = static_cast<uint32_t>(vgp_mask) & PGR_VGP_MANAGER_MODE_MASK;
+    g_vgp_batch_radius = 0;
+    if (g_vgp_manager_mode == PGR_VGP_MANAGER_BATCH) {
+      next_opts.vgp_enabled = 1;
+      const int radius = (vgp_mask & PGR_VGP_BATCH_RADIUS_MASK) >> PGR_VGP_BATCH_RADIUS_SHIFT;
+      if (radius > 0 && radius <= 50 && next_opts.vgp_catch_allowed) g_vgp_batch_radius = radius;
+      else next_opts.vgp_catch_allowed = 0;
+    } else if (g_vgp_manager_mode == PGR_VGP_MANAGER_SMART) {
+      next_opts.vgp_enabled = 1;
+    } else if (g_vgp_manager_mode != 0) {
+      next_opts.vgp_catch_allowed = 0;
+    }
     g_vgp_max_particles = pending_max_particles && next_opts.vgp_enabled;
     if(policy_valid){
       if(g_keep_species_count!=pending_count || memcmp(g_keep_species,pending_ids,pending_count*sizeof(int32_t))){
@@ -1738,9 +1754,10 @@ static void sync_from_transport(uint64_t tid) {
   }
 
   bool vgp_en = (g_opts.vgp_allowed && g_opts.vgp_enabled);
-  uint32_t mask = (g_opts.vgp_catch_allowed ? 1u : 0u) | (g_opts.vgp_spin_allowed ? 2u : 0u);
+  uint32_t mask = (g_opts.vgp_catch_allowed ? 1u : 0u) | (g_opts.vgp_spin_allowed ? 2u : 0u) | g_vgp_manager_mode;
   if (vgp_en != g_last_vgp_enabled || mask != g_last_vgp_mask) {
-    if (((!vgp_en && g_last_vgp_enabled) || (g_last_vgp_mask & ~mask)) && g_vgc) {
+    if (((!vgp_en && g_last_vgp_enabled) || (g_last_vgp_mask & ~mask)
+        || ((mask ^ g_last_vgp_mask) & PGR_VGP_MANAGER_MODE_MASK)) && g_vgc) {
       g_vgc->revoke();
       clear_active_vgp_transfer();
     }
@@ -2774,6 +2791,8 @@ static int api_update_options(const PgrEncounterHostOptions *options, uint64_t p
   uint64_t tid = proven_unity_tid();
   if (!tid || (proven_tid && proven_tid != tid)) return PGR_EH_RETRY;
   g_opts = *options;
+  g_vgp_manager_mode = 0;
+  g_vgp_batch_radius = 0;
   uint64_t lease = options->lease_remaining_ms > 2500ULL ? 2500ULL : options->lease_remaining_ms;
   g_opts.lease_remaining_ms = lease;
   g_lease_deadline_ms = lease > 0 ? (monotonic_ms() + lease) : 0ULL;
@@ -2883,7 +2902,9 @@ static int api_tick(uint64_t proven_tid) {
   // Publish exclusive ownership before the bird guard can invoke OnTap.
   // A walking automation's travel between stops leaves map taps to the player, as it does VGP+.
   const bool travel_window=(rocket_block||max_block)&&!rocket_vgp_block;
-  pgr_map_auto_throw_tick(os_tid,&g_md,(!map_block&&raid_block)||bird_block||rocket_vgp_block,travel_window);
+  const int batch_radius = rem_lease && g_opts.vgp_allowed && g_opts.vgp_enabled &&
+      g_opts.vgp_catch_allowed && g_opts.vgp_map_visible ? g_vgp_batch_radius : 0;
+  pgr_map_auto_throw_tick(os_tid,&g_md,(!map_block&&raid_block)||bird_block||rocket_vgp_block,travel_window,batch_radius);
   PGR_LAP(lap,"map_auto_throw");
   pgr_radius_spin_tick(os_tid,&g_md);
   PGR_LAP(lap,"radius_spin");
