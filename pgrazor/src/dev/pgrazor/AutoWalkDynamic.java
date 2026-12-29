@@ -23,6 +23,7 @@ final class AutoWalkDynamic {
     private static final long VISITED_MS = 5 * 60_000L;
     /** After an arrival, wait for a stop snapshot this much newer, so spins made there are seen. */
     private static final long SETTLE_MS = 1500, SETTLE_LIMIT_MS = 8000, PICK_EVERY_MS = 500;
+    private static final long MANAGED_WAIT_MS = 30_000;
 
     /** Loaded PokéStops and Gyms with their spin-cooldown and lure flags. */
     static final class Stops {
@@ -54,9 +55,10 @@ final class AutoWalkDynamic {
     }
 
     private static final Object LOCK = new Object();
-    private static boolean running, lureFirst, waiting, loop;
+    private static boolean running, lureFirst, waiting, loop, managed;
     private static int limit, done;
-    private static long route, generation, arrivedAt, pickedAt;
+    private static long route, generation, arrivedAt, pickedAt, waitingSince;
+    private static String finishReason = "";
     private static double targetLat, targetLon;
     /** [lat, lon, elapsedRealtime ms] of stops reached in this run. */
     private static final List<double[]> visited = new ArrayList<>();
@@ -69,10 +71,20 @@ final class AutoWalkDynamic {
      */
     static void start(int stopLimit, boolean luredFirst, boolean looping) {
         if (!Control.canEnable()) throw new IllegalArgumentException("Location adapter is not ready");
+        start(stopLimit, luredFirst, looping, false);
+    }
+
+    static void startManaged(int stopLimit) {
+        start(stopLimit, false, false, true);
+    }
+
+    private static void start(int stopLimit, boolean luredFirst, boolean looping, boolean byManager) {
         synchronized (LOCK) {
+            if (managed && running && route != 0) Control.engine.stopRoute(route);
             running = true; lureFirst = luredFirst; waiting = false; loop = looping && stopLimit > 0;
+            managed = byManager; finishReason = "";
             limit = Math.max(0, stopLimit); done = 0;
-            route = 0; arrivedAt = 0; pickedAt = 0;
+            route = 0; arrivedAt = 0; pickedAt = 0; waitingSince = 0;
             generation = Control.engine.routeGeneration();
             visited.clear(); lap.clear();
         }
@@ -83,18 +95,49 @@ final class AutoWalkDynamic {
     static int done() { synchronized (LOCK) { return done; } }
     static boolean waiting() { synchronized (LOCK) { return running && waiting; } }
 
+    static String managedStatus() {
+        synchronized (LOCK) {
+            if (!managed) return "";
+            String progress = done + "/" + limit + " POIs";
+            if (running) return (route == 0 ? "Looking for nearby POIs" : "Auto-walking") + " · " + progress;
+            return finishReason + " · " + progress;
+        }
+    }
+
+    static void stopManaged() {
+        boolean stopped;
+        synchronized (LOCK) {
+            stopped = managed && running && stopOwnedRoute();
+            managed = false;
+        }
+        if (stopped) Control.saveState();
+    }
+
     /** User stop: also ends the leg being walked. */
     static void stop() {
         synchronized (LOCK) {
             if (!running) return;
-            if (route != 0) Control.engine.stopRoute(route);
-            end("Stopped");
+            stopOwnedRoute();
         }
+    }
+
+    private static boolean stopOwnedRoute() {
+        boolean stopped = Control.engine.stopRoute(route);
+        end("Stopped");
+        return stopped;
     }
 
     private static void end(String reason) {
         running = false; waiting = false; route = 0; visited.clear(); lap.clear();
+        finishReason = reason;
         Control.event("autowalk-dynamic", reason + " after " + done + " stops");
+    }
+
+    private static void waitForStops(long now) {
+        waiting = true;
+        if (!managed) return;
+        if (waitingSince == 0) waitingSince = now;
+        if (now - waitingSince >= MANAGED_WAIT_MS) end("No more nearby POIs");
     }
 
     private static void reached(long now) {
@@ -122,6 +165,7 @@ final class AutoWalkDynamic {
     static void tick(boolean manual) {
         synchronized (LOCK) {
             if (!running) return;
+            if (managed && !AutomationManager.active()) { stopOwnedRoute(); return; }
             if (manual || !Control.canEnable() || Control.engine.routeGeneration() != generation) { end("Movement changed"); return; }
             Control.leaseMapPoi();
             if (route != 0 && Control.engine.activeRouteToken() == route) return; // still walking there
@@ -135,10 +179,10 @@ final class AutoWalkDynamic {
             if (arrivedAt != 0 && Control.mapPoiAt() < arrivedAt + SETTLE_MS && now - arrivedAt < SETTLE_LIMIT_MS) return;
             String snapshot = Control.mapPoiSnapshot();
             Stops stops = snapshot.isEmpty() ? null : parse(snapshot);
-            if (stops == null || stops.points.length == 0) { waiting = true; return; }
+            if (stops == null || stops.points.length == 0) { waitForStops(now); return; }
             for (Iterator<double[]> it = visited.iterator(); it.hasNext();) if (now - (long) it.next()[2] > VISITED_MS) it.remove();
-            // A lap being built for looping takes each stop once, however long it runs.
-            double[][] seen = loop ? lap.toArray(new double[lap.size()][]) : visited.toArray(new double[visited.size()][]);
+            // A managed run and a loop both count each stop once.
+            double[][] seen = loop || managed ? lap.toArray(new double[lap.size()][]) : visited.toArray(new double[visited.size()][]);
             double lat = Control.engine.latitude, lon = Control.engine.longitude;
             int index = AutoWalkPlanner.next(lat, lon, stops.points, stops.spun, stops.lured, seen, true, lureFirst);
             boolean fallback = index < 0;
@@ -146,9 +190,9 @@ final class AutoWalkDynamic {
             if (fallback) index = AutoWalkPlanner.next(lat, lon, stops.points, stops.spun, stops.lured, seen, false, false);
             if (index < 0) {
                 if (loop && lap.size() >= 2) { finish(); return; } // every loaded stop is in the lap: loop what there is
-                waiting = true; return;
+                waitForStops(now); return;
             }
-            waiting = false;
+            waiting = false; waitingSince = 0;
             targetLat = stops.points[index][0]; targetLon = stops.points[index][1];
             int spun = 0;
             for (boolean value : stops.spun) if (value) spun++;

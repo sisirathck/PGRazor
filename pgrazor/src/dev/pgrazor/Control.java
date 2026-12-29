@@ -330,11 +330,20 @@ public final class Control {
         return catching&&vgpReady&&itemAccessAllowed()&&!ShundoSniper.active()&&!AutoRaid.running()
             &&!AutoRocket.pausesVgp()&&!AutoMax.pausesVgp()&&!AutoGym.pausesVgp()&&!StampRally.pausesVgp();
     }
-    static boolean startAutomationManager(){
-        if(!automationReady()||!vgpReady)return false;
+    static String startAutomationManager(){
+        if(!automationReady()||!vgpReady)return "Wait for the game and Autopilot support to be ready.";
+        boolean walk = AutomationManager.get(AutomationManagerPreferences.Setting.AUTO_WALK)!=0;
+        if(walk&&!desiredEnabled)return NEEDS_SPOOFING;
+        if(walk&&!motionAllowed())return "Wait for the location adapter to be ready.";
         vgp.setEnabled(false);
         AutomationManager.setActive(true);
-        return true;
+        if(walk)AutoWalkDynamic.startManaged(AutomationManager.get(AutomationManagerPreferences.Setting.AUTO_WALK_POIS));
+        else AutoWalkDynamic.stopManaged();
+        return null;
+    }
+    static void stopAutomationManager(){
+        AutomationManager.setActive(false);
+        AutoWalkDynamic.stopManaged();
     }
     public static void vgpResult(String action,boolean success){vgp.result(action,success);}
     private static volatile boolean autoIncubate, incubateLongest, incubatorReady;

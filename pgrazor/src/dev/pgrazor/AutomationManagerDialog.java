@@ -3,9 +3,13 @@ package dev.pgrazor;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputType;
 import android.view.View;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
@@ -22,36 +26,111 @@ final class AutomationManagerDialog {
         LinearLayout body = column(ui);
         int pad = Theme.dp(ui, 16);
         body.setPadding(pad, 0, pad, pad);
-        TextView title = new TextView(ui);
-        title.setText("Global Setup");
-        title.setTextSize(18);
-        body.addView(title);
-
+        heading(body, "Global Setup");
         buildCatching(ui, section(body, "Catching"));
         buildWalking(ui, section(body, "Walking"));
 
+        heading(body, "Activities");
+        Button walk = new Button(ui);
+        walk.setText(autoWalkLabel());
+        walk.setOnClickListener(view -> editAutoWalk(activity, () -> walk.setText(autoWalkLabel())));
+        body.addView(walk);
+        TextView walkStatus = new TextView(ui);
+        body.addView(walkStatus);
+
         Button run = new Button(ui);
-        run.setText(AutomationManager.active() ? "Stop" : "Start");
         run.setOnClickListener(view -> {
             if (AutomationManager.active()) {
-                AutomationManager.setActive(false);
-            } else if (!Control.startAutomationManager()) {
-                Toast.makeText(ui, "Wait for the game and Autopilot support to be ready.", Toast.LENGTH_SHORT).show();
+                Control.stopAutomationManager();
+            } else {
+                String error = Control.startAutomationManager();
+                if (error != null) Toast.makeText(ui, error, Toast.LENGTH_SHORT).show();
             }
-            run.setText(AutomationManager.active() ? "Stop" : "Start");
+            updateRun(run, walkStatus);
         });
+        updateRun(run, walkStatus);
         body.addView(run);
 
         ScrollView scroll = new ScrollView(ui);
         scroll.addView(body);
         AlertDialog dialog = Theme.builder(ui).setTitle("Automation Manager").setView(scroll)
             .setPositiveButton("Close", null).create();
-        DialogLifecycle.bind(activity, dialog, null);
+        Handler handler = new Handler(Looper.getMainLooper());
+        Runnable refresh = new Runnable() {
+            @Override public void run() {
+                if (!dialog.isShowing()) return;
+                updateRun(run, walkStatus);
+                handler.postDelayed(this, 500);
+            }
+        };
+        DialogLifecycle.bind(activity, dialog, () -> handler.removeCallbacks(refresh));
         dialog.setOnShowListener(ignored -> {
             Theme.style(body);
             Theme.chrome(dialog);
+            refresh.run();
         });
         dialog.show();
+    }
+
+    private static void updateRun(Button run, TextView walkStatus) {
+        boolean active = AutomationManager.active();
+        String action = active ? "Stop" : "Start";
+        if (!action.contentEquals(run.getText())) run.setText(action);
+        String status = active ? AutoWalkDynamic.managedStatus() : "";
+        if (!status.contentEquals(walkStatus.getText())) walkStatus.setText(status);
+        walkStatus.setVisibility(status.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private static String autoWalkLabel() {
+        return "Auto-walk · " + (AutomationManager.get(AUTO_WALK) == 0
+            ? "Off" : AutomationManager.get(AUTO_WALK_POIS) + " POIs");
+    }
+
+    private static void editAutoWalk(Activity activity, Runnable saved) {
+        Context ui = Theme.wrap(activity);
+        LinearLayout body = column(ui);
+        int pad = Theme.dp(ui, 16);
+        body.setPadding(pad, 0, pad, pad);
+        CheckBox include = new CheckBox(ui);
+        include.setText("Include Auto-walk when starting");
+        include.setChecked(AutomationManager.get(AUTO_WALK) != 0);
+        body.addView(include);
+        TextView label = new TextView(ui);
+        label.setText("Number of POIs");
+        body.addView(label);
+        EditText count = new EditText(ui);
+        count.setContentDescription("Number of POIs");
+        count.setInputType(InputType.TYPE_CLASS_NUMBER);
+        count.setSingleLine(true);
+        count.setText(Integer.toString(AutomationManager.get(AUTO_WALK_POIS)));
+        body.addView(count);
+        AlertDialog dialog = Theme.builder(ui).setTitle("Auto-walk").setView(body)
+            .setPositiveButton("Save", null).setNegativeButton("Cancel", null).create();
+        DialogLifecycle.bind(activity, dialog, null);
+        dialog.setOnShowListener(view -> {
+            Theme.style(body);
+            Theme.chrome(dialog);
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
+                int requested;
+                try { requested = Integer.parseInt(count.getText().toString().trim()); }
+                catch (NumberFormatException invalid) { requested = 0; }
+                if (!AUTO_WALK_POIS.valid(requested)) {
+                    count.setError("Enter " + AUTO_WALK_POIS.min + "–" + AUTO_WALK_POIS.max + " POIs.");
+                    return;
+                }
+                AutomationManager.configureAutoWalk(include.isChecked(), requested);
+                saved.run();
+                dialog.dismiss();
+            });
+        });
+        dialog.show();
+    }
+
+    private static void heading(LinearLayout body, String text) {
+        TextView label = new TextView(body.getContext());
+        label.setText(text);
+        label.setTextSize(18);
+        body.addView(label);
     }
 
     private static void buildCatching(Context ui, LinearLayout body) {

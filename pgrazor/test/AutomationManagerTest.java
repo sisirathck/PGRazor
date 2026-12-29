@@ -1,5 +1,6 @@
 package dev.pgrazor;
 
+import android.os.SystemClock;
 import java.util.Properties;
 
 import static dev.pgrazor.AutomationManagerPreferences.Setting.*;
@@ -76,8 +77,71 @@ public final class AutomationManagerTest {
         check(!AutomationManager.active(), "Backgrounding stops Automation Manager");
     }
 
-    public static void main(String[] args) {
+    private static void tickWithPois(String snapshot, long elapsed) {
+        SystemClock.now += elapsed;
+        Control.renewLease();
+        Control.leaseMapPoi();
+        Control.setMapPoiSnapshot(snapshot);
+        Control.tickAutomations(false);
+    }
+
+    private static void activity() throws Exception {
+        AutomationManager.load(new Properties());
+        check(AutomationManager.get(AUTO_WALK) == 0 && AutomationManager.get(AUTO_WALK_POIS) == 150,
+            "The optional activity uses the legacy default POI count");
+        AutomationManager.configureAutoWalk(true, 2);
+        Properties saved = new Properties();
+        AutomationManager.write(saved);
+        AutomationManager.load(saved);
+        check(AutomationManager.get(AUTO_WALK) == 1 && AutomationManager.get(AUTO_WALK_POIS) == 2,
+            "Activity selection and POI count survive reload");
+
+        ControlIdleWalkingTest.flag("foreground", true);
+        Control.connect();
+        Control.engine.position(10, 20);
+        Control.engine.enabled = true;
+        Control.configureQuickSummary(true);
+        Control.setQuickSummaryReady(true, "Ready");
+        Control.setItemReady(true, "Ready");
+        Control.setVgpReady(true, "Ready");
+        check(Control.startAutomationManager() == null && Control.vgpAllowed(),
+            "Start enables both managed catching and the configured Auto-walk");
+        tickWithPois("", 500);
+        check(!Control.engine.walking && AutoWalkDynamic.waiting(), "The activity waits for POIs");
+
+        String points = "{\"points\":[{\"lat\":10,\"lon\":20.00006},"
+            + "{\"lat\":10,\"lon\":20.00012},{\"lat\":10,\"lon\":20.00018}]}";
+        tickWithPois(points, 500);
+        check(Control.ownsAutoWalk() && Control.engine.metersPerSecond() == 7 / 3.6,
+            "The first POI uses the global walking speed");
+        for (int i = 0; i < 20 && Control.engine.walking; i++) Control.engine.step(.25);
+        tickWithPois(points, 500);
+        tickWithPois(points, 1600);
+        check(Control.engine.walking && Control.ownsAutoWalk(), "The activity takes the next distinct POI");
+        for (int i = 0; i < 20 && Control.engine.walking; i++) Control.engine.step(.25);
+        tickWithPois(points, 500);
+        check(AutoWalkDynamic.managedStatus().equals("Finished · 2/2 POIs")
+            && Math.abs(Control.engine.longitude - 20.00012) < 1e-9 && Control.vgpAllowed(),
+            "Walking completes at the requested count and Catching remains active");
+        Control.stopAutomationManager();
+
+        check(Control.startAutomationManager() == null, "Restart a managed walk");
+        tickWithPois("{\"points\":[{\"lat\":10,\"lon\":20.00020}]}", 500);
+        check(Control.ownsAutoWalk(), "Manager owns its active route");
+        Control.stopAutomationManager();
+        check(!Control.engine.walking && !Control.vgpAllowed(), "Stop ends the manager's route and catch permission");
+
+        check(Control.startAutomationManager() == null, "Start can wait for a fresh POI snapshot again");
+        tickWithPois("", 500);
+        tickWithPois("", 30000);
+        check(AutoWalkDynamic.managedStatus().equals("No more nearby POIs · 0/2 POIs"),
+            "A run without loaded POIs ends its wait and reports the actual count");
+        Control.stopAutomationManager();
+    }
+
+    public static void main(String[] args) throws Exception {
         catching();
         walking();
+        activity();
     }
 }

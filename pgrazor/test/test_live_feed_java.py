@@ -35,7 +35,7 @@ class LiveFeedJavaTests(unittest.TestCase):
                 target.write_text(text, encoding='utf-8')
                 sources.append(target)
             sources.append(ROOT / 'src/dev/pgrazor/MotionEngine.java')
-            sources.append(ROOT / 'src/dev/pgrazor/AutomationManagerPreferences.java')
+            sources += [ROOT / 'src/dev/pgrazor/AutomationManagerPreferences.java', ROOT / 'src/dev/pgrazor/AutoWalkPlanner.java']
             sources += [ROOT / 'src/dev/pgrazor/IPlateauData.java', ROOT / 'src/dev/pgrazor/IPlateauSession.java',
                         ROOT / 'test/IPlateauDataTest.java']
             sources += [ROOT / 'src/dev/pgrazor/LiveFeedClient.java', ROOT / 'test/LiveFeedClientTest.java']

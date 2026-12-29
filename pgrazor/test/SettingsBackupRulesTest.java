@@ -121,10 +121,14 @@ public class SettingsBackupRulesTest {
             .put("automationManagerAutoAreaCatchM","50").put("automationManagerSmartCatchSpeed","5")
             .put("automationManagerRandomizeWalkSpeed","true").put("automationManagerWalkSpeedKmh","7")
             .put("automationManagerWalkSpeedRandomMinKmh","6").put("automationManagerWalkSpeedRandomMaxKmh","9")
-            .put("automationManagerWalkSpeedIntervalS","27");
+            .put("automationManagerWalkSpeedIntervalS","27")
+            .put("automationManagerAutoWalkEnabled","true").put("automationManagerAutoWalkPoiCount","35");
         if(!SettingsBackupRules.removeInvalid(manager).isEmpty())throw new AssertionError("Dropped a Global Setup setting");
         SettingsBackupRules.validate(manager);
         manager.getJSONObject("settings").put("automationManagerAutoAreaCatchM","51");
+        rejects(manager);
+        manager.getJSONObject("settings").put("automationManagerAutoAreaCatchM","50")
+            .put("automationManagerAutoWalkPoiCount","0");
         rejects(manager);
         for(String count:new String[]{"1","10","15","20"}){
             JSONObject backup=valid();

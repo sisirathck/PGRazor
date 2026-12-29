@@ -12,7 +12,9 @@ final class AutomationManagerPreferences {
         RANDOMIZE_SPEED("RandomizeWalkSpeed", 0, 0, 1, true),
         WALK_MIN("WalkSpeedRandomMinKmh", 6, 0, 30),
         WALK_MAX("WalkSpeedRandomMaxKmh", 9, 0, 30),
-        WALK_INTERVAL("WalkSpeedIntervalS", 27, 10, 600);
+        WALK_INTERVAL("WalkSpeedIntervalS", 27, 10, 600),
+        AUTO_WALK("AutoWalkEnabled", 0, 0, 1, true),
+        AUTO_WALK_POIS("AutoWalkPoiCount", 150, 1, AutoWalkPlanner.MAX_STOPS);
 
         final String key;
         final int defaultValue, min, max;

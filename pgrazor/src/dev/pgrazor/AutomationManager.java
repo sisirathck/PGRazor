@@ -48,6 +48,14 @@ final class AutomationManager {
         Control.saveSettings();
     }
 
+    static void configureAutoWalk(boolean enabled, int count) {
+        synchronized (AutomationManager.class) {
+            prefs.set(AUTO_WALK_POIS, count);
+            prefs.set(AUTO_WALK, enabled ? 1 : 0);
+        }
+        Control.saveSettings();
+    }
+
     static synchronized int vgpOptions(int standaloneOptions, int heldLanes) {
         if (!active) return standaloneOptions & ~heldLanes;
         int radius = prefs.get(BATCH_RADIUS);
