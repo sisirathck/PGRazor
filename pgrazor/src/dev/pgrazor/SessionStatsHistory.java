@@ -35,11 +35,16 @@ public final class SessionStatsHistory {
     }
 
     private static boolean finite(double x) { return !Double.isNaN(x) && !Double.isInfinite(x); }
+    static boolean validReading(double[] reading) {
+        if (reading == null || reading.length != READ_COUNT || !(reading[XP] > 0)) return false;
+        for (int i = 0; i < READ_COUNT; i++) if (!finite(reading[i]) || reading[i] < (i == READ_BALANCE ? -1 : 0)) return false;
+        return true;
+    }
+
     /** Records a reading taken at {@code now}. A game counter that went down means a reset or another
      *  account, so the history starts again. Returns false for an unusable reading. */
     public synchronized boolean record(long now, double[] reading) {
-        if (now <= 0 || reading == null || reading.length != READ_COUNT || !(reading[XP] > 0)) return false;
-        for (int i = 0; i < READ_COUNT; i++) if (!finite(reading[i]) || reading[i] < (i == READ_BALANCE ? -1 : 0)) return false;
+        if (now <= 0 || !validReading(reading)) return false;
         double[] v = new double[COUNT];
         System.arraycopy(reading, 0, v, 0, GAME_COUNTERS);
         double balance = reading[READ_BALANCE] >= 0 ? reading[READ_BALANCE] : -1;

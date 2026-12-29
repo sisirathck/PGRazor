@@ -30,6 +30,9 @@ public final class NativeCore {
     /** Stores a finger-down time (uptimeMillis) in one atomic; never invokes game methods. */
     private static native void touchDown(long uptimeMs);
 
+    /** Queues a read on the Unity owner thread, or clears the request with zero. */
+    static native void setAmoledStatsRequest(long request);
+
     /** Set once the gameplay core is loaded and registered (under translation, the ARM copy). */
     static volatile boolean touchBound;
 

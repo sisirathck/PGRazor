@@ -34,6 +34,7 @@ public final class Pad {
     private View launcher;
     private LinearLayout launcherWidget;
     private AmFloatingBar amBar;
+    private AmAmoledStatsView amoledStats;
     private boolean launcherMoved;
     private VgpToggle vgpToggle;
     private int appliedUiScale,appliedJoystickRadius;
@@ -293,7 +294,7 @@ public final class Pad {
         launcher=new RazorIcon(host);
         launcherWidget.addView(launcher,new LinearLayout.LayoutParams(dp(48),dp(48)));
         launcher.setContentDescription("Open PGRazor quick menu. Drag to reposition.");
-        amBar=new AmFloatingBar(activity,this::refresh);
+        amBar=new AmFloatingBar(activity,this::refresh,this::openAmoledStats);
         LinearLayout.LayoutParams amLayout=new LinearLayout.LayoutParams(-2,-2);
         amLayout.leftMargin=dp(4);amLayout.topMargin=dp(4);
         launcherWidget.addView(amBar,amLayout);
@@ -500,7 +501,7 @@ public final class Pad {
         if(quickMenu!=null)quickMenu.applyScale(scale);
     }
     private boolean joystickAllowed(){
-        return !closed&&!layer.hidden()&&!settings.isVisible()
+        return !closed&&amoledStats==null&&!layer.hidden()&&!settings.isVisible()
             &&!(quickMenu!=null&&quickMenu.isShowing())&&Control.joystickOnMap();
     }
     private void refreshJoystickVisibility(){
@@ -535,8 +536,14 @@ public final class Pad {
     }
 
     private void refresh() {
-        if (!closed) refreshSettingsScale();
+        if (!closed&&amoledStats==null) refreshSettingsScale();
         if(!closed)GymItineraryDialog.checkReminder(activity);
+        if(proximityPocketMode!=null)proximityPocketMode.sync(Control.proximityPocketMode());
+        showShinyPopup();
+        String routeReward=Control.takeGameRoutesRewardNotice();
+        if(!routeReward.isEmpty()&&!layer.hidden())Toast.makeText(activity,routeReward,Toast.LENGTH_LONG).show();
+        if(amoledStats!=null)return;
+
         refreshJoystickVisibility();
         applyMapScale();
         if(gymFeedOverlay!=null)gymFeedOverlay.refresh(!settings.isVisible()&&!(quickMenu!=null&&quickMenu.isShowing()));
@@ -545,7 +552,6 @@ public final class Pad {
             blackShown=black;blackScreen.setVisibility(black?View.VISIBLE:View.GONE);
             if(black){blackHint.setVisibility(View.VISIBLE);handler.postDelayed(()->{if(blackHint!=null)blackHint.setVisibility(View.GONE);},4000);}
         }
-        if(proximityPocketMode!=null)proximityPocketMode.sync(Control.proximityPocketMode());
         if(encounterBadge!=null){String count=!Control.encounterOverlay()||settings.isVisible()||(quickMenu!=null&&quickMenu.isShowing())?"":EncounterCounter.label();
             encounterBadge.setVisibility(count.isEmpty()?View.GONE:View.VISIBLE);
             if(!count.isEmpty()){setTextIfChanged(encounterBadge,count);}}
@@ -553,14 +559,6 @@ public final class Pad {
         if(shinyMark!=null){boolean mark=ShinyScanner.targetVisible()&&!settings.isVisible();shinyMark.setVisibility(mark?View.VISIBLE:View.GONE);
             if(mark){// The point is the top of the Pokémon; the symbol sits just above it.
             shinyMark.setX(ShinyScanner.targetX()*parent.getWidth()-dp(16));shinyMark.setY(ShinyScanner.targetY()*parent.getHeight()-dp(34));}}
-        {String[] found=ShinyScanner.takePopup();if(found!=null&&!closed&&!activity.isFinishing()&&!activity.isDestroyed()){
-            if(shinyPopup!=null&&shinyPopup.isShowing())shinyPopup.dismiss();
-            AlertDialog.Builder popup=Theme.builder(Theme.wrap(activity)).setTitle(found[0]).setMessage(found[1]);
-            // A found shiny: Catch it throws for you, Dismiss lets it go, Close keeps it (the badge reopens this).
-            if("found".equals(found[2]))popup.setPositiveButton("Catch it",(d,w)->{ShinyScanner.requestCatch();refresh();}).setNeutralButton("Dismiss",(d,w)->{ShinyScanner.dismissFound();refresh();}).setNegativeButton("Close",null);
-            else popup.setPositiveButton("OK",null);
-            shinyPopup=popup.create();
-            final AlertDialog shown=shinyPopup;shown.setCanceledOnTouchOutside(false);DialogLifecycle.bind(activity,shown,null);shown.setOnShowListener(d->Theme.chrome(shown));shown.show();}}
         if(shinyBadge!=null){String found=settings.isVisible()||(quickMenu!=null&&quickMenu.isShowing())?"":ShinyScanner.foundLabel();
             shinyBadge.setVisibility(found.isEmpty()?View.GONE:View.VISIBLE);
             if(!found.isEmpty()){setTextIfChanged(shinyBadge,found);shinyBadge.setContentDescription(found+". Tap for options.");}}
@@ -582,8 +580,6 @@ public final class Pad {
         if(transferToggle!=null){transferToggle.setVisibility(Control.transferOverlayVisible()&&!settings.isVisible()&&!(quickMenu!=null&&quickMenu.isShowing())?View.VISIBLE:View.GONE);setDescriptionIfChanged(transferToggle,transferToggleDescription());
             int look=(Control.transferKeepAll()?1:0)|(Control.autoTransferEnabled()?2:0)|(Theme.dark()?4:0);if(look!=transferToggleLook){transferToggleLook=look;transferToggle.invalidate();}}
 
-        String routeReward=Control.takeGameRoutesRewardNotice();
-        if(!routeReward.isEmpty()&&!layer.hidden())Toast.makeText(activity,routeReward,Toast.LENGTH_LONG).show();
         if(gameRoutesOverlay!=null)gameRoutesOverlay.refresh(!settings.isVisible()&&!(quickMenu!=null&&quickMenu.isShowing()));
         if(cooldownTimer!=null){cooldownTimer.setVisibility(Control.cooldownOverlay()?View.VISIBLE:View.GONE);setTextIfChanged(cooldownTimer,"☰  "+Cooldown.label());int cooldownColor=Cooldown.remaining()>0?Theme.warn():accent();if(cooldownTimer.getCurrentTextColor()!=cooldownColor)cooldownTimer.setTextColor(cooldownColor);}
         // The view combines this Pad-side gate with Control.localTimeOverlay()/desiredEnabled() and its own throttle;
@@ -602,6 +598,18 @@ public final class Pad {
         // The hidden panel is GONE; openSettings() refreshes it immediately after show().
         if(settings.isVisible())settings.refresh();
     }
+
+    private void showShinyPopup() {
+        String[] found=ShinyScanner.takePopup();
+        if(found==null||closed||activity.isFinishing()||activity.isDestroyed())return;
+        if(shinyPopup!=null&&shinyPopup.isShowing())shinyPopup.dismiss();
+        AlertDialog.Builder popup=Theme.builder(Theme.wrap(activity)).setTitle(found[0]).setMessage(found[1]);
+        // A found shiny: Catch it throws for you, Dismiss lets it go, Close keeps it (the badge reopens this).
+        if("found".equals(found[2]))popup.setPositiveButton("Catch it",(d,w)->{ShinyScanner.requestCatch();refresh();}).setNeutralButton("Dismiss",(d,w)->{ShinyScanner.dismissFound();refresh();}).setNegativeButton("Close",null);
+        else popup.setPositiveButton("OK",null);
+        shinyPopup=popup.create();
+        final AlertDialog shown=shinyPopup;shown.setCanceledOnTouchOutside(false);DialogLifecycle.bind(activity,shown,null);shown.setOnShowListener(d->Theme.chrome(shown));shown.show();
+    }
     // The toggles' drawn state; they are redrawn only when it changes, not on every 100 ms tick.
     private int vgpToggleLook=-1,transferToggleLook=-1;
     private static void setDescriptionIfChanged(View view,CharSequence value){
@@ -617,7 +625,7 @@ public final class Pad {
             boolean small = PipMode.active(activity);
             if (small != layer.pip()) {
                 layer.setPip(small);
-                if (small) { stick.release(true); if (quickMenu != null && quickMenu.isShowing()) quickMenu.hide(); }
+                if (small) { closeAmoledStats(); stick.release(true); if (quickMenu != null && quickMenu.isShowing()) quickMenu.hide(); }
                 applyLayerVisibility();
                 Control.event("pip", small ? "small" : "full");
                 if (small) PipMode.watch(activity, true);
@@ -673,11 +681,14 @@ public final class Pad {
         dialog.setOnShowListener(d->Theme.chrome(dialog));
         dialog.show();
     }
-    private void applyLayerVisibility(){overlays.setVisibility(layer.shown()?View.VISIBLE:View.GONE);}
+    private void applyLayerVisibility(){
+        int shown=amoledStats==null?View.VISIBLE:View.INVISIBLE;
+        overlays.setVisibility(layer.shown()?shown:View.GONE);
+    }
     private void setOverlaysHidden(boolean hidden){
         if(closed||layer.hidden()==hidden)return;
         Control.setOverlaysHidden(hidden);
-        if(hidden){stick.release(true);if(quickMenu!=null&&quickMenu.isShowing())quickMenu.hide();}
+        if(hidden){closeAmoledStats();stick.release(true);if(quickMenu!=null&&quickMenu.isShowing())quickMenu.hide();}
         applyLayerVisibility();
         Control.event("overlays",hidden?"hidden":"shown");
         if(!hidden){Toast.makeText(activity,"PGRazor overlay shown",Toast.LENGTH_SHORT).show();refresh();}
@@ -822,11 +833,34 @@ public final class Pad {
     }
     /** Opens the existing settings panel full screen; the game runtime is left untouched. */
     void openSettings() {
+        closeAmoledStats();
         if(quickMenu!=null)quickMenu.hide();
         stick.release(true);
         settings.show(); settings.applyInsets(settings.view().getRootWindowInsets());
         Control.event("settings-open", "Full-screen panel; runtime unaffected");
         refresh();
+    }
+
+    private void openAmoledStats() {
+        long startedAt = SystemClock.elapsedRealtimeNanos();
+        if(closed||amoledStats!=null||!layer.shown()||PipMode.active(activity)||settings.isVisible())return;
+        AmAmoledSession session = SessionStats.openAmoled(startedAt);
+        amoledStats = new AmAmoledStatsView(activity, session, this::closeAmoledStats);
+        Control.setAmoledStatsVisible(true);
+        applyLayerVisibility();
+        if(localTime!=null)localTime.refresh(false);
+        refreshJoystickVisibility();
+        parent.addView(amoledStats, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    private void closeAmoledStats() {
+        if(amoledStats==null)return;
+        AmAmoledStatsView closing = amoledStats;
+        amoledStats = null;
+        closing.close();
+        parent.removeView(closing);
+        Control.setAmoledStatsVisible(false);
+        applyLayerVisibility();
     }
     /** Shared quick teleport for the Favorites and Teleport modals; validates readiness. */
     private boolean quickTeleport(double latitude, double longitude) {
@@ -859,6 +893,7 @@ public final class Pad {
     public void close() {
         if (closed) return;
         motion.close();
+        closeAmoledStats();
         closed = true;if(stopRouteDialog!=null)stopRouteDialog.dismiss(); stick.release(false); Control.suspendForBackground();  // leaving the game ends any walk, as before
         handler.removeCallbacks(tick);
         if (Build.VERSION.SDK_INT >= 31) {

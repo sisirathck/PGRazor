@@ -179,7 +179,7 @@ void catch_reward(void* response,void* target){
             PgrRewards got;got.count=1;got.first_ms=clock_ms();got.xp=x;got.stardust=dust;got.candy=candy;got.xl=xl;
             catch_rewards.add(got);
         }
-        map_event("reward","XP "+xp+" for activities "+activity+shown);
+        map_event("reward","XP "+xp+" for activities "+activity+shown,dust);
     }catch(const Failure&){}
 }
 void area_queue(void* tapped);  // area_catch.inc

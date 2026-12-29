@@ -1151,7 +1151,7 @@ public final class Control {
     // Battery usage (each off by default): the native module draws the 3D view at a lower resolution, caps
     // the game at 20 fps, and turns off shadows, anti-aliasing and far detail, putting the game's own
     // values back when a setting is turned off.
-    private static volatile boolean batteryLowRes, batteryFps20, batteryLowQuality, proximityPocketMode, pocketBlackout;
+    private static volatile boolean batteryLowRes, batteryFps20, batteryLowQuality, proximityPocketMode, pocketBlackout, amoledStatsVisible;
     private static volatile boolean batteryNoWorld;
     public static boolean batteryNoWorld(){return batteryNoWorld;}
     public static void setBatteryNoWorld(boolean on){batteryNoWorld=on;saveSettings();event("battery","hide 3D world "+(on?"ON":"OFF"));}
@@ -1165,9 +1165,10 @@ public final class Control {
     public static void setBatteryLowQuality(boolean on){batteryLowQuality=on;saveSettings();event("battery","minimal graphics "+(on?"ON":"OFF"));}
     public static void setProximityPocketMode(boolean on){proximityPocketMode=on;if(!on)pocketBlackout=false;saveSettings();event("battery","proximity pocket mode "+(on?"ON":"OFF"));}
     static void setPocketBlackout(boolean on){pocketBlackout=on;}
+    static void setAmoledStatsVisible(boolean on){amoledStatsVisible=on;}
     /** "B3|lowRes|fps20|minimalGraphics|blackScreen|noWorld" for the native graphics module (transport slot 20). */
     public static String batteryConfig(){
-        StringBuilder s=new StringBuilder("B3|").append(batteryLowRes?1:0).append('|').append(batteryFps20?1:0).append('|').append(batteryLowQuality?1:0).append('|').append((ShundoSniper.dark()||pocketBlackout)?1:0);
+        StringBuilder s=new StringBuilder("B3|").append(batteryLowRes?1:0).append('|').append(batteryFps20?1:0).append('|').append(batteryLowQuality?1:0).append('|').append((ShundoSniper.dark()||pocketBlackout||amoledStatsVisible)?1:0);
         s.append('|').append(batteryNoWorld?1:0);
         return s.toString();}
     // Smart healing (off by default): the native module heals with the cheapest mix of potions and
@@ -2308,6 +2309,10 @@ public final class Control {
                 if("hold-ready".equals(phase)){Pad p=pad;if(p!=null)p.holdReady();}
                 if("not-caught".equals(phase)&&result.optString("message").contains("No supported balls"))phase="no-balls";
                 mapCatchStatus.event(result.optString("encounterId"),phase,result.optInt("value"),caughtAt);
+                if("reward".equals(phase)){
+                    int rewardDust=result.optInt("value",0);
+                    if(rewardDust>0)SessionStats.publishCatchDust(rewardDust);
+                }
                 if("catch-result".equals(result.optString("phase"))){
                     int status=result.optInt("value");
                     int streak=mapCatchStatus.streak(caughtAt);

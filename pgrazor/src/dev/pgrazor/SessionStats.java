@@ -20,6 +20,7 @@ public final class SessionStats {
     private static long savedAt;
     private static long version;
     private static boolean dirty;
+    private static volatile AmAmoledSession amoled;
 
     private static String key() {
         String id = AccountProfiles.currentId();
@@ -39,6 +40,7 @@ public final class SessionStats {
     private static void follow(long now) {
         String current = key();
         if (current.equals(account)) return;
+        closeAmoled(amoled);
         if (store != null && !account.isEmpty() && dirty) store.edit().putString(account, history.save()).apply();
         account = current;
         history.load(store == null ? "" : store.getString(current, ""), now);
@@ -48,6 +50,7 @@ public final class SessionStats {
     /** A native "session-stats" event: the counters read just now. */
     static void publish(String detail) {
         double[] values = new double[SessionStatsHistory.READ_COUNT];
+        long baselineRequest;
         try {
             JSONObject o = new JSONObject(detail);
             if (!o.has("xp")) return;
@@ -58,14 +61,69 @@ public final class SessionStats {
             values[SessionStatsHistory.KM] = o.getDouble("km");
             values[SessionStatsHistory.HATCHED] = o.getDouble("hatched");
             values[SessionStatsHistory.READ_BALANCE] = o.optDouble("dust", -1);
+            baselineRequest = o.optLong("amoledBaseline", 0);
         } catch (Exception malformed) { return; }
         long now = System.currentTimeMillis();
         synchronized (LOCK) {
             follow(now);
+            if (baselineRequest != 0) {
+                if (amoled != null && SessionStatsHistory.validReading(values)) recordAmoled(baselineRequest, values);
+                return;
+            }
             if (!history.record(now, values)) return;
+            if (amoled != null) {
+                recordAmoled(0, values);
+            }
             version++;
             dirty = true;
             if (store != null && now - savedAt >= SAVE_MS) { store.edit().putString(account, history.save()).apply(); savedAt = now; dirty = false; }
+        }
+    }
+
+    private static void recordAmoled(long baselineRequest, double[] values) {
+        amoled.record(baselineRequest, (long) values[SessionStatsHistory.XP],
+                (long) values[SessionStatsHistory.READ_BALANCE], (long) values[SessionStatsHistory.CAUGHT],
+                (long) values[SessionStatsHistory.STOPS], values[SessionStatsHistory.KM]);
+    }
+
+    /** Instant Stardust reward from a confirmed catch response, reconciled against later wallet rises. */
+    static void publishCatchDust(int dust) {
+        if (dust <= 0) return;
+        synchronized (LOCK) {
+            if (amoled != null) amoled.recordCatchDust(dust);
+        }
+    }
+
+    static AmAmoledSession openAmoled(long startedAtNanos) {
+        synchronized (LOCK) {
+            follow(System.currentTimeMillis());
+            return amoled = new AmAmoledSession(startedAtNanos);
+        }
+    }
+
+    static boolean requestAmoledBaseline(AmAmoledSession session) {
+        synchronized (LOCK) {
+            return amoled == session && setNativeAmoledRequest(session.request);
+        }
+    }
+
+    static void closeAmoled(AmAmoledSession session) {
+        synchronized (LOCK) {
+            if (session == null || amoled != session) return;
+            amoled = null;
+            setNativeAmoledRequest(0);
+        }
+    }
+
+    static boolean amoledActive(AmAmoledSession session) { return amoled == session; }
+
+    private static boolean setNativeAmoledRequest(long request) {
+        try {
+            NativeCore.setAmoledStatsRequest(request);
+            return true;
+        } catch (UnsatisfiedLinkError loading) {
+            // The Pad can attach before the gameplay library registers its JNI methods.
+            return false;
         }
     }
     /** The change over the last {@code windowMs} for the signed-in account, or null before the first reading. */

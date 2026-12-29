@@ -14,6 +14,7 @@
 #include "runtime_transport_jni.h"
 #include "runtime_bootstrap.h"
 #include "runtime_host.h"
+#include "session_stats.h"
 
 namespace {
 
@@ -56,6 +57,10 @@ jlongArray JNICALL jni_runtime_health(JNIEnv *env,jclass){
 std::atomic<int64_t> g_touch_down_ms{0};
 void JNICALL jni_touch_down(JNIEnv *,jclass,jlong uptime_ms){g_touch_down_ms.store(uptime_ms,std::memory_order_release);}
 
+void JNICALL jni_set_amoled_stats_request(JNIEnv *,jclass,jlong request){
+    pgr_session_stats_request_baseline(static_cast<uint64_t>(request));
+}
+
 const JNINativeMethod kMethods[] = {
     {const_cast<char *>("apiVersion"), const_cast<char *>("()I"),
      reinterpret_cast<void *>(&jni_api_version)},
@@ -65,6 +70,7 @@ const JNINativeMethod kMethods[] = {
     {const_cast<char *>("runtimeStart"),const_cast<char *>("(I)I"),reinterpret_cast<void *>(&jni_runtime_start)},
     {const_cast<char *>("runtimeHealth"),const_cast<char *>("()[J"),reinterpret_cast<void *>(&jni_runtime_health)},
     {const_cast<char *>("touchDown"),const_cast<char *>("(J)V"),reinterpret_cast<void *>(&jni_touch_down)},
+    {const_cast<char *>("setAmoledStatsRequest"),const_cast<char *>("(J)V"),reinterpret_cast<void *>(&jni_set_amoled_stats_request)},
 };
 
 } // namespace

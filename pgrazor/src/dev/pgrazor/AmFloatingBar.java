@@ -28,6 +28,7 @@ final class AmFloatingBar extends LinearLayout {
     private static final int GLYPH_SETTINGS = 4;
     private static final int GLYPH_EXPAND = 5;
     private static final int GLYPH_COLLAPSE = 6;
+    private static final int GLYPH_STATS = 7;
 
     private final Activity activity;
     private final Runnable onRefresh;
@@ -38,12 +39,14 @@ final class AmFloatingBar extends LinearLayout {
     private final GlyphButton compactStopBtn;
     private final View compactDot;
     private final TextView compactText;
+    private final GlyphButton compactStatsBtn;
     private final GlyphButton compactExpandBtn;
 
     private final LinearLayout expandedBox;
     private final GlyphButton playPauseBtn;
     private final GlyphButton stopBtn;
     private final GlyphButton settingsBtn;
+    private final GlyphButton statsBtn;
     private final View statusDot;
     private final TextView headerTitle;
     private final TextView statusDetail;
@@ -53,7 +56,7 @@ final class AmFloatingBar extends LinearLayout {
     private boolean layoutInitialized;
     private int appliedLook = -1;
 
-    AmFloatingBar(Activity activity, Runnable onRefresh) {
+    AmFloatingBar(Activity activity, Runnable onRefresh, Runnable onOpenStats) {
         super(activity);
         this.activity = activity;
         this.onRefresh = onRefresh;
@@ -87,7 +90,11 @@ final class AmFloatingBar extends LinearLayout {
         compactText.setMaxWidth(dp(120));
         compactText.setPadding(0, 0, dp(6), 0);
         compactText.setOnClickListener(v -> toggleExpanded());
-        compactRow.addView(compactText, new LayoutParams(-2, -2));
+        compactRow.addView(compactText, new LayoutParams(0, -2, 1f));
+
+        compactStatsBtn = new GlyphButton(activity, GLYPH_STATS, 28, "Open AMOLED stats");
+        compactStatsBtn.setOnClickListener(v -> onOpenStats.run());
+        compactRow.addView(compactStatsBtn, lp(dp(30), dp(30), 0, 0, dp(4), 0));
 
         compactExpandBtn = new GlyphButton(activity, GLYPH_EXPAND, 24, "Expand Automation Manager bar");
         compactExpandBtn.setOnClickListener(v -> toggleExpanded());
@@ -140,7 +147,10 @@ final class AmFloatingBar extends LinearLayout {
 
         settingsBtn = new GlyphButton(activity, GLYPH_SETTINGS, 32, "Open Automation Manager settings");
         settingsBtn.setOnClickListener(v -> AutomationManagerDialog.show(activity));
-        controls.addView(settingsBtn, lp(dp(36), dp(32), 0, 0, 0, 0));
+        controls.addView(settingsBtn, lp(dp(36), dp(32), 0, 0, dp(6), 0));
+        statsBtn = new GlyphButton(activity, GLYPH_STATS, 32, "Open AMOLED stats");
+        statsBtn.setOnClickListener(v -> onOpenStats.run());
+        controls.addView(statsBtn, lp(dp(36), dp(32), 0, 0, 0, 0));
         expandedBox.addView(controls, new LayoutParams(-2, -2));
 
         expandedBox.setVisibility(View.GONE);
@@ -202,7 +212,10 @@ final class AmFloatingBar extends LinearLayout {
         statusDetail.setTextColor(dim);
         compactExpandBtn.setColors(0x00000000, dim);
         collapseBtn.setColors(0x00000000, dim);
-        settingsBtn.setColors(dark ? 0x33475569 : 0x1a1f2937, ink);
+        int actionFill = dark ? 0x33475569 : 0x1a1f2937;
+        settingsBtn.setColors(actionFill, ink);
+        compactStatsBtn.setColors(actionFill, ink);
+        statsBtn.setColors(actionFill, ink);
     }
 
     void refresh() {
@@ -343,6 +356,13 @@ final class AmFloatingBar extends LinearLayout {
                         float ty = cy + (float) Math.sin(a) * s * 0.95f;
                         c.drawCircle(tx, ty, Math.max(1.8f, s * 0.22f), paint);
                     }
+                    break;
+                }
+                case GLYPH_STATS: {
+                    paint.setStrokeWidth(Math.max(2f, s * 0.24f));
+                    c.drawLine(cx - s * 0.7f, cy + s * 0.75f, cx - s * 0.7f, cy + s * 0.15f, paint);
+                    c.drawLine(cx, cy + s * 0.75f, cx, cy - s * 0.3f, paint);
+                    c.drawLine(cx + s * 0.7f, cy + s * 0.75f, cx + s * 0.7f, cy - s * 0.8f, paint);
                     break;
                 }
                 case GLYPH_EXPAND:

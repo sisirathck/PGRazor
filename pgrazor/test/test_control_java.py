@@ -212,6 +212,7 @@ public final class CatchChance {
     'dev/pgrazor/SessionStats.java': '''package dev.pgrazor;
 public final class SessionStats {
  public static void publish(String detail){}
+ static void publishCatchDust(int dust){}
 }''',
     'dev/pgrazor/ResearchSettings.java': '''package dev.pgrazor;
 public final class ResearchSettings {

@@ -7,6 +7,7 @@
 #include <dlfcn.h>
 #include <time.h>
 #include <unistd.h>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -23,9 +24,11 @@ void require(bool ok,const char *where){if(!ok)throw Failure{where};}
 template<class F>F fn(void *p){require(p,"missing runtime export");return reinterpret_cast<F>(p);}
 PgrBootBinding boot{};const PgrSharedMetadataOutput *md=nullptr;
 uint64_t owner=0,next_sample=0,services_at=0,sent_at=0;bool busy=false,ready=false;
+std::atomic<uint64_t> amoled_request{0};
+uint64_t attempted_baseline=0,sent_baseline=0;
+bool amoled_followup=false;
 std::string sent;
-// A reading every 10 s is two managed calls and a few field reads. The service lookup, which searches the
-// scene, runs once a minute, and an unchanged reading is sent once a minute.
+// Read every two seconds. The service lookup and unchanged-reading resend run once a minute.
 constexpr uint64_t kSampleMs=2000,kServicesMs=60000,kResendMs=60000,kRetryMs=15000;
 uint64_t clock_ms(){timespec t{};clock_gettime(CLOCK_BOOTTIME,&t);return uint64_t(t.tv_sec)*1000+t.tv_nsec/1000000;}
 void *exp(const char *name){std::string n="il2cpp_";n+=name;void *p=dlsym(boot.handle,n.c_str());require(p,name);return p;}
@@ -65,9 +68,10 @@ Root resolve(const char *ns,const char *name){
  Root container(invoke(h(H_IL_CONTAINER_M),map.get()));if(!container)return {};
  Root target=type_object(cls(ns,name));void *resolve_args[]={target.get()};return Root(invoke(h(H_IL_RESOLVE_M),container.get(),resolve_args));
 }
-void event(const char *kind, const std::string &json){
- auto tr=static_cast<const PgrRuntimeTransportApi*>(pgrazor_runtime_transport_api(1));if(!tr)return;
- PgrRuntimeTransportString strings[]={{kind,uint32_t(std::strlen(kind))},{json.c_str(),uint32_t(json.size())}};tr->emit(19,nullptr,0,strings,2);
+bool event(const char *kind, const std::string &json){
+ auto tr=static_cast<const PgrRuntimeTransportApi*>(pgrazor_runtime_transport_api(1));if(!tr)return false;
+ PgrRuntimeTransportString strings[]={{kind,uint32_t(std::strlen(kind))},{json.c_str(),uint32_t(json.size())}};
+ return tr->emit(19,nullptr,0,strings,2)==PGR_TRANSPORT_OK;
 }
 Root player,iap;  // cached game services
 int32_t item_count(void *getter, void *self, void **args = nullptr) {
@@ -188,7 +192,13 @@ void sample_item_bag() {
 }
 void step(){
  if(!ready){auto api=static_cast<const PgrBootApi*>(pgrazor_runtime_bootstrap_api(1));boot.version=1;boot.size=sizeof(boot);require(md&&api&&api->snapshot(&boot)==0,"Runtime unavailable");ready=true;}
- const uint64_t now=clock_ms();if(now<next_sample)return;next_sample=now+kRetryMs;
+ const uint64_t now=clock_ms();
+ const uint64_t request=amoled_request.load(std::memory_order_relaxed);
+ const uint64_t baseline=request!=sent_baseline?request:0;
+ const bool regular=now>=next_sample;
+ if(!regular&&(!baseline||baseline==attempted_baseline))return;
+ if(baseline)attempted_baseline=baseline;
+ if(regular)next_sample=now+kRetryMs;
  // Looked up again each minute: the game rebuilds its services after an account switch.
  if(!player||now-services_at>=kServicesMs){
   player=resolve("Niantic.Holoholo","IPlayerService");services_at=now;
@@ -217,10 +227,29 @@ void step(){
  catch(const Failure&){}
  char json[256];
  std::snprintf(json,sizeof(json),"{\"xp\":%lld,\"level\":%d,\"caught\":%d,\"seen\":%d,\"stops\":%d,\"km\":%.3f,\"hatched\":%d,\"dust\":%lld}",xp,level,caught,seen,stops,double(km),hatched,dust);
- if(sent!=json||now-sent_at>=kResendMs){event("session-stats",json);sent=json;sent_at=now;}
- next_sample=now+kSampleMs;
+ if(baseline){
+  std::string tagged(json);
+  tagged.pop_back();
+  tagged+=",\"amoledBaseline\":"+std::to_string(baseline)+"}";
+  if(event("session-stats",tagged)){
+   sent_baseline=baseline;
+   amoled_followup=!regular;
+  }
+ }
+ if(regular){
+  next_sample=now+kSampleMs;
+  // After an off-cycle baseline, reconcile even a return to the last regular wallet balance.
+  if(sent!=json||now-sent_at>=kResendMs||(request&&amoled_followup)){
+   event("session-stats",json);sent=json;sent_at=now;
+  }
+  amoled_followup=false;
+ }
 }
 }  // namespace
+
+void pgr_session_stats_request_baseline(uint64_t request){
+ amoled_request.store(request,std::memory_order_relaxed);
+}
 
 void pgr_session_stats_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata){
  if(busy||!tid||tid!=uint64_t(gettid())||(owner&&owner!=tid)||!metadata)return;
