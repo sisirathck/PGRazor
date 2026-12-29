@@ -321,6 +321,7 @@ public final class Control {
     // An auto off trigger stops VGP+ only once every lane the user has on is held (a catch limit keeps spinning,
     // and Power Spots, which no trigger holds, keep collecting).
     private static boolean vgpTriggerHoldsAll(){int held=SmartCatchSettings.vgpHeldLanes();return held!=0&&(vgpOptions&VGP_LANES&~held)==0;}
+    static boolean vgpReady(){return vgpReady;}
     public static boolean vgpAllowed(){
         if(!locationKnown())return false;
         guardVgpCooldown();
@@ -331,6 +332,12 @@ public final class Control {
             &&!AutoRocket.pausesVgp()&&!AutoMax.pausesVgp()&&!AutoGym.pausesVgp()&&!StampRally.pausesVgp();
     }
     static String startAutomationManager(){
+        if(AutomationManagerMultiAccount.enabled()){
+            return AutomationManagerMultiAccount.start();
+        }
+        return startAutomationManagerSingle();
+    }
+    static String startAutomationManagerSingle(){
         if(!automationReady()||!vgpReady)return "Wait for the game and Autopilot support to be ready.";
         boolean walk = AutomationManager.get(AutomationManagerPreferences.Setting.AUTO_WALK)!=0;
         if(walk&&!desiredEnabled)return NEEDS_SPOOFING;
@@ -342,17 +349,22 @@ public final class Control {
         return null;
     }
     static void stopAutomationManager(){
+        if(AutomationManagerMultiAccount.running()){
+            AutomationManagerMultiAccount.stop();
+        }
         AutomationManager.setActive(false);
         AutoWalkDynamic.stopManaged();
     }
     static void pauseAutomationManager(){
         if(!AutomationManager.active()||AutomationManager.paused())return;
         AutomationManager.setPaused(true);
+        AutomationManagerMultiAccount.onPauseChanged(true);
         event("automation-manager","PAUSED");
     }
     static void resumeAutomationManager(){
         if(!AutomationManager.active()||!AutomationManager.paused())return;
         AutomationManager.setPaused(false);
+        AutomationManagerMultiAccount.onPauseChanged(false);
         event("automation-manager","RESUMED");
     }
     public static void vgpResult(String action,boolean success){
@@ -1565,6 +1577,9 @@ public final class Control {
         if (activity.isFinishing() || activity.isDestroyed()) return;
         if (pad != null && pad.activity == activity) return;
         if (pad != null) pad.close();
+        android.content.Intent launch = activity.getIntent();
+        AutomationManagerMultiAccount.onProcessLaunch(launch == null ? null
+            : launch.getStringExtra(AutomationManagerMultiAccount.EXTRA_HANDOFF));
         foreground = true;
         restoreRuntime("foreground");
         try { pad = new Pad(activity); event("panel-ready", activity.getClass().getName()); }
@@ -1807,6 +1822,7 @@ public final class Control {
         AutoMax.tick(joystickHeld);
         AutoGym.tick(joystickHeld);
         AutoWalkDynamic.tick(joystickHeld);
+        AutomationManagerMultiAccount.tick();
         StampRally.tick(joystickHeld);
         EzDailies.tick(joystickHeld);
         MultiAccount.tick();

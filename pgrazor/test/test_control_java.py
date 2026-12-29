@@ -42,10 +42,12 @@ public final class ControlMateoConfigTest {
 }""",
     'dev/pgrazor/events/EventSettings.java': 'package dev.pgrazor.events; public final class EventSettings {public static boolean vgpSafari, autoSafari; public static boolean wildVgpSafari(android.app.Application app){return vgpSafari;} public static boolean wildAutoBallSafari(android.app.Application app){return autoSafari;} public static boolean boxCollectorEnabled(android.app.Application app){return false;} public static void publishBoxCollectorCapability(boolean value){}}',
     'android/content/Context.java': 'package android.content; public class Context {public static final String NOTIFICATION_SERVICE="notification";}',
+    'android/content/Intent.java': 'package android.content; public class Intent { public String getStringExtra(String name){return null;} }',
     'android/app/Activity.java': '''package android.app;
 public class Activity extends android.content.Context {
  public boolean finishing, destroyed;
  public boolean isFinishing(){return finishing;} public boolean isDestroyed(){return destroyed;}
+ public android.content.Intent getIntent(){return null;}
 }''',
     'android/app/Application.java': '''package android.app;
 public class Application {
@@ -175,6 +177,7 @@ public class Pad {public final android.app.Activity activity; public Pad(android
     'dev/pgrazor/AccountSwitcher.java': 'package dev.pgrazor; final class AccountSwitcher { static void reset(){} }',
     'dev/pgrazor/PipMode.java': 'package dev.pgrazor; final class PipMode { static boolean keeps(android.app.Activity activity){return false;} }',
     'dev/pgrazor/MultiAccount.java': 'package dev.pgrazor; public final class MultiAccount { public enum Kind { RAID } static boolean paused,busy; public static boolean running(Kind k){return paused||busy;} static boolean raidPaused(){return paused;} public static void tick(){} public static boolean running(){return busy||paused;} }',
+    'dev/pgrazor/AutomationManagerMultiAccount.java': 'package dev.pgrazor; public final class AutomationManagerMultiAccount { static final String EXTRA_HANDOFF = "dev.pgrazor.AM_ROTATION_HANDOFF"; static boolean enabled(){return false;} static boolean running(){return false;} static String start(){return null;} static boolean stop(){return false;} static void onPauseChanged(boolean paused){} static void onProcessLaunch(String handoff){} static void tick(){} }',
     'dev/pgrazor/PtcImport.java': 'package dev.pgrazor; public final class PtcImport { public static void tick(){} public static int signInMode(){return 0;} public static void signInMessage(){} public static void signedInWithoutTrainer(boolean now){} public static String setupName(){return \"\";} public static boolean settingUp(){return false;} public static void setupEvent(String d){} public static void caught(){} }',
     'dev/pgrazor/Trade.java': 'package dev.pgrazor; public final class Trade { public static boolean running(){return false;} public static String config(){return null;} public static void reset(){} public static void publish(String s){} }',
     'dev/pgrazor/TrainerTeam.java': 'package dev.pgrazor; class TrainerTeam { static TrainerTeam pending(){return null;} static void reset(){} static String config(){return null;} static void publish(String s){} }',

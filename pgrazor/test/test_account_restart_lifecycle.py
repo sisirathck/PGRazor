@@ -57,7 +57,11 @@ static String takeNotice(){return "";} static void toast(android.app.Activity a,
     'dev/pgrazor/PtcImport.java': 'package dev.pgrazor; class PtcImport {static void startup(android.app.Application a,AccountProfileStore s){} static boolean imported(String id){return false;} static boolean leavable(AccountProfileStore s,String id){return false;} static void forgetDeleted(String id){}}',
     'dev/pgrazor/AccountRestartActivity.java': '''package dev.pgrazor; class AccountRestartActivity {
 static int launches; static boolean result=true,lastSwitch;
-static boolean launch(android.app.Activity a,boolean s){launches++;lastSwitch=s;return result;}}''',
+static boolean launch(android.app.Activity a,boolean s){return launch(a,s,null);}
+static boolean launch(android.app.Activity a,boolean s,String h){launches++;lastSwitch=s;return result;}}''',
+    'dev/pgrazor/AutomationManagerMultiAccount.java': '''package dev.pgrazor; class AutomationManagerMultiAccount {
+static boolean running(){return false;}
+static String prepareAccountHandoff(String target){return null;}}''',
     'dev/pgrazor/RestartLifecycleTest.java': '''package dev.pgrazor;
 import android.os.Handler; import android.app.Activity; import java.lang.reflect.*;
 public class RestartLifecycleTest {

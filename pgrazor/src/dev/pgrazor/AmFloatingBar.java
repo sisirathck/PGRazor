@@ -177,12 +177,13 @@ final class AmFloatingBar extends LinearLayout {
     }
 
     private void onPlayOrPause() {
-        if (!AutomationManager.active()) {
+        boolean running = AutomationManager.active() || AutomationManagerMultiAccount.running();
+        if (!running) {
             String error = Control.startAutomationManager();
             if (error != null) Toast.makeText(activity, error, Toast.LENGTH_SHORT).show();
-        } else if (AutomationManager.paused()) {
+        } else if (AutomationManager.active() && AutomationManager.paused()) {
             Control.resumeAutomationManager();
-        } else {
+        } else if (AutomationManager.active()) {
             Control.pauseAutomationManager();
         }
         refresh();
@@ -190,7 +191,7 @@ final class AmFloatingBar extends LinearLayout {
     }
 
     private void onStop() {
-        if (!AutomationManager.active()) return;
+        if (!AutomationManager.active() && !AutomationManagerMultiAccount.running()) return;
         Control.stopAutomationManager();
         refresh();
         if (onRefresh != null) onRefresh.run();
@@ -222,7 +223,7 @@ final class AmFloatingBar extends LinearLayout {
         layoutInitialized = true;
         applyTheme();
         boolean dark = Theme.dark();
-        boolean active = AutomationManager.active();
+        boolean active = AutomationManager.active() || AutomationManagerMultiAccount.running();
         boolean paused = AutomationManager.paused();
 
         int dotColor = active ? (paused ? 0xfff59e0b : 0xff22c55e) : 0xff64748b;
@@ -252,13 +253,15 @@ final class AmFloatingBar extends LinearLayout {
         stopBtn.setAlpha(active ? 1f : 0.45f);
 
         String state = !active ? "Idle" : (paused ? "Paused" : "Running");
-        String walk = active ? AutoWalkDynamic.managedStatus() : "";
-        String compact = walk.isEmpty() ? state : (paused ? "Paused" : walk);
+        String multi = AutomationManagerMultiAccount.running() ? AutomationManagerMultiAccount.statusText() : "";
+        String walk = AutomationManager.active() ? AutoWalkDynamic.managedStatus() : "";
+        String compact = !multi.isEmpty() ? (paused ? "Paused" : multi)
+            : (walk.isEmpty() ? state : (paused ? "Paused" : walk));
         if (!compact.contentEquals(compactText.getText())) compactText.setText(compact);
 
         String detail = !active ? "Tap Play to start"
             : (paused ? "Paused · tap Play to resume"
-                : (walk.isEmpty() ? "Catching active" : walk));
+                : (!multi.isEmpty() ? multi : (walk.isEmpty() ? "Catching active" : walk)));
         if (!detail.contentEquals(statusDetail.getText())) statusDetail.setText(detail);
     }
 

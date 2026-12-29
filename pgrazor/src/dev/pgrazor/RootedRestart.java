@@ -11,12 +11,18 @@ final class RootedRestart {
     private RootedRestart() {}
 
     static boolean restart(Activity activity, boolean switchSession) {
+        return restart(activity, switchSession, null);
+    }
+
+    static boolean restart(Activity activity, boolean switchSession, String handoff) {
         if (activity == null) return false;
         try {
             // startActivityForResult gives the helper an OS-authenticated calling package. The
             // helper neither reads account data nor receives root commands, tokens or process IDs.
-            activity.startActivityForResult(new Intent().setClassName(
-                    "dev.pgrazor.root", "dev.pgrazor.root.RestartActivity"), 0x9A70);
+            Intent restart = new Intent().setClassName(
+                    "dev.pgrazor.root", "dev.pgrazor.root.RestartActivity");
+            if (handoff != null) restart.putExtra(AutomationManagerMultiAccount.EXTRA_HANDOFF, handoff);
+            activity.startActivityForResult(restart, 0x9A70);
             Control.event("rooted-restart", "Installer will reopen game; switchSession=" + switchSession);
             new Handler(Looper.getMainLooper()).postDelayed(() -> {
                 Process.killProcess(Process.myPid());

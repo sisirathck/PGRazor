@@ -26,6 +26,7 @@ final class AccountProfiles {
     private static volatile boolean supportKnown, storageMissingNoted;
     private static volatile long generation;
     private static long restartGeneration = -1;
+    private static String rotationSwitchTarget;
     private static volatile String message = "Waiting for game account";
     private static final AccountCommandState commands = new AccountCommandState();
     private static String observed = "";
@@ -250,6 +251,7 @@ final class AccountProfiles {
     });}
     static void switchTo(Activity activity,String id) {
         if(!canSwitch())return;
+        rotationSwitchTarget=AutomationManagerMultiAccount.running()?id:null;
         switching=true;verified=false;generation++;diag("account-command","switch requested");
         try{Control.quiesceAccounts();}catch(IOException error){fail("Could not save outgoing location. Reopen the game.");return;}
         message="Saving account...";
@@ -399,7 +401,9 @@ final class AccountProfiles {
             fail("Account saved. Close and reopen the game to finish switching.");return;
         }
         diag("account-command","restarting app to apply account change");
-        if(!AccountRestartActivity.launch(activity,switchSession)){
+        String handoff=switchSession?AutomationManagerMultiAccount.prepareAccountHandoff(rotationSwitchTarget):null;
+        rotationSwitchTarget=null;
+        if(!AccountRestartActivity.launch(activity,switchSession,handoff)){
             restarting=false;fail("Account saved. Close and reopen the game to finish switching.");
         }
     }

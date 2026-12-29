@@ -19,6 +19,7 @@ final class AmAmoledSession {
     private final long startedAtMs;
     private long baseXp, baseCaught, baseStops, lastDust = -1, pendingCatchDust;
     private double baseKm;
+    private long lastTickMs = -1;
     private volatile Totals totals;
 
     AmAmoledSession(long startedAtNanos) {
@@ -40,6 +41,7 @@ final class AmAmoledSession {
         long currentDust = previous.dust < 0 ? 0 : previous.dust;
         pendingCatchDust += amount;
         totals = new Totals(previous.xp, currentDust + amount, previous.caught, previous.stops, previous.km);
+        recordProfileDelta(0, amount, 0, 0, 0.0, 0);
     }
 
     void record(long baselineRequest, long xp, long dust, long caught, long stops, double km) {
@@ -79,6 +81,36 @@ final class AmAmoledSession {
         if (gainedXp != previous.xp || gainedDust != previous.dust || gainedCaught != previous.caught
                 || gainedStops != previous.stops || gainedKm != previous.km) {
             totals = new Totals(gainedXp, gainedDust, gainedCaught, gainedStops, gainedKm);
+            recordProfileDelta(
+                gainedXp - previous.xp,
+                Math.max(0, gainedDust - Math.max(0, previous.dust)),
+                gainedCaught - previous.caught,
+                gainedStops - previous.stops,
+                gainedKm - previous.km,
+                0);
+        }
+    }
+
+    void recordElapsedTick(long nowMs) {
+        if (lastTickMs < 0) {
+            lastTickMs = nowMs;
+            return;
+        }
+        long dt = nowMs - lastTickMs;
+        lastTickMs = nowMs;
+        if (dt > 0 && dt < 10_000L) {
+            recordProfileDelta(0, 0, 0, 0, 0.0, dt);
+        }
+    }
+
+    private void recordProfileDelta(long dxp, long ddust, long dcaught, long dstops, double dkm, long delapsedMs) {
+        try {
+            String id = AccountProfiles.currentId();
+            if (id == null || id.isEmpty()) return;
+            String label = AccountSwitcher.trainer(id);
+            AmProfileStatsStore.recordDelta(id, label, dxp, ddust, dcaught, dstops, dkm, delapsedMs);
+        } catch (Throwable ignored) {
+            // Host unit tests can run AmAmoledSession without Android AccountProfiles.
         }
     }
 }
