@@ -192,11 +192,8 @@ final class AmFloatingBar extends LinearLayout {
         if (look == appliedLook) return;
         appliedLook = look;
 
-        GradientDrawable card = new GradientDrawable();
-        card.setColor(dark ? 0xe6141923 : 0xf0ffffff);
-        card.setCornerRadius(dp(14));
-        card.setStroke(dp(1), dark ? 0x55425169 : 0x331f2937);
-        setBackground(card);
+        // The parent widget draws the shared card around the launcher and controls.
+        setBackground(null);
 
         int ink = dark ? 0xffeef2f7 : 0xff111827;
         int dim = dark ? 0xff9aa6b8 : 0xff4b5563;
