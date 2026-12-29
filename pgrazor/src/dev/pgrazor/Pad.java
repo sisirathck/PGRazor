@@ -543,7 +543,7 @@ public final class Pad {
         String routeReward=Control.takeGameRoutesRewardNotice();
         if(!routeReward.isEmpty()&&!layer.hidden())Toast.makeText(activity,routeReward,Toast.LENGTH_LONG).show();
         if(amoledStats==null&&!closed&&layer.shown()&&!PipMode.active(activity)&&!settings.isVisible()
-            &&AutomationManagerMultiAccount.running()&&AccountProfiles.verified()
+            &&AutomationManagerMultiAccount.running()&&AccountProfiles.verified()&&Control.mapShown()
             &&AutomationManagerMultiAccount.consumeReopenAmoled()){
             openAmoledStats();
         }

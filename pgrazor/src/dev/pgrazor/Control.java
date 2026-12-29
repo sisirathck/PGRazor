@@ -1181,7 +1181,7 @@ public final class Control {
     static void setAmoledStatsVisible(boolean on){amoledStatsVisible=on;if(on){catchOutcome.invalidate();mapThrowOutcome.invalidate();}}
     /** "B3|lowRes|fps20|minimalGraphics|blackScreen|noWorld" for the native graphics module (transport slot 20). */
     public static String batteryConfig(){
-        boolean amoledOrHandoff=amoledStatsVisible||AutomationManagerMultiAccount.pendingReopenAmoled();
+        boolean amoledOrHandoff=amoledStatsVisible||(AutomationManagerMultiAccount.pendingReopenAmoled()&&mapShown());
         StringBuilder s=new StringBuilder("B3|").append(batteryLowRes?1:0).append('|').append(batteryFps20?1:0).append('|').append(batteryLowQuality?1:0).append('|').append((ShundoSniper.dark()||pocketBlackout||amoledOrHandoff)?1:0);
         s.append('|').append(batteryNoWorld?1:0);
         return s.toString();}

@@ -135,6 +135,7 @@ public final class AutomationManagerMultiAccount {
     private static String pendingActivityReason = "";
     private static boolean playTimeReached;
     private static long lastTick;
+    private static long lastResumeRetryAt;
     private static long mapShownAt;
     private static long activePlayStartedAt = -1L;
     private static long lastPlayCheckpointAt = -1L;
@@ -665,6 +666,7 @@ public final class AutomationManagerMultiAccount {
         String switchTarget = null;
         boolean doRestart = false;
         boolean startRun = false;
+        boolean resumeRun = false;
         boolean stopRun = false;
         String startSnapshot = "";
 
@@ -781,6 +783,22 @@ public final class AutomationManagerMultiAccount {
                         advanceLocked(cur);
                         break;
                     }
+                    // Auto-resume after transient backgrounding (e.g. phone call) or adapter heartbeat recovery.
+                    if (!AutomationManager.active()) {
+                        if (activePlayStartedAt >= 0L) {
+                            checkpointActivePlayLocked(now);
+                            activePlayStartedAt = -1L;
+                            save();
+                        }
+                        if (Control.automationReady() && Control.vgpReady() && Control.mapShown()
+                                && now - lastResumeRetryAt >= 2_500L) {
+                            lastResumeRetryAt = now;
+                            resumeRun = true;
+                            break;
+                        }
+                        lastMessage = "Waiting to resume " + profileLabel(cur);
+                        return;
+                    }
                     // Track active (unpaused) play time.
                     if (!AutomationManager.paused()) {
                         if (activePlayStartedAt < 0L) {
@@ -888,6 +906,22 @@ public final class AutomationManagerMultiAccount {
             if (!AccountRestartActivity.launch(Control.accountActivity(), false)) {
                 synchronized (LOCK) {
                     if (running) failVisitLocked("restart failed", System.currentTimeMillis(), SystemClock.elapsedRealtime());
+                }
+            }
+            return;
+        }
+        if (resumeRun) {
+            String err = Control.startAutomationManagerSingle();
+            if (err == null) {
+                synchronized (LOCK) {
+                    if (running && PHASE_RUNNING.equals(phase)) {
+                        long resumedAt = SystemClock.elapsedRealtime();
+                        activePlayStartedAt = resumedAt;
+                        lastPlayCheckpointAt = resumedAt;
+                        lastMessage = profileLabel(AccountSwitcher.current()) + " running";
+                        recordEvent(EV_RUN_START, index, order.size(), "resumed " + profileLabel(AccountSwitcher.current()));
+                        save();
+                    }
                 }
             }
             return;
