@@ -17,6 +17,7 @@ final class AutomationManager {
     private static volatile boolean paused;
     private static long nextWalkRoll;
     private static int rolledSpeed = -1;
+    private static int spunStops;
 
     private AutomationManager() {}
 
@@ -24,8 +25,10 @@ final class AutomationManager {
     static boolean paused() { return active && paused; }
 
     static synchronized void setActive(boolean enabled) {
+        if (enabled && !active) spunStops = 0;
         active = enabled;
         paused = false;
+        if (!enabled) prefs.resetPrioritizeCatchState();
         resetWalkRoll();
     }
 
@@ -99,12 +102,81 @@ final class AutomationManager {
         Control.saveSettings();
     }
 
+    static synchronized void spinResult(boolean success) {
+        if (active && !paused && success && spunStops < prefs.get(SPIN_LIMIT)) spunStops++;
+    }
+
+    static synchronized int spunStops() { return spunStops; }
+
+    static boolean needsBallCatalog() {
+        return active && !paused && prefs.get(PRIORITIZE_CATCH) != 0;
+    }
+
+    static boolean prioritizeCatchHoldingSpin() {
+        if (!active || paused || prefs.get(PRIORITIZE_CATCH) == 0) {
+            prefs.resetPrioritizeCatchState();
+            return false;
+        }
+        int used = Control.itemBagOccupiedCount();
+        int max = Control.itemBagMax();
+        java.util.Map<Integer, Integer> counts = Control.itemCounts();
+        boolean ballsKnown = counts != null && !counts.isEmpty();
+        int poke = ballsKnown ? counts.getOrDefault(SmartItems.ID_POKE_BALL, 0) : 0;
+        int great = ballsKnown ? counts.getOrDefault(SmartItems.ID_GREAT_BALL, 0) : 0;
+        int ultra = ballsKnown ? counts.getOrDefault(SmartItems.ID_ULTRA_BALL, 0) : 0;
+        boolean wasActive = prefs.isPrioritizeCatchActive();
+        boolean nowActive = prefs.updatePrioritizeCatch(used, max, ballsKnown, poke, great, ultra);
+        if (wasActive != nowActive) {
+            int pct = (used >= 0 && max > 0) ? (int) Math.min(100L, (used * 100L) / max) : -1;
+            Control.event("automation-manager-bag-catch", nowActive
+                ? "ON bag=" + pct + "% balls=" + poke + "/" + great + "/" + ultra
+                : "OFF (resume spin) bag=" + pct + "% balls=" + poke + "/" + great + "/" + ultra);
+        }
+        return nowActive;
+    }
+
+    static String prioritizeCatchStatus() {
+        if (prefs.get(PRIORITIZE_CATCH) == 0) return "";
+        int used = Control.itemBagOccupiedCount();
+        int max = Control.itemBagMax();
+        java.util.Map<Integer, Integer> counts = Control.itemCounts();
+        boolean ballsKnown = counts != null && !counts.isEmpty();
+        int poke = ballsKnown ? counts.getOrDefault(SmartItems.ID_POKE_BALL, 0) : -1;
+        int great = ballsKnown ? counts.getOrDefault(SmartItems.ID_GREAT_BALL, 0) : -1;
+        int ultra = ballsKnown ? counts.getOrDefault(SmartItems.ID_ULTRA_BALL, 0) : -1;
+        int pct = (used >= 0 && max > 0) ? (int) Math.min(100L, (used * 100L) / max) : -1;
+        int thresh = prefs.get(PRIORITIZE_CATCH_BAG_PCT);
+        String res = prefs.get(PRIORITIZE_CATCH_RES_POKE) + "/"
+            + prefs.get(PRIORITIZE_CATCH_RES_GREAT) + "/"
+            + prefs.get(PRIORITIZE_CATCH_RES_ULTRA);
+        if (active && !paused && prefs.isPrioritizeCatchActive()) {
+            return "Catch-only active · waiting for balls ≤ " + res
+                + (ballsKnown ? " (now " + poke + "/" + great + "/" + ultra + ")" : "");
+        }
+        if (pct < 0) return "Waiting for bag occupancy data (threshold " + thresh + "%)";
+        if (!ballsKnown) return "Bag " + pct + "% · waiting for ball counts";
+        if (poke <= prefs.get(PRIORITIZE_CATCH_RES_POKE)
+            && great <= prefs.get(PRIORITIZE_CATCH_RES_GREAT)
+            && ultra <= prefs.get(PRIORITIZE_CATCH_RES_ULTRA)) {
+            return "Ball reserve reached (" + poke + "/" + great + "/" + ultra + " ≤ " + res + ") · spinning allowed";
+        }
+        return "Bag " + pct + "% (threshold " + thresh + "%) · balls " + poke + "/" + great + "/" + ultra;
+    }
+
     static synchronized int vgpOptions(int standaloneOptions, int heldLanes) {
         if (!active || paused) return standaloneOptions & ~heldLanes;
         int radius = prefs.get(BATCH_RADIUS);
         boolean batch = prefs.get(BATCH_CATCH) != 0;
         int options = batch ? BATCH_MODE | (radius << BATCH_RADIUS_SHIFT) : SMART_MODE;
         if (!batch || radius > 0) options |= 1;
+        if (spunStops < prefs.get(SPIN_LIMIT) && (heldLanes & 2) == 0 && !prioritizeCatchHoldingSpin()) {
+            options |= 2;
+            if (prefs.get(SPIN_BATCH) != 0) {
+                options |= 1 << 28;
+                options |= prefs.get(SPIN_MIN) << 14;
+                options |= prefs.get(SPIN_MAX) << 21;
+            }
+        }
         return options & ~heldLanes;
     }
 

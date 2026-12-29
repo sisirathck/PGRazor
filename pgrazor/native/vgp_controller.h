@@ -125,6 +125,11 @@ constexpr uint32_t PGR_VGP_MANAGER_BATCH = 1u << 5;
 constexpr uint32_t PGR_VGP_MANAGER_MODE_MASK = PGR_VGP_MANAGER_SMART | PGR_VGP_MANAGER_BATCH;
 constexpr uint32_t PGR_VGP_BATCH_RADIUS_SHIFT = 8;
 constexpr uint32_t PGR_VGP_BATCH_RADIUS_MASK = 63u << PGR_VGP_BATCH_RADIUS_SHIFT;
+constexpr uint32_t PGR_VGP_SPIN_MIN_SHIFT = 14;
+constexpr uint32_t PGR_VGP_SPIN_MAX_SHIFT = 21;
+constexpr uint32_t PGR_VGP_SPIN_RANGE_MASK = 127u;
+constexpr uint32_t PGR_VGP_SPIN_BATCH = 1u << 28;
+constexpr uint32_t PGR_VGP_SPIN_FLAGS = PGR_VGP_SPIN_BATCH | (127u << 14) | (127u << 21);
 
 // out.phase / sample.phase: the controller's current lifecycle phase.
 enum PgrVgpControllerPhase {

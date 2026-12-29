@@ -115,20 +115,15 @@ int main() {
   auto st_unk = evaluate_tags(hcfg, hundo);
   assert(has_tag(st_unk, "100 IV") && !has_tag(st_unk, "Shundo - Tradable") && !has_tag(st_unk, "Shundo - Non Tradable"));
 
-  // 4. IV tiers respect keep_iv_pct (90% default skips 80+ IV; 80% tags 80+ IV; 0% tags 10+..90+ IV), plus 0% IV nundo.
+  // 4. IV tiers have no minimum floor (always tag 10+..90+ IV regardless of keep_iv_pct), plus 0% IV nundo.
   Facts f80;
   f80.attack = 12; f80.defense = 12; f80.stamina = 12;
-  assert(!has_tag(evaluate_tags(cfg, f80), "80+ IV"));
-  Config cfg80 = cfg;
-  cfg80.keep_iv_pct = 80;
-  auto t80 = evaluate_tags(cfg80, f80);
+  auto t80 = evaluate_tags(cfg, f80);
   assert(has_tag(t80, "80+ IV"));
   assert(!has_tag(t80, "70+ IV"));
-  Config cfg0 = cfg;
-  cfg0.keep_iv_pct = 0;
   Facts f15;
   f15.attack = 2; f15.defense = 2; f15.stamina = 3; // 15%
-  assert(has_tag(evaluate_tags(cfg0, f15), "10+ IV"));
+  assert(has_tag(evaluate_tags(cfg, f15), "10+ IV"));
 
   Facts nundo;
   nundo.attack = 0; nundo.defense = 0; nundo.stamina = 0;

@@ -346,8 +346,7 @@ inline std::vector<TagSpec> evaluate_tags(const Config &cfg, const Facts &f) {
       if (is_untradable_permanent(f)) add_unique(out, seen, "Shundo - Non Tradable", "Red");
       else add_unique(out, seen, "Shundo - Tradable", "Red");
     }
-    const int min_iv = std::max(10, cfg.keep_iv_pct);
-    if ((cfg.mask & RULE_IV_TIERS) && sum < 45 && iv_pct >= min_iv) {
+    if ((cfg.mask & RULE_IV_TIERS) && sum < 45 && iv_pct >= 10) {
       const int bucket = (iv_pct / 10) * 10;
       char buf[16];
       std::snprintf(buf, sizeof(buf), "%d+ IV", bucket);

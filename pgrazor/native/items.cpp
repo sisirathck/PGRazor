@@ -410,11 +410,15 @@ struct OwnerScope {
 };
 
 // --- catalog publication (Unity thread -> mutex-guarded copy; no managed calls) ----
-void publish_catalog() {
+void publish_catalog(uint64_t full_scan_ms = 0) {
     std::lock_guard<std::mutex> lock(g_catalog_mutex);
+    // A complete, unchanged inventory is still a fresh sample for AM's capacity budget.
+    static uint64_t last_full_report = 0;
+    const bool refresh = full_scan_ms && full_scan_ms - last_full_report >= 5000;
     uint32_t n = g_rows_n; if (n > kMaxRows) n = kMaxRows;
-    if (g_catalog_serial.load(std::memory_order_relaxed) != 0 && g_pub_n == n &&
+    if (!refresh && g_catalog_serial.load(std::memory_order_relaxed) != 0 && g_pub_n == n &&
         std::memcmp(g_pub_rows, g_rows, static_cast<size_t>(n) * sizeof(pgrazor_item_row)) == 0) return;
+    if (full_scan_ms) last_full_report = full_scan_ms;
     std::memcpy(g_pub_rows, g_rows, static_cast<size_t>(n) * sizeof(pgrazor_item_row));
     g_pub_n = n;
     g_catalog_serial.fetch_add(1, std::memory_order_release);
@@ -629,7 +633,7 @@ void enumerate_and_recycle(uint64_t now, uint64_t deadline) {
     }
 
     partial = g_st.scan_handle && g_st.scan_cursor < g_st.scan_count;
-    if (!partial) { release_scan(); publish_catalog(); }
+    if (!partial) { release_scan(); publish_catalog(now); }
     else g_st.next_ms = 0; // continue next frame, with no repeated managed list enumeration
     refresh_root_count();
 

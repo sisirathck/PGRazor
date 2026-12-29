@@ -129,6 +129,9 @@ bool anyCatchActive() { for (const Pending &l : catchLanes) if (l.active) return
 // retry and refusal delays, exactly as before); the spin lane has its own timer, so a spin never moves the
 // catch timer and a catch delay never holds back spinning.
 Pending spinPend;
+int managerSpinRadius = -1;
+uint32_t managerSpinRandom = 0;
+uint32_t managerSpinRangeFlags = 0;
 uint64_t spinNextAt = 0;   // the spin lane's delay after its last result/refusal (CLOCK_BOOTTIME ms)
 uint64_t spinScanAt = 0;   // pacing of the extra spin-only scans between policy-timed scans
 bool policyBlocked = false;  // mirrors POL->block()/clear_block()/reset(): spin-only scans honour a pause too
@@ -976,6 +979,22 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
   // The item cleanup after a spin holds the spin lane only: catching does not wait for it.
   const bool cleaning = (in->flags & PGR_VGC_TF_ITEM_ENABLED) && in->cleanup_ms > 0;
   const bool spinLane = spinDue && !cleaning;
+  const uint32_t spinRangeFlags = in->flags & PGR_VGP_SPIN_FLAGS;
+  if (!(in->mask & 2) || spinRangeFlags != managerSpinRangeFlags) {
+    managerSpinRadius = -1;
+    managerSpinRangeFlags = spinRangeFlags;
+  }
+  if (spinLane && (spinRangeFlags & PGR_VGP_SPIN_BATCH) && managerSpinRadius < 0) {
+    const int low = (spinRangeFlags >> PGR_VGP_SPIN_MIN_SHIFT) & PGR_VGP_SPIN_RANGE_MASK;
+    const int high = (spinRangeFlags >> PGR_VGP_SPIN_MAX_SHIFT) & PGR_VGP_SPIN_RANGE_MASK;
+    if (low <= high && high <= 80) {
+      if (!managerSpinRandom) managerSpinRandom = static_cast<uint32_t>(now) | 1u;
+      managerSpinRandom ^= managerSpinRandom << 13;
+      managerSpinRandom ^= managerSpinRandom >> 17;
+      managerSpinRandom ^= managerSpinRandom << 5;
+      managerSpinRadius = low + managerSpinRandom % (high - low + 1);
+    } else managerSpinRadius = 0;
+  }
   if (spinDue && cleaning) spinTrace.held++;
   if (!catchLane && !spinLane) {  // nothing due: keep the last status
     if (spinDue) setStatus(o, PGR_VGC_ST_CLEAN_INV);
@@ -1205,6 +1224,20 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
         }
       }
 
+      // Manager batches share one trainer-centered radius until the current set is exhausted.
+      // Unknown positions cannot safely be admitted to a bounded batch.
+      if (!isCatch && (spinRangeFlags & PGR_VGP_SPIN_BATCH)) {
+        double slat = 0, slon = 0;
+        bool known = placed;
+        if (known) { slat = spinSweep.plat[i]; slon = spinSweep.plon[i]; }
+        else if (locate) known = locate(rootGet(cand), &slat, &slon) == 1 && usableLocation(slat, slon);
+        if (!known || managerSpinRadius <= 0 ||
+            metersBetween(in->lat, in->lon, slat, slon) > managerSpinRadius) {
+          rootFree(cand);
+          continue;
+        }
+      }
+
       void *manualObj = nullptr;
       if (isCatch) {
         std::lock_guard<std::mutex> g(manualMutex);
@@ -1344,6 +1377,8 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
     }
     rootFree(arrHandle);
   }
+  if (spinLane && !issuedSpin && !spinPend.active && (spinRangeFlags & PGR_VGP_SPIN_BATCH))
+    managerSpinRadius = -1;
   // The catch owns the status line when both lanes start in one scan (the host adds the spin note); a
   // refusal keeps its "waiting" status unless the other lane started.
   if (issuedCatch) setStatus(o, PGR_VGC_ST_CATCHING);

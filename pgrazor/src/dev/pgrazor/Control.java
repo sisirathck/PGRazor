@@ -325,7 +325,7 @@ public final class Control {
         if(!locationKnown())return false;
         guardVgpCooldown();
         boolean catching=AutomationManager.active()
-            ? !AutomationManager.paused()&&(vgpOptions()&1)!=0&&!ShinyScanner.enabled()&&(!vgpStopOnCooldown||Cooldown.remaining()<=0)
+            ? !AutomationManager.paused()&&(vgpOptions()&3)!=0&&!ShinyScanner.enabled()&&(!vgpStopOnCooldown||Cooldown.remaining()<=0)
             : vgpEnabled&&!vgpTriggerHoldsAll();
         return catching&&vgpReady&&itemAccessAllowed()&&!ShundoSniper.active()&&!AutoRaid.running()
             &&!AutoRocket.pausesVgp()&&!AutoMax.pausesVgp()&&!AutoGym.pausesVgp()&&!StampRally.pausesVgp();
@@ -355,7 +355,10 @@ public final class Control {
         AutomationManager.setPaused(false);
         event("automation-manager","RESUMED");
     }
-    public static void vgpResult(String action,boolean success){vgp.result(action,success);}
+    public static void vgpResult(String action,boolean success){
+        if ("spin".equals(action)) AutomationManager.spinResult(success);
+        vgp.result(action,success);
+    }
     private static volatile boolean autoIncubate, incubateLongest, incubatorReady;
     private static volatile String incubatorStatus="Waiting for incubation support";
     public static boolean autoIncubate(){return autoIncubate;}
@@ -478,6 +481,7 @@ public final class Control {
     private static volatile CatalogCounts catalogCounts=new CatalogCounts("");
     // Read by the 50 ms transport through autoBerry(); the catalog is parsed once per change, not per call.
     public static int berryCount(int id){String c=itemCatalog;CatalogCounts counted=catalogCounts;if(counted.catalog!=c)catalogCounts=counted=new CatalogCounts(c);Integer n=counted.counts.get(id);return n==null?0:n;}
+    static java.util.Map<Integer,Integer> itemCounts(){String c=itemCatalog;CatalogCounts counted=catalogCounts;if(counted.catalog!=c)catalogCounts=counted=new CatalogCounts(c);return counted.counts;}
     private static volatile int battleOptions;
     private static volatile boolean battlesReady;
     private static volatile String battleStatus="Waiting for battle support";
@@ -519,11 +523,122 @@ public final class Control {
     public static boolean rocketAllowed(){return rocketReady&&quickSummaryReady()&&hostLive();}
     private static volatile boolean itemTransferEnabled,itemTransferReady;
     private static volatile String itemRules="",itemLimits="",itemCatalog="",itemStatus="Waiting for item bag";
-    public static boolean itemTransferEnabled(){return itemTransferEnabled;}
-    public static String itemRules(){return itemRules;}
+    static final class BagItem {
+        final int id;
+        final String name;
+        final int count;
+        BagItem(int id,String name,int count){
+            this.id=id;
+            this.name=name==null?"":name;
+            this.count=count;
+        }
+    }
+    static final class BagStock {
+        final int total, capacity;
+        final long sampledAt;
+        final int poke, great, ultra;
+        final long ballsSampledAt;
+        final java.util.List<BagItem> items;
+        final long itemsSampledAt;
+        BagStock(int total,int capacity,long sampledAt){
+            this(total,capacity,sampledAt,-1,-1,-1,0,java.util.Collections.emptyList(),0);
+        }
+        BagStock(int total,int capacity,long sampledAt,int poke,int great,int ultra,long ballsSampledAt){
+            this(total,capacity,sampledAt,poke,great,ultra,ballsSampledAt,java.util.Collections.emptyList(),0);
+        }
+        BagStock(int total,int capacity,long sampledAt,int poke,int great,int ultra,long ballsSampledAt,
+                java.util.List<BagItem> items,long itemsSampledAt){
+            this.total=total;
+            this.capacity=capacity;
+            this.sampledAt=sampledAt;
+            this.poke=poke;
+            this.great=great;
+            this.ultra=ultra;
+            this.ballsSampledAt=ballsSampledAt;
+            this.items=items==null?java.util.Collections.emptyList():items;
+            this.itemsSampledAt=itemsSampledAt;
+        }
+        long ageSeconds(){return inventorySampleAge(sampledAt);}
+        long ballsAgeSeconds(){return inventorySampleAge(ballsSampledAt);}
+        long itemsAgeSeconds(){return inventorySampleAge(itemsSampledAt);}
+    }
+    private static final BagStock UNKNOWN_BAG=new BagStock(-1,-1,0);
+    private static volatile BagStock bagStock=UNKNOWN_BAG;
+    static volatile SmartItems inventory = new SmartItems();
+    private static volatile long catalogAt;
+    static boolean savedItemTransferEnabled(){return itemTransferEnabled;}
+    static String savedItemRules(){return itemRules;}
+    static boolean managingItems(){return inventory.enabled;}
+    static SmartItems.Plan inventoryPlan(SmartItems data) {
+        long now = SystemClock.elapsedRealtime();
+        BagStock bag=bagStock;
+        if (bag.sampledAt == 0 || catalogAt == 0 || now - bag.sampledAt > 15000 || now - catalogAt > 15000) return null;
+        return data.plan(bag.capacity, bag.total, itemCounts());
+    }
+    public static boolean itemTransferEnabled(){
+        if (!managingItems()) return itemTransferEnabled;
+        if (!inventory.smart) return true;
+        SmartItems.Plan plan = inventoryPlan(inventory);
+        return plan != null && !plan.paused;
+    }
+    public static String itemRules(){
+        SmartItems data = inventory;
+        if (!managingItems() || !data.smart) return itemRules;
+        SmartItems.Plan plan = inventoryPlan(data);
+        return plan == null || plan.paused ? "" : plan.rulesString;
+    }
     public static String itemLimits(){return itemLimits;}
     public static String itemCatalog(){return itemCatalog;}
     public static String itemStatus(){return itemStatus;}
+    static BagStock bagStock(){return bagStock;}
+    public static int itemBagTotal(){return bagStock.total;}
+    public static int itemBagMax(){return bagStock.capacity;}
+    static long dashboardCatalogAge(){return inventorySampleAge(catalogAt);}
+    private static long inventorySampleAge(long sample){
+        return sample>0?(SystemClock.elapsedRealtime()-sample)/1000:-1;
+    }
+    public static int itemBagOccupiedCount(){
+        int total=itemBagTotal();
+        if(total>=0)return total;
+        int sum=0;boolean any=false;
+        for(String row:itemCatalog.split("\n")){
+            String[] bits=row.split("\\|",-1);
+            if(bits.length!=3)continue;
+            try{int c=Integer.parseInt(bits[2]);if(c>=0){sum+=c;any=true;}}catch(NumberFormatException ignored){}
+        }
+        return any?sum:-1;
+    }
+    public static int itemRulesPlannedSpace(String rules){
+        if(rules==null||rules.isEmpty())return 0;
+        int sum=0;
+        for(String row:rules.split(";")){
+            if(row.isEmpty())continue;
+            String[] b=row.split(":");
+            if(b.length!=2)continue;
+            try{int cap=Integer.parseInt(b[1]);if(cap>=0)sum+=cap;}catch(NumberFormatException ignored){}
+        }
+        return sum;
+    }
+    public static int itemRulesCount(String rules){
+        if(rules==null||rules.isEmpty())return 0;
+        int n=0;
+        for(String row:rules.split(";"))if(!row.isEmpty()&&row.contains(":"))n++;
+        return n;
+    }
+    public static int itemUncheckedBagCount(String rules){
+        HashSet<Integer> checked=new HashSet<>();
+        if(rules!=null)for(String row:rules.split(";")){
+            String[] b=row.split(":");
+            if(b.length==2)try{checked.add(Integer.parseInt(b[0]));}catch(NumberFormatException ignored){}
+        }
+        int sum=0;
+        for(String row:itemCatalog.split("\n")){
+            String[] b=row.split("\\|",-1);
+            if(b.length!=3)continue;
+            try{int id=Integer.parseInt(b[0]),c=Integer.parseInt(b[2]);if(!checked.contains(id)&&c>0)sum+=c;}catch(NumberFormatException ignored){}
+        }
+        return sum;
+    }
     public static boolean itemAccessAllowed(){return itemTransferReady&&quickSummaryReady()&&hostLive();}
     private static volatile long itemCatalogUntil,berryCatalogUntil;
     public static void requestItemCatalog(){itemCatalogUntil=SystemClock.elapsedRealtime()+5000;}
@@ -532,7 +647,7 @@ public final class Control {
     public static int itemCatalogMode(){
         if(!hostLive())return 0;
         long now=SystemClock.elapsedRealtime();
-        if(now<itemCatalogUntil)return 2;
+        if(now<itemCatalogUntil || (managingItems() && inventory.smart) || AutomationManager.needsBallCatalog())return 2;
         return now<berryCatalogUntil||encounterBerryVisible()?1:0;
     }
     public static void setItemReady(boolean ready,String status){
@@ -546,7 +661,7 @@ public final class Control {
         TreeMap<Integer,String> rows=new TreeMap<>();
         for(String row:itemCatalog.split("\n")){String[] bits=row.split("\\|",-1);try{if(bits.length==3)rows.put(Integer.parseInt(bits[0]),bits[0]+"|"+bits[1]+"|0");}catch(NumberFormatException ignored){}}
         for(String row:value.split("\n")){String[] bits=row.split("\\|",-1);try{if(bits.length==3&&Integer.parseInt(bits[0])>0&&Integer.parseInt(bits[2])>=0)rows.put(Integer.parseInt(bits[0]),row);}catch(NumberFormatException ignored){}}
-        itemCatalog=String.join("\n",rows.values());itemStatus="Ready: "+rows.size()+" recyclable item types";
+        itemCatalog=String.join("\n",rows.values());catalogAt=SystemClock.elapsedRealtime();itemStatus="Ready: "+rows.size()+" recyclable item types";
     }
     private static boolean validItemRules(String value){
         if(value==null||value.length()>30000)return false;HashSet<Integer> seen=new HashSet<>();
@@ -1008,7 +1123,7 @@ public final class Control {
             || ShundoSniper.active() || ShinyScanner.enabled() || GymAutomationSettings.enabled()
             || vgpEnabled || AutomationManager.active() || gameRoutesRunning() || engine.walking || autoWalkPlanning || gameRoutesPlanning
             || (autoThrow && autoThrowOnMap) || areaCatch > 0 || radiusSpin || ResearchSettings.automating()
-            || autoIncubate || autoTransferEnabled || evolveTransferEnabled || itemTransferEnabled
+            || autoIncubate || autoTransferEnabled || evolveTransferEnabled || itemTransferEnabled || managingItems()
             || healEnabled || buddyBerry != 0 || autoLuckyEgg || autoStarPiece;
     }
     /**
@@ -1827,6 +1942,7 @@ public final class Control {
                 itemTransferEnabled=Boolean.parseBoolean(p.getProperty("itemTransfer","false"));
                 itemRules=p.getProperty("itemRules","");itemLimits=p.getProperty("itemLimits","");itemCatalog=p.getProperty("itemCatalog","");
                 if(!validItemRules(itemRules)||!validItemRules(itemLimits)){itemTransferEnabled=false;itemRules="";itemLimits="";}
+                inventory=SmartItems.read(p);
                 quickSpinEnabled=Boolean.parseBoolean(p.getProperty("quickSpin","false"));
                 autoTransferEnabled=Boolean.parseBoolean(p.getProperty("autoTransfer","false"));
                 try { transferProtect=Integer.parseInt(p.getProperty("transferProtect","2047")); if(transferProtect<0||transferProtect>TRANSFER_PROTECTION_MASK)transferProtect=2047; } catch(NumberFormatException e){transferProtect=2047;}
@@ -2005,6 +2121,7 @@ public final class Control {
         p.setProperty("raidPremiumCatch",String.valueOf(raidPremiumCatch));
         p.setProperty("rocketOptions",String.valueOf(rocketOptions));
         p.setProperty("itemTransfer",String.valueOf(itemTransferEnabled));p.setProperty("itemRules",itemRules);p.setProperty("itemLimits",itemLimits);p.setProperty("itemCatalog",itemCatalog);
+        inventory.write(p);
         p.setProperty("quickSpin",String.valueOf(quickSpinEnabled));
         p.setProperty("autoTransfer",String.valueOf(autoTransferEnabled)); p.setProperty("transferProtect",String.valueOf(transferProtect));p.setProperty("transferProtectSplit","1");p.setProperty("transferProtectShadow","1");p.setProperty("transferProtectMax","1");p.setProperty("transferKeepIv",String.valueOf(transferKeepIv));p.setProperty("transferKeepLevel",String.valueOf(transferKeepLevel));p.setProperty("transferShinyMinIv",String.valueOf(transferShinyMinIv));
         p.setProperty("transferKeepAll",String.valueOf(transferKeepAll)); p.setProperty("transferOverlay",String.valueOf(transferOverlayEnabled)); p.setProperty("transferKeepSpecies",transferKeepSpecies);
@@ -2117,6 +2234,40 @@ public final class Control {
     /** The current encounter's class (lowercased), for naming a hand-thrown catch's kind on the live map. */
     static String encounterClass(){return cooldownEncounter;}
     public static void event(String kind, String detail) {
+        if("item-bag".equals(kind)){
+            if(!hostLive()||detail==null)return;
+            try{
+                org.json.JSONObject o=new org.json.JSONObject(detail);
+                int t=o.optInt("total",-1),m=o.optInt("max",-1);
+                if(t>=0&&m>0){
+                    long now=SystemClock.elapsedRealtime();
+                    BagStock prev=bagStock;
+                    boolean hasBalls=o.has("poke")&&o.has("great")&&o.has("ultra");
+                    int poke=hasBalls?o.optInt("poke",-1):prev.poke;
+                    int great=hasBalls?o.optInt("great",-1):prev.great;
+                    int ultra=hasBalls?o.optInt("ultra",-1):prev.ultra;
+                    long ballsAt=hasBalls?now:prev.ballsSampledAt;
+                    bagStock=new BagStock(t,m,now,poke,great,ultra,ballsAt,prev.items,prev.itemsSampledAt);
+                }
+            }catch(Exception ignored){}
+            return;
+        }
+        if("item-bag-items".equals(kind)){
+            if(!hostLive()||detail==null)return;
+            try{
+                org.json.JSONObject o=new org.json.JSONObject(detail);
+                String rows=o.optString("rows","");
+                java.util.List<BagItem> parsed=new java.util.ArrayList<>();
+                for(String row:rows.split("\n")){
+                    String[] b=row.split("\\|",-1);
+                    if(b.length!=3)continue;
+                    try{int id=Integer.parseInt(b[0]),c=Integer.parseInt(b[2]);if(id>0&&c>0)parsed.add(new BagItem(id,b[1],c));}catch(NumberFormatException ignored){}
+                }
+                BagStock prev=bagStock;
+                bagStock=new BagStock(prev.total,prev.capacity,prev.sampledAt,prev.poke,prev.great,prev.ultra,prev.ballsSampledAt,parsed,SystemClock.elapsedRealtime());
+            }catch(Exception ignored){}
+            return;
+        }
         if("catch-record".equals(kind)){Cooldown.noteCatch(detail);LiveShare.recordCatchJson(detail);return;}  // not logged: one per catch, sent on only when sharing; Cooldown history shows the Pokémon
         if("encounter-record".equals(kind)){LiveShare.recordEncounterJson(detail);return;}  // not logged: wild/scanned encounters, sent only when sharing
         if("raid-lobby".equals(kind)){LiveShare.recordRaidLobby(detail);return;}  // not logged: Auto-Raid lobby size, sent only when sharing

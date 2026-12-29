@@ -18,13 +18,13 @@ public final class AutomationManagerTest {
         Control.setVgpOptions(3);
         String standaloneConfig = Control.smartCatchConfig();
         AutomationManager.setActive(true);
-        check((Control.vgpOptions() & 0x3f) == 0x21 && (Control.vgpOptions() >> 8) == 50,
+        check((Control.vgpOptions() & 0x3f) == 0x23 && ((Control.vgpOptions() >> 8) & 63) == 50,
             "The managed catch lane sends the default 50 m Batch Catch radius");
         AutomationManager.set(BATCH_RADIUS, 0);
         check((Control.vgpOptions() & 1) == 0, "Zero radius holds Batch Catch");
         AutomationManager.set(BATCH_CATCH, 0);
         AutomationManager.set(SMART_SPEED, 5);
-        check(Control.vgpOptions() == 0x11, "Smart Catch runs even with a zero Batch Catch radius");
+        check((Control.vgpOptions() & 0x3f) == 0x13, "Smart Catch runs even with a zero Batch Catch radius");
         String[] config = Control.smartCatchConfig().split(";", -1);
         check(config[1].equals("1") && config[15].equals("5"), "Smart Catch sends Ludicrous to native");
         check(Control.areaCatch() == 30 && Control.vgpOptionsSetting() == 3,
@@ -36,6 +36,32 @@ public final class AutomationManagerTest {
             "Reload stops the manager and restores the standalone runtime settings");
         check(AutomationManager.get(BATCH_CATCH) == 0 && AutomationManager.get(BATCH_RADIUS) == 0
             && AutomationManager.get(SMART_SPEED) == 5, "Reload retains the saved catch settings");
+    }
+
+    private static void pokestops() {
+        AutomationManager.load(new Properties());
+        check(AutomationManager.get(SPIN_LIMIT) == 1200, "Default session spin limit");
+        AutomationManager.setActive(true);
+        int options = Control.vgpOptions();
+        check((options & 2) != 0 && (options & (1 << 28)) != 0
+            && ((options >> 14) & 127) == 15 && ((options >> 21) & 127) == 80,
+            "Default batch spin range is sent to native");
+        AutomationManager.set(SPIN_MIN, 70);
+        AutomationManager.set(SPIN_MAX, 20);
+        check(AutomationManager.get(SPIN_MIN) == 20, "Radius endpoints remain ordered");
+        AutomationManager.set(SPIN_BATCH, 0);
+        check((Control.vgpOptions() & (1 << 28)) == 0, "One-by-one has no batch range");
+        AutomationManager.set(SPIN_LIMIT, 2);
+        AutomationManager.spinResult(false);
+        AutomationManager.spinResult(true);
+        check((Control.vgpOptions() & 2) != 0, "Failed spins do not consume the limit");
+        AutomationManager.spinResult(true);
+        check((Control.vgpOptions() & 2) == 0, "Spin lane stops at the session limit");
+        AutomationManager.setActive(false);
+        AutomationManager.setActive(true);
+        check(AutomationManager.spunStops() == 0 && (Control.vgpOptions() & 2) != 0,
+            "A new session resets the spin count");
+        AutomationManager.setActive(false);
     }
 
     private static void walking() {
@@ -169,6 +195,7 @@ public final class AutomationManagerTest {
 
     public static void main(String[] args) throws Exception {
         catching();
+        pokestops();
         walking();
         activity();
         pauseAndAutoTag();

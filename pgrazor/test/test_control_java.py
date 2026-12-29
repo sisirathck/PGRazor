@@ -325,7 +325,7 @@ class ControlJavaTests(unittest.TestCase):
                 source.write_text(text, encoding='utf-8')
                 sources.append(source)
             sources.extend(ROOT / 'src/dev/pgrazor' / name for name in (
-                'Control.java', 'AutomationManager.java', 'AutomationManagerPreferences.java', 'AutoTagPreferences.java',
+                'Control.java', 'SmartItems.java', 'AutomationManager.java', 'AutomationManagerPreferences.java', 'AutoTagPreferences.java',
                 'AutoWalkDynamic.java', 'AutoWalkPlanner.java',
                 'RocketLineups.java', 'RaidLineup.java', 'AutoRaidPreferences.java',
                 'MapCatchStatus.java', 'MotionEngine.java', 'MotionLoop.java', 'LocationState.java', 'GameRoutesController.java',

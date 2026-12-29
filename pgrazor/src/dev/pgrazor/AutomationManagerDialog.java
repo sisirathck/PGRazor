@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.Context;
 import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -36,7 +37,7 @@ final class AutomationManagerDialog {
     static void show(Activity activity) {
         if (activity.isFinishing() || activity.isDestroyed()) return;
         Context ui = Theme.wrap(activity);
-        Dialog dialog = new Dialog(ui);
+        Dialog dialog = new Dialog(ui, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
         LinearLayout root = column(ui);
@@ -151,7 +152,12 @@ final class AutomationManagerDialog {
         TextView catchSummary = AutomationDesign.mutedPill(ui, "");
         LinearLayout catchBody = disclosure(ui, globalCard, AutomationDesign.SectionIcon.KIND_CATCH,
             "Catching", catchSummary, false);
-        buildCatching(ui, catchBody, catchSummary);
+        buildCatching(activity, ui, catchBody, catchSummary);
+
+        TextView spinSummary = AutomationDesign.mutedPill(ui, "");
+        LinearLayout spinBody = disclosure(ui, globalCard, AutomationDesign.SectionIcon.KIND_BAG,
+            "PokéStops", spinSummary, false);
+        buildPokestops(ui, spinBody, spinSummary);
 
         TextView walkSummary = AutomationDesign.mutedPill(ui, "");
         LinearLayout walkBody = disclosure(ui, globalCard, AutomationDesign.SectionIcon.KIND_WALK,
@@ -162,6 +168,15 @@ final class AutomationManagerDialog {
         LinearLayout tagBody = disclosure(ui, globalCard, AutomationDesign.SectionIcon.KIND_LINKS,
             "Auto-tag", tagSummary, true);
         autoTagRefresh[0] = buildAutoTagSection(activity, ui, tagBody, tagSummary, autoTagRefresh);
+
+        LinearLayout itemsCard = column(ui);
+        itemsCard.setBackground(AutomationDesign.tier2Background(ui));
+        final TextView[] itemsVal = new TextView[1];
+        AutomationDesign.subRow(ui, itemsCard, "Smart item transfer", itemsVal, false, true, view ->
+            SmartItemsDialog.show(activity, ui, () -> itemsVal[0].setText(
+                Control.itemTransferEnabled() ? (Control.managingItems() ? "Smart" : "Manual") : "Off")));
+        itemsVal[0].setText(Control.itemTransferEnabled() ? (Control.managingItems() ? "Smart" : "Manual") : "Off");
+        globalCard.addView(itemsCard);
         body.addView(globalCard, cardMargins(ui));
 
         // ── Activities (Tier 1 card) ──
@@ -201,8 +216,18 @@ final class AutomationManagerDialog {
             Window window = dialog.getWindow();
             if (window != null) {
                 window.setLayout(-1, -1);
+                window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
+                    | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN);
                 window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-                Theme.card(dialog);
+                window.setBackgroundDrawable(new ColorDrawable(AutomationDesign.tier0Canvas()));
+                window.setStatusBarColor(AutomationDesign.tier0Canvas());
+                window.setNavigationBarColor(AutomationDesign.tier1Card());
+                if (Build.VERSION.SDK_INT >= 28) {
+                    WindowManager.LayoutParams lp = window.getAttributes();
+                    lp.layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                    window.setAttributes(lp);
+                }
                 SettingsUi.systemBars(window, !Theme.dark());
             }
             refresh.run();
@@ -255,7 +280,7 @@ final class AutomationManagerDialog {
         dialog.show();
     }
 
-    private static void buildCatching(Context ui, LinearLayout body, TextView pill) {
+    private static void buildCatching(Activity activity, Context ui, LinearLayout body, TextView pill) {
         final TextView[] modeVal = new TextView[1];
         final TextView[] speedVal = new TextView[1];
         LinearLayout radius = column(ui);
@@ -295,6 +320,91 @@ final class AutomationManagerDialog {
         CheckBox spawn = checkBox(body, "Spawn Booster");
         spawn.setChecked(Control.spawnBooster());
         spawn.setOnCheckedChangeListener((box, checked) -> Control.setSpawnBooster(checked));
+
+        CheckBox prioritize = checkBox(body, "Prioritize catching Pokémon when bag is full");
+        LinearLayout prioPanel = column(ui);
+        slider(prioPanel, "Stop spinning at bag fullness", PRIORITIZE_CATCH_BAG_PCT, "%", () -> {});
+        final TextView[] reserveVal = new TextView[1];
+        Runnable updateReserve = () -> {
+            String text = AutomationManager.get(PRIORITIZE_CATCH_RES_POKE) + " / "
+                + AutomationManager.get(PRIORITIZE_CATCH_RES_GREAT) + " / "
+                + AutomationManager.get(PRIORITIZE_CATCH_RES_ULTRA);
+            if (!text.contentEquals(reserveVal[0].getText())) reserveVal[0].setText(text);
+        };
+        AutomationDesign.subRow(ui, prioPanel, "Resume spin ball reserve (P/G/U)", reserveVal, false, true, v ->
+            editBallReserve(activity, ui, updateReserve));
+        updateReserve.run();
+        TextView prioStatus = SettingsUi.caption(ui, "");
+        prioStatus.setPadding(AutomationDesign.dp(ui, 12), AutomationDesign.dp(ui, 4),
+            AutomationDesign.dp(ui, 12), AutomationDesign.dp(ui, 8));
+        String status = AutomationManager.prioritizeCatchStatus();
+        prioStatus.setText(status.isEmpty() ? "Pause spinning until balls drop to reserve." : status);
+        prioPanel.addView(prioStatus);
+        body.addView(prioPanel);
+
+        Runnable refreshPrio = () -> {
+            boolean on = AutomationManager.get(PRIORITIZE_CATCH) != 0;
+            prioPanel.setVisibility(on ? View.VISIBLE : View.GONE);
+            String st = AutomationManager.prioritizeCatchStatus();
+            prioStatus.setText(st.isEmpty() ? "Pause spinning until balls drop to reserve." : st);
+        };
+        prioritize.setChecked(AutomationManager.get(PRIORITIZE_CATCH) != 0);
+        prioritize.setOnCheckedChangeListener((box, checked) -> {
+            AutomationManager.set(PRIORITIZE_CATCH, checked ? 1 : 0);
+            refreshPrio.run();
+        });
+        refreshPrio.run();
+    }
+
+    private static void editBallReserve(Activity activity, Context ui, Runnable onSave) {
+        LinearLayout box = column(ui);
+        int pad = AutomationDesign.dp(ui, 16);
+        box.setPadding(pad, 0, pad, pad);
+        EditText poke = reserveInput(ui, box, "Poké Ball reserve", AutomationManager.get(PRIORITIZE_CATCH_RES_POKE));
+        EditText great = reserveInput(ui, box, "Great Ball reserve", AutomationManager.get(PRIORITIZE_CATCH_RES_GREAT));
+        EditText ultra = reserveInput(ui, box, "Ultra Ball reserve", AutomationManager.get(PRIORITIZE_CATCH_RES_ULTRA));
+        AlertDialog dialog = Theme.builder(ui).setTitle("Ball reserve to resume spinning")
+            .setMessage("Stay catch-only until all three ball counts are at or below these reserves.")
+            .setView(box).setNegativeButton("Cancel", null).setPositiveButton("Save", null).create();
+        DialogLifecycle.bind(activity, dialog, null);
+        dialog.setOnShowListener(ignored -> {
+            Theme.style(box);
+            Theme.chrome(dialog);
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(btn -> {
+                int p, g, u;
+                try {
+                    p = Integer.parseInt(poke.getText().toString().trim());
+                    g = Integer.parseInt(great.getText().toString().trim());
+                    u = Integer.parseInt(ultra.getText().toString().trim());
+                } catch (NumberFormatException invalid) {
+                    poke.setError("Enter 0–9999");
+                    return;
+                }
+                if (!PRIORITIZE_CATCH_RES_POKE.valid(p) || !PRIORITIZE_CATCH_RES_GREAT.valid(g)
+                        || !PRIORITIZE_CATCH_RES_ULTRA.valid(u)) {
+                    poke.setError("Enter 0–9999");
+                    return;
+                }
+                AutomationManager.set(PRIORITIZE_CATCH_RES_POKE, p);
+                AutomationManager.set(PRIORITIZE_CATCH_RES_GREAT, g);
+                AutomationManager.set(PRIORITIZE_CATCH_RES_ULTRA, u);
+                onSave.run();
+                dialog.dismiss();
+            });
+        });
+        dialog.show();
+    }
+
+    private static EditText reserveInput(Context ui, LinearLayout parent, String label, int value) {
+        TextView tv = new TextView(ui);
+        tv.setText(label);
+        parent.addView(tv);
+        EditText et = new EditText(ui);
+        et.setInputType(InputType.TYPE_CLASS_NUMBER);
+        et.setSingleLine(true);
+        et.setText(Integer.toString(value));
+        parent.addView(et);
+        return et;
     }
 
     private static void updateCatchPill(TextView pill) {
@@ -307,6 +417,36 @@ final class AutomationManagerDialog {
     private static int smartSpeedIndex() {
         int speed = AutomationManager.get(SMART_SPEED);
         return SmartCatchSettings.speedIndex(speed < 0 ? SmartCatchSettings.speed() : speed);
+    }
+
+    private static void buildPokestops(Context ui, LinearLayout body, TextView pill) {
+        LinearLayout range = column(ui);
+        Runnable update = () -> {
+            boolean batch = AutomationManager.get(SPIN_BATCH) != 0;
+            range.setVisibility(batch ? View.VISIBLE : View.GONE);
+            pill.setText(batch ? AutomationManager.get(SPIN_MIN) + "–" + AutomationManager.get(SPIN_MAX) + " m" : "One-by-one");
+        };
+        TextView[] mode = new TextView[1];
+        String[] modes = {"One-by-one", "Batch (Area Spin)"};
+        AutomationDesign.subRow(ui, body, "Spin mode", mode, true, false, view ->
+            Theme.builder(ui).setTitle("Spin mode")
+                .setSingleChoiceItems(modes, AutomationManager.get(SPIN_BATCH) != 0 ? 1 : 0, (dialog, choice) -> {
+                    AutomationManager.set(SPIN_BATCH, choice == 1 ? 1 : 0);
+                    mode[0].setText(modes[choice]);
+                    update.run();
+                    dialog.dismiss();
+                }).setNegativeButton("Cancel", null).show());
+        mode[0].setText(modes[AutomationManager.get(SPIN_BATCH)]);
+        slider(body, "Spins per session", SPIN_LIMIT, "", update);
+        body.addView(range);
+        Runnable[] refresh = new Runnable[2];
+        refresh[0] = slider(range, "Minimum batch radius", SPIN_MIN, " m", () -> {
+            refresh[1].run(); update.run();
+        });
+        refresh[1] = slider(range, "Maximum batch radius", SPIN_MAX, " m", () -> {
+            refresh[0].run(); update.run();
+        });
+        update.run();
     }
 
     private static void buildWalking(Context ui, LinearLayout body, TextView pill) {

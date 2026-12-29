@@ -211,6 +211,7 @@ static bool g_last_vgp_enabled = false;
 static uint32_t g_last_vgp_mask = 0;
 static uint32_t g_vgp_manager_mode = 0;
 static int g_vgp_batch_radius = 0;
+static uint32_t g_vgp_spin_flags = 0;
 // VGP+ option bit 8 with VGP+ on: collect Max Particles at Power Spots in reach (auto_max.h). Kept from
 // the last fresh transport sample, so a dropped sample is not read as the option being turned off.
 static bool g_vgp_max_particles = false;
@@ -1248,7 +1249,7 @@ static void tick_vgp_controller(uint64_t tid, uint64_t now_ms, uint64_t lease_ms
   in.mask = (g_opts.vgp_catch_allowed ? 1u : 0u) |
             (g_opts.vgp_spin_allowed ? 2u : 0u);
 
-  uint32_t flags = static_cast<uint32_t>(g_vgp_batch_radius) << PGR_VGP_BATCH_RADIUS_SHIFT;
+  uint32_t flags = (static_cast<uint32_t>(g_vgp_batch_radius) << PGR_VGP_BATCH_RADIUS_SHIFT) | g_vgp_spin_flags;
   if (g_opts.vgp_map_visible) flags |= PGR_VGC_TF_MAP_VISIBLE;
   if ((g_active_caps & PGR_EH_CAP_TRANSFER) && g_opts.auto_transfer_allowed) {
     flags |= PGR_VGC_TF_TRANSFER_ENABLED;
@@ -1756,8 +1757,10 @@ static void sync_from_transport(uint64_t tid) {
     g_opts = next_opts;
     g_vgp_manager_mode = 0;
     g_vgp_batch_radius = 0;
+    g_vgp_spin_flags = 0;
     g_lease_deadline_ms = 0ULL;
   } else {
+    g_vgp_spin_flags = static_cast<uint32_t>(vgp_mask) & PGR_VGP_SPIN_FLAGS;
     g_vgp_manager_mode = static_cast<uint32_t>(vgp_mask) & PGR_VGP_MANAGER_MODE_MASK;
     g_vgp_batch_radius = 0;
     if (g_vgp_manager_mode == PGR_VGP_MANAGER_BATCH) {
@@ -2828,6 +2831,7 @@ static int api_update_options(const PgrEncounterHostOptions *options, uint64_t p
   g_opts = *options;
   g_vgp_manager_mode = 0;
   g_vgp_batch_radius = 0;
+  g_vgp_spin_flags = 0;
   uint64_t lease = options->lease_remaining_ms > 2500ULL ? 2500ULL : options->lease_remaining_ms;
   g_opts.lease_remaining_ms = lease;
   g_lease_deadline_ms = lease > 0 ? (monotonic_ms() + lease) : 0ULL;
