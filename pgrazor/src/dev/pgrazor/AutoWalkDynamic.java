@@ -166,6 +166,7 @@ final class AutoWalkDynamic {
         synchronized (LOCK) {
             if (!running) return;
             if (managed && !AutomationManager.active()) { stopOwnedRoute(); return; }
+            if (managed && AutomationManager.paused()) return;
             if (manual || !Control.canEnable() || Control.engine.routeGeneration() != generation) { end("Movement changed"); return; }
             Control.leaseMapPoi();
             if (route != 0 && Control.engine.activeRouteToken() == route) return; // still walking there

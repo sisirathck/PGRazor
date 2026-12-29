@@ -1,4 +1,5 @@
 #include "hatch_transfer.h"
+#include "auto_tag.h"
 #include "automation_map.h"
 #include "evolve_transfer.h"
 #include "evolve_transfer_policy.h"
@@ -198,28 +199,46 @@ void process(uint64_t id){
  void *lookup[]={&id};Root p(call(st.bag.get(),"GetPokemon",1,lookup));
  if(!p||klass(p.get())!=st.pokemon_class||at<uint64_t>(p.get(),st.f.id)!=id)return;  // already gone
  const int species=at<int32_t>(p.get(),st.f.species);
- if(const char *why=held(p.get(),id)){note("kept",std::string("Kept hatch: ")+why,species);return;}
- if(s.keep_all){note("kept","Kept hatch: Keep all",species);return;}
- if(s.protect&PGR_TRANSFER_KEEP_HATCHED){note("kept","Kept hatch: Keep hatched Pokémon",species);return;}
+ auto queue_unfiltered_tag=[&](){
+  if(!pgr_auto_tag_enqueue)return;
+  auto facts_api=static_cast<const PgrTransferFactsApi*>(pgrazor_transfer_facts_api(1));
+  if(!facts_api||!facts_api->inspect)return;
+  PgrTransferFactsRequest tag_req{1,sizeof(tag_req),owner,2500,id,p.get(),st.gm.get(),8191u,0};
+  PgrTransferFactsOut full{};
+  if(facts_api->inspect(&tag_req,&full)==1&&full.species==species)
+   pgr_auto_tag_enqueue(id,p.get(),st.gm.get(),&full,owner);
+ };
+ if(const char *why=held(p.get(),id)){note("kept",std::string("Kept hatch: ")+why,species);queue_unfiltered_tag();return;}
+ if(s.keep_all){note("kept","Kept hatch: Keep all",species);queue_unfiltered_tag();return;}
+ if(s.protect&PGR_TRANSFER_KEEP_HATCHED){note("kept","Kept hatch: Keep hatched Pokémon",species);queue_unfiltered_tag();return;}
  auto facts=static_cast<const PgrTransferFactsApi*>(pgrazor_transfer_facts_api(1));
  auto policy=static_cast<const PgrTransferApi*>(pgrazor_transfer_policy_api(1));
  auto broker=static_cast<const PgrSharedHostTransferApi*>(pgrazor_shared_host_api(2));
  require(facts&&policy&&broker&&broker->ready,"Transfer service unavailable");
  PgrTransferFactsRequest req{1,sizeof(req),owner,2500,id,p.get(),st.gm.get(),uint32_t(s.protect),0};PgrTransferFactsOut out{};
  if(facts->inspect(&req,&out)!=1||out.species!=species){note("kept","Kept hatch: facts unavailable",species);return;}
+ auto queue_tag=[&](){
+  if(!pgr_auto_tag_enqueue)return;
+  PgrTransferFactsOut tag_facts=out;
+  if((s.protect&PGR_TF_PROTECT_SIZE)!=PGR_TF_PROTECT_SIZE){
+   PgrTransferFactsRequest tag_req=req;tag_req.protect=8191u;PgrTransferFactsOut full{};
+   if(facts->inspect(&tag_req,&full)==1&&full.species==species)tag_facts=full;
+  }
+  pgr_auto_tag_enqueue(id,p.get(),st.gm.get(),&tag_facts,owner);
+ };
  // Keep the origin on the request so a settings change during this check is
  // honored by the final transfer gate and any queued evolution.
  PgrTransferInput input{1,sizeof(input),out.attack,out.defense,out.stamina,out.species,uint32_t(s.protect),out.known,out.flags|PGR_TF_FLAG_HATCHED,0,uint32_t(s.keep.size()),s.keep_iv,s.keep.data()};
- if(const int reason=policy->decide(&input)){note("kept","Kept hatch: "+kept_label(reason,s.keep_iv),species);return;}
+ if(const int reason=policy->decide(&input)){note("kept","Kept hatch: "+kept_label(reason,s.keep_iv),species);queue_tag();return;}
  char why[128]{};
- if(pgr_level_keep&&pgr_level_keep(p.get(),s.keep_iv,out.species,owner,why,sizeof(why))>0){note("kept",std::string("Kept hatch: ")+why,species);return;}
- if(!pgr_pvp_keep){note("kept","Kept hatch: PvP keep unavailable",species);return;}
- if(pgr_pvp_keep(p.get(),out.attack,out.defense,out.stamina,out.species,owner,why,sizeof(why))>0){note("kept",std::string("Kept hatch: ")+why,species);return;}
+ if(pgr_level_keep&&pgr_level_keep(p.get(),s.keep_iv,out.species,owner,why,sizeof(why))>0){note("kept",std::string("Kept hatch: ")+why,species);queue_tag();return;}
+ if(!pgr_pvp_keep){note("kept","Kept hatch: PvP keep unavailable",species);queue_tag();return;}
+ if(pgr_pvp_keep(p.get(),out.attack,out.defense,out.stamina,out.species,owner,why,sizeof(why))>0){note("kept",std::string("Kept hatch: ")+why,species);queue_tag();return;}
  if(!broker->ready()){st.queue.push_front({id,0});st.next_action=clock_ms()+kBusyRetryMs;return;}
  PgrTransferExecRequest request{1,sizeof(request),id,0,owner,st.bag.get(),p.get(),input};
  const int evolve=pgr_evolve_transfer_offer(&request,true);
  if(evolve==1){note("queued","Hatch queued to evolve before transfer",species);return;}
- if(evolve==2){note("kept","Kept hatch: evolve/transfer",species);return;}
+ if(evolve==2){note("kept","Kept hatch: evolve/transfer",species);queue_tag();return;}
  // The token slot is passed directly: a synchronous release observer may complete inside submit().
  st.token_id=id;st.token_species=species;st.done=false;st.ok=false;st.since=clock_ms();
  const int rc=broker->submit(&request,&st.token);

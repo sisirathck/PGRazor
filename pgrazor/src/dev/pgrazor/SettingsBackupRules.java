@@ -99,8 +99,16 @@ public final class SettingsBackupRules {
     private static List<String> keys(JSONObject object){List<String> out=new ArrayList<>();for(Iterator<String> it=object.keys();it.hasNext();)out.add(it.next());return out;}
     private static String[] withManagerSettings(String[] existing) {
         AutomationManagerPreferences.Setting[] settings = AutomationManagerPreferences.Setting.values();
-        String[] keys = Arrays.copyOf(existing, existing.length + settings.length);
-        for (int i = 0; i < settings.length; i++) keys[existing.length + i] = settings[i].key;
+        String[] extra = new String[settings.length + 4 + AutoTagPreferences.TAGS.length];
+        int n = 0;
+        for (AutomationManagerPreferences.Setting s : settings) extra[n++] = s.key;
+        extra[n++] = AutoTagPreferences.KEY_ENABLED;
+        extra[n++] = AutoTagPreferences.KEY_MASK;
+        extra[n++] = AutoTagPreferences.KEY_GYM_MIN_CP;
+        extra[n++] = "automationManagerAutoTagCreate";
+        for (String tag : AutoTagPreferences.TAGS) extra[n++] = "automationManagerAutoTagName." + tag;
+        String[] keys = Arrays.copyOf(existing, existing.length + n);
+        System.arraycopy(extra, 0, keys, existing.length, n);
         return keys;
     }
     private static final Set<String> ALLOWED=new HashSet<>(Arrays.asList(SETTINGS));
@@ -108,6 +116,10 @@ public final class SettingsBackupRules {
         require(ALLOWED.contains(key),"Unknown setting: "+key);require(raw instanceof String,"Invalid setting: "+key);String value=(String)raw;
         AutomationManagerPreferences.Setting manager = AutomationManagerPreferences.Setting.forKey(key);
         if(manager!=null){require(manager.valid(value),"Invalid "+key);return;}
+        if(key.equals(AutoTagPreferences.KEY_ENABLED)||key.equals("automationManagerAutoTagCreate")){require(value.equals("true")||value.equals("false"),"Invalid "+key);return;}
+        if(key.equals(AutoTagPreferences.KEY_MASK)){int m;try{m=Integer.parseInt(value);}catch(NumberFormatException e){throw new JSONException("Invalid "+key);}require(m>=0&&m<=AutoTagPreferences.RULE_ALL,"Invalid "+key);return;}
+        if(key.equals(AutoTagPreferences.KEY_GYM_MIN_CP)){int cp;try{cp=Integer.parseInt(value);}catch(NumberFormatException e){throw new JSONException("Invalid "+key);}require(cp>=AutoTagPreferences.MIN_GYM_CP&&cp<=AutoTagPreferences.MAX_GYM_CP,"Invalid "+key);return;}
+        if(key.startsWith("automationManagerAutoTagName.")){require(AutoTagPreferences.validName(value),"Invalid "+key);return;}
         if(BOOLEANS.contains(key)){require(value.equals("true")||value.equals("false"),"Invalid "+key);return;}
         if(key.equals("buddyEmotionBerries")){require(BuddyEmotionPreferences.validBerries(value),"Invalid buddy berry priority");return;}
         if(key.equals("itemRules")||key.equals("itemLimits")){itemRules(value);return;}

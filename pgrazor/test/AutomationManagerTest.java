@@ -139,9 +139,38 @@ public final class AutomationManagerTest {
         Control.stopAutomationManager();
     }
 
+    private static void pauseAndAutoTag() throws Exception {
+        Properties empty = new Properties();
+        AutomationManager.load(empty);
+        check(AutomationManager.autoTagEnabled(), "Auto-tag defaults ON");
+        check(AutomationManager.autoTagRuleEnabled(AutoTagPreferences.RULE_RESEARCH), "Research rule checked by default");
+        check(AutomationManager.autoTagRuleEnabled(AutoTagPreferences.RULE_HATCHED), "Hatched rule checked by default");
+        check(AutomationManager.autoTagRuleEnabled(AutoTagPreferences.RULE_LOCATION), "Location rule checked by default");
+        check(AutomationManager.autoTagRuleCount() == AutoTagPreferences.RULE_FLAGS.length,
+            "All Auto-tag rules checked by default");
+        String idleConfig = AutomationManager.autoTagConfigString(80, 0, 0, 0, 0, "India");
+        check(idleConfig.startsWith("T2|0|"), "Auto-tag inactive while manager is stopped");
+
+        AutomationManager.setActive(true);
+        String runningConfig = AutomationManager.autoTagConfigString(80, 0, 0, 0, 0, "India");
+        check(runningConfig.startsWith("T2|1|"), "Auto-tag active while manager is running");
+
+        AutomationManager.setPaused(true);
+        check(AutomationManager.paused(), "Manager reports paused");
+        check(Double.isNaN(AutomationManager.walkSpeed(1000)), "Paused manager stops walk speed override");
+        check(AutomationManager.autoTagConfigString(80, 0, 0, 0, 0, "India").startsWith("T2|0|"),
+            "Auto-tag pauses while manager is paused");
+        AutomationManager.setPaused(false);
+        check(!AutomationManager.paused(), "Manager resumes");
+        check(AutomationManager.autoTagConfigString(80, 0, 0, 0, 0, "India").startsWith("T2|1|"),
+            "Auto-tag resumes with manager");
+        AutomationManager.setActive(false);
+    }
+
     public static void main(String[] args) throws Exception {
         catching();
         walking();
         activity();
+        pauseAndAutoTag();
     }
 }

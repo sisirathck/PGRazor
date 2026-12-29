@@ -8,6 +8,7 @@ import android.graphics.Color;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
@@ -19,11 +20,16 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import static dev.pgrazor.AutomationManagerPreferences.Setting.*;
 
+/**
+ * Full-screen Automation Manager styled with the dev branch's 3-tier AutomationDesign surfaces,
+ * exposing only dev2's features: Global Setup (Catching, Walking, Auto-tag) and Activities (Auto-walk).
+ */
 final class AutomationManagerDialog {
     private AutomationManagerDialog() {}
 
@@ -34,52 +40,149 @@ final class AutomationManagerDialog {
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
         LinearLayout root = column(ui);
+        root.setBackgroundColor(AutomationDesign.tier0Canvas());
+
         ScrollView scroll = new ScrollView(ui);
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
 
-        int gutter = Theme.dp(ui, SettingsUi.gutter(ui));
+        int gutter = AutomationDesign.dp(ui, SettingsUi.gutter(ui));
         LinearLayout body = column(ui);
-        body.setPadding(gutter, Theme.dp(ui, 8), gutter, Theme.dp(ui, 16));
+        body.setPadding(gutter, AutomationDesign.dp(ui, 12), gutter, AutomationDesign.dp(ui, 16));
         scroll.addView(body);
+
+        // ── Header ──
+        LinearLayout header = row(ui);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout titles = column(ui);
+        TextView eyebrow = AutomationDesign.eyebrow(ui, "AUTOMATION");
+        titles.addView(eyebrow);
         TextView title = SettingsUi.title(ui, "Automation Manager");
         title.setAccessibilityHeading(true);
-        title.setMinHeight(Theme.dp(ui, 48));
-        title.setGravity(Gravity.CENTER_VERTICAL);
-        body.addView(title);
+        title.setTextColor(AutomationDesign.textPrimary());
+        titles.addView(title);
+        header.addView(titles, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        TextView walkStatus = SettingsUi.caption(ui, "");
+        TextView statePill = AutomationDesign.mutedPill(ui, "Idle");
+        header.addView(statePill, new LinearLayout.LayoutParams(-2, -2));
+        LinearLayout.LayoutParams headerLp = new LinearLayout.LayoutParams(-1, -2);
+        headerLp.bottomMargin = AutomationDesign.dp(ui, 12);
+        body.addView(header, headerLp);
+
+        // ── Run control card (Tier 1) ──
+        LinearLayout runCard = tier1Card(ui);
+        TextView walkStatus = new TextView(ui);
+        walkStatus.setTextSize(12f);
+        walkStatus.setTextColor(AutomationDesign.textMuted());
         walkStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        walkStatus.setPadding(0, Theme.dp(ui, 4), 0, Theme.dp(ui, 8));
-        body.addView(walkStatus);
+        walkStatus.setPadding(0, 0, 0, AutomationDesign.dp(ui, 10));
+        runCard.addView(walkStatus);
 
-        Button run = action(ui, "");
-        run.setOnClickListener(view -> {
-            if (AutomationManager.active()) {
-                Control.stopAutomationManager();
+        LinearLayout controls = row(ui);
+        Button primaryBtn = styledButton(ui, "Start", false);
+        Button stopBtn = styledButton(ui, "Stop", true);
+        LinearLayout.LayoutParams playLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        controls.addView(primaryBtn, playLp);
+        LinearLayout.LayoutParams stopLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        stopLp.leftMargin = AutomationDesign.dp(ui, 8);
+        controls.addView(stopBtn, stopLp);
+        runCard.addView(controls);
+        body.addView(runCard, cardMargins(ui));
+
+        // ── Refresh hooks ──
+        final Runnable[] autoTagRefresh = new Runnable[1];
+        Runnable updateRun = () -> {
+            boolean active = AutomationManager.active();
+            boolean paused = AutomationManager.paused();
+            if (!active) {
+                AutomationDesign.stylePill(ui, statePill, AutomationDesign.textMuted(),
+                    AutomationDesign.tier2Card(), AutomationDesign.tier2Stroke());
+                statePill.setText("Idle");
+                primaryBtn.setText("Start");
+                primaryBtn.setBackground(SettingsUi.ripple(AutomationDesign.primaryButtonBackground(ui, false)));
+                stopBtn.setVisibility(View.GONE);
+            } else if (paused) {
+                AutomationDesign.stylePill(ui, statePill, AutomationDesign.amber(),
+                    AutomationDesign.amberSoft(), AutomationDesign.amberStroke());
+                statePill.setText("Paused");
+                primaryBtn.setText("Resume");
+                primaryBtn.setBackground(SettingsUi.ripple(AutomationDesign.primaryButtonBackground(ui, false)));
+                stopBtn.setVisibility(View.VISIBLE);
             } else {
+                AutomationDesign.stylePill(ui, statePill, AutomationDesign.success(),
+                    AutomationDesign.successSoft(), AutomationDesign.successStroke());
+                statePill.setText("Running");
+                primaryBtn.setText("Pause");
+                primaryBtn.setBackground(SettingsUi.ripple(SettingsUi.rounded(ui,
+                    AutomationDesign.dark() ? 0xffb45309 : 0xffd97706, 10)));
+                stopBtn.setVisibility(View.VISIBLE);
+            }
+            String walk = active ? AutoWalkDynamic.managedStatus() : "";
+            String status = !active ? "Ready to run Catching, Auto-tag and optional Auto-walk."
+                : (paused ? "Paused — tap Resume to continue."
+                    : (walk.isEmpty() ? "Catching active." : walk));
+            if (!status.contentEquals(walkStatus.getText())) walkStatus.setText(status);
+            if (autoTagRefresh[0] != null) autoTagRefresh[0].run();
+        };
+
+        primaryBtn.setOnClickListener(view -> {
+            if (!AutomationManager.active()) {
                 String error = Control.startAutomationManager();
                 if (error != null) Toast.makeText(ui, error, Toast.LENGTH_SHORT).show();
+            } else if (AutomationManager.paused()) {
+                Control.resumeAutomationManager();
+            } else {
+                Control.pauseAutomationManager();
             }
-            updateRun(run, walkStatus);
+            updateRun.run();
         });
-        updateRun(run, walkStatus);
-        body.addView(run);
+        stopBtn.setOnClickListener(view -> {
+            Control.stopAutomationManager();
+            updateRun.run();
+        });
 
-        heading(body, "Global Setup");
-        buildCatching(ui, section(body, "Catching"));
-        buildWalking(ui, section(body, "Walking"));
+        // ── Global Setup (Tier 1 card with Tier 2 disclosure cards) ──
+        TextView globalLabel = AutomationDesign.eyebrow(ui, "GLOBAL SETUP");
+        globalLabel.setPadding(0, AutomationDesign.dp(ui, 8), 0, AutomationDesign.dp(ui, 6));
+        body.addView(globalLabel);
 
-        heading(body, "Activities");
-        LinearLayout activities = card(body);
-        Button walk = row(activities, autoWalkLabel());
-        walk.setOnClickListener(view -> editAutoWalk(activity, () -> walk.setText(autoWalkLabel())));
+        LinearLayout globalCard = tier1Card(ui);
+        TextView catchSummary = AutomationDesign.mutedPill(ui, "");
+        LinearLayout catchBody = disclosure(ui, globalCard, AutomationDesign.SectionIcon.KIND_CATCH,
+            "Catching", catchSummary, false);
+        buildCatching(ui, catchBody, catchSummary);
 
-        root.addView(SettingsUi.divider(ui), new LinearLayout.LayoutParams(-1, Theme.dp(ui, 1)));
+        TextView walkSummary = AutomationDesign.mutedPill(ui, "");
+        LinearLayout walkBody = disclosure(ui, globalCard, AutomationDesign.SectionIcon.KIND_WALK,
+            "Walking", walkSummary, false);
+        buildWalking(ui, walkBody, walkSummary);
+
+        TextView tagSummary = AutomationDesign.mutedPill(ui, "");
+        LinearLayout tagBody = disclosure(ui, globalCard, AutomationDesign.SectionIcon.KIND_LINKS,
+            "Auto-tag", tagSummary, true);
+        autoTagRefresh[0] = buildAutoTagSection(activity, ui, tagBody, tagSummary, autoTagRefresh);
+        body.addView(globalCard, cardMargins(ui));
+
+        // ── Activities (Tier 1 card) ──
+        TextView activitiesLabel = AutomationDesign.eyebrow(ui, "ACTIVITIES");
+        activitiesLabel.setPadding(0, AutomationDesign.dp(ui, 8), 0, AutomationDesign.dp(ui, 6));
+        body.addView(activitiesLabel);
+
+        LinearLayout activitiesCard = tier1Card(ui);
+        activitiesCard.setPadding(0, 0, 0, 0);
+        final TextView[] walkVal = new TextView[1];
+        AutomationDesign.subRow(ui, activitiesCard, "Auto-walk", walkVal, false, true, view ->
+            editAutoWalk(activity, () -> walkVal[0].setText(autoWalkValue())));
+        walkVal[0].setText(autoWalkValue());
+        body.addView(activitiesCard, cardMargins(ui));
+
+        // ── Footer ──
+        root.addView(AutomationDesign.divider(ui), new LinearLayout.LayoutParams(-1, AutomationDesign.dp(ui, 1)));
         LinearLayout footer = column(ui);
-        footer.setPadding(gutter, Theme.dp(ui, 8), gutter, Theme.dp(ui, 8));
-        Button done = action(ui, "Done");
+        footer.setBackgroundColor(AutomationDesign.tier1Card());
+        footer.setPadding(gutter, AutomationDesign.dp(ui, 10), gutter, AutomationDesign.dp(ui, 10));
+        Button done = styledButton(ui, "Done", false);
         done.setOnClickListener(view -> dialog.dismiss());
         footer.addView(done);
         root.addView(footer);
@@ -89,7 +192,7 @@ final class AutomationManagerDialog {
         Runnable refresh = new Runnable() {
             @Override public void run() {
                 if (!dialog.isShowing()) return;
-                updateRun(run, walkStatus);
+                updateRun.run();
                 handler.postDelayed(this, 500);
             }
         };
@@ -107,28 +210,15 @@ final class AutomationManagerDialog {
         dialog.show();
     }
 
-    private static void updateRun(Button run, TextView walkStatus) {
-        boolean active = AutomationManager.active();
-        String action = active ? "Stop" : "Start";
-        if (!action.contentEquals(run.getText())) {
-            run.setText(action);
-            int fill = active ? (Theme.dark() ? 0xffa93740 : 0xffb3261e) : Theme.accentFill();
-            run.setBackground(SettingsUi.ripple(SettingsUi.rounded(run.getContext(), fill, 10)));
-        }
-        String status = active ? AutoWalkDynamic.managedStatus() : "";
-        if (!status.contentEquals(walkStatus.getText())) walkStatus.setText(status);
-        walkStatus.setVisibility(status.isEmpty() ? View.GONE : View.VISIBLE);
-    }
-
-    private static String autoWalkLabel() {
-        return "Auto-walk: " + (AutomationManager.get(AUTO_WALK) == 0
-            ? "Off" : AutomationManager.get(AUTO_WALK_POIS) + " POIs");
+    private static String autoWalkValue() {
+        return AutomationManager.get(AUTO_WALK) == 0
+            ? "Off" : AutomationManager.get(AUTO_WALK_POIS) + " POIs";
     }
 
     private static void editAutoWalk(Activity activity, Runnable saved) {
         Context ui = Theme.wrap(activity);
         LinearLayout body = column(ui);
-        int pad = Theme.dp(ui, 16);
+        int pad = AutomationDesign.dp(ui, 16);
         body.setPadding(pad, 0, pad, pad);
         CheckBox include = new CheckBox(ui);
         include.setText("Include Auto-walk when starting");
@@ -165,65 +255,41 @@ final class AutomationManagerDialog {
         dialog.show();
     }
 
-    private static Button action(Context ui, String title) {
-        Button button = new Button(ui);
-        button.setText(title);
-        button.setAllCaps(false);
-        button.setTextSize(14);
-        button.setTypeface(Theme.medium());
-        button.setTextColor(Color.WHITE);
-        button.setStateListAnimator(null);
-        button.setMinHeight(Theme.dp(ui, 48));
-        button.setBackground(SettingsUi.ripple(SettingsUi.rounded(ui, Theme.accentFill(), 10)));
-        return button;
-    }
-
-    private static void heading(LinearLayout body, String text) {
-        Context ui = body.getContext();
-        TextView label = SettingsUi.sectionLabel(ui, text);
-        label.setAccessibilityHeading(true);
-        label.setPadding(0, Theme.dp(ui, 16), 0, Theme.dp(ui, 8));
-        body.addView(label);
-    }
-
-    private static Button row(LinearLayout parent, String title) {
-        SettingsUi.RowButton button = new SettingsUi.RowButton(parent.getContext(), title);
-        button.setFlat(true);
-        button.setMaxLines(Integer.MAX_VALUE);
-        button.setEllipsize(null);
-        parent.addView(button);
-        return button;
-    }
-
-    private static void buildCatching(Context ui, LinearLayout body) {
-        Button mode = row(body, "");
+    private static void buildCatching(Context ui, LinearLayout body, TextView pill) {
+        final TextView[] modeVal = new TextView[1];
+        final TextView[] speedVal = new TextView[1];
         LinearLayout radius = column(ui);
-        slider(radius, "Batch Catch radius", BATCH_RADIUS, " m", () -> {});
+        Runnable refreshRadius = slider(radius, "Batch Catch radius", BATCH_RADIUS, " m", () -> updateCatchPill(pill));
         body.addView(radius);
 
-        Button speed = row(body, "");
-        Runnable updateSpeed = () -> speed.setText("Catch speed: " + SmartCatchSettings.SPEED_NAMES[smartSpeedIndex()]);
-        speed.setOnClickListener(view -> Theme.builder(ui).setTitle("Catch speed")
-            .setSingleChoiceItems(SmartCatchSettings.SPEED_NAMES, smartSpeedIndex(), (dialog, choice) -> {
-                AutomationManager.set(SMART_SPEED, SmartCatchSettings.SPEED_VALUES[choice]);
-                updateSpeed.run();
-                dialog.dismiss();
-            }).setNegativeButton("Cancel", null).show());
-        updateSpeed.run();
+        LinearLayout speedRow = AutomationDesign.subRow(ui, body, "Catch speed", speedVal, true, false, view ->
+            Theme.builder(ui).setTitle("Catch speed")
+                .setSingleChoiceItems(SmartCatchSettings.SPEED_NAMES, smartSpeedIndex(), (dialog, choice) -> {
+                    AutomationManager.set(SMART_SPEED, SmartCatchSettings.SPEED_VALUES[choice]);
+                    speedVal[0].setText(SmartCatchSettings.SPEED_NAMES[smartSpeedIndex()]);
+                    updateCatchPill(pill);
+                    dialog.dismiss();
+                }).setNegativeButton("Cancel", null).show());
+        speedVal[0].setText(SmartCatchSettings.SPEED_NAMES[smartSpeedIndex()]);
 
         String[] modes = {"Batch Catch", "Smart Catch"};
         Runnable updateMode = () -> {
             boolean batch = AutomationManager.get(BATCH_CATCH) != 0;
-            mode.setText("Catch mode: " + modes[batch ? 0 : 1]);
+            modeVal[0].setText(modes[batch ? 0 : 1]);
             radius.setVisibility(batch ? View.VISIBLE : View.GONE);
-            speed.setVisibility(batch ? View.GONE : View.VISIBLE);
+            speedRow.setVisibility(batch ? View.GONE : View.VISIBLE);
+            refreshRadius.run();
+            updateCatchPill(pill);
         };
-        mode.setOnClickListener(view -> Theme.builder(ui).setTitle("Catch mode")
-            .setSingleChoiceItems(modes, AutomationManager.get(BATCH_CATCH) != 0 ? 0 : 1, (dialog, choice) -> {
-                AutomationManager.set(BATCH_CATCH, choice == 0 ? 1 : 0);
-                updateMode.run();
-                dialog.dismiss();
-            }).setNegativeButton("Cancel", null).show());
+        LinearLayout modeRow = AutomationDesign.subRow(ui, body, "Catch mode", modeVal, true, false, view ->
+            Theme.builder(ui).setTitle("Catch mode")
+                .setSingleChoiceItems(modes, AutomationManager.get(BATCH_CATCH) != 0 ? 0 : 1, (dialog, choice) -> {
+                    AutomationManager.set(BATCH_CATCH, choice == 0 ? 1 : 0);
+                    updateMode.run();
+                    dialog.dismiss();
+                }).setNegativeButton("Cancel", null).show());
+        body.removeView(modeRow);
+        body.addView(modeRow, 0);
         updateMode.run();
 
         CheckBox spawn = checkBox(body, "Spawn Booster");
@@ -231,25 +297,38 @@ final class AutomationManagerDialog {
         spawn.setOnCheckedChangeListener((box, checked) -> Control.setSpawnBooster(checked));
     }
 
+    private static void updateCatchPill(TextView pill) {
+        boolean batch = AutomationManager.get(BATCH_CATCH) != 0;
+        String text = batch ? (AutomationManager.get(BATCH_RADIUS) + " m")
+            : SmartCatchSettings.SPEED_NAMES[smartSpeedIndex()];
+        if (!text.contentEquals(pill.getText())) pill.setText(text);
+    }
+
     private static int smartSpeedIndex() {
         int speed = AutomationManager.get(SMART_SPEED);
         return SmartCatchSettings.speedIndex(speed < 0 ? SmartCatchSettings.speed() : speed);
     }
 
-    private static void buildWalking(Context ui, LinearLayout body) {
+    private static void buildWalking(Context ui, LinearLayout body, TextView pill) {
         TextView help = SettingsUi.caption(ui, "Applies to Auto-walk while Automation Manager is running.");
-        help.setPadding(Theme.dp(ui, 14), Theme.dp(ui, 8), Theme.dp(ui, 14), 0);
+        help.setPadding(AutomationDesign.dp(ui, 12), AutomationDesign.dp(ui, 8), AutomationDesign.dp(ui, 12), 0);
         body.addView(help);
 
         CheckBox randomize = checkBox(body, "Randomize walking speed");
 
         LinearLayout fixed = column(ui);
-        slider(fixed, "Walking speed", WALK_SPEED, " km/h", () -> {});
+        slider(fixed, "Walking speed", WALK_SPEED, " km/h", () -> updateWalkPill(pill));
         body.addView(fixed);
         LinearLayout range = column(ui);
         Runnable[] update = new Runnable[2];
-        update[0] = slider(range, "Minimum speed", WALK_MIN, " km/h", () -> update[1].run());
-        update[1] = slider(range, "Maximum speed", WALK_MAX, " km/h", () -> update[0].run());
+        update[0] = slider(range, "Minimum speed", WALK_MIN, " km/h", () -> {
+            update[1].run();
+            updateWalkPill(pill);
+        });
+        update[1] = slider(range, "Maximum speed", WALK_MAX, " km/h", () -> {
+            update[0].run();
+            updateWalkPill(pill);
+        });
         slider(range, "Change speed every", WALK_INTERVAL, " s", () -> {});
         body.addView(range);
 
@@ -257,6 +336,7 @@ final class AutomationManagerDialog {
             boolean random = AutomationManager.get(RANDOMIZE_SPEED) != 0;
             fixed.setVisibility(random ? View.GONE : View.VISIBLE);
             range.setVisibility(random ? View.VISIBLE : View.GONE);
+            updateWalkPill(pill);
         };
         randomize.setChecked(AutomationManager.get(RANDOMIZE_SPEED) != 0);
         randomize.setOnCheckedChangeListener((box, checked) -> {
@@ -266,58 +346,271 @@ final class AutomationManagerDialog {
         refresh.run();
     }
 
-    private static LinearLayout column(Context ui) {
-        LinearLayout column = new LinearLayout(ui);
-        column.setOrientation(LinearLayout.VERTICAL);
-        return column;
+    private static void updateWalkPill(TextView pill) {
+        String text = AutomationManager.get(RANDOMIZE_SPEED) != 0
+            ? (AutomationManager.get(WALK_MIN) + "–" + AutomationManager.get(WALK_MAX) + " km/h")
+            : (AutomationManager.get(WALK_SPEED) + " km/h");
+        if (!text.contentEquals(pill.getText())) pill.setText(text);
     }
 
-    private static CheckBox checkBox(LinearLayout parent, String title) {
-        Context ui = parent.getContext();
-        CheckBox box = new CheckBox(ui);
-        box.setText(title);
-        box.setMinHeight(Theme.dp(ui, SettingsUi.rowMinHeight(ui)));
-        box.setPadding(Theme.dp(ui, 12), Theme.dp(ui, 6), Theme.dp(ui, 14), Theme.dp(ui, 6));
-        SettingsUi.styleTree(ui, box);
-        parent.addView(box);
-        return box;
+    private static Runnable buildAutoTagSection(Activity activity, Context ui,
+            LinearLayout container, TextView summaryPill, Runnable[] refreshRef) {
+        final boolean[] syncing = {false};
+
+        Switch enableSwitch = new Switch(ui);
+        enableSwitch.setText("Auto-tag kept catches");
+        enableSwitch.setTextSize(13f);
+        enableSwitch.setTextColor(AutomationDesign.textPrimary());
+        enableSwitch.setPadding(AutomationDesign.dp(ui, 12), AutomationDesign.dp(ui, 8),
+            AutomationDesign.dp(ui, 12), AutomationDesign.dp(ui, 4));
+        container.addView(enableSwitch);
+
+        AutoTagPreferences tags = AutomationManager.autoTag;
+        CheckBox create = checkBox(container, "Create tag if it doesn't exist");
+        create.setOnCheckedChangeListener((v, checked) -> {
+            if (syncing[0]) return;
+            tags.create = checked;
+            Control.saveSettings();
+        });
+
+        final TextView[] editVal = new TextView[1];
+        AutomationDesign.subRow(ui, container, "Edit tag names", editVal, false, true, v -> {
+            String[] labels = AutoTagPreferences.TAGS.clone();
+            for (int i = 0; i < labels.length; i++) {
+                String name = tags.label(labels[i]);
+                if (!name.equals(labels[i])) labels[i] += " → " + name;
+            }
+            AlertDialog picker = Theme.builder(ui).setTitle("Tag names").setItems(labels, (dialog, index) -> {
+                String key = AutoTagPreferences.TAGS[index];
+                EditText input = new EditText(ui);
+                input.setSingleLine(true);
+                input.setText(tags.label(key));
+                AlertDialog editor = Theme.builder(ui).setTitle(key)
+                    .setMessage("Used for future matches. Clear to restore the default. Level and league names keep their thresholds.")
+                    .setView(input).setNegativeButton("Cancel", null).setPositiveButton("Save", null).show();
+                Theme.chrome(editor);
+                editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(save -> {
+                    String name = input.getText().toString().trim();
+                    if (!AutoTagPreferences.validName(name)) {
+                        input.setError("Use up to 24 characters without |");
+                        return;
+                    }
+                    tags.rename(key, name);
+                    Control.saveSettings();
+                    editor.dismiss();
+                });
+            }).show();
+            Theme.chrome(picker);
+        });
+        editVal[0].setText(AutoTagPreferences.TAGS.length + " tags");
+
+        final TextView[] scanVal = new TextView[1];
+        AutomationDesign.subRow(ui, container, "Tag existing Pokémon", scanVal, false, true, v -> {
+            if (tags.scan != 0) {
+                tags.scan = 0;
+                tags.setStatus("Storage scan cancelled");
+                if (refreshRef[0] != null) refreshRef[0].run();
+                return;
+            }
+            AlertDialog confirm = Theme.builder(ui).setTitle("Tag existing Pokémon?")
+                .setMessage("Apply selected rules to storage once, adding missing tags and removing stale tags for enabled rules. Custom tags and country rules are kept.")
+                .setNegativeButton("Cancel", null).setPositiveButton("Start", (dialog, which) -> {
+                    tags.scan = SystemClock.elapsedRealtime();
+                    tags.setStatus("Starting storage scan…");
+                    if (refreshRef[0] != null) refreshRef[0].run();
+                }).show();
+            Theme.chrome(confirm);
+        });
+
+        CheckBox locationCheck = checkBox(container, "Tag by location (country)");
+        locationCheck.setOnCheckedChangeListener((v, checked) -> {
+            if (syncing[0]) return;
+            AutomationManager.setAutoTagRuleEnabled(AutoTagPreferences.RULE_LOCATION, checked);
+            if (refreshRef[0] != null) refreshRef[0].run();
+        });
+
+        final TextView[] rulesVal = new TextView[1];
+        AutomationDesign.subRow(ui, container, "Tag rules", rulesVal, false, true, v -> {
+            int current = AutomationManager.autoTagMask();
+            boolean[] checked = new boolean[AutoTagPreferences.RULE_FLAGS.length];
+            for (int i = 0; i < checked.length; i++) {
+                checked[i] = (current & AutoTagPreferences.RULE_FLAGS[i]) != 0;
+            }
+            AlertDialog dlg = Theme.builder(ui)
+                .setTitle("Auto-tag rules")
+                .setMultiChoiceItems(AutoTagPreferences.RULE_LABELS, checked,
+                    (d, which, isChecked) -> checked[which] = isChecked)
+                .setNeutralButton("Select all", (d, w) -> {
+                    AutomationManager.setAutoTagMask(AutoTagPreferences.RULE_ALL);
+                    if (refreshRef[0] != null) refreshRef[0].run();
+                })
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Save", (d, w) -> {
+                    int next = 0;
+                    for (int i = 0; i < checked.length; i++) {
+                        if (checked[i]) next |= AutoTagPreferences.RULE_FLAGS[i];
+                    }
+                    AutomationManager.setAutoTagMask(next);
+                    if (refreshRef[0] != null) refreshRef[0].run();
+                })
+                .create();
+            DialogLifecycle.bind(activity, dlg, null);
+            dlg.show();
+            Theme.chrome(dlg);
+        });
+
+        final TextView[] gymCpVal = new TextView[1];
+        AutomationDesign.subRow(ui, container, "Gym min CP", gymCpVal, false, true, v ->
+            promptBoundedNumber(activity, ui, "Gym minimum CP",
+                "Tag kept Pokémon at or above this CP with Gym (" + AutoTagPreferences.MIN_GYM_CP
+                    + "–" + AutoTagPreferences.MAX_GYM_CP + ").",
+                AutomationManager.autoTagGymMinCp(),
+                AutoTagPreferences.MIN_GYM_CP, AutoTagPreferences.MAX_GYM_CP, n -> {
+                    AutomationManager.setAutoTagGymMinCp(n);
+                    if (refreshRef[0] != null) refreshRef[0].run();
+                }));
+
+        TextView statusTv = new TextView(ui);
+        statusTv.setTextSize(11.5f);
+        statusTv.setTextColor(AutomationDesign.textMuted());
+        statusTv.setPadding(AutomationDesign.dp(ui, 12), AutomationDesign.dp(ui, 6),
+            AutomationDesign.dp(ui, 12), AutomationDesign.dp(ui, 10));
+        container.addView(statusTv);
+
+        enableSwitch.setOnCheckedChangeListener((btn, checked) -> {
+            if (syncing[0]) return;
+            AutomationManager.setAutoTagEnabled(checked);
+            if (refreshRef[0] != null) refreshRef[0].run();
+        });
+
+        Runnable refresh = () -> {
+            syncing[0] = true;
+            try {
+                boolean enabled = AutomationManager.autoTagEnabled();
+                if (enableSwitch.isChecked() != enabled) enableSwitch.setChecked(enabled);
+                if (create.isChecked() != tags.create) create.setChecked(tags.create);
+                boolean locOn = AutomationManager.autoTagRuleEnabled(AutoTagPreferences.RULE_LOCATION);
+                if (locationCheck.isChecked() != locOn) locationCheck.setChecked(locOn);
+                String summary = enabled
+                    ? (AutomationManager.autoTagRuleCount() + "/" + AutoTagPreferences.RULE_FLAGS.length)
+                    : "Off";
+                if (!summary.contentEquals(summaryPill.getText())) summaryPill.setText(summary);
+                String rulesText = AutomationManager.autoTagRuleCount() + "/" + AutoTagPreferences.RULE_FLAGS.length + " on";
+                if (!rulesText.contentEquals(rulesVal[0].getText())) rulesVal[0].setText(rulesText);
+                String cpText = AutomationManager.autoTagGymMinCp() + " CP";
+                if (!cpText.contentEquals(gymCpVal[0].getText())) gymCpVal[0].setText(cpText);
+                String scanText = tags.scan != 0 ? "Stop scan" : "Start scan";
+                if (!scanText.contentEquals(scanVal[0].getText())) scanVal[0].setText(scanText);
+                String status = AutomationManager.autoTagStatus();
+                String shown = status.isEmpty()
+                    ? "Covers kept wild catches, Research, GO Pass and hatched Pokémon."
+                    : status;
+                if (!shown.contentEquals(statusTv.getText())) statusTv.setText(shown);
+            } finally {
+                syncing[0] = false;
+            }
+        };
+        refresh.run();
+        return refresh;
     }
 
-    private static LinearLayout card(LinearLayout parent) {
-        Context ui = parent.getContext();
+    private interface IntConsumer { void accept(int value); }
+
+    private static void promptBoundedNumber(Activity activity, Context ui, String title, String message,
+                                            int current, int min, int max, IntConsumer onSave) {
+        LinearLayout box = column(ui);
+        int pad = AutomationDesign.dp(ui, 16);
+        box.setPadding(pad, 0, pad, pad);
+        EditText input = new EditText(ui);
+        input.setInputType(InputType.TYPE_CLASS_NUMBER);
+        input.setSingleLine(true);
+        input.setText(Integer.toString(current));
+        box.addView(input);
+        AlertDialog dialog = Theme.builder(ui).setTitle(title).setMessage(message).setView(box)
+            .setNegativeButton("Cancel", null).setPositiveButton("Save", null).create();
+        DialogLifecycle.bind(activity, dialog, null);
+        dialog.setOnShowListener(ignored -> {
+            Theme.style(box);
+            Theme.chrome(dialog);
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(btn -> {
+                int parsed;
+                try { parsed = Integer.parseInt(input.getText().toString().trim()); }
+                catch (NumberFormatException invalid) { parsed = -1; }
+                if (parsed < min || parsed > max) {
+                    input.setError("Enter " + min + "–" + max);
+                    return;
+                }
+                onSave.accept(parsed);
+                dialog.dismiss();
+            });
+        });
+        dialog.show();
+    }
+
+    private static LinearLayout tier1Card(Context ui) {
         LinearLayout card = column(ui);
-        card.setBackground(SettingsUi.cardBackground(ui));
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-        params.bottomMargin = Theme.dp(ui, 8);
-        parent.addView(card, params);
+        card.setBackground(AutomationDesign.tier1Background(ui));
+        int p = AutomationDesign.dp(ui, 12);
+        card.setPadding(p, p, p, p);
         return card;
     }
 
-    private static LinearLayout section(LinearLayout parent, String title) {
-        Context ui = parent.getContext();
-        LinearLayout card = card(parent);
-        LinearLayout header = new LinearLayout(ui);
+    private static LinearLayout.LayoutParams cardMargins(Context ui) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = AutomationDesign.dp(ui, 10);
+        return lp;
+    }
+
+    private static LinearLayout disclosure(Context ui, LinearLayout parent, int iconKind,
+                                           String title, TextView pill, boolean openByDefault) {
+        LinearLayout card = column(ui);
+        card.setBackground(openByDefault
+            ? AutomationDesign.tier2ActiveBackground(ui)
+            : AutomationDesign.tier2Background(ui));
+        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(-1, -2);
+        cardLp.bottomMargin = AutomationDesign.dp(ui, 8);
+        parent.addView(card, cardLp);
+
+        LinearLayout header = row(ui);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(Theme.dp(ui, 14), Theme.dp(ui, 8), Theme.dp(ui, 14), Theme.dp(ui, 8));
-        header.setMinimumHeight(Theme.dp(ui, SettingsUi.rowMinHeight(ui)));
+        header.setPadding(AutomationDesign.dp(ui, 12), AutomationDesign.dp(ui, 10),
+            AutomationDesign.dp(ui, 12), AutomationDesign.dp(ui, 10));
+        header.setMinimumHeight(AutomationDesign.dp(ui, SettingsUi.rowMinHeight(ui)));
         header.setBackground(SettingsUi.pressable(ui));
         header.setFocusable(true);
-        TextView label = SettingsUi.text(ui, title, (int) Theme.TYPE_BODY, Theme.ink());
+
+        AutomationDesign.SectionIcon icon = new AutomationDesign.SectionIcon(ui, iconKind);
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(
+            AutomationDesign.dp(ui, 20), AutomationDesign.dp(ui, 20));
+        iconLp.rightMargin = AutomationDesign.dp(ui, 10);
+        header.addView(icon, iconLp);
+
+        TextView label = SettingsUi.text(ui, title, (int) Theme.TYPE_BODY, AutomationDesign.textPrimary());
         label.setTypeface(Theme.medium());
         label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         header.addView(label, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(-2, -2);
+        pillLp.rightMargin = AutomationDesign.dp(ui, 8);
+        header.addView(pill, pillLp);
+
         SettingsUi.Chevron chevron = new SettingsUi.Chevron(ui);
-        header.addView(chevron, new LinearLayout.LayoutParams(Theme.dp(ui, 16), Theme.dp(ui, 16)));
+        chevron.open = openByDefault;
+        header.addView(chevron, new LinearLayout.LayoutParams(
+            AutomationDesign.dp(ui, 16), AutomationDesign.dp(ui, 16)));
         card.addView(header);
 
         LinearLayout content = column(ui);
         content.setShowDividers(LinearLayout.SHOW_DIVIDER_BEGINNING | LinearLayout.SHOW_DIVIDER_MIDDLE);
         content.setDividerDrawable(SettingsUi.hairline(ui));
-        content.setVisibility(View.GONE);
-        describeSection(header, title, false);
+        content.setVisibility(openByDefault ? View.VISIBLE : View.GONE);
+        describeSection(header, title, openByDefault);
         header.setOnClickListener(view -> {
             boolean open = content.getVisibility() != View.VISIBLE;
             content.setVisibility(open ? View.VISIBLE : View.GONE);
+            card.setBackground(open
+                ? AutomationDesign.tier2ActiveBackground(ui)
+                : AutomationDesign.tier2Background(ui));
             describeSection(header, title, open);
             chevron.open = open;
             chevron.invalidate();
@@ -336,21 +629,60 @@ final class AutomationManagerDialog {
         }
     }
 
+    private static Button styledButton(Context ui, String title, boolean danger) {
+        Button button = new Button(ui);
+        button.setText(title);
+        button.setAllCaps(false);
+        button.setTextSize(14);
+        button.setTypeface(Theme.medium());
+        button.setTextColor(Color.WHITE);
+        button.setStateListAnimator(null);
+        button.setMinHeight(AutomationDesign.dp(ui, 44));
+        button.setBackground(SettingsUi.ripple(AutomationDesign.primaryButtonBackground(ui, danger)));
+        return button;
+    }
+
+    private static CheckBox checkBox(LinearLayout parent, String title) {
+        Context ui = parent.getContext();
+        CheckBox box = new CheckBox(ui);
+        box.setText(title);
+        box.setTextColor(AutomationDesign.textPrimary());
+        box.setMinHeight(AutomationDesign.dp(ui, SettingsUi.rowMinHeight(ui)));
+        box.setPadding(AutomationDesign.dp(ui, 12), AutomationDesign.dp(ui, 6),
+            AutomationDesign.dp(ui, 12), AutomationDesign.dp(ui, 6));
+        SettingsUi.styleTree(ui, box);
+        parent.addView(box);
+        return box;
+    }
+
+    private static LinearLayout column(Context ui) {
+        LinearLayout column = new LinearLayout(ui);
+        column.setOrientation(LinearLayout.VERTICAL);
+        return column;
+    }
+
+    private static LinearLayout row(Context ui) {
+        LinearLayout row = new LinearLayout(ui);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        return row;
+    }
+
     private static Runnable slider(LinearLayout parent, String title, AutomationManagerPreferences.Setting setting,
                                    String unit, Runnable onChange) {
         Context ui = parent.getContext();
-        LinearLayout header = new LinearLayout(ui);
+        LinearLayout header = row(ui);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(Theme.dp(ui, 14), Theme.dp(ui, 8), Theme.dp(ui, 14), 0);
-        TextView label = SettingsUi.text(ui, title, 13, Theme.ink());
+        header.setPadding(AutomationDesign.dp(ui, 12), AutomationDesign.dp(ui, 8),
+            AutomationDesign.dp(ui, 12), 0);
+        TextView label = SettingsUi.text(ui, title, 13, AutomationDesign.textPrimary());
         header.addView(label, new LinearLayout.LayoutParams(0, -2, 1f));
-        TextView readout = SettingsUi.text(ui, "", 13, Theme.accent());
+        TextView readout = SettingsUi.text(ui, "", 13, AutomationDesign.teal());
         readout.setTypeface(Theme.medium());
-        readout.setPadding(Theme.dp(ui, 8), 0, 0, 0);
+        readout.setPadding(AutomationDesign.dp(ui, 8), 0, 0, 0);
         header.addView(readout);
         parent.addView(header);
         SeekBar bar = new SeekBar(ui);
-        SettingsUi.styleTree(ui, bar);
+        AutomationDesign.styleSeekBar(bar);
         bar.setContentDescription(title);
         bar.setMax(setting.max - setting.min);
         parent.addView(bar);
