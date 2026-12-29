@@ -32,6 +32,13 @@ final class AutomationManager {
         resetWalkRoll();
     }
 
+    /** Resume the same visit without clearing its confirmed spin count. */
+    static synchronized void resumeActive() {
+        active = true;
+        paused = false;
+        resetWalkRoll();
+    }
+
     static synchronized void setPaused(boolean value) {
         if (!active) { paused = false; return; }
         paused = value;

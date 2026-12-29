@@ -82,7 +82,7 @@ final class AutoWalkDynamic {
         synchronized (LOCK) {
             if (managed && running && route != 0) Control.engine.stopRoute(route);
             running = true; lureFirst = luredFirst; waiting = false; loop = looping && stopLimit > 0;
-            managed = byManager; finishReason = "";
+            managed = byManager; managedSuspended = false; finishReason = "";
             limit = Math.max(0, stopLimit); done = 0;
             route = 0; arrivedAt = 0; pickedAt = 0; waitingSince = 0;
             generation = Control.engine.routeGeneration();
@@ -108,11 +108,37 @@ final class AutoWalkDynamic {
         }
     }
 
+    private static boolean managedSuspended;
+
+    /** Keep completed stops and the visited set while motion is suspended. */
+    static void suspendManaged() {
+        synchronized (LOCK) {
+            if (!managed || !running) return;
+            if (route != 0) Control.engine.stopRoute(route);
+            route = 0;
+            managedSuspended = true;
+        }
+    }
+
+    static boolean resumeManaged() {
+        synchronized (LOCK) {
+            if (!managed) return false;
+            if (managedSuspended) {
+                generation = Control.engine.routeGeneration();
+                pickedAt = 0;
+                waitingSince = 0;
+                managedSuspended = false;
+            }
+            return true;
+        }
+    }
+
     static void stopManaged() {
         boolean stopped;
         synchronized (LOCK) {
             stopped = managed && running && stopOwnedRoute();
             managed = false;
+            managedSuspended = false;
         }
         if (stopped) Control.saveState();
     }
@@ -168,7 +194,7 @@ final class AutoWalkDynamic {
     /** Called from the motion step on the main thread. */
     static void tick(boolean manual) {
         synchronized (LOCK) {
-            if (!running) return;
+            if (!running || managedSuspended) return;
             if (managed && !AutomationManager.active()) { stopOwnedRoute(); return; }
             if (managed && AutomationManager.paused()) return;
             if (manual || !Control.canEnable() || Control.engine.routeGeneration() != generation) { end("Movement changed"); return; }

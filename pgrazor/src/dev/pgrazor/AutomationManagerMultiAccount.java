@@ -912,7 +912,7 @@ public final class AutomationManagerMultiAccount {
             return;
         }
         if (resumeRun) {
-            String err = Control.startAutomationManagerSingle();
+            String err = Control.resumeAutomationManagerSingle();
             if (err == null) {
                 synchronized (LOCK) {
                     if (running && PHASE_RUNNING.equals(phase)) {

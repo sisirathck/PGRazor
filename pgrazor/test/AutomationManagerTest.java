@@ -141,10 +141,21 @@ public final class AutomationManagerTest {
         check(Control.ownsAutoWalk() && Control.engine.metersPerSecond() == 7 / 3.6,
             "The first POI uses the global walking speed");
         for (int i = 0; i < 20 && Control.engine.walking; i++) Control.engine.step(.25);
+        AutomationManager.spinResult(true);
         tickWithPois(points, 500);
         tickWithPois(points, 1600);
         check(Control.engine.walking && Control.ownsAutoWalk(), "The activity takes the next distinct POI");
+        AutoWalkDynamic.suspendManaged();
+        AutomationManager.setActive(false);
+        Control.engine.pause();
+        Control.engine.enabled = true;
+        check(Control.resumeAutomationManagerSingle() == null, "Resume the same managed visit");
+        check(AutomationManager.spunStops() == 1 && AutoWalkDynamic.done() == 1,
+            "Resume preserves confirmed spins and completed walking stops");
+        tickWithPois(points, 1600);
+        check(Control.engine.walking && Control.ownsAutoWalk(), "Resume replans the unfinished leg");
         for (int i = 0; i < 20 && Control.engine.walking; i++) Control.engine.step(.25);
+        AutomationManager.spinResult(true);
         tickWithPois(points, 500);
         check(AutoWalkDynamic.managedStatus().equals("Finished · 2/2 POIs")
             && Math.abs(Control.engine.longitude - 20.00012) < 1e-9 && Control.vgpAllowed(),

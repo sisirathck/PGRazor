@@ -338,14 +338,21 @@ public final class Control {
         return startAutomationManagerSingle();
     }
     static String startAutomationManagerSingle(){
+        return startAutomationManagerSingle(false);
+    }
+    static String resumeAutomationManagerSingle(){
+        return startAutomationManagerSingle(true);
+    }
+    private static String startAutomationManagerSingle(boolean resume){
         if(!automationReady()||!vgpReady)return "Wait for the game and Autopilot support to be ready.";
         boolean walk = AutomationManager.get(AutomationManagerPreferences.Setting.AUTO_WALK)!=0;
         if(walk&&!desiredEnabled)return NEEDS_SPOOFING;
         if(walk&&!motionAllowed())return "Wait for the location adapter to be ready.";
         vgp.setEnabled(false);
-        AutomationManager.setActive(true);
-        if(walk)AutoWalkDynamic.startManaged(AutomationManager.get(AutomationManagerPreferences.Setting.AUTO_WALK_POIS));
-        else AutoWalkDynamic.stopManaged();
+        if(resume) AutomationManager.resumeActive();
+        else AutomationManager.setActive(true);
+        if(walk && !(resume && AutoWalkDynamic.resumeManaged()))AutoWalkDynamic.startManaged(AutomationManager.get(AutomationManagerPreferences.Setting.AUTO_WALK_POIS));
+        else if(!walk) AutoWalkDynamic.stopManaged();
         return null;
     }
     static void stopAutomationManager(){
@@ -1501,7 +1508,7 @@ public final class Control {
         }
     }
     public static void checkLease() {
-        if(!connected() && !leaseExpired) { leaseExpired=true; AutomationManager.setActive(false); cameraSampleRequest.set(false); invalidateQuickBallOutcome(); invalidateCameraHeading("Connection lost"); engine.pause(); saveState(); connection="Adapter heartbeat late - suspended"; event("heartbeat-expired","Runtime suspended; saved enabled preference unchanged"); }
+        if(!connected() && !leaseExpired) { leaseExpired=true; AutoWalkDynamic.suspendManaged(); AutomationManager.setActive(false); cameraSampleRequest.set(false); invalidateQuickBallOutcome(); invalidateCameraHeading("Connection lost"); engine.pause(); saveState(); connection="Adapter heartbeat late - suspended"; event("heartbeat-expired","Runtime suspended; saved enabled preference unchanged"); }
     }
     public static boolean connected() { return !instrumented || android.os.SystemClock.elapsedRealtime() <= leaseDeadline; }
     /** Shared host gate: foreground, with a ready backend whose connection lease is still live. */
@@ -1588,6 +1595,7 @@ public final class Control {
         catch (RuntimeException error) { suspendForBackground(); event("panel-error", error.toString()); }
     }
     public static void disconnect() {
+        AutoWalkDynamic.suspendManaged();
         AutomationManager.setActive(false);
         engine.pause(); backendReady = false;
         setQuickSummaryReady(false,"Catch summary support disconnected");
@@ -1677,7 +1685,8 @@ public final class Control {
         GiftBatchSettings.reset();Friends.reset();Trade.reset();AccountSwitcher.reset();
         EzDailies.reset();
         foreground = false; autoWalkPlanning=false;mapPoiOpen=false;mapPoiLeaseAt=0;mapPoiSnapshot="";mapPoiAt=0; mapTapEpoch++; invalidateQuickBallOutcome(); cameraSampleRequest.set(false); invalidateCameraHeading("App backgrounded");
-        // Losing the foreground switches VGP off, clears any target, and never auto-resumes.
+        // Preserve managed progress for a transient multi-account resume.
+        AutoWalkDynamic.suspendManaged();
         AutomationManager.setActive(false);
         vgp.suspend();
         engine.pause(); saveState();
