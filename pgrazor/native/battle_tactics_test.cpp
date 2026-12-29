@@ -169,6 +169,10 @@ int main() {
         const Move ember = move(FIRE, 10, 10, 1.0, false), blast = move(FIRE, 140, 100);
         check(choose_dodge(mine, boss, ember, false).dodge == 0, "no dodge for a fast attack");
         check(choose_dodge(mine, boss, blast, true).dodge == 1, "dodge a big charged attack");
+        Side down = mine; down.hp = 0; down.max_hp = 150;
+        check(choose_dodge(down, boss, Move{}, false).dodge == 0, "no fallback dodge after fainting");
+        down.max_hp = 0;
+        check(choose_dodge(down, boss, Move{}, false).dodge == -1, "unavailable HP remains unknown");
         Side tank = side(WATER, 0, 5000, 200, 400);
         const Move tiny = move(FIRE, 20, 33);
         check(choose_dodge(tank, boss, tiny, true).dodge == 0, "no dodge for a small charged hit");

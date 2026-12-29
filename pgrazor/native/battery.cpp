@@ -1,3 +1,6 @@
+#include "renderer_holds.h"
+#include "aod_spawn_recovery.h"
+#include "menu_visibility.h"
 #include "battery.h"
 #include "combat_host.h"
 #include "dailies.h"
@@ -31,6 +34,8 @@ std::string hook_note;
 constexpr uint64_t kApplyEveryMs=2000;
 constexpr float kRenderScale=0.5f,kLodBias=0.5f;
 constexpr int kFrameRate=20,kUltraFrameRate=5;
+pgr_aod::SpawnRecovery recovery;
+bool recovering=false;
 int ultra_limit=0;  // the current Ultra-Low limit, or zero outside that mode
 // While PGRazor's black screen covers the game nothing it draws is seen, so it draws at a quarter of the
 // resolution. The frame rate is left to the user's settings: the black screen is for an unattended Shundo
@@ -71,6 +76,7 @@ Config configured(){
 // A 200 ms Unity frame can miss the native battle loop's 150 ms fast-attack cadence.
 // Use normal AOD pacing when the observers report combat or cannot establish its state.
 int ultra_frame_limit(){
+ if(recovering)return kFrameRate;
  if(pgr_dailies_training_battle())return kFrameRate;
  const auto *combat=static_cast<const PgrCombatHostApi*>(pgrazor_combat_host_api(1));
  PgrCombatHostSample sample{};
@@ -306,7 +312,7 @@ void plants(bool on,bool masked,bool ultra,uint64_t now){
   return;
  }
  void *dec=nullptr;
- {Root all=find_all(decorator_class);if(length(all.get()))dec=element(all.get(),0);
+ {Root all=find_all(decorator_class,ultra);if(length(all.get()))dec=element(all.get(),0);
   if(!dec){drop_encounter();return;}
   if(!encounter||target(encounter)!=dec){
    drop_encounter();prune();encounter=fn<uintptr_t(*)(void*,int)>(boot.runtime.gchandle_new)(dec,0);require(encounter,"GC root");
@@ -389,6 +395,14 @@ void pgr_battery_tick(uint64_t tid,const PgrSharedMetadataOutput *){
   }
   next_apply=now+kApplyEveryMs;
   Config c=configured();
+  const bool refresh=recovery.update(now,c.ultra,world_masks.held(),
+      c.ultra&&pgr_menu_map_clear_ms()>=350,pgr_aod::scans.stalled.load());
+  if(refresh!=recovering){
+   recovering=refresh;
+   event(refresh?"Ultra-Low AOD: restoring map for empty or hidden catch scans"
+                :"Ultra-Low AOD: map recovery ended");
+  }
+  if(refresh)c.world=false;
   if(!(c.res||c.fps||c.quality||c.dark||c.world)&&!held()&&!map_held()&&hidden.empty()&&!encounter){
    ultra_limit=0;
    return;
@@ -402,6 +416,7 @@ void pgr_battery_tick(uint64_t tid,const PgrSharedMetadataOutput *){
  catch(...){faulted=true;skip.store(false);event("Battery usage stopped after an unexpected error");}
 }
 void pgr_battery_stop(uint64_t tid){
+ recovering=false;recovery={};
  skip.store(false);
  if(!initialized||faulted||tid!=owner||tid!=uint64_t(gettid()))return;
  ultra_limit=0;

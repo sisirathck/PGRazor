@@ -153,6 +153,7 @@ struct DodgeChoice { int dodge = -1; const char *why = ""; };
 constexpr double kDodgeShare = 0.15;  // of the attacker's current HP
 inline DodgeChoice choose_dodge(const Side &me, const Side &foe, const Move &incoming, bool charged) {
     DodgeChoice out;
+    if (me.hp == 0 && me.max_hp > 0) return {0, "already fainted"};
     if (!incoming.known) return out;
     if (!charged) { out.dodge = 0; out.why = "fast attack"; return out; }
     const double hit = damage(incoming, foe, me);

@@ -593,6 +593,9 @@ int main(int argc,char **argv) {
   bad = c; bad.reserved0 = 1;
   if (g_api->install(&bad) != PGR_BATTLE_ERR_BAD_CONFIG) { std::puts("FAIL reserved"); return 3; }
 
+  if (pgr_after_dodge(1000+PGR_BATTLE_CHARGED_MS,1050)!=1600 ||
+      pgr_after_dodge(1000+PGR_BATTLE_MAX_MS,1050)!=1700 ||
+      pgr_after_dodge(1000+PGR_BATTLE_QUICK_MS,1100)!=1600) return 3;
   const int cases = 42;
   for (int i = 0; i < cases; ++i) {
     pid_t pid = fork();

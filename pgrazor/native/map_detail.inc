@@ -56,33 +56,19 @@ std::string lower_name(void *object){
 }
 bool begins(const std::string &s,const char *p){return s.compare(0,std::strlen(p),p)==0;}
 // The renderers one option has switched off.
-struct Hidden {
- std::unordered_map<void*,std::pair<uintptr_t,uint32_t>> off;uint32_t pass=0;
- void begin(){++pass;}
+struct Hidden:RendererHolds {
  void hide(void *r){
-  auto it=off.find(r);
-  if(it==off.end()){const uintptr_t h=fn<uintptr_t(*)(void*,int)>(boot.runtime.gchandle_new)(r,0);require(h,"GC root");it=off.emplace(r,std::make_pair(h,pass)).first;}
-  it->second.second=pass;set_bool(r_set_enabled,false,r);
+  RendererHolds::hide(r,[](void *o){return get_bool(r_get_enabled,o);},
+   [](void *o){auto h=fn<uintptr_t(*)(void*,int)>(boot.runtime.gchandle_new)(o,0);require(h,"GC root");return h;},
+   [](void *o){set_bool(r_set_enabled,false,o);});
  }
- // Lets go of what this pass did not ask for again, switching it back on when it still exists.
- int end(){
-  int shown=0;
-  for(auto it=off.begin();it!=off.end();){
-   if(it->second.second==pass){++it;continue;}
-   void *r=target(it->second.first);
-   if(alive(r)){set_bool(r_set_enabled,true,r);++shown;}
-   fn<void(*)(uintptr_t)>(boot.runtime.gchandle_free)(it->second.first);it=off.erase(it);
-  }
-  return shown;
+ int end(bool dead_only=false){
+  return sweep(dead_only,[](uintptr_t h){void *o=target(h);return alive(o)?o:nullptr;},
+   [](void *r){set_bool(r_set_enabled,true,r);},
+   [](uintptr_t h){fn<void(*)(uintptr_t)>(boot.runtime.gchandle_free)(h);});
  }
  int clear(){begin();return end();}
- void prune(){
-  for(auto it=off.begin();it!=off.end();){
-   if(alive(target(it->second.first))){++it;continue;}
-   fn<void(*)(uintptr_t)>(boot.runtime.gchandle_free)(it->second.first);
-   it=off.erase(it);
-  }
- }
+ void prune(){end(true);}
 };
 Hidden tiles_hidden,disc_hidden,effects_hidden;
 // Whether a renderer is building or ground, or an effect to keep, read once per object (by name).
@@ -91,9 +77,10 @@ std::unordered_map<void*,uint8_t> tile_kind,effect_kind;uint64_t kinds_at=0,effe
 // not looked up by path: discover() finds them from a renderer that sits under them.
 struct Anchor {
  uintptr_t h=0;
+ void reset(){if(h)fn<void(*)(uintptr_t)>(boot.runtime.gchandle_free)(h);h=0;}
  void *get(){
   void *o=h?target(h):nullptr;if(o&&alive(o))return o;
-  if(h){fn<void(*)(uintptr_t)>(boot.runtime.gchandle_free)(h);h=0;}
+  reset();
   return nullptr;
  }
  void set(void *game_object){h=fn<uintptr_t(*)(void*,int)>(boot.runtime.gchandle_new)(game_object,0);}
@@ -143,14 +130,14 @@ bool keep_effect(void *renderer){
  return false;
 }
 WorldMasks world_masks;int unrestored=0;  // cameras whose mask could not be put back in the last pass
-bool map_held(){return !tiles_hidden.off.empty()||!disc_hidden.off.empty()||!effects_hidden.off.empty()||world_masks.held();}
+bool map_held(){return world_anchor.h||disc_anchor.h||!tiles_hidden.off.empty()||!disc_hidden.off.empty()||!effects_hidden.off.empty()||world_masks.held();}
 void *main_camera(void *cameras){
  const uintptr_t n=length(cameras);
  for(uintptr_t i=0;i<n;++i){void *c=element(cameras,i);if(c&&lower_name(c)=="main camera")return c;}
  return nullptr;
 }
 // Only Hide the 3D world changes the camera. A shorter far plane cuts through the ground disc.
-bool update_world_camera(const MapConfig &c,bool &masked){
+bool update_world_camera(const MapConfig &c,bool &masked,bool &hidden_main){
  auto free_root=[](uintptr_t h){fn<void(*)(uintptr_t)>(boot.runtime.gchandle_free)(h);};
  if(c.world){
   world_masks.prune([&](uintptr_t h){if(alive(target(h)))return false;free_root(h);return true;});
@@ -161,6 +148,7 @@ bool update_world_camera(const MapConfig &c,bool &masked){
   const bool changed=world_masks.hide(main,get_int(cam_mask_get,main),
    [](void *p){const uintptr_t h=fn<uintptr_t(*)(void*,int)>(boot.runtime.gchandle_new)(p,0);require(h,"GC root");return h;},
    [&](int v){set_int(cam_mask_set,v,main);});
+  if(c.ultra&&world_masks.cameras.count(main)&&length(cameras.get()))hidden_main=get_int(cam_mask_get,main)==0;
   if(c.ultra)masked=world_masks.scene_masked(main,length(cameras.get()),[&](uintptr_t i,int &mask){
    void *camera=element(cameras.get(),i);
    if(!alive(camera))return false;
@@ -186,10 +174,11 @@ int update_map_renderers(const MapConfig &c,uint64_t now){
    Root arr=renderers_under(world);const uintptr_t n=length(arr.get());
    for(uintptr_t i=0;i<n;++i){
     void *r=element(arr.get(),i);if(!r)continue;
+    if(c.buildings&&c.ground){tiles_hidden.hide(r);continue;}
     auto it=tile_kind.find(r);if(it==tile_kind.end())it=tile_kind.emplace(r,begins(lower_name(r),"building")?1:2).first;
     if(it->second==1?c.buildings:c.ground)tiles_hidden.hide(r);
    }
-  }else for(auto &e:tiles_hidden.off)e.second.second=tiles_hidden.pass;  // not found this pass: keep what is held
+  }else for(auto &e:tiles_hidden.off)e.second.seen=tiles_hidden.pass;  // not found this pass: keep what is held
  }
  shown+=tiles_hidden.end();
  // The ground disc's surroundings.
@@ -205,7 +194,7 @@ int update_map_renderers(const MapConfig &c,uint64_t now){
     Root go(invoke(comp_object,child.get()));Root arr=renderers_under(go.get());const uintptr_t m=length(arr.get());
     for(uintptr_t j=0;j<m;++j)if(void *r=element(arr.get(),j))disc_hidden.hide(r);
    }
-  }else for(auto &e:disc_hidden.off)e.second.second=disc_hidden.pass;
+  }else for(auto &e:disc_hidden.off)e.second.seen=disc_hidden.pass;
  }
  shown+=disc_hidden.end();
  // Particle effects: found by a search of the whole scene, so less often.
@@ -218,8 +207,8 @@ int update_map_renderers(const MapConfig &c,uint64_t now){
     auto it=effect_kind.find(r);if(it==effect_kind.end())it=effect_kind.emplace(r,keep_effect(r)?1:2).first;
     if(it->second==2)effects_hidden.hide(r);
    }
-   // Ones not found this time are inactive or gone; they stay held until the option goes off.
-   for(auto &e:effects_hidden.off)e.second.second=effects_hidden.pass;
+   // The active-object search is complete. Restore pooled effects before releasing them.
+   shown+=effects_hidden.end();
   }
  }else{effects_at=0;shown+=effects_hidden.clear();}
  return shown;
@@ -228,14 +217,20 @@ int update_map_renderers(const MapConfig &c,uint64_t now){
 // One pass. Check the current camera before spending time on renderer discovery.
 std::string map_detail(const MapConfig &c,uint64_t now,bool &masked){
  if(!c.any()&&!map_held())return {};
+ if(!c.buildings&&!c.ground&&!c.sky&&!c.effects){
+  world_anchor.reset();disc_anchor.reset();discover_at=effects_at=0;
+  tile_kind.clear();effect_kind.clear();
+ }
  if(!map_bound)bind_map();
  const int off_before=int(tiles_hidden.off.size()+disc_hidden.off.size()+effects_hidden.off.size());
- bool camera_changed=false;
+ static RendererScanClock scans;
+ bool camera_changed=false,hidden_main=false;
  static bool camera_failed=false;
  try{
-  camera_changed=update_world_camera(c,masked);
+  camera_changed=update_world_camera(c,masked,hidden_main);
   camera_failed=false;
  }catch(const Failure &f){
+  hidden_main=false;
   if(!c.ultra)throw;
   if(!camera_failed)event(std::string("Ultra-Low AOD camera check failed, keeping renderer scans: ")+f.where);
   camera_failed=true;
@@ -251,7 +246,8 @@ std::string map_detail(const MapConfig &c,uint64_t now,bool &masked){
  if(masked){
   // Resume both scans promptly when a camera with visible layers comes back.
   discover_at=effects_at=0;
- }else shown=update_map_renderers(c,now);
+ }
+ if(scans.due(now,hidden_main,masked))shown=update_map_renderers(c,now);
  const int off_now=int(tiles_hidden.off.size()+disc_hidden.off.size()+effects_hidden.off.size());
  if(off_now==off_before&&!shown&&!camera_changed)return {};
  char text[160];

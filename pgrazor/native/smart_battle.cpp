@@ -977,16 +977,20 @@ int pgr_smart_battle_pick_charge(void *const *displays,const bool *ready,int cou
    options[i].ready=ready[i];
   }
   const pgr_tactics::Choice c=pgr_tactics::choose_charge(pgr_tactics::Battle(battle),options,count,me.side,foe.side);
+  const int chosen=c.index>=0?ids[c.index]:c.index;
+  // Avoid building both side summaries and recomputing damage for suppressed logs.
+  if(tactic_lines>=400)return c.index;
+  const std::string key="c|"+std::to_string(chosen)+"|"+c.why+"|"+std::to_string(foe.dex)+"|"+std::to_string(me.dex)+"|"+std::to_string(foe.side.hp)+"|"+std::to_string(me.side.energy);
+  if(key==last_tactic)return c.index;
   std::string moves;
   for(int i=0;i<count;++i){
    char b[96];std::snprintf(b,sizeof(b),"%s{\"move\":%d,\"ready\":%s,\"damage\":%.0f,\"energy\":%.0f}",i?",":"",ids[i],options[i].ready?"true":"false",
                             pgr_tactics::damage(options[i].move,me.side,foe.side),options[i].move.energy);
    moves+=b;
   }
-  const int chosen=c.index>=0?ids[c.index]:c.index;
   // Every distinct press situation (foe HP included), so each charged attack shows in a report.
   char fastd[48];std::snprintf(fastd,sizeof(fastd),",\"fastDamage\":%.0f",pgr_tactics::damage(me.side.fast,me.side,foe.side));
-  log_tactic("c|"+std::to_string(chosen)+"|"+c.why+"|"+std::to_string(foe.dex)+"|"+std::to_string(me.dex)+"|"+std::to_string(foe.side.hp)+"|"+std::to_string(me.side.energy),
+  log_tactic(key,
              std::string("{\"phase\":\"charge\",\"battle\":\"")+battle_name(battle)+"\",\"use\":"+std::to_string(chosen)+",\"why\":\""+c.why+
              "\",\"me\":"+side_json(me)+",\"foe\":"+side_json(foe)+",\"moves\":["+moves+"]"+fastd+"}");
   return c.index;
@@ -1017,7 +1021,8 @@ int pgr_smart_battle_dodge(void *const *displays,int count,int battle){
  if(!gate()||fill_only.load(std::memory_order_acquire)||!pgr_tactics::valid_battle(battle)||!pgr_tactics::tactics_for(pgr_tactics::Battle(battle)).dodges||!tables_ready()||!pf.k||!displays||count<=0||count>8)return -1;
  try{
   SideInfo me,foe;const char *why=nullptr;if(!battle_sides(displays,count,me,foe,why)){log_unknown("dodge",why);return -1;}
-  if(me.side.hp<=0)return -1;  // already fainted: nothing to dodge
+  // A negative verdict would trigger the default dodge even after fainting.
+  if(me.side.hp<=0)return pgr_tactics::choose_dodge(me.side,foe.side,Move{},false).dodge;
   int id=incoming_charged_id(foe);const bool guessed=!id;if(guessed)id=strongest_charged_id(foe,me);
   if(!id){log_unknown("dodge",("incoming move; foe moves: "+moves_note).c_str());return -1;}
   const Move incoming=move_of(id);

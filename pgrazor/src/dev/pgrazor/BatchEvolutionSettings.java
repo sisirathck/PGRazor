@@ -23,7 +23,7 @@ public final class BatchEvolutionSettings {
 
     private static final Object LOCK=new Object();
     private static final int BOOSTED_RUN=3;
-    private static final String BOOSTED_TAG="buddy";
+    private static final String BOOSTED_TAG="evolve";
     private static long nextToken=System.currentTimeMillis()>0?System.currentTimeMillis():1;
     private static long token;
     private static int mode;
@@ -167,7 +167,7 @@ public final class BatchEvolutionSettings {
         Button preview=new Button(ui);preview.setAllCaps(false);preview.setText("Preview batch");body.addView(preview);
         Button start=new Button(ui);start.setAllCaps(false);start.setText("Start batch");body.addView(start);
         Button boosted=new Button(ui);boosted.setAllCaps(false);
-        boosted.setText("Auto-evolve #buddy with both boosts");body.addView(boosted);
+        boosted.setText("Auto-evolve #"+BOOSTED_TAG+" with both boosts");body.addView(boosted);
         Button stop=new Button(ui);stop.setAllCaps(false);stop.setText("Stop (current evolution may finish)");body.addView(stop);
         ScrollView scroll=new ScrollView(ui);scroll.addView(body);
         AlertDialog dialog=Theme.builder(ui).setTitle("Batch evolution").setView(scroll)
@@ -232,9 +232,9 @@ public final class BatchEvolutionSettings {
             confirm.setOnShowListener(d->Theme.chrome(confirm));confirm.show();
         });
         boosted.setOnClickListener(v->{
-            AlertDialog confirm=Theme.builder(Theme.wrap(activity)).setTitle("Arm automatic #buddy evolution?")
-                .setMessage("Run one Mass Evolve batch in this game session when Lucky Egg and Star Piece are both active. Eligible #buddy Pokemon will evolve once using available candy and evolution items."
-                    +(remove.isChecked()?" The #buddy tag will be removed after each confirmed evolution.":""))
+            AlertDialog confirm=Theme.builder(Theme.wrap(activity)).setTitle("Arm automatic #"+BOOSTED_TAG+" evolution?")
+                .setMessage("Run one Mass Evolve batch in this game session when Lucky Egg and Star Piece are both active. Eligible #"+BOOSTED_TAG+" Pokemon will evolve once using available candy and evolution items."
+                    +(remove.isChecked()?" The #"+BOOSTED_TAG+" tag will be removed after each confirmed evolution.":""))
                 .setNegativeButton("Cancel",null).setPositiveButton("Arm batch",(d,which)->{
                     synchronized(LOCK) {
                         if(editingLocked())return;

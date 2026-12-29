@@ -240,7 +240,8 @@ int main() {
   assert(status==reason);
   assert(inspected.size()==1&&inspected.at("gym-fixture")==10000+kNoMatchMs);
   assert(next_scan==11500&&history.gyms.empty());
-  assert(deploy_note.fort=="gym-fixture"&&deploy_note.outcome==-2);
+  const int expected=std::string(reason)=="Defender tag not found"?kGymMissingDefenderTag:-2;
+  assert(deploy_note.fort=="gym-fixture"&&deploy_note.outcome==expected);
  };
  check_miss(false,false,{},"Defender tag not found");
  check_miss(true,false,{},"No eligible defender in storage for this gym");

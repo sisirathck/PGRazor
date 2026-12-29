@@ -985,7 +985,16 @@ void step_prep(int64_t now){
  enter(Stage::Battle,now);session.last_tap=now;
 }
 // A gym gets kGymTimeMs of battling from the first round (wins and lost rounds alike).
-bool gym_time_up(int64_t now){return session.gym_ms&&now-session.gym_ms>kGymTimeMs;}
+bool leave_expired_gym(int64_t now){
+ if(!session.gym_ms||now-session.gym_ms<kGymTimeMs)return false;
+ switch(session.stage){
+  case Stage::Heal:case Stage::Open:case Stage::Approach:case Stage::Prep:case Stage::Battle:break;
+  default:return false; // Never restart cleanup or interrupt a successful deployment.
+ }
+ skip(session.target.fort_id,now+kSlowGymSkipMs);
+ begin_leave(now,Why::Failed,"Gym battle reached 15 minutes; trying another");
+ return true;
+}
 void record_completed_rounds(int count){
  session.completed_rounds+=count;
  session.activity_completed_rounds+=count;
@@ -1019,7 +1028,6 @@ void step_battle(const Permission &p,int64_t now){
    session.rounds=rounds;status("battle",rounds>0?"Battling the gym ("+std::to_string(rounds)+(rounds==1?" round won)":" rounds won)"):"Battling the gym");
   }
  }
- if(gym_time_up(now)){skip(session.target.fort_id,now+kSlowGymSkipMs);begin_leave(now,Why::Failed,"Gym not falling; trying another");return;}
 
  // A modal or error obscuring the fight is not progress. A visible prep/approach/continue
  // screen only counts if we can handle it ourselves; otherwise repeat owns that transition.
@@ -1217,6 +1225,10 @@ void step_deploy(const Permission &p,int64_t now){
  // The slotter may have inspected a different nearby gym during this window.
  if(note.outcome!=0&&note.fort==session.target.fort_id&&int64_t(note.at)>=session.deploy_from){
   const std::string &id=session.target.fort_id;
+  if(note.outcome==kGymMissingDefenderTag){
+   finish("error","Defender tag not found and no eligible fallback; stopping Auto Gym");
+   return;
+  }
   if(note.outcome==-2){
    // A species already defending here may still be a valid choice at the next gym.
    skip(id,now+pgr_gym::kNoMatchMs);
@@ -1272,6 +1284,7 @@ void step_deploy(const Permission &p,int64_t now){
 
 void step(const Permission &p,int64_t now){
  if(now-session.last_step<kStepMs)return;session.last_step=now;
+ if(leave_expired_gym(now))return;
  switch(session.stage){
   case Stage::Scan:step_scan(p,now);break;
   case Stage::Travel:step_travel(p,now);break;

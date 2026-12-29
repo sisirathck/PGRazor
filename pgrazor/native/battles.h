@@ -63,10 +63,16 @@ enum PgrBattleFeatureInfo {
   PGR_BATTLE_MAX_MS       = 700,  // Max attack cadence
   PGR_BATTLE_DODGE_CUE_MS = 450,  // dodge window after a warning cue
   PGR_BATTLE_DODGE_NEXT_MS = 700, // minimum gap before the next dodge cue is honoured
-  PGR_BATTLE_DODGE_GAP_MS = 500,  // post-dodge action gap (r.next = now + 500)
+  PGR_BATTLE_DODGE_GAP_MS = 500,  // minimum post-dodge action gap
   PGR_BATTLE_SWAP_GRACE_MS = 600, // manual-switch open/close grace
   PGR_BATTLE_QUICK_LOG_MS = 5000  // quick-action telemetry de-dupe window
 };
+
+// A warning can interrupt an attack, but must never shorten its recovery.
+static inline uint64_t pgr_after_dodge(uint64_t next,uint64_t now) {
+  const uint64_t gap=now+PGR_BATTLE_DODGE_GAP_MS;
+  return next>gap?next:gap;
+}
 
 // Battle modes (exact source: 0 raid, 1 gym, 2 Dynamax/Max).
 enum PgrBattleMode { PGR_BATTLE_MODE_RAID = 0, PGR_BATTLE_MODE_GYM = 1, PGR_BATTLE_MODE_MAX = 2 };

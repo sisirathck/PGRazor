@@ -42,7 +42,7 @@ int main() {
     check(!accepts("1|9223372036854775808|2|Evolve"),"token overflow");
     check(!accepts("1|0|1|Evolve"),"active token zero");
     check(!accepts("3|1|1|Evolve")&&!accepts("1|1|3|Evolve"),"version and mode");
-    check(accepts("2|42|3|0|buddy")&&!accepts("2|0|3|0|buddy"),"boosted run requires a token");
+    check(accepts("2|42|3|0|evolve")&&!accepts("2|0|3|0|evolve"),"boosted run requires a token");
     check(!accepts("1|-1|1|Evolve")&&!accepts("1|+1|1|Evolve"),"unsigned token only");
     check(!accepts("1|1|1|")&&!accepts("1|1|1|Bad|Tag"),"empty or delimited tag");
     check(!accepts(std::string("1|1|1|Bad\nTag")),"control character");

@@ -1,3 +1,5 @@
+#include <unordered_set>
+#include "aod_spawn_recovery.h"
 #include "fled_record.h"
 #include "vgp_controller.h"
 #include "pulse_perf.h"
@@ -186,10 +188,13 @@ int32_t smartEscapeStatus=-1, fleeStatus=-1;
 // Stable FIFO discovery order, without retaining managed objects between scans.
 std::map<std::string,uint64_t> smartArrival;
 uint64_t smartArrivalSerial=0;
-// Aggregate counters only: no encounter IDs or coordinates, at most one line/30s.
+// Keep bounded fingerprints for one reporting interval. Never emit IDs or coordinates.
 struct DiscoveryTrace {
   uint64_t next=0, scans=0, loaded=0, rejected=0, stale=0, recent=0, issued=0, species=0;
   uint64_t hiddenScans=0;
+  int minRadius=51,maxRadius=-1,baseRadius=-1;
+  bool randomized=false;
+  std::unordered_set<size_t> eligible;
   uint64_t reasons[6]{};
 } discoveryTrace;
 void discoveryEvent(uint64_t now) {
@@ -197,10 +202,11 @@ void discoveryEvent(uint64_t now) {
   if(now<d.next)return;
   const auto *t=static_cast<const PgrRuntimeTransportApi*>(pgrazor_runtime_transport_api(1));
   char detail[512];int n=snprintf(detail,sizeof(detail),
-    "scans=%llu hiddenScans=%llu enumerated=%llu rejected=%llu stale=%llu recent=%llu issued=%llu notListed=%llu invalid=%llu manual=%llu hidden=%llu range=%llu",
+    "scans=%llu hiddenScans=%llu enumerated=%llu rejected=%llu stale=%llu recent=%llu issued=%llu notListed=%llu invalid=%llu manual=%llu hidden=%llu range=%llu distinctEligible=%zu baseM=%d minM=%d maxM=%d randomized=%d",
     (unsigned long long)d.scans,(unsigned long long)d.hiddenScans,(unsigned long long)d.loaded,
     (unsigned long long)d.rejected,(unsigned long long)d.stale,(unsigned long long)d.recent,(unsigned long long)d.issued,(unsigned long long)d.species,
-    (unsigned long long)d.reasons[1],(unsigned long long)d.reasons[2],(unsigned long long)d.reasons[3],(unsigned long long)d.reasons[4]);
+    (unsigned long long)d.reasons[1],(unsigned long long)d.reasons[2],(unsigned long long)d.reasons[3],(unsigned long long)d.reasons[4],
+    d.eligible.size(),d.baseRadius,d.minRadius==51?-1:d.minRadius,d.maxRadius,int(d.randomized));
   const char name[]="vgp-discovery";
   PgrRuntimeTransportString text[]={{name,sizeof(name)-1},{detail,uint32_t(n)}};
   if(t)t->emit(19,nullptr,0,text,2);
@@ -515,6 +521,8 @@ bool spinSweepPlausible(double lat, double lon) {
 
 void freeAllRoots(PgrVgpControllerOut *o) {
   smartArrival.clear();
+  discoveryTrace={};
+  pgr_aod::scans.observe(0,false,0,0);
   spinSweepDrop();
   dropAllCatch(o);
   dropSpin(o);
@@ -1228,6 +1236,11 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
     if(smart){
       std::vector<std::tuple<bool,uint64_t,uint32_t>> ordered;
       std::map<std::string,uint64_t> current;
+      uint32_t hiddenCount=0,distantOrRecent=0;
+      discoveryTrace.baseRadius=baseCatchRadiusM;
+      discoveryTrace.randomized=rollCatch;
+      discoveryTrace.minRadius=std::min(discoveryTrace.minRadius,int(catchRadiusM));
+      discoveryTrace.maxRadius=std::max(discoveryTrace.maxRadius,int(catchRadiusM));
       // Bound bookkeeping and work per scan. Later candidates enter as earlier ones finish.
       for(uint32_t i=0;i<en.count&&i<2048;++i){
         uintptr_t h=0;int rc=DSC->at(rootGet(arrHandle),i,owner,remaining(in->lease_ms),&h);
@@ -1244,6 +1257,8 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
         if(r.fort_handle){uint64_t f=r.fort_handle;rootCount.fetch_add(1);rootFree(f);}
         if(rc<0){cleanup();pauseError(o,rc);return false;}
         if(rc!=PGR_VC_ELIGIBLE||r.key_len>=PGR_VC_KEY_CAPACITY){
+          if(r.reason==PGR_VC_REASON_HIDDEN)++hiddenCount;
+          if(r.reason==PGR_VC_REASON_OUT_OF_RANGE)++distantOrRecent;
           ++discoveryTrace.rejected;
           if(r.reason<6)++discoveryTrace.reasons[r.reason];
           if(catchRadiusM>=0&&r.reason==PGR_VC_REASON_OUT_OF_RANGE)outRange++;
@@ -1257,9 +1272,12 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
         // It keeps its arrival order for when it becomes eligible again.
         const int was=POL->seen(owner,r.key,r.key_len);
         if(was<0){cleanup();pauseError(o,was);return false;}
-        if(was==PGR_VP_YES){++discoveryTrace.recent;recent++;continue;}
+        if(was==PGR_VP_YES){++distantOrRecent;++discoveryTrace.recent;recent++;continue;}
+        if(discoveryTrace.eligible.size()<4096)
+          discoveryTrace.eligible.insert(std::hash<std::string>{}(key));
         ordered.emplace_back(!preferred,arrival,i);
       }
+      pgr_aod::scans.observe(now,hidden,en.count,hiddenCount,distantOrRecent);
       smartArrival.swap(current);std::sort(ordered.begin(),ordered.end());
       for(const auto &entry:ordered)indices.push_back(std::get<2>(entry));
     }else if(!drain){for(uint32_t i=0;i<en.count;++i)indices.push_back(i);}

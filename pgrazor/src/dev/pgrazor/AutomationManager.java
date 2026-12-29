@@ -110,6 +110,7 @@ public final class AutomationManager {
     private static final long TARGET_FIRST_WAIT_MS = 5 * 60_000L;
     private static final long TARGET_RETRY_WAIT_MS = 2 * 60_000L + 30_000L;
     private static final long RAID_EMPTY_WAIT_MS = 60_000L;
+    private static final long MAX_IDLE_WAIT_MS = 60_000L;
     static final long DEFER_MIN_WAIT_MS = 60_000L;
     private static int pendingRetryIndex = -1, deferredFromCursor = -1, resumeAfterRetryCursor = -1;
     private static long deferredAtElapsed;
@@ -222,6 +223,8 @@ public final class AutomationManager {
         if (managedPlayDeadline != 0L) managedPlayDeadline += elapsed;
         if(activityDeadline!=0)activityDeadline+=elapsed;
         if(gymReadDeadline!=0)gymReadDeadline+=elapsed;
+        if (idleTargetSince != 0) idleTargetSince += elapsed;
+        if (raidEmptySince != 0) raidEmptySince += elapsed;
         if(consumableDeadline!=0 && requestedConsumable<0)consumableDeadline+=elapsed;
         if(routeStartDeadline!=0){
             routeStartDeadline+=elapsed;
@@ -850,6 +853,7 @@ public final class AutomationManager {
                 }
                 return null;
             case MAX:
+                if (status.startsWith("Waiting for the map")) return "max-map";
                 return status.startsWith("No Power Spots nearby")
                     || status.startsWith("No Max Battles ") ? "no-max" : null;
             case ROCKET:
@@ -1613,13 +1617,17 @@ public final class AutomationManager {
                         timedOut = now - raidEmptySince >= RAID_EMPTY_WAIT_MS;
                     } else {
                         raidEmptySince = 0;
-                        long limit = runningRetry ? TARGET_RETRY_WAIT_MS : TARGET_FIRST_WAIT_MS;
+                        // Switching between an unavailable map and an empty scan is still idle.
+                        long limit = ownedController == AutomationManagerPlan.Kind.MAX
+                            ? MAX_IDLE_WAIT_MS : runningRetry ? TARGET_RETRY_WAIT_MS : TARGET_FIRST_WAIT_MS;
                         timedOut = now - idleTargetSince >= limit;
                     }
                     if (timedOut) {
                         idleTargetSince = 0;
                         raidEmptySince = 0;
-                        String label = emptyRaid ? "no active raids or eggs nearby" : "no targets found";
+                        String label = emptyRaid ? "no active raids or eggs nearby"
+                            : "max-map".equals(idleReason) ? "map unavailable"
+                            : "no-max".equals(idleReason) ? "no matching Max Battles nearby" : "no targets found";
                         draining = ownedController;
                         stopController();
                         ownedController = null;

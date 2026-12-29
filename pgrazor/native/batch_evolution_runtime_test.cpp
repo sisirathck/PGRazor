@@ -348,6 +348,9 @@ int main(){
     fixture();
     Permission p=permission();assert(p.valid&&p.allowed&&p.cmd.token==42&&p.cmd.mode==2&&p.cmd.tag=="Evolve");
     assert(slot11_reads==1&&slot9_reads==1&&slot16_reads==1);
+    config="2|42|3|0|evolve";p=permission();
+    assert(p.valid&&p.allowed&&p.cmd.mode==kBoostedRun&&p.cmd.tag=="evolve");
+    config="1|42|2|Evolve";p=permission();
     assert(authorized(p));p.cmd.token=43;assert(!authorized(p));p.cmd.token=42;
     p.cmd.tag="Other";assert(!authorized(p));p.cmd.tag="Evolve";
     p.cmd.mode=1;assert(!authorized(p));p.cmd.mode=2;

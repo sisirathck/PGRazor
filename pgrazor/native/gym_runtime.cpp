@@ -421,8 +421,9 @@ void act(const Permission &p){
 void no_match(const Permission &p,uint64_t now){
  pending.no_match=true;
  inspected[pending.id]=now+kNoMatchMs;
- note_deploy(pending.id,-2);
- if(choose(pending.candidates,{},p.settings.fallback))event("No eligible defender: matching species already in this gym");
+ const bool other_gym=choose(pending.candidates,{},p.settings.fallback)!=0;
+ note_deploy(pending.id,!other_gym&&pending.tags.empty()?kGymMissingDefenderTag:-2);
+ if(other_gym)event("No eligible defender: matching species already in this gym");
  else if(pending.tags.empty())event("Defender tag not found");
  else event("No eligible defender in storage for this gym");
  if(p.settings.feed&&issue_feed(p,true))return;

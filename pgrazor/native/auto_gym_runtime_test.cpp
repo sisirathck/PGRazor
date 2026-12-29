@@ -250,5 +250,20 @@ int main(){
  assert(session.active&&session.stage==Stage::Deploy&&session.tally.deployed==0);
  reported={"B",1,now+42};step_deploy(Permission{},now+42);
  assert(!session.active&&finished_token==8);
+ session.active=true;session.command.token=9;session.target=a;session.stage=Stage::Deploy;session.deploy_from=now;
+ reported={"B",kGymMissingDefenderTag,now+1};step_deploy(Permission{},now+1);
+ assert(session.active);
+ reported={"A",kGymMissingDefenderTag,now+2};step_deploy(Permission{},now+2);
+ assert(!session.active&&finished_token==9);
+ for(Stage phase:{Stage::Heal,Stage::Open,Stage::Approach,Stage::Prep,Stage::Battle}){
+  session=Session{};session.target=a;session.gym_ms=now;session.stage=phase;session.repeat_armed=true;
+  int stops=repeat_stops;
+  assert(!leave_expired_gym(now+kGymTimeMs-1));
+  assert(leave_expired_gym(now+kGymTimeMs));
+  assert(session.stage==Stage::Leave&&repeat_stops==stops+1);
+  assert(quarantine.at("A")==now+kGymTimeMs+kSlowGymSkipMs);
+  assert(!leave_expired_gym(now+kGymTimeMs+1));
+  session.stage=Stage::Deploy;assert(!leave_expired_gym(now+kGymTimeMs+2));
+ }
  std::puts("PASS Auto Gym: battle recovery, round totals and defender placement");
 }

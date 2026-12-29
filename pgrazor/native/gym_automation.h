@@ -52,7 +52,8 @@ void pgr_gym_allow_neutral(bool);
 // so the server decides, and Auto Gym waits the lock out if it refuses.
 void pgr_gym_battle_won(const char *fort_id);
 // The last deployment outcome seen, for Auto Gym: the gym, 1 deployed / -1 declined or failed / -2 no
-// eligible defender, and when (boot clock ms). outcome 0 when there was none.
+// eligible defender here, or a missing tag with no usable fallback. Time is boot clock ms.
+constexpr int kGymMissingDefenderTag=-3;
 struct PgrGymDeployNote {std::string fort;int outcome=0;uint64_t at=0;};
 PgrGymDeployNote pgr_gym_last_deploy();
 

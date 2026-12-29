@@ -183,6 +183,12 @@ int main(){
   step(p,now+=kSettleMs);
   assert(session.stage==Stage::Settle&&session.battles==1&&session.losses_in_row==1&&roots==0);
  }
+ p.map_ready=false;
+ step(p,session.stage_ms+kSettleMs);
+ assert(session.stage==Stage::Settle&&session.message=="Waiting for the map");
+ p.map_ready=true;
+ step(p,session.stage_ms+kSettleMs+kStepMs);
+ assert(session.stage==Stage::Scan);
  // Do not tap a gym/raid result or double-count a loss already recorded by the resolver.
  start(Stage::Leave,started);
  top=&other;

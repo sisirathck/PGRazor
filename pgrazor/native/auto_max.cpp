@@ -494,6 +494,7 @@ void step_travel(const Permission &p,int64_t now){
  if(!to_anchor&&session.target.end_ms>0&&session.target.end_ms-wall_ms()<kArrivalMarginMs){
   quarantine[session.target.key]=now+kSkipMs;next(now,"That Max Battle ends too soon; trying another");return;
  }
+ if(d>kArriveM&&session.message=="Waiting for the map")status("walking","Resuming travel to the Power Spot");
  if(to_anchor){if(d<=kArriveM)enter(Stage::Scan,now);return;}
  if(!session.collecting&&now-session.last_scan>=3000){
   session.last_scan=now;
@@ -992,7 +993,12 @@ void step(const Permission &p,int64_t now){
   case Stage::Resolve:step_resolve(p,now);break;
   case Stage::Defeat:step_defeat(p,now);break;
   case Stage::Encounter:step_encounter(p,now);break;
-  case Stage::Settle:if(now-session.stage_ms>=kSettleMs&&p.map_ready)enter(Stage::Scan,now);break;
+  case Stage::Settle:
+   if(now-session.stage_ms>=kSettleMs){
+    if(p.map_ready)enter(Stage::Scan,now);
+    else if(session.message!="Waiting for the map")status("waiting","Waiting for the map");
+   }
+   break;
   default:break;
  }
 }
@@ -1214,7 +1220,11 @@ bool pgr_auto_max_tick(uint64_t tid,const PgrSharedMetadataOutput*){
   session.stop_requested=true;
   if(!stop_point())status(session.phase.c_str(),"Stopping after this battle");
  }
- if(!p.coords&&(session.stage==Stage::Scan||session.stage==Stage::Travel))return true;
+ // A stop at a safe point needs no position. Keep map loss visible to the manager.
+ if(!session.stop_requested&&!p.coords&&(session.stage==Stage::Scan||session.stage==Stage::Travel)){
+  if(session.message!="Waiting for the map")status("waiting","Waiting for the map");
+  heartbeat(now);return true;
+ }
  try{
   if(!ready){auto api=static_cast<const PgrBootApi*>(pgrazor_runtime_bootstrap_api(1));boot.version=1;boot.size=sizeof(boot);require(api&&api->snapshot(&boot)==0,"Runtime unavailable");ready=true;}
   if(session.stop_requested&&stop_point()){finish("stopped","Stopped after "+battles_text(session.battles));return false;}

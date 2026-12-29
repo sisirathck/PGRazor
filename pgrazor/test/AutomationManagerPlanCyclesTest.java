@@ -174,6 +174,7 @@ public final class AutomationManagerPlanCyclesTest {
         AutomationManager.replaceActivities(java.util.Collections.emptyList());
 
         dashboardTracksImmediateSkipAndPausedStop();
+        dashboardBoundsMaxWait();
         dashboardTracksDeferredRaid(true);
         dashboardTracksDeferredRaid(false);
         dashboardDrainsAsyncStopBeforeNextActivityAndRetry();
@@ -358,6 +359,54 @@ public final class AutomationManagerPlanCyclesTest {
             AutomationManager.stop();
             EzDailies.pendingMask = 511;
             EzDailies.pendingDelayMs = 0;
+        }
+    }
+
+    private static void dashboardBoundsMaxWait() {
+        AutomationManager.setPlanCycles(1);
+        AutoMax.allowStart = true;
+        AutoMax.status = "Waiting for the map · 0/1 battles";
+        AutomationManager.replaceActivities(List.of(activity(Kind.MAX, 0), activity(Kind.BREAK, 0)));
+        try {
+            AutomationManager.setPresetEnabled(true, null);
+            AutomationManager.tickPlan(false);
+            SystemClock.now += 45_000;
+            AutoMax.status = "Battling";
+            AutomationManager.tickPlan(false);
+            SystemClock.now += 90_000;
+            AutomationManager.tickPlan(false);
+            check(AutoMax.running(), "Active battles have no idle timeout");
+            AutoMax.status = "No Power Spots nearby; waiting";
+            AutomationManager.tickPlan(false);
+            SystemClock.now += 30_000;
+            AutomationManager.togglePause();
+            SystemClock.now += 90_000;
+            AutomationManager.togglePause();
+            AutoMax.status = "Waiting for the map (close any open screen) · 0/1 battles";
+            SystemClock.now += 29_999;
+            AutomationManager.tickPlan(false);
+            check(AutoMax.running(), "Paused time is excluded");
+            SystemClock.now++;
+            AutomationManager.tickPlan(false);
+            ActivityDashboard d = AutomationManager.activityDashboard();
+            check(!AutoMax.running() && d.steps.get(0).state == ActivityState.DEFERRED
+                && d.steps.get(0).reason.contains("map unavailable"), "Mixed idle messages defer Max once");
+            AutomationManager.skipActivity();
+            AutomationManager.tickPlan(false);
+            AutoMax.status = "No Max Battles at the nearby Power Spots; waiting";
+            AutomationManager.tickPlan(false);
+            SystemClock.now += 60_000;
+            AutomationManager.tickPlan(false);
+            d = AutomationManager.activityDashboard();
+            check(!AutomationManager.active() && d.steps.get(0).state == ActivityState.GAVE_UP
+                && d.steps.get(0).attempts == 2 && d.steps.get(0).reason.contains("no matching Max Battles"),
+                "Empty Max retry ends after one minute");
+        } finally {
+            AutomationManager.stop();
+            AutoMax.reset();
+            AutoMax.allowStart = false;
+            AutomationManager.setPlanCycles(0);
+            AutomationManager.replaceActivities(List.of());
         }
     }
 

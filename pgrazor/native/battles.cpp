@@ -57,7 +57,6 @@ constexpr uint64_t kChargedMs   = PGR_BATTLE_CHARGED_MS;
 constexpr uint64_t kMaxMs       = PGR_BATTLE_MAX_MS;
 constexpr uint64_t kDodgeCueMs  = PGR_BATTLE_DODGE_CUE_MS;
 constexpr uint64_t kDodgeNextMs = PGR_BATTLE_DODGE_NEXT_MS;
-constexpr uint64_t kDodgeGapMs  = PGR_BATTLE_DODGE_GAP_MS;
 constexpr uint64_t kSwapGraceMs = PGR_BATTLE_SWAP_GRACE_MS;
 constexpr uint64_t kQuickLogMs  = PGR_BATTLE_QUICK_LOG_MS;
 
@@ -710,7 +709,7 @@ void run_tick_body(uint64_t now) {
       bool enabled=!err&&active&&field_present(g_r.target(),g_cfg.f_vnext_enabled);
       if(err){if(!stale(local_epoch)){g_failed=true;note_fault(g_mode);}return;}
       if(!enabled||!g_r.target()||!final_ok(now,local_epoch))return;
-      g_dodge_until_ms=0;g_dodge_next_ms=now+kDodgeNextMs;g_next_ms=now+kDodgeGapMs;
+      g_dodge_until_ms=0;g_dodge_next_ms=now+kDodgeNextMs;g_next_ms=pgr_after_dodge(g_next_ms,now);
       void *args[]={&direction};invoke(g_cfg.m_dodge,g_r.target(),args,&err);
       if(err){if(!stale(local_epoch)){g_failed=true;note_fault(g_mode);}return;}
       g_action_serial.fetch_add(1,std::memory_order_release);
@@ -746,7 +745,7 @@ void run_tick_body(uint64_t now) {
       if(g_legacy) flick=flick_r.target();
       if(stale(local_epoch)) return;
       if (!action_target || (g_legacy && !flick) || !final_ok(now, local_epoch)) return;
-      g_dodge_until_ms = 0; g_dodge_next_ms = now + kDodgeNextMs; g_next_ms = now + kDodgeGapMs;
+      g_dodge_until_ms = 0; g_dodge_next_ms = now + kDodgeNextMs; g_next_ms = pgr_after_dodge(g_next_ms,now);
       int32_t dl = g_cfg.dodge_left;
       void *legacy_params[2] = {flick, nullptr};  // (sender=flick, EventArgs=null)
       void *modern_params[1] = {&dl};              // (Direction=Left)
