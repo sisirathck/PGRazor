@@ -562,6 +562,7 @@ public final class AutomationManagerMultiAccount {
         synchronized (LOCK) {
             load();
             if (running) return "Rotation is already running.";
+            AmProfileStatsStore.resetAll();
             order.clear();
             order.addAll(chosen);
             homeId = order.get(0);

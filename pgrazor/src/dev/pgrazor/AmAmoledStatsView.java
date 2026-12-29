@@ -102,7 +102,7 @@ final class AmAmoledStatsView extends FrameLayout {
         LinearLayout tableHeaderRow = new LinearLayout(context);
         tableHeaderRow.setGravity(Gravity.CENTER_VERTICAL);
         TextView tableTitle = new TextView(context);
-        tableTitle.setText("ALL PROFILES (SESSION TOTALS)");
+        tableTitle.setText("CURRENT SESSION (BY PROFILE)");
         tableTitle.setTextColor(DIM);
         tableTitle.setTextSize(11);
         tableTitle.setTypeface(Theme.medium());
