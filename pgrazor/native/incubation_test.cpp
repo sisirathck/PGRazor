@@ -401,6 +401,54 @@ static int scenario(int which) {
         if (g_put_calls != 0 || s.fault_step != PGRAZOR_INC_FAULT_INCUBATORS) return 1;
         return 0;
     }
+    case 18: { // priority order: active Timed -> Unlimited -> Standard (902) -> Super (903)
+        static const uint16_t T[] = {'T'}, B[] = {'B'}, S[] = {'S'};
+        struct timespec ts{}; clock_gettime(CLOCK_REALTIME, &ts);
+        uint64_t future = static_cast<uint64_t>(ts.tv_sec) * 1000ull + 3600000ull;
+        Inc inc_sup{&c_inc, 903, mkstr(S, 1), 0, 0};
+        Inc inc_bas{&c_inc, 902, mkstr(B, 1), 0, 0};
+        Inc inc_tim{&c_inc, 904, mkstr(T, 1), 0, future};
+        Egg a{&c_pk, 1, 0, &g_empty, 11, 2, 0};
+        g_egg_rows[0] = &a; g_egg_coll.count = 1;
+        // All four free -> Timed wins
+        g_inc_rows[0] = &inc_sup; g_inc_rows[1] = &inc_bas; g_inc_rows[2] = &inc_unl; g_inc_rows[3] = &inc_tim; g_inc_coll.count = 4;
+        g_api->tick(1, 0, 2500, tid);
+        if (g_put_calls != 1 || g_put_inc != &inc_tim) return 1;
+        // Confirm Timed in use -> Unlimited wins
+        inc_tim.pokemon = 11; repoll(tid); g_api->tick(1, 0, 2500, tid);
+        repoll(tid); g_api->tick(1, 0, 2500, tid);
+        if (g_put_calls != 2 || g_put_inc != &inc_unl) return 2;
+        // Confirm Unlimited in use -> Standard (902) wins
+        inc_unl.pokemon = 11; repoll(tid); g_api->tick(1, 0, 2500, tid);
+        repoll(tid); g_api->tick(1, 0, 2500, tid);
+        if (g_put_calls != 3 || g_put_inc != &inc_bas) return 3;
+        // Confirm Standard in use -> Super (903) wins
+        inc_bas.pokemon = 11; repoll(tid); g_api->tick(1, 0, 2500, tid);
+        repoll(tid); g_api->tick(1, 0, 2500, tid);
+        if (g_put_calls != 4 || g_put_inc != &inc_sup) return 4;
+        return 0;
+    }
+    case 19: { // expired Timed incubator is skipped in favor of Unlimited
+        static const uint16_t T[] = {'T'};
+        Inc inc_exp{&c_inc, 904, mkstr(T, 1), 0, 1000}; // far in the past
+        g_inc_rows[0] = &inc_exp; g_inc_rows[1] = &inc_unl; g_inc_coll.count = 2;
+        Egg a{&c_pk, 1, 0, &g_empty, 11, 2, 0};
+        g_egg_rows[0] = &a; g_egg_coll.count = 1;
+        g_api->tick(1, 0, 2500, tid);
+        if (g_put_calls != 1 || g_put_inc != &inc_unl) return 1;
+        return 0;
+    }
+    case 20: { // unknown incubator item id (expiry == 0) is skipped safely
+        static const uint16_t X[] = {'X'};
+        Inc inc_unk{&c_inc, 999, mkstr(X, 1), 0, 0};
+        g_inc_rows[0] = &inc_unk; g_inc_coll.count = 1;
+        Egg a{&c_pk, 1, 0, &g_empty, 11, 2, 0};
+        g_egg_rows[0] = &a; g_egg_coll.count = 1;
+        g_api->tick(1, 0, 2500, tid);
+        if (g_put_calls != 0) return 1;
+        if (sample_status(g_api) != PGRAZOR_INC_STATUS_NO_FREE) return 2;
+        return 0;
+    }
     default: return 0;
     }
 }
@@ -414,7 +462,7 @@ int main(int argc, char **argv) {
     g_api = core ? static_cast<const pgrazor_incubation_api_v1 *>(core->query_feature(9, 1)) : nullptr;
     if (!g_api || g_api->size != 40) return 3;   // feature 9 must be wired into query_feature
 
-    const int cases = 18;
+    const int cases = 21;
     for (int i = 0; i < cases; ++i) {
         pid_t pid = fork();
         if (pid == 0) _exit(scenario(i));         // fresh process -> clean module state
@@ -429,6 +477,7 @@ int main(int argc, char **argv) {
               "confirmation, no resubmit on off/on or stop/restart, managed-throw uncertain, "
               "expired lease mid-enumeration (no Put), wrong-thread no-op, reentrant-clear "
               "revoke+deferred free, partial root failure + Dispose, root balance, 300 incubators, "
-              "incubator cap fault step, incubator read fault step");
+              "incubator cap fault step, incubator read fault step, timed/unlimited/standard/super priority, "
+              "expired timed skip, unknown item skip");
     return 0;
 }

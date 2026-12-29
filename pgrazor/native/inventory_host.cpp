@@ -95,6 +95,12 @@ void install_inventory(){
    h(H_IL_MAP),c(OC_VGP_PLAYER_CONTRACT),c(OC_VGP_PLAYER),c(OC_VGP_BAG_CONTRACT),c(OC_BAG),c(OC_INC_PROTO),c(OC_PK),c(OC_INC_CONTRACT),c(OC_INC_SERVICE),
    h(H_INC_F_ITEM),h(H_INC_F_INC_ID),h(H_INC_F_PK_ID),h(H_INC_F_EXPIRY),h(H_INC_F_EGG),h(H_INC_F_EGG_TYPE),h(H_INC_F_ASSIGNMENT),h(H_INC_F_ID),h(H_INC_F_TARGET),h(H_INC_F_START)};
   static_assert(sizeof(p)==41*8,"inc config");memcpy(&cfg.runtime_invoke,p,sizeof(p));cfg.unlimited=md.opt_ints[I_INC_UNLIMITED];cfg.special=md.opt_ints[I_INC_SPECIAL];cfg.class_boolean=core_c(6);cfg.class_string=c(OC_STRING);
+  int32_t basic=902,super_inc=903;
+  for(uint32_t k=0;k<md.item_name_count&&k<kItemNameMax;++k){
+   if(!strcmp(md.item_names[k].name,"Incubator Basic"))basic=md.item_names[k].value;
+   else if(!strcmp(md.item_names[k].name,"Incubator Super"))super_inc=md.item_names[k].value;
+  }
+  pgr_incubation_set_extra_items(basic,super_inc);
   feature_ready(PGR_IH_INCUBATION,"incubator-ready",34,inc()->install(&cfg));
  }else feature_ready(PGR_IH_INCUBATION,"incubator-ready",34,-1);
  if(caps.load()&PGR_IH_ITEMS)items()->sample(&old_items);if(caps.load()&PGR_IH_BUDDY)buddy()->sample(&old_buddy);if(caps.load()&PGR_IH_INCUBATION)inc()->sample(&old_inc);
@@ -163,7 +169,7 @@ void drain_inventory(int32_t berry){
   if(v.fault_serial!=old_buddy.fault_serial)event("buddy-error","\"reason\":\"native\"");old_buddy=v;
  }}
  if(caps.load()&PGR_IH_INCUBATION){pgrazor_incubation_sample_v1 v{};if(!inc()->sample(&v)){
-  const char *msg[]={"","Off","Waiting for the map","Egg incubating","Incubator already in use","Assignment unconfirmed; waiting for inventory","Confirming egg assignment","Incubation stopped; toggle off/on to retry","Unlimited incubator in use or unavailable","No eggs waiting","","Incubation unavailable; toggle off/on to retry"};
+  const char *msg[]={"","Off","Waiting for the map","Egg incubating","Incubator already in use","Assignment unconfirmed; waiting for inventory","Confirming egg assignment","Incubation stopped; toggle off/on to retry","All incubators in use or unavailable","No eggs waiting","","Incubation unavailable; toggle off/on to retry"};
   if(v.status_serial!=old_inc.status_serial){std::string m=v.status<12?msg[v.status]:"";if(v.status==10)m="Starting "+number(v.distance)+" km egg";if(!m.empty())status("incubator-status",35,m);}
   if(v.request_serial!=old_inc.request_serial)event("incubator-request","\"distance\":"+(std::isfinite(v.distance)?std::to_string(v.distance):"null")+",\"priority\":"+quote(v.longest?"longest":"shortest"));
   if(v.fault_serial!=old_inc.fault_serial){const char *step[]={"native","map","player","incubators","too many incubators","eggs","too many Pokemon and eggs","incubator service","request"};event("incubator-error","\"reason\":"+quote(v.fault_step<9?step[v.fault_step]:"native"));}old_inc=v;
