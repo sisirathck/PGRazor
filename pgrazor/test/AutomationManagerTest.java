@@ -113,8 +113,8 @@ public final class AutomationManagerTest {
 
     private static void activity() throws Exception {
         AutomationManager.load(new Properties());
-        check(AutomationManager.get(AUTO_WALK) == 0 && AutomationManager.get(AUTO_WALK_POIS) == 150,
-            "The optional activity uses the legacy default POI count");
+        check(AutomationManager.get(AUTO_WALK) == 1 && AutomationManager.get(AUTO_WALK_POIS) == 150,
+            "Auto-walk defaults on at 150 POIs");
         AutomationManager.configureAutoWalk(true, 2);
         Properties saved = new Properties();
         AutomationManager.write(saved);

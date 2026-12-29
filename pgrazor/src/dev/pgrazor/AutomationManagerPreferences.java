@@ -17,7 +17,7 @@ final class AutomationManagerPreferences {
         WALK_MIN("WalkSpeedRandomMinKmh", 6, 0, 30),
         WALK_MAX("WalkSpeedRandomMaxKmh", 9, 0, 30),
         WALK_INTERVAL("WalkSpeedIntervalS", 27, 10, 600),
-        AUTO_WALK("AutoWalkEnabled", 0, 0, 1, true),
+        AUTO_WALK("AutoWalkEnabled", 1, 0, 1, true),
         AUTO_WALK_POIS("AutoWalkPoiCount", 150, 1, AutoWalkPlanner.MAX_STOPS),
         PRIORITIZE_CATCH("PrioritizeCatchWhenBagFull", 1, 0, 1, true),
         PRIORITIZE_CATCH_BAG_PCT("PrioritizeCatchBagPercent", 80, 50, 100),

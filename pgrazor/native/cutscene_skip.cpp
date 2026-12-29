@@ -723,8 +723,6 @@ void advance_inventory(){
   if(index<0||index>=inventory_value<int32_t>(inventory_child_count,content)){inventory_wait_for("tab-index-invalid",state);return;}
   void *args[]={&index};void *selected=invoke(inventory_child,content,args);
   if(!selected){inventory_wait_for("selected-tab-missing",state);return;}
-  void *child_args[]={selected};void *boxed=invoke(inventory_is_child,page_transform,child_args);
-  if(!boxed||!*static_cast<bool*>(fn<void*(*)(void*)>(boot.runtime.object_unbox)(boxed))){inventory_release("user-left-eggs-tab",state);return;}
   if(!inventory_settled){inventory_settled=now;return;}
   if(now-inventory_settled<250)return;
   inventory_clicked_at=now;
