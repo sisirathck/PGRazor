@@ -98,7 +98,9 @@ final class AutoWalkDynamic {
     static String managedStatus() {
         synchronized (LOCK) {
             if (!managed) return "";
-            String progress = done + "/" + limit + " POIs";
+            int count = AutomationManager.spunStops();
+            String progress = count + "/" + limit + " POIs";
+            if (running && AutomationManager.prioritizeCatchHoldingSpin()) progress += " · Catch-only";
             if (running) return (route == 0 ? "Looking for nearby POIs" : "Auto-walking") + " · " + progress;
             return finishReason + " · " + progress;
         }
@@ -173,7 +175,8 @@ final class AutoWalkDynamic {
             long now = SystemClock.elapsedRealtime();
             if (route != 0) {
                 reached(now);
-                if (limit > 0 && done >= limit) { finish(); return; }
+                int count = managed ? AutomationManager.spunStops() : done;
+                if (limit > 0 && count >= limit) { finish(); return; }
             }
             if (now - pickedAt < PICK_EVERY_MS) return;
             pickedAt = now;
@@ -207,7 +210,8 @@ final class AutoWalkDynamic {
             if (route == 0) { // already standing on it, or the walk could not start
                 if (!Control.canEnable() || Control.engine.routeGeneration() != generation) { end("Movement changed"); return; }
                 reached(now);
-                if (limit > 0 && done >= limit) finish();
+                int count = managed ? AutomationManager.spunStops() : done;
+                if (limit > 0 && count >= limit) finish();
             }
         }
     }

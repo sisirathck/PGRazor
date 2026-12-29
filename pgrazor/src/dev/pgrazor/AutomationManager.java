@@ -186,7 +186,8 @@ final class AutomationManager {
     }
 
     static synchronized double walkSpeed(long now) {
-        if (!active || paused) return Double.NaN;
+        if (!active) return Double.NaN;
+        if (paused) return 0.0;
         if (prefs.get(RANDOMIZE_SPEED) == 0) return prefs.get(WALK_SPEED);
         if (rolledSpeed < 0 || now >= nextWalkRoll) {
             int first = prefs.get(WALK_MIN) * 100;

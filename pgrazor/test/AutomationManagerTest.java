@@ -183,7 +183,7 @@ public final class AutomationManagerTest {
 
         AutomationManager.setPaused(true);
         check(AutomationManager.paused(), "Manager reports paused");
-        check(Double.isNaN(AutomationManager.walkSpeed(1000)), "Paused manager stops walk speed override");
+        check(AutomationManager.walkSpeed(1000) == 0.0, "Paused manager holds trainer in place");
         check(AutomationManager.autoTagConfigString(80, 0, 0, 0, 0, "India").startsWith("T2|0|"),
             "Auto-tag pauses while manager is paused");
         AutomationManager.setPaused(false);
