@@ -2,11 +2,17 @@ package dev.pgrazor;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.Context;
+import android.graphics.Color;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
+import android.view.Gravity;
 import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
@@ -22,23 +28,33 @@ final class AutomationManagerDialog {
     private AutomationManagerDialog() {}
 
     static void show(Activity activity) {
+        if (activity.isFinishing() || activity.isDestroyed()) return;
         Context ui = Theme.wrap(activity);
-        LinearLayout body = column(ui);
-        int pad = Theme.dp(ui, 16);
-        body.setPadding(pad, 0, pad, pad);
-        heading(body, "Global Setup");
-        buildCatching(ui, section(body, "Catching"));
-        buildWalking(ui, section(body, "Walking"));
+        Dialog dialog = new Dialog(ui);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
-        heading(body, "Activities");
-        Button walk = new Button(ui);
-        walk.setText(autoWalkLabel());
-        walk.setOnClickListener(view -> editAutoWalk(activity, () -> walk.setText(autoWalkLabel())));
-        body.addView(walk);
-        TextView walkStatus = new TextView(ui);
+        LinearLayout root = column(ui);
+        ScrollView scroll = new ScrollView(ui);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        int gutter = Theme.dp(ui, SettingsUi.gutter(ui));
+        LinearLayout body = column(ui);
+        body.setPadding(gutter, Theme.dp(ui, 8), gutter, Theme.dp(ui, 16));
+        scroll.addView(body);
+        TextView title = SettingsUi.title(ui, "Automation Manager");
+        title.setAccessibilityHeading(true);
+        title.setMinHeight(Theme.dp(ui, 48));
+        title.setGravity(Gravity.CENTER_VERTICAL);
+        body.addView(title);
+
+        TextView walkStatus = SettingsUi.caption(ui, "");
+        walkStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        walkStatus.setPadding(0, Theme.dp(ui, 4), 0, Theme.dp(ui, 8));
         body.addView(walkStatus);
 
-        Button run = new Button(ui);
+        Button run = action(ui, "");
         run.setOnClickListener(view -> {
             if (AutomationManager.active()) {
                 Control.stopAutomationManager();
@@ -51,10 +67,24 @@ final class AutomationManagerDialog {
         updateRun(run, walkStatus);
         body.addView(run);
 
-        ScrollView scroll = new ScrollView(ui);
-        scroll.addView(body);
-        AlertDialog dialog = Theme.builder(ui).setTitle("Automation Manager").setView(scroll)
-            .setPositiveButton("Close", null).create();
+        heading(body, "Global Setup");
+        buildCatching(ui, section(body, "Catching"));
+        buildWalking(ui, section(body, "Walking"));
+
+        heading(body, "Activities");
+        LinearLayout activities = card(body);
+        Button walk = row(activities, autoWalkLabel());
+        walk.setOnClickListener(view -> editAutoWalk(activity, () -> walk.setText(autoWalkLabel())));
+
+        root.addView(SettingsUi.divider(ui), new LinearLayout.LayoutParams(-1, Theme.dp(ui, 1)));
+        LinearLayout footer = column(ui);
+        footer.setPadding(gutter, Theme.dp(ui, 8), gutter, Theme.dp(ui, 8));
+        Button done = action(ui, "Done");
+        done.setOnClickListener(view -> dialog.dismiss());
+        footer.addView(done);
+        root.addView(footer);
+        dialog.setContentView(root);
+
         Handler handler = new Handler(Looper.getMainLooper());
         Runnable refresh = new Runnable() {
             @Override public void run() {
@@ -65,8 +95,13 @@ final class AutomationManagerDialog {
         };
         DialogLifecycle.bind(activity, dialog, () -> handler.removeCallbacks(refresh));
         dialog.setOnShowListener(ignored -> {
-            Theme.style(body);
-            Theme.chrome(dialog);
+            Window window = dialog.getWindow();
+            if (window != null) {
+                window.setLayout(-1, -1);
+                window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+                Theme.card(dialog);
+                SettingsUi.systemBars(window, !Theme.dark());
+            }
             refresh.run();
         });
         dialog.show();
@@ -75,14 +110,18 @@ final class AutomationManagerDialog {
     private static void updateRun(Button run, TextView walkStatus) {
         boolean active = AutomationManager.active();
         String action = active ? "Stop" : "Start";
-        if (!action.contentEquals(run.getText())) run.setText(action);
+        if (!action.contentEquals(run.getText())) {
+            run.setText(action);
+            int fill = active ? (Theme.dark() ? 0xffa93740 : 0xffb3261e) : Theme.accentFill();
+            run.setBackground(SettingsUi.ripple(SettingsUi.rounded(run.getContext(), fill, 10)));
+        }
         String status = active ? AutoWalkDynamic.managedStatus() : "";
         if (!status.contentEquals(walkStatus.getText())) walkStatus.setText(status);
         walkStatus.setVisibility(status.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
     private static String autoWalkLabel() {
-        return "Auto-walk · " + (AutomationManager.get(AUTO_WALK) == 0
+        return "Auto-walk: " + (AutomationManager.get(AUTO_WALK) == 0
             ? "Off" : AutomationManager.get(AUTO_WALK_POIS) + " POIs");
     }
 
@@ -126,22 +165,43 @@ final class AutomationManagerDialog {
         dialog.show();
     }
 
+    private static Button action(Context ui, String title) {
+        Button button = new Button(ui);
+        button.setText(title);
+        button.setAllCaps(false);
+        button.setTextSize(14);
+        button.setTypeface(Theme.medium());
+        button.setTextColor(Color.WHITE);
+        button.setStateListAnimator(null);
+        button.setMinHeight(Theme.dp(ui, 48));
+        button.setBackground(SettingsUi.ripple(SettingsUi.rounded(ui, Theme.accentFill(), 10)));
+        return button;
+    }
+
     private static void heading(LinearLayout body, String text) {
-        TextView label = new TextView(body.getContext());
-        label.setText(text);
-        label.setTextSize(18);
+        Context ui = body.getContext();
+        TextView label = SettingsUi.sectionLabel(ui, text);
+        label.setAccessibilityHeading(true);
+        label.setPadding(0, Theme.dp(ui, 16), 0, Theme.dp(ui, 8));
         body.addView(label);
     }
 
+    private static Button row(LinearLayout parent, String title) {
+        SettingsUi.RowButton button = new SettingsUi.RowButton(parent.getContext(), title);
+        button.setFlat(true);
+        button.setMaxLines(Integer.MAX_VALUE);
+        button.setEllipsize(null);
+        parent.addView(button);
+        return button;
+    }
+
     private static void buildCatching(Context ui, LinearLayout body) {
-        Button mode = new Button(ui);
-        body.addView(mode);
+        Button mode = row(body, "");
         LinearLayout radius = column(ui);
         slider(radius, "Batch Catch radius", BATCH_RADIUS, " m", () -> {});
         body.addView(radius);
 
-        Button speed = new Button(ui);
-        body.addView(speed);
+        Button speed = row(body, "");
         Runnable updateSpeed = () -> speed.setText("Catch speed: " + SmartCatchSettings.SPEED_NAMES[smartSpeedIndex()]);
         speed.setOnClickListener(view -> Theme.builder(ui).setTitle("Catch speed")
             .setSingleChoiceItems(SmartCatchSettings.SPEED_NAMES, smartSpeedIndex(), (dialog, choice) -> {
@@ -154,7 +214,7 @@ final class AutomationManagerDialog {
         String[] modes = {"Batch Catch", "Smart Catch"};
         Runnable updateMode = () -> {
             boolean batch = AutomationManager.get(BATCH_CATCH) != 0;
-            mode.setText(modes[batch ? 0 : 1]);
+            mode.setText("Catch mode: " + modes[batch ? 0 : 1]);
             radius.setVisibility(batch ? View.VISIBLE : View.GONE);
             speed.setVisibility(batch ? View.GONE : View.VISIBLE);
         };
@@ -166,11 +226,9 @@ final class AutomationManagerDialog {
             }).setNegativeButton("Cancel", null).show());
         updateMode.run();
 
-        CheckBox spawn = new CheckBox(ui);
-        spawn.setText("Spawn Booster");
+        CheckBox spawn = checkBox(body, "Spawn Booster");
         spawn.setChecked(Control.spawnBooster());
         spawn.setOnCheckedChangeListener((box, checked) -> Control.setSpawnBooster(checked));
-        body.addView(spawn);
     }
 
     private static int smartSpeedIndex() {
@@ -179,13 +237,11 @@ final class AutomationManagerDialog {
     }
 
     private static void buildWalking(Context ui, LinearLayout body) {
-        TextView help = new TextView(ui);
-        help.setText("Applies to Auto-walk while Automation Manager is running.");
+        TextView help = SettingsUi.caption(ui, "Applies to Auto-walk while Automation Manager is running.");
+        help.setPadding(Theme.dp(ui, 14), Theme.dp(ui, 8), Theme.dp(ui, 14), 0);
         body.addView(help);
 
-        CheckBox randomize = new CheckBox(ui);
-        randomize.setText("Randomize walking speed");
-        body.addView(randomize);
+        CheckBox randomize = checkBox(body, "Randomize walking speed");
 
         LinearLayout fixed = column(ui);
         slider(fixed, "Walking speed", WALK_SPEED, " km/h", () -> {});
@@ -216,34 +272,92 @@ final class AutomationManagerDialog {
         return column;
     }
 
+    private static CheckBox checkBox(LinearLayout parent, String title) {
+        Context ui = parent.getContext();
+        CheckBox box = new CheckBox(ui);
+        box.setText(title);
+        box.setMinHeight(Theme.dp(ui, SettingsUi.rowMinHeight(ui)));
+        box.setPadding(Theme.dp(ui, 12), Theme.dp(ui, 6), Theme.dp(ui, 14), Theme.dp(ui, 6));
+        SettingsUi.styleTree(ui, box);
+        parent.addView(box);
+        return box;
+    }
+
+    private static LinearLayout card(LinearLayout parent) {
+        Context ui = parent.getContext();
+        LinearLayout card = column(ui);
+        card.setBackground(SettingsUi.cardBackground(ui));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.bottomMargin = Theme.dp(ui, 8);
+        parent.addView(card, params);
+        return card;
+    }
+
     private static LinearLayout section(LinearLayout parent, String title) {
-        Button toggle = new Button(parent.getContext());
-        LinearLayout content = column(parent.getContext());
+        Context ui = parent.getContext();
+        LinearLayout card = card(parent);
+        LinearLayout header = new LinearLayout(ui);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(Theme.dp(ui, 14), Theme.dp(ui, 8), Theme.dp(ui, 14), Theme.dp(ui, 8));
+        header.setMinimumHeight(Theme.dp(ui, SettingsUi.rowMinHeight(ui)));
+        header.setBackground(SettingsUi.pressable(ui));
+        header.setFocusable(true);
+        TextView label = SettingsUi.text(ui, title, (int) Theme.TYPE_BODY, Theme.ink());
+        label.setTypeface(Theme.medium());
+        label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        header.addView(label, new LinearLayout.LayoutParams(0, -2, 1f));
+        SettingsUi.Chevron chevron = new SettingsUi.Chevron(ui);
+        header.addView(chevron, new LinearLayout.LayoutParams(Theme.dp(ui, 16), Theme.dp(ui, 16)));
+        card.addView(header);
+
+        LinearLayout content = column(ui);
+        content.setShowDividers(LinearLayout.SHOW_DIVIDER_BEGINNING | LinearLayout.SHOW_DIVIDER_MIDDLE);
+        content.setDividerDrawable(SettingsUi.hairline(ui));
         content.setVisibility(View.GONE);
-        toggle.setText(title + " ▸");
-        toggle.setOnClickListener(view -> {
+        describeSection(header, title, false);
+        header.setOnClickListener(view -> {
             boolean open = content.getVisibility() != View.VISIBLE;
             content.setVisibility(open ? View.VISIBLE : View.GONE);
-            toggle.setText(title + (open ? " ▾" : " ▸"));
+            describeSection(header, title, open);
+            chevron.open = open;
+            chevron.invalidate();
         });
-        parent.addView(toggle);
-        parent.addView(content);
+        card.addView(content);
         return content;
+    }
+
+    private static void describeSection(View header, String title, boolean open) {
+        String state = open ? "Expanded" : "Collapsed";
+        if (Build.VERSION.SDK_INT >= 30) {
+            header.setContentDescription(title);
+            header.setStateDescription(state);
+        } else {
+            header.setContentDescription(title + ", " + state);
+        }
     }
 
     private static Runnable slider(LinearLayout parent, String title, AutomationManagerPreferences.Setting setting,
                                    String unit, Runnable onChange) {
         Context ui = parent.getContext();
-        TextView label = new TextView(ui);
-        parent.addView(label);
+        LinearLayout header = new LinearLayout(ui);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(Theme.dp(ui, 14), Theme.dp(ui, 8), Theme.dp(ui, 14), 0);
+        TextView label = SettingsUi.text(ui, title, 13, Theme.ink());
+        header.addView(label, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView readout = SettingsUi.text(ui, "", 13, Theme.accent());
+        readout.setTypeface(Theme.medium());
+        readout.setPadding(Theme.dp(ui, 8), 0, 0, 0);
+        header.addView(readout);
+        parent.addView(header);
         SeekBar bar = new SeekBar(ui);
+        SettingsUi.styleTree(ui, bar);
         bar.setContentDescription(title);
         bar.setMax(setting.max - setting.min);
         parent.addView(bar);
         Runnable refresh = () -> {
             int value = AutomationManager.get(setting);
             bar.setProgress(value - setting.min);
-            label.setText(title + ": " + value + unit);
+            readout.setText(value + unit);
         };
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar slider, int progress, boolean fromUser) {

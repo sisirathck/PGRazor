@@ -51,6 +51,19 @@ public final class AutomationPanel {
             AutomationManagerDialog.show(activity);
         });
         body.addView(manager);
+        Button managerRun = new Button(ui);
+        Runnable updateManagerRun = () -> managerRun.setText(AutomationManager.active()
+            ? "Stop Automation Manager" : "Start Automation Manager");
+        managerRun.setOnClickListener(view -> {
+            if (AutomationManager.active()) Control.stopAutomationManager();
+            else {
+                String error = Control.startAutomationManager();
+                if (error != null) Toast.makeText(ui, error, Toast.LENGTH_SHORT).show();
+            }
+            updateManagerRun.run();
+        });
+        updateManagerRun.run();
+        body.addView(managerRun);
         category(ui, body, group, "Daily", recolor);
         task(ui, group, holder, recolor, "auto-dailies.png", false, "EZ Button Dailies", "Runs your daily tasks in one go",
             EzDailies.running(), () -> EzDailiesDialog.show(activity));
@@ -87,7 +100,16 @@ public final class AutomationPanel {
         AlertDialog dialog = Theme.builder(ui).setTitle("Automation").setView(scroll)
             .setPositiveButton("Close", null).create();
         holder[0] = dialog;
-        DialogNavigation.bind(activity, dialog, DialogNavigation.Page.AUTOMATION, scroll, null);
+        Handler handler = new Handler(Looper.getMainLooper());
+        Runnable refreshManager = new Runnable() {
+            @Override public void run() {
+                if (!dialog.isShowing()) return;
+                updateManagerRun.run();
+                handler.postDelayed(this, 500);
+            }
+        };
+        DialogNavigation.bind(activity, dialog, DialogNavigation.Page.AUTOMATION, scroll,
+            () -> handler.removeCallbacks(refreshManager));
         dialog.setOnShowListener(d -> {
             Theme.style(body);
             for (Runnable r : recolor) r.run();  // after style(), which inks every label alike
@@ -96,6 +118,7 @@ public final class AutomationPanel {
             fitWidth(dialog, body);
             Theme.chrome(dialog);
             Theme.card(dialog);
+            refreshManager.run();
         });
         dialog.show();
     }
