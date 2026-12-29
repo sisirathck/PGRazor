@@ -257,11 +257,12 @@ final class AmAmoledStatsView extends FrameLayout {
         tableRows.removeAllViews();
         boolean conceal = Control.concealUsername();
         String curId = AccountProfiles.currentId();
-        addTableRow("Account", "XP", "Dust", "Cat", "Stp", "km", DIM);
-        long totXp = 0, totDust = 0, totCaught = 0, totStops = 0;
+        addTableRow("Account", "#", "XP", "Dust", "Cat", "Stp", "km", DIM);
+        long totRuns = 0, totXp = 0, totDust = 0, totCaught = 0, totStops = 0;
         double totKm = 0;
         for (int i = 0; i < rows.size(); i++) {
             AmProfileStatsStore.Row r = rows.get(i);
+            totRuns += r.runs;
             totXp += r.xp;
             totDust += r.dust;
             totCaught += r.caught;
@@ -269,7 +270,8 @@ final class AmAmoledStatsView extends FrameLayout {
             totKm += r.km;
             String name = conceal ? ("Acct " + (i + 1)) : r.label;
             if (r.id.equals(curId)) name = "▸" + name;
-            addTableRow(trim(name, 10),
+            addTableRow(name,
+                Long.toString(r.runs),
                 AmProfileStatsStore.shortNumber(r.xp),
                 AmProfileStatsStore.shortNumber(r.dust),
                 Long.toString(r.caught),
@@ -279,6 +281,7 @@ final class AmAmoledStatsView extends FrameLayout {
         }
         if (rows.size() > 1) {
             addTableRow("TOTAL",
+                Long.toString(totRuns),
                 AmProfileStatsStore.shortNumber(totXp),
                 AmProfileStatsStore.shortNumber(totDust),
                 Long.toString(totCaught),
@@ -288,22 +291,33 @@ final class AmAmoledStatsView extends FrameLayout {
         }
     }
 
-    private void addTableRow(String c0, String c1, String c2, String c3, String c4, String c5, int color) {
+    private void addTableRow(String c0, String c1, String c2, String c3, String c4, String c5, String c6, int color) {
         Context context = getContext();
-        TextView line = new TextView(context);
-        line.setTypeface(Theme.mono());
-        line.setTextSize(10.5f);
-        line.setTextColor(color);
-        line.setSingleLine(true);
-        line.setEllipsize(TextUtils.TruncateAt.END);
-        line.setText(String.format(Locale.US, "%-10s %6s %6s %4s %4s %4s", c0, c1, c2, c3, c4, c5));
-        line.setPadding(0, dp(1), 0, dp(1));
-        tableRows.addView(line);
+        LinearLayout row = new LinearLayout(context);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(2), 0, dp(2));
+        addTableCell(row, c0, 2.5f, Gravity.START, color);
+        addTableCell(row, c1, 0.55f, Gravity.END, color);
+        addTableCell(row, c2, 1.0f, Gravity.END, color);
+        addTableCell(row, c3, 1.0f, Gravity.END, color);
+        addTableCell(row, c4, 0.75f, Gravity.END, color);
+        addTableCell(row, c5, 0.7f, Gravity.END, color);
+        addTableCell(row, c6, 0.8f, Gravity.END, color);
+        tableRows.addView(row, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
     }
 
-    private static String trim(String s, int max) {
-        if (s == null) return "";
-        return s.length() <= max ? s : s.substring(0, max - 1) + "…";
+    private void addTableCell(LinearLayout row, String text, float weight, int gravity, int color) {
+        TextView cell = new TextView(getContext());
+        cell.setTypeface(Theme.mono());
+        cell.setTextSize(10.5f);
+        cell.setTextColor(color);
+        cell.setGravity(gravity);
+        cell.setSingleLine(true);
+        cell.setEllipsize(TextUtils.TruncateAt.END);
+        cell.setText(text);
+        cell.setPadding(dp(2), 0, dp(2), 0);
+        row.addView(cell, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, weight));
     }
 
     private static void setText(TextView view, String value) {

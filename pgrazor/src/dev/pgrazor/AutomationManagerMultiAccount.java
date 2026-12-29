@@ -63,6 +63,7 @@ public final class AutomationManagerMultiAccount {
     static final String OWNER = "am-multi";
     static final String EXTRA_HANDOFF = "dev.pgrazor.AM_ROTATION_HANDOFF";
     private static final String KEY_HANDOFF = "accountHandoff";
+    private static final String KEY_REOPEN_AMOLED = "reopenAmoled";
 
     // Phases
     static final String PHASE_IDLE = "idle";
@@ -127,6 +128,7 @@ public final class AutomationManagerMultiAccount {
 
     // Process-local state.
     private static volatile boolean busyFlag;
+    private static volatile boolean pendingAmoledFlag;
     private static boolean launchChecked;
     private static boolean startedHere;
     private static boolean pendingActivityDone;
@@ -324,6 +326,23 @@ public final class AutomationManagerMultiAccount {
         }
     }
 
+    /** Zero-allocation read-only check: true while waiting to reopen AMOLED stats after a rotation switch. */
+    static boolean pendingReopenAmoled() {
+        return busyFlag && pendingAmoledFlag;
+    }
+
+    /** Returns true once after a rotation switch if AMOLED stats was open on the outgoing account. */
+    static boolean consumeReopenAmoled() {
+        synchronized (LOCK) {
+            if (!running || !pendingAmoledFlag) return false;
+            pendingAmoledFlag = false;
+            SharedPreferences p = prefs();
+            if (p == null || !p.getBoolean(KEY_REOPEN_AMOLED, false)) return false;
+            p.edit().remove(KEY_REOPEN_AMOLED).commit();
+            return true;
+        }
+    }
+
     /** Returns formatted current/prev/next rotation info for the AMOLED overlay, or empty when idle. */
     static String[] aodRotationSummary() {
         synchronized (LOCK) {
@@ -419,6 +438,7 @@ public final class AutomationManagerMultiAccount {
         if (order.isEmpty()) running = false;
         loaded = true;
         busyFlag = running;
+        pendingAmoledFlag = running && p.getBoolean(KEY_REOPEN_AMOLED, false);
     }
 
     private static void save() {
@@ -463,17 +483,25 @@ public final class AutomationManagerMultiAccount {
             launchChecked = true;
             String expected = p.getString(KEY_HANDOFF, "");
             boolean consumed = expected.isEmpty() || p.edit().remove(KEY_HANDOFF).commit();
-            if (!running) return;
+            boolean savedOpen = p.getBoolean(KEY_REOPEN_AMOLED, false);
+            if (!running) {
+                pendingAmoledFlag = false;
+                if (savedOpen) p.edit().remove(KEY_REOPEN_AMOLED).commit();
+                return;
+            }
             String current = AccountSwitcher.current();
             if (consumed && !order.isEmpty() && !expected.isEmpty() && expected.equals(handoff)
                     && current.equals(switchDestination())) {
                 // Keep running; normal tick will wait for verified sign-in and map readiness.
                 busyFlag = true;
+                pendingAmoledFlag = savedOpen;
                 return;
             }
             running = false;
+            pendingAmoledFlag = false;
             phase = PHASE_IDLE;
             lastMessage = "Stopped · app reopened";
+            if (savedOpen) p.edit().remove(KEY_REOPEN_AMOLED).commit();
             recordEvent(EV_STOP, index, order.size(), "App reopened · waiting for Start");
             save();
         }
@@ -590,8 +618,9 @@ public final class AutomationManagerMultiAccount {
                 pendingActivityDone = false;
                 pendingActivityReason = "";
                 AccountSwitcher.cancel(OWNER);
+                pendingAmoledFlag = false;
                 SharedPreferences p = prefs();
-                if (p != null) p.edit().remove(KEY_HANDOFF).commit();
+                if (p != null) p.edit().remove(KEY_HANDOFF).remove(KEY_REOPEN_AMOLED).commit();
                 recordEvent(EV_STOP, index, order.size(), "Stopped by user");
                 save();
             }
@@ -810,8 +839,11 @@ public final class AutomationManagerMultiAccount {
 
                     if (shouldSwitch) {
                         consecutiveFailures = 0;
+                        String doneId = order.get(index);
+                        String doneLabel = profileLabel(doneId);
+                        AmProfileStatsStore.recordCompletedRun(doneId, doneLabel);
                         recordEvent(EV_ACTIVITY_DONE, index, order.size(), doneReason);
-                        results.add(profileLabel(order.get(index)) + ": " + doneReason);
+                        results.add(doneLabel + ": " + doneReason);
                         stopRun = true;
                         advanceLocked(cur);
                         break;
@@ -914,7 +946,11 @@ public final class AutomationManagerMultiAccount {
         }
         Control.saveState();
         synchronized (LOCK) {
-            recordEvent(EV_SAVE_DRAIN, index, order.size(), "drained state");
+            boolean reopenAmoled = SessionStats.amoledOpen();
+            pendingAmoledFlag = reopenAmoled;
+            SharedPreferences p = prefs();
+            if (p != null) p.edit().putBoolean(KEY_REOPEN_AMOLED, reopenAmoled).commit();
+            recordEvent(EV_SAVE_DRAIN, index, order.size(), "drained state" + (reopenAmoled ? " · amoled" : ""));
             recordEvent(EV_SWITCH_ATTEMPT, index, order.size(), "target=" + profileLabel(targetId));
             lastMessage = "Switching to " + profileLabel(targetId);
             save();

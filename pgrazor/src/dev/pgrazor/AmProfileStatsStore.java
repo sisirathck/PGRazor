@@ -22,10 +22,10 @@ final class AmProfileStatsStore {
     static final class Row {
         final String id;
         final String label;
-        final long xp, dust, caught, stops, elapsedMs;
+        final long xp, dust, caught, stops, elapsedMs, runs;
         final double km;
 
-        Row(String id, String label, long xp, long dust, long caught, long stops, double km, long elapsedMs) {
+        Row(String id, String label, long xp, long dust, long caught, long stops, double km, long elapsedMs, long runs) {
             this.id = id;
             this.label = label;
             this.xp = xp;
@@ -34,11 +34,12 @@ final class AmProfileStatsStore {
             this.stops = stops;
             this.km = km;
             this.elapsedMs = elapsedMs;
+            this.runs = runs;
         }
     }
 
     private static boolean loaded;
-    private static final Map<String, long[]> intStats = new LinkedHashMap<>(); // [xp, dust, caught, stops, elapsedMs]
+    private static final Map<String, long[]> intStats = new LinkedHashMap<>(); // [xp, dust, caught, stops, elapsedMs, runs]
     private static final Map<String, Double> kmStats = new LinkedHashMap<>();
     private static final Map<String, String> labels = new LinkedHashMap<>();
 
@@ -64,7 +65,8 @@ final class AmProfileStatsStore {
                     p.getLong(prefix + "dust", 0L),
                     p.getLong(prefix + "caught", 0L),
                     p.getLong(prefix + "stops", 0L),
-                    p.getLong(prefix + "elapsedMs", 0L)
+                    p.getLong(prefix + "elapsedMs", 0L),
+                    p.getLong(prefix + "runs", 0L)
                 });
                 kmStats.put(clean, Double.longBitsToDouble(p.getLong(prefix + "kmBits", Double.doubleToLongBits(0.0))));
                 labels.put(clean, p.getString(prefix + "label", ""));
@@ -86,6 +88,7 @@ final class AmProfileStatsStore {
             .putLong(prefix + "caught", vals[2])
             .putLong(prefix + "stops", vals[3])
             .putLong(prefix + "elapsedMs", vals[4])
+            .putLong(prefix + "runs", vals[5])
             .putLong(prefix + "kmBits", Double.doubleToLongBits(kmStats.getOrDefault(id, 0.0)))
             .putString(prefix + "label", labels.getOrDefault(id, ""))
             .apply();
@@ -98,7 +101,7 @@ final class AmProfileStatsStore {
             loadLocked();
             long[] vals = intStats.get(profileId);
             if (vals == null) {
-                vals = new long[5];
+                vals = new long[6];
                 intStats.put(profileId, vals);
                 kmStats.put(profileId, 0.0);
             }
@@ -115,6 +118,22 @@ final class AmProfileStatsStore {
         }
     }
 
+    static void recordCompletedRun(String profileId, String label) {
+        if (profileId == null || profileId.isEmpty()) return;
+        synchronized (LOCK) {
+            loadLocked();
+            long[] vals = intStats.get(profileId);
+            if (vals == null) {
+                vals = new long[6];
+                intStats.put(profileId, vals);
+                kmStats.put(profileId, 0.0);
+            }
+            vals[5] += 1L;
+            if (label != null && !label.isEmpty()) labels.put(profileId, label);
+            saveProfileLocked(profileId);
+        }
+    }
+
     static List<Row> snapshot() {
         synchronized (LOCK) {
             loadLocked();
@@ -126,7 +145,7 @@ final class AmProfileStatsStore {
                 String storedLabel = labels.getOrDefault(id, "");
                 String trainer = AccountSwitcher.trainer(id);
                 String name = !trainer.isEmpty() ? trainer : (!storedLabel.isEmpty() ? storedLabel : id);
-                out.add(new Row(id, name, vals[0], vals[1], vals[2], vals[3], kmStats.getOrDefault(id, 0.0), vals[4]));
+                out.add(new Row(id, name, vals[0], vals[1], vals[2], vals[3], kmStats.getOrDefault(id, 0.0), vals[4], vals[5]));
             }
             return out;
         }

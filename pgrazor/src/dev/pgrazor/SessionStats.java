@@ -116,6 +116,7 @@ public final class SessionStats {
     }
 
     static boolean amoledActive(AmAmoledSession session) { return amoled == session; }
+    static boolean amoledOpen() { return amoled != null; }
 
     private static boolean setNativeAmoledRequest(long request) {
         try {

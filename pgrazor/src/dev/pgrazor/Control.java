@@ -1177,10 +1177,12 @@ public final class Control {
     public static void setBatteryLowQuality(boolean on){batteryLowQuality=on;saveSettings();event("battery","minimal graphics "+(on?"ON":"OFF"));}
     public static void setProximityPocketMode(boolean on){proximityPocketMode=on;if(!on)pocketBlackout=false;saveSettings();event("battery","proximity pocket mode "+(on?"ON":"OFF"));}
     static void setPocketBlackout(boolean on){pocketBlackout=on;}
-    static void setAmoledStatsVisible(boolean on){amoledStatsVisible=on;}
+    static boolean amoledStatsVisible(){return amoledStatsVisible;}
+    static void setAmoledStatsVisible(boolean on){amoledStatsVisible=on;if(on){catchOutcome.invalidate();mapThrowOutcome.invalidate();}}
     /** "B3|lowRes|fps20|minimalGraphics|blackScreen|noWorld" for the native graphics module (transport slot 20). */
     public static String batteryConfig(){
-        StringBuilder s=new StringBuilder("B3|").append(batteryLowRes?1:0).append('|').append(batteryFps20?1:0).append('|').append(batteryLowQuality?1:0).append('|').append((ShundoSniper.dark()||pocketBlackout||amoledStatsVisible)?1:0);
+        boolean amoledOrHandoff=amoledStatsVisible||AutomationManagerMultiAccount.pendingReopenAmoled();
+        StringBuilder s=new StringBuilder("B3|").append(batteryLowRes?1:0).append('|').append(batteryFps20?1:0).append('|').append(batteryLowQuality?1:0).append('|').append((ShundoSniper.dark()||pocketBlackout||amoledOrHandoff)?1:0);
         s.append('|').append(batteryNoWorld?1:0);
         return s.toString();}
     // Smart healing (off by default): the native module heals with the cheapest mix of potions and

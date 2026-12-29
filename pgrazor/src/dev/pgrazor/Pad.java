@@ -542,6 +542,11 @@ public final class Pad {
         showShinyPopup();
         String routeReward=Control.takeGameRoutesRewardNotice();
         if(!routeReward.isEmpty()&&!layer.hidden())Toast.makeText(activity,routeReward,Toast.LENGTH_LONG).show();
+        if(amoledStats==null&&!closed&&layer.shown()&&!PipMode.active(activity)&&!settings.isVisible()
+            &&AutomationManagerMultiAccount.running()&&AccountProfiles.verified()
+            &&AutomationManagerMultiAccount.consumeReopenAmoled()){
+            openAmoledStats();
+        }
         if(amoledStats!=null)return;
 
         refreshJoystickVisibility();
