@@ -92,6 +92,7 @@ static std::unordered_map<int, std::string> g_rocket_keys;
 #include "catch_chance.h"
 #include "incense_guard.h"
 #include "menu_visibility.h"
+#include "automation_map.h"
 #include "vgp_incense.h"
 #include "pvp_keep.h"
 #include "buddy_emotion.h"
@@ -1253,6 +1254,7 @@ static void tick_vgp_controller(uint64_t tid, uint64_t now_ms, uint64_t lease_ms
             (g_opts.vgp_spin_allowed ? 2u : 0u);
 
   uint32_t flags = g_am_radius_flags;
+  if (g_am_batch_radius > 0) flags |= PGR_VGC_TF_BATCH_CATCH;
   if (g_opts.vgp_map_visible) flags |= PGR_VGC_TF_MAP_VISIBLE;
   if ((g_active_caps & PGR_EH_CAP_TRANSFER) && g_opts.auto_transfer_allowed) {
     flags |= PGR_VGC_TF_TRANSFER_ENABLED;
@@ -1705,13 +1707,18 @@ static void sync_from_transport(uint64_t tid) {
   next_opts.transfer_protect = ival(8);
 
   int32_t vgp_mask = ival(9);
-  // Batch Catch uses the VGP Smart Catch lane for the first catch. Code 1 holds the lane.
+  // Batch Catch uses VGP discovery and the map throw queue. Code 1 holds the lane.
   const int batch_code = (vgp_mask >> 8) & 63;
   next_opts.vgp_catch_allowed = (vgp_mask & 1) && (batch_code == 0 || (batch_code > 1 && batch_code <= 51)) ? 1u : 0u;
   next_opts.vgp_spin_allowed = (vgp_mask & 2) ? 1u : 0u;
   const bool pending_max_particles = (vgp_mask & 8) != 0;
-  next_opts.lat = dval(0, g_opts.lat);
-  next_opts.lon = dval(1, g_opts.lon);
+  // Never center a new batch on an old or partially updated coordinate pair.
+  // The controller rejects (0,0) without revoking already queued throws.
+  const double lat = dval(0, batch_code > 1 ? NAN : g_opts.lat);
+  const double lon = dval(1, batch_code > 1 ? NAN : g_opts.lon);
+  const bool missing_center = batch_code > 1 && (!isfinite(lat) || !isfinite(lon));
+  next_opts.lat = missing_center ? 0 : lat;
+  next_opts.lon = missing_center ? 0 : lon;
 
   // Parse berry priority string[2]
   char prio_buf[128] = {};
@@ -2980,7 +2987,8 @@ static int api_tick(uint64_t proven_tid) {
   // Publish exclusive ownership before the bird guard can invoke OnTap.
   // A walking automation's travel between stops leaves map taps to the player, as it does VGP+.
   const bool travel_window=(rocket_block||max_block)&&!rocket_vgp_block;
-  const int batch_radius = rem_lease && g_opts.vgp_allowed && g_opts.vgp_enabled && g_opts.vgp_map_visible
+  const int batch_radius = pgr_automation_map_ready(rem_lease && g_am_batch_radius > 0 &&
+      g_opts.vgp_allowed && g_opts.vgp_enabled && g_opts.vgp_catch_allowed, g_opts.vgp_map_visible)
       ? g_am_batch_radius : 0;
   pgr_map_auto_throw_tick(os_tid,&g_md,(!map_block&&raid_block)||bird_block||rocket_vgp_block,travel_window,
                          batch_radius);

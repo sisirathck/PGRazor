@@ -29,7 +29,7 @@
 
 // Live map catch and encounter records (auto_raid.cpp); weak so harnesses without them still link.
 extern "C" void pgr_catch_record(void *response, void *target, const char *kind) __attribute__((weak));
-extern "C" void pgr_map_area_seed(void *target, int radius, int base_radius) __attribute__((weak));
+extern "C" int pgr_map_trainer_batch(void*,const uint32_t*,size_t,double,double,int,int,int) __attribute__((weak));
 extern "C" void pgr_encounter_record_map(void *target, void *pokemon) __attribute__((weak));
 #include <map>
 #include <algorithm>
@@ -118,7 +118,6 @@ struct Pending {
   char key[PGR_VC_KEY_CAPACITY]{};
   bool smart=false,berry_done=false;
   uint32_t attempts=0;
-  int area_radius = -1, base_area_radius = -1;
   uint64_t item_bag=0,next_throw=0;
   std::string smart_config;
   uint64_t poll_at=0;  // a smart lane's next result poll (100 ms apart; Ludicrous polls every tick)
@@ -919,9 +918,6 @@ void tickPending(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_
   // expire), as map tap-to-catch found; remove a caught one the same way, wild spawns included.
   if (isCatch && success) {
     void *target = rootGet(cur->target);
-    // Read the seed location while the caught spawn still exists on the map.
-    if (cur->smart && !stale && (in->mask & 1) && (in->flags & PGR_VGC_TF_MAP_VISIBLE)
-        && remaining(in->lease_ms) && pgr_map_area_seed) pgr_map_area_seed(target, cur->area_radius, cur->base_area_radius);
     if (pgr_catch_record && value) pgr_catch_record(rootGet(value), target, nullptr);
     const PgrVgpIncense *kind = pgr_vgp_kind_where([&](void *k) { return exactClass(target, k); });
     void *destroy = kind ? kind->m_destroy
@@ -1192,6 +1188,8 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
     const bool isCatch = actions[a] == PGR_VGC_PH_CATCH;
     if (isCatch ? !canCatch : !canSpin) continue;
     const bool smart=isCatch&&smartEnabled(smartConfig());
+    const bool batch=isCatch&&(in->flags&PGR_VGC_TF_BATCH_CATCH);
+    if(batch&&(!smart||catchRadiusM<=0||!usableLocation(in->lat,in->lon)))continue;
     const bool hidden=!(in->flags&PGR_VGC_TF_MAP_VISIBLE);
     const uint32_t kind = isCatch ? (smart&&hidden?PGR_VD_KIND_CATCH_LOADED:PGR_VD_KIND_CATCH) : PGR_VD_KIND_SPIN;
     if(smart){discoveryEvent(now);++discoveryTrace.scans;if(hidden)++discoveryTrace.hiddenScans;}
@@ -1250,7 +1248,14 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
         q.action=PGR_VC_ACTION_SMART_CATCH;q.owner_tid=owner;q.lease_ms=remaining(in->lease_ms);
         q.lat=in->lat;q.lon=in->lon;q.target=rootGet(candidate);
         PgrVgpCandidateResult r{};rc=inspectCandidate(q,catchRadiusM,&r);
-        const int knownIv = rc==PGR_VC_ELIGIBLE&&catchList.preferred_iv
+        if(batch&&rc==PGR_VC_ELIGIBLE){
+          const int fresh=pgr_smart_spawn_fresh(rootGet(candidate),owner);
+          const int species=fresh>0&&catchList.catch_count?pgr_smart_map_species(rootGet(candidate),owner):0;
+          if(fresh<0||species<0)rc=fresh<0?fresh:species;
+          else if(!fresh){++discoveryTrace.stale;rc=PGR_VC_NOT;}
+          else if(species>0&&!pgr_smart_catch_wanted(&catchList,species)){++discoveryTrace.species;rc=PGR_VC_NOT;}
+        }
+        const int knownIv = !batch&&rc==PGR_VC_ELIGIBLE&&catchList.preferred_iv
             ? pgr_smart_known_iv_sum(rootGet(candidate),owner) : -1;
         const bool preferred = knownIv>=0 && knownIv*100>=catchList.preferred_iv*45;
         rootFree(candidate);
@@ -1281,6 +1286,21 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
       smartArrival.swap(current);std::sort(ordered.begin(),ordered.end());
       for(const auto &entry:ordered)indices.push_back(std::get<2>(entry));
     }else if(!drain){for(uint32_t i=0;i<en.count;++i)indices.push_back(i);}
+    // Hand the same rooted discovery snapshot to the map queue. Never issue a solo opener.
+    if(batch){
+      bool manual;
+      {std::lock_guard<std::mutex> lock(manualMutex);manual=manualTarget!=0;}
+      int started=0;
+      if(!indices.empty()&&!manual&&!issuedSpin&&!spinPend.active&&!anyCatchActive()&&
+         pgr_map_trainer_batch&&smartConfig()==catchCfg&&remaining(in->lease_ms)&&remaining(in->allowed_ms)&&
+         in->generation==generationCounter.load()&&!stopped.load()){
+        started=pgr_map_trainer_batch(rootGet(arrHandle),indices.data(),indices.size(),
+                                      in->lat,in->lon,catchRadiusM,baseCatchRadiusM,capacity-stored);
+      }
+      rootFree(arrHandle);
+      if(started>0){discoveryTrace.issued+=started;issuedCatch=true;break;}
+      continue;
+    }
     PGR_LAP(scanLap, "vgp_order");
     struct PassLap{pgr_perf::Lap &lap;bool isCatch;~PassLap(){if(isCatch)PGR_LAP(lap,"vgp_pass_catch");else PGR_LAP(lap,"vgp_pass_spin");}} passLap{scanLap,isCatch};
     // A new stop array: read every stop's position first (one pass, no inspection), then decide whether
@@ -1435,10 +1455,6 @@ bool tickScan(const PgrVgpControllerTick *in, PgrVgpControllerOut *o, uint64_t n
       lane.phase = isCatch ? PGR_VGC_PH_ENCOUNTER : PGR_VGC_PH_SPIN;
       lane.target = cand;          // adopt (already counted)
       if(isCatch){
-        if (rollCatch) {
-          lane.area_radius = catchRadiusM;
-          lane.base_area_radius = baseCatchRadiusM;
-        }
         lane.smart_config=issueConfig;lane.smart=smartEnabled(lane.smart_config);
         if(lane.smart){lane.item_bag=rootNew(rootGet(itemBag));if(!lane.item_bag){if(fort)rootFree(fort);dropLane(lane, o);cleanup();pauseError(o,-20);return false;}}
       }

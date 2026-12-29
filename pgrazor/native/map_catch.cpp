@@ -219,7 +219,7 @@ extern "C" int pgr_map_catch_transfer(void* response,uint64_t tid){
 void pgr_map_auto_throw_tick(uint64_t tid,const PgrSharedMetadataOutput* metadata,bool blocked,bool window,
                             int batch_radius) {
     if(!tid||tid!=uint64_t(gettid())||(owner&&owner!=tid)||busy)return;
-    owner=tid;md=metadata;map_gate=!blocked;
+    owner=tid;md=metadata;map_gate=!blocked;authorized_batch_radius=0;
     // A running map catch pauses the automation's own tick, so its window is not reported then: keep the
     // window the catch started in until the catch ends.
     if(!map_tap_active())map_window=window&&!blocked;
@@ -231,7 +231,7 @@ void pgr_map_auto_throw_tick(uint64_t tid,const PgrSharedMetadataOutput* metadat
         map_ghost_tick();
         if(map_hook_ready)map_press_tick();
         if(map_hook_ready)area_tick(tid);else area_taps.clear();
-        try{area_batch_tick(batch_radius);}catch(const Failure& f){map_event("am-batch",f.where);}
+        authorized_batch_radius=map_gate&&map_hook_ready?batch_radius:0;
         step_map_auto_throw(tid,blocked||!map_command_free(),map_vgp_busy(),batch_radius);
         rewards_flush();
     }catch(const Failure& f){map_block_all(f.where);}catch(...){map_block_all("Unexpected native failure; not retried");}
@@ -243,9 +243,13 @@ extern "C" int pgr_map_requested_catch(void* target,int action,uint64_t tid){
         return map_tap_consume(target,true,map_vgp_busy(),0,true,action==1,action==2)?1:0;
     }catch(...){return 0;}
 }
-extern "C" void pgr_map_area_seed(void* target, int radius, int base_radius){
-    if(owner!=uint64_t(gettid())||busy)return;
-    try{area_batch_offer(target,radius,base_radius);}catch(const Failure& f){map_event("am-batch",f.where);}catch(...){}
+extern "C" int pgr_map_trainer_batch(void* array,const uint32_t* indices,size_t count,
+                                     double lat,double lon,int radius,int base,int slots){
+    if(owner!=uint64_t(gettid())||busy||!boot_ready)return 0;
+    struct Guard{Guard(){busy=true;}~Guard(){busy=false;}} guard;
+    try{return area_trainer_batch(array,indices,count,{lat,lon},radius,base,slots);}
+    catch(const Failure& f){map_event("am-batch",f.where);}catch(...){}
+    return 0;
 }
 bool pgr_map_auto_throw_active(){return map_tap_active();}
 // map_tap.cpp: ground taps between two quick catches are misses, not a place to walk to.
@@ -259,6 +263,6 @@ void* pgr_map_auto_throw_target(){
 }
 void pgr_map_auto_throw_stop(){
     if(owner!=uint64_t(gettid()))return;
-    map_gate=false;gate_live=false;gate_checks.clear();gate_marks.clear();area_taps.clear();area_batch_seed={};authorized_batch_radius=0;catch_rewards=PgrRewards{};map_block_all("Runtime stopped; no retry");
+    map_gate=false;gate_live=false;gate_checks.clear();gate_marks.clear();area_taps.clear();authorized_batch_radius=0;catch_rewards=PgrRewards{};map_block_all("Runtime stopped; no retry");
     if(!busy)map_prune();
 }

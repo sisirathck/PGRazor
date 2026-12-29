@@ -72,6 +72,13 @@ bool tap(int i,bool gate=true,bool vgp=false){return map_tap_consume(&mon[i].sel
 void begin_capture(int i=0){assert(tap(i));assert(!mon[i].encounters);tick();assert(mon[i].encounters==1);tick();assert(mon[i].captures==1);}
 int main(){
  tr.sample=sample;tr.get_string=str;tr.get_bool=boolean;tr.emit=emit;
+ // Managed batches work with manual map catching off, and stop when authorization is lost.
+ reset();settings="C4|0|1|75|0|0|0|0|1";
+ for(int i=0;i<2;++i)assert(map_tap_consume(&mon[i].self,true,false,50));
+ for(int i=0;i<2;++i){now+=16;step_map_auto_throw(1,false,false,50);}
+ assert(mon[0].captures==1&&mon[1].captures==1);
+ reset();assert(map_tap_consume(&mon[0].self,true,false,50));
+ tick();assert(!mon[0].encounters&&map_taps.empty());
  // Reproduction of the first live failure: inactive slot-12 v1 is normal, not a running job.
  for(auto raw:{"","1|0|0|0|0|0|0|0","1|99|0|10|5|1|3|0"})assert(map_command_idle(raw,strlen(raw)));
  for(auto raw:{"1|99|0|10|5|1|3|1","1|99|0|10|5|1|3|2"}){

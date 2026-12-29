@@ -83,9 +83,19 @@ void confirm_berry_then_throw(){
 void assert_clean(){PgrVgpControllerSample s{};assert(api->sample(&s)==0);if(s.roots||!roots.empty())std::fprintf(stderr,"roots=%llu handles=%zu phase=%u idle_clock=%llu\n",(unsigned long long)s.roots,roots.size(),s.phase,(unsigned long long)idle_clock);assert(s.roots==0&&roots.empty());}
 }
 extern "C" void pgr_vgp_attempt_radii(int *catch_m, int *spin_m);
+int batch_calls=0;
+extern "C" int pgr_map_trainer_batch(void* array,const uint32_t* indices,size_t count,
+                                     double lat,double lon,int radius,int base,int slots){
+ assert(array==arrObj.p()&&lat==10&&lon==20&&base==50&&slots==2);
+ assert(count==3&&indices[0]==0&&indices[1]==1&&indices[2]==2);
+ assert(radius>=15&&radius<=50);
+ if(!batch_calls)assert(radius==50);
+ ++batch_calls;
+ return 2;
+}
 extern "C" int pgr_smart_parse_settings(const char *text,size_t len,PgrSmartSettings *out){
  if(!out)return PGR_SMART_ERR_NULL_ARG;*out={};out->enabled=len>3&&text&&text[0]=='1'&&text[2]=='1';if(out->enabled&&std::string(text,len).find('L')!=std::string::npos)out->speed=5;
- out->auto_area_catch_m = -1;
+ out->auto_area_catch_m = std::string(text,len)=="1;1;batch"?50:-1;
  out->auto_area_spin_m = std::string(text,len) == "managed spin" ? 35
      : std::string(text,len) == "managed spin 30" ? 30
      : std::string(text,len) == "managed spin 10" ? 10 : -1;
@@ -121,6 +131,19 @@ int main(){
  api=static_cast<const PgrVgpControllerApi*>(pgrazor_vgp_controller_api(1));assert(api);tid=gettid();
  smart_transport.version=1;smart_transport.size=sizeof(smart_transport);smart_transport.get_string=smart_string;smart_transport.emit=smart_emit;
  auto cfg=makeConfig();assert(api->install(&cfg)==0);pgr_vgp_smart_escape_status(2);
+ {
+  auto saved=smart_text;auto at=DSC.at;auto inspect=CND.inspect;
+  smart_text="1;1;batch";any_target=true;DSC.at=multi_at;CND.inspect=multi_inspect;
+  auto batch=smart_tick();batch.flags|=PGR_VGC_TF_BATCH_CATCH;
+  resetScenario();g_count=3;g_stored=998;
+  run(batch);assert(batch_calls==1);assert_clean();
+  resetScenario();g_count=3;g_stored=998;
+  batch.flags|=PGR_VGC_TF_MAP_VISIBLE|PGR_VGC_TF_ROLL_CATCH;
+  run(batch);assert(batch_calls==2);assert_clean();
+  resetScenario();g_stored=g_capacity;run(batch);assert(batch_calls==2);assert_clean();
+  resetScenario();batch.lat=batch.lon=0;run(batch);assert(batch_calls==2);assert_clean();
+  DSC.at=at;CND.inspect=inspect;any_target=false;smart_text=saved;
+ }
  // Visible map uses active-only discovery; menus retain inactive discovery.
  // Ordinary VGP remains active-only in either state.
  resetScenario();g_count=0;DSC.enumerate=idle_enumerate;

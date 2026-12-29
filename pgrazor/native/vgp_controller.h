@@ -117,7 +117,8 @@ enum PgrVgpControllerTickFlag {
   PGR_VGC_TF_ITEM_ENABLED    = 4,  // s.itemEnabled (cleanup window + vgpCleanupUntil writeback)
   PGR_VGC_TF_MANUAL_READY    = 8,  // s.vgpManualReady (encounter support initialised)
   PGR_VGC_TF_ROLL_CATCH      = 16,
-  PGR_VGC_TF_ROLL_SPIN       = 32
+  PGR_VGC_TF_ROLL_SPIN       = 32,
+  PGR_VGC_TF_BATCH_CATCH     = 64
 };
 
 // Managed spin permission in bits 16–30 of tick.flags and the host's VGP options.

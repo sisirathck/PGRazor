@@ -2501,7 +2501,7 @@ public final class AutomationManagerDialog {
                 boolean batch = AutomationManager.batchCatch();
                 ManagerLiveStatus.setText(catchModeVal[0], catchModes[batch ? 0 : 1]);
                 ManagerLiveStatus.setText(batchHelp, batch
-                    ? "Catches one Pokémon with Smart Catch, then nearby Pokémon inside the radius."
+                    ? "Catches eligible Pokémon within your trainer’s radius in batches, nearest first."
                     : "Catches one at a time using Autopilot’s catch rules.");
                 pauseCooldown.setChecked(AutomationManager.pauseDuringCooldown());
                 ManagerLiveStatus.setText(autoTeamVal[0], AutomationManager.autoTeamMode().label);

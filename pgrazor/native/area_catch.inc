@@ -108,18 +108,22 @@ Root area_find_all(){
 }
 
 using AreaTargets=std::vector<std::pair<double,Root>>;
-AreaTargets area_targets(AreaLatLng center,int radius,void* tapped,const AreaVec3* center_pos,double& scale,uint64_t seed_id=0){
-    Root all=area_find_all();
+AreaTargets area_targets(AreaLatLng center,int radius,void* tapped,const AreaVec3* center_pos,double& scale,void* discovered=nullptr,
+                         const uint32_t* indices=nullptr,size_t count=0){
+    Root all=discovered?Root(discovered):area_find_all();
     if(!all)return {};
-    const uint64_t tapped_id=tapped?map_real_id(tapped):seed_id;
+    const uint64_t tapped_id=tapped?map_real_id(tapped):0;
     auto length=fn<size_t(*)(void*)>(exp_sym("array_length"));
-    const size_t n=std::min<size_t>(length(all.get()),kAreaScan);
+    const size_t size=length(all.get());
+    const size_t n=discovered?count:std::min<size_t>(size,kAreaScan);
     AreaTargets near;
     // The world scale comes from the farthest other Pokemon: metres apart on the map against world units apart.
     double scale_m=0,scale_world=0;
     for(size_t i=0;i<n;++i){
         void** items=reinterpret_cast<void**>(static_cast<char*>(all.get())+32);
-        Root target(items[i]);
+        const size_t index=discovered?indices[i]:i;
+        if(index>=size)continue;
+        Root target(items[index]);
         try{
             if(!target||target.get()==tapped||!gate_kind(target.get())||!map_real_alive(target.get()))continue;
             AreaLatLng at{};AreaVec3 pos{};
@@ -137,7 +141,7 @@ AreaTargets area_targets(AreaLatLng center,int radius,void* tapped,const AreaVec
     return near;
 }
 
-int area_start_targets(const AreaTargets& near,const MapTapPermission& p,int batch_radius,int& skipped){
+int area_start_targets(const AreaTargets& near,const MapTapPermission& p,int batch_radius,int& skipped,int slots=int(kMapTaps)){
     const bool shiny_only=gate_on(p);
     const std::string account=shiny_only||batch_radius?real_read_account_id():std::string();
     if(batch_radius&&account.empty())return 0;
@@ -145,7 +149,7 @@ int area_start_targets(const AreaTargets& near,const MapTapPermission& p,int bat
     const bool allowed=map_gate&&map_hook_ready&&map_command_free();
     const bool vgp_busy=map_vgp_busy();
     for(auto& c:near){
-        if(batch_radius&&map_tap_count()>=kMapTaps)break;
+        if(batch_radius&&(started>=slots||map_tap_count()>=kMapTaps))break;
         const uint64_t id=map_real_id(c.second.get());
         if(batch_radius&&map_finished.count({account,id}))continue;
         if(shiny_only){
@@ -180,53 +184,28 @@ void area_catch(const AreaTap& a,uint64_t tid){
     map_event("area",msg,started);
 }
 
-// A successful Smart Catch supplies the center before its spawn disappears. The same
-// radius search and map catch queue used for a manual Area Catch handle its neighbors.
-struct AreaBatchSeed {
-    AreaLatLng center{};
-    uint64_t id=0;
-    int radius=0;
-    int authorization_radius=0;
-    int64_t expires=0;
-    std::string account;
-};
-AreaBatchSeed area_batch_seed;
 int authorized_batch_radius=0;
 
-void area_batch_offer(void* target,int radius,int base_radius){
-    if(!target||authorized_batch_radius<=0||!map_gate||!map_hook_ready||!map_command_free())return;
+int area_trainer_batch(void* array,const uint32_t* indices,size_t count,AreaLatLng center,
+                       int radius,int base,int slots){
+    if(!array||!indices||!count||slots<=0||radius<=0||radius>base||base>50||
+       base!=authorized_batch_radius||!map_gate||!map_hook_ready||map_tap_count())return 0;
+    Root snapshot(array);
+    if(!snapshot||!map_command_free()||map_vgp_busy())return 0;
     const auto p=map_permission();
-    if(!map_mode_on(p,authorized_batch_radius)||p.config.cooldown_ms)return;
-    AreaBatchSeed seed;
-    if(!area_location(target,seed.center))return;
-    seed.id=map_real_id(target);
-    seed.account=real_read_account_id();
-    if(!seed.id||seed.account.empty())return;
-    if(radius>0&&(base_radius!=authorized_batch_radius||radius>50))return;
-    seed.radius=radius>0?radius:authorized_batch_radius;
-    seed.authorization_radius=authorized_batch_radius;
-    seed.expires=clock_ms()+5000;
-    area_batch_seed=std::move(seed);
+    if(!map_mode_on(p,base)||p.config.cooldown_ms)return 0;
+    const auto account=real_read_account_id();
+    if(account.empty())return 0;
+    double scale=0;
+    auto near=area_targets(center,radius,nullptr,nullptr,scale,snapshot.get(),indices,count);
+    if(near.empty()||account!=real_read_account_id())return 0;
+    // The rolled radius selects targets. The configured radius authorizes their entire lifetime.
+    int skipped=0;
+    const int started=area_start_targets(near,p,base,skipped,slots);
+    if(started)map_event("am-batch",std::to_string(started)+" started within "+std::to_string(radius)+" m of trainer",started);
+    return started;
 }
 
-void area_batch_tick(int radius){
-    authorized_batch_radius=map_gate&&map_hook_ready?radius:0;
-    if(area_batch_seed.radius==0)return;
-    if(authorized_batch_radius!=area_batch_seed.authorization_radius||clock_ms()>=area_batch_seed.expires){
-        area_batch_seed={};
-        return;
-    }
-    if(!map_command_free()||map_tap_count()!=0||map_vgp_busy())return;
-    AreaBatchSeed seed=std::move(area_batch_seed);
-    area_batch_seed={};
-    const auto p=map_permission();
-    if(!map_mode_on(p,radius)||p.config.cooldown_ms||real_read_account_id()!=seed.account)return;
-    double scale=0;
-    auto near=area_targets(seed.center,seed.radius,nullptr,nullptr,scale,seed.id);
-    int skipped=0;
-    const int started=area_start_targets(near,p,radius,skipped);
-    if(started)map_event("am-batch",std::to_string(started)+" started within "+std::to_string(seed.radius)+" m of the Smart Catch",started);
-}
 // One waiting area tap per map tick.
 void area_tick(uint64_t tid){
     if(area_taps.empty())return;
