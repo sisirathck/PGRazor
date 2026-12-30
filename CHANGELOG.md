@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Always-on display** adds a black clock, date, Trainer level and automation indicator to AMOLED stats, with settings shortcuts and an AOD-only extreme battery toggle.
+
 ## v0.3.33
 
 [Full release notes](docs/releases/v0.3.33.md)

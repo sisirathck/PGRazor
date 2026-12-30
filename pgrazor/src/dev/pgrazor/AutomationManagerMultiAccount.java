@@ -981,7 +981,7 @@ public final class AutomationManagerMultiAccount {
         }
         Control.saveState();
         synchronized (LOCK) {
-            boolean reopenAmoled = SessionStats.amoledOpen();
+            boolean reopenAmoled = Control.amoledStatsVisible() && SessionStats.amoledOpen();
             pendingAmoledFlag = reopenAmoled;
             SharedPreferences p = prefs();
             if (p != null) p.edit().putBoolean(KEY_REOPEN_AMOLED, reopenAmoled).commit();

@@ -4,6 +4,14 @@
 
 Open **R → Settings** and tap **Session stats** below the coordinates. Tap or swipe to move between **Last hour**, **Last 24 hours** and **Last 7 days**. Look at **Caught** for successful catches and **Seen** for encounters. The 24-hour total is a rolling window, so it can decrease during a session.
 
+## How do I use the always-on display?
+
+Open **AMOLED stats** from the Automation Manager bar and tap **AOD**. The clock follows your device's date, time zone and 12- or 24-hour setting. Trainer level appears once the game has reported a level for the verified signed-in account. The automation indicator shows running, paused or stopped.
+
+**AM settings** and **PGRazor settings** open their existing screens and return to the clock when dismissed. Tap the battery icon to add the 20 FPS cap and Minimal graphics to the clock's reduced render scale. This applies on the clock only and leaves your saved graphics settings intact.
+
+**Return to stats** shows the same AMOLED session. **Return to game** hides the clock, and opening **AMOLED stats** again brings back the same session. Use **Exit AMOLED** on the stats screen to end it.
+
 ## Can I apply Auto Transfer to Pokémon already in storage?
 
 Use the game’s multi-select in storage to choose existing Pokémon. **Bulk transfer any Pokémon** expands which Pokémon you can select, including shinies and Legendaries. It does not apply your automatic keep rules to old catches. Review the selection before confirming.

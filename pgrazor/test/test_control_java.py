@@ -360,6 +360,10 @@ class ControlJavaTests(unittest.TestCase):
             compiled = subprocess.run([str(compiler), '-encoding', 'UTF-8', '-d', str(classes),
                                        *map(str, sources)], capture_output=True, text=True, timeout=30)
             self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
+            with self.subTest(policy='AOD battery'):
+                battery = subprocess.run([str(runtime), '-cp', str(classes), 'dev.pgrazor.ControlSettingsTest', 'aod-battery'],
+                                         capture_output=True, text=True, timeout=15)
+                self.assertEqual(battery.returncode, 0, battery.stdout + battery.stderr)
             manager = subprocess.run([str(runtime), '-cp', str(classes), 'dev.pgrazor.AutomationManagerTest'],
                                      capture_output=True, text=True, timeout=15)
             self.assertEqual(manager.returncode, 0, manager.stdout + manager.stderr)

@@ -9,6 +9,7 @@ import android.text.format.DateUtils;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
+import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -37,7 +38,7 @@ final class AmAmoledStatsView extends FrameLayout {
     private int lastTableTick = -1;
     private final Runnable tick = this::refresh;
 
-    AmAmoledStatsView(Context context, AmAmoledSession session, Runnable exit) {
+    AmAmoledStatsView(Context context, AmAmoledSession session, Runnable openAod, Runnable exit) {
         super(context);
         this.session = session;
         this.exit = exit;
@@ -127,18 +128,18 @@ final class AmAmoledStatsView extends FrameLayout {
         tableBox.addView(tableRows);
         content.addView(tableBox, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
-        TextView done = new TextView(context);
-        done.setText("Exit AMOLED");
-        done.setTextSize(14);
-        done.setTextColor(INK);
-        done.setGravity(Gravity.CENTER);
-        done.setMinHeight(dp(48));
-        done.setPadding(dp(16), 0, dp(16), 0);
-        done.setFocusable(true);
-        done.setOnClickListener(v -> exit.run());
-        LinearLayout.LayoutParams doneLayout = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
-        doneLayout.topMargin = dp(12);
-        content.addView(done, doneLayout);
+        LinearLayout actions = new LinearLayout(context);
+        actions.setGravity(Gravity.CENTER);
+        Button aod = AmAodView.button(context, "AOD", openAod);
+        aod.setContentDescription("Open always-on display");
+        LinearLayout.LayoutParams aodLayout = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
+        aodLayout.setMarginEnd(dp(8));
+        actions.addView(aod, aodLayout);
+        actions.addView(AmAodView.button(context, "Exit AMOLED", exit),
+                new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams actionsLayout = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        actionsLayout.topMargin = dp(12);
+        content.addView(actions, actionsLayout);
     }
 
     private TextView addMetric(LinearLayout content, String label) {
@@ -180,6 +181,13 @@ final class AmAmoledStatsView extends FrameLayout {
         super.onDetachedFromWindow();
     }
 
+    void show() {
+        setVisibility(VISIBLE);
+        requestFocus();
+        removeCallbacks(tick);
+        refresh();
+    }
+
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         if (event.getKeyCode() != KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(event);
         if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) exit.run();
@@ -200,7 +208,7 @@ final class AmAmoledStatsView extends FrameLayout {
         long nowMs = SystemClock.elapsedRealtime();
         long elapsedMs = session.elapsedMs(nowMs);
         session.recordElapsedTick(nowMs);
-        if (!Control.pocketBlackout()) {
+        if (isShown() && !Control.pocketBlackout()) {
             String name = accountName();
             if (!TextUtils.equals(account.getText(), name)) account.setText(name);
             AmAmoledSession.Totals totals = session.totals();

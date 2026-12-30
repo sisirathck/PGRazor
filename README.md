@@ -12,6 +12,8 @@ The settings panel is grouped into Play, Automation and App cards, with an insta
 
 In unreleased builds, turn on **Keep Max Battle Pokémon** under **Auto Transfer → Always keep** to protect catches from Max Battles independently of raid catches. It also keeps new Pokémon when the game doesn’t say where they came from.
 
+In unreleased builds, open the Automation Manager bar’s **AMOLED stats** and tap **AOD** for the clock, date, Trainer level and automation status. The clock includes settings shortcuts and a temporary extreme battery mode. [Using the always-on display](docs/knowledge/settings.md#how-do-i-use-the-always-on-display)
+
 Find feature guides, support answers and release notes here.
 
 - **[PGRazor website](https://jpitty03.github.io/PGRazor/)**: overview, screenshots, and the cooldown chart.
