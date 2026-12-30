@@ -6,6 +6,8 @@ import android.os.Build;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.text.format.DateUtils;
+import android.text.format.DateFormat;
+import android.widget.TextClock;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -31,14 +33,18 @@ final class AmAmoledStatsView extends FrameLayout {
     private final TextView account, xp, dust, caught, elapsed, stops, km, walkStatus;
     private final LinearLayout rotationBox, tableBox, tableRows;
     private final TextView rotCycle, rotTimer, rotPrev, rotNext;
-    private String verifiedAccountName;
+    private final TextView gameTime, level;
+    private final LocalTimeClock gameClock = new LocalTimeClock();
+    private final LinearLayout actions;
+    private final Runnable hideActions = () -> hideNavigation();
     private boolean requested;
     private AmAmoledSession.Totals displayed;
     private long displayedSeconds = -1;
     private int lastTableTick = -1;
     private final Runnable tick = this::refresh;
 
-    AmAmoledStatsView(Context context, AmAmoledSession session, Runnable openAod, Runnable exit) {
+    AmAmoledStatsView(Context context, AmAmoledSession session, Runnable openAod, Runnable minimize,
+                      Runnable manager, Runnable settings, Runnable returnToGame, Runnable exit) {
         super(context);
         this.session = session;
         this.exit = exit;
@@ -51,16 +57,27 @@ final class AmAmoledStatsView extends FrameLayout {
 
         ScrollView scroll = new ScrollView(context);
         scroll.setFillViewport(true);
-        scroll.setFitsSystemWindows(true);
+        setFitsSystemWindows(true);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setOverScrollMode(OVER_SCROLL_NEVER);
-        addView(scroll, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        LayoutParams body = new LayoutParams(-1, -1);
+        body.topMargin = dp(56);
+        addView(scroll, body);
+        addView(AmAodView.toolbar(context, openAod, manager, settings, minimize));
 
         LinearLayout content = new LinearLayout(context);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(dp(20), dp(16), dp(20), dp(16));
         content.setGravity(Gravity.CENTER);
         scroll.addView(content);
+        content.setOnClickListener(v -> revealNavigation());
+        content.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        setContentDescription("Show Return to game and Exit AMOLED");
+        setOnClickListener(v -> revealNavigation());
+
+        LinearLayout profile = new LinearLayout(context);
+        profile.setGravity(Gravity.CENTER);
+        content.addView(profile, new LinearLayout.LayoutParams(-1, -2));
 
         account = new TextView(context);
         account.setTextColor(INK);
@@ -70,9 +87,20 @@ final class AmAmoledStatsView extends FrameLayout {
         account.setMaxLines(2);
         account.setEllipsize(TextUtils.TruncateAt.END);
         if (Build.VERSION.SDK_INT >= 28) account.setAccessibilityHeading(true);
-        LinearLayout.LayoutParams accountLayout = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-        accountLayout.bottomMargin = dp(8);
-        content.addView(account, accountLayout);
+        profile.addView(account, new LinearLayout.LayoutParams(-2, -2, 1f));
+        account.setGravity(Gravity.START);
+        level = new TextView(context);
+        level.setTextSize(14);
+        level.setTextColor(INK);
+        level.setPadding(dp(10), 0, 0, 0);
+        profile.addView(level);
+
+        LinearLayout clocks = new LinearLayout(context);
+        clocks.setPadding(0, dp(18), 0, dp(18));
+        content.addView(clocks, new LinearLayout.LayoutParams(-1, -2));
+        addClock(clocks, "Device time", new TextClock(context), Gravity.START);
+        gameTime = new TextView(context);
+        addClock(clocks, "Game time", gameTime, Gravity.END);
 
         // ── Feature 4: Rotation timers (current / prev / next) ──
         rotationBox = new LinearLayout(context);
@@ -128,18 +156,57 @@ final class AmAmoledStatsView extends FrameLayout {
         tableBox.addView(tableRows);
         content.addView(tableBox, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
-        LinearLayout actions = new LinearLayout(context);
-        actions.setGravity(Gravity.CENTER);
-        Button aod = AmAodView.button(context, "AOD", openAod);
-        aod.setContentDescription("Open always-on display");
-        LinearLayout.LayoutParams aodLayout = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
-        aodLayout.setMarginEnd(dp(8));
-        actions.addView(aod, aodLayout);
-        actions.addView(AmAodView.button(context, "Exit AMOLED", exit),
-                new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
-        LinearLayout.LayoutParams actionsLayout = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-        actionsLayout.topMargin = dp(12);
-        content.addView(actions, actionsLayout);
+        // Reserve space so a reveal cannot move a control under the next tap.
+        actions = new LinearLayout(context);
+        actions.setVisibility(INVISIBLE);
+        addAction("Return to game", returnToGame);
+        addAction("Exit AMOLED", exit);
+        LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-1, -2);
+        layout.topMargin = dp(16);
+        content.addView(actions, layout);
+    }
+
+    private void addClock(LinearLayout row, String label, TextView clock, int gravity) {
+        LinearLayout column = new LinearLayout(getContext());
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.setGravity(gravity);
+        TextView title = new TextView(getContext());
+        title.setText(label);
+        title.setTextSize(13);
+        title.setTextColor(MUTED);
+        column.addView(title);
+        clock.setTextSize(19);
+        clock.setTextColor(INK);
+        clock.setId(generateViewId());
+        title.setLabelFor(clock.getId());
+        column.addView(clock);
+        row.addView(column, new LinearLayout.LayoutParams(0, -2, 1f));
+    }
+
+    private void addAction(String title, Runnable action) {
+        Button button = new Button(getContext());
+        button.setText(title);
+        button.setAllCaps(false);
+        button.setTextSize(13);
+        button.setTextColor(INK);
+        button.setMinHeight(dp(48));
+        button.setBackground(SettingsUi.rounded(getContext(), 0xff171717, 12));
+        button.setOnClickListener(v -> { hideNavigation(); action.run(); });
+        LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(0, -2, 1f);
+        layout.setMargins(dp(4), 0, dp(4), 0);
+        actions.addView(button, layout);
+    }
+
+    private void revealNavigation() {
+        actions.setVisibility(VISIBLE);
+        actions.requestRectangleOnScreen(new android.graphics.Rect(0, 0, actions.getWidth(), actions.getHeight()));
+        removeCallbacks(hideActions);
+        postDelayed(hideActions, 6000);
+    }
+
+    void hideNavigation() {
+        removeCallbacks(hideActions);
+        actions.setVisibility(INVISIBLE);
     }
 
     private TextView addMetric(LinearLayout content, String label) {
@@ -177,6 +244,7 @@ final class AmAmoledStatsView extends FrameLayout {
     }
 
     @Override protected void onDetachedFromWindow() {
+        hideNavigation();
         removeCallbacks(tick);
         super.onDetachedFromWindow();
     }
@@ -209,8 +277,11 @@ final class AmAmoledStatsView extends FrameLayout {
         long elapsedMs = session.elapsedMs(nowMs);
         session.recordElapsedTick(nowMs);
         if (isShown() && !Control.pocketBlackout()) {
-            String name = accountName();
-            if (!TextUtils.equals(account.getText(), name)) account.setText(name);
+            setText(account, accountName());
+            int value = AccountProfiles.verifiedTrainerLevel();
+            setText(level, "Trainer level " + (value > 0 ? numbers.format(value) : UNKNOWN));
+            setText(gameTime, gameClock.label(Control.engine.latitude, Control.engine.longitude,
+                    System.currentTimeMillis(), DateFormat.is24HourFormat(getContext()), Locale.getDefault()));
             AmAmoledSession.Totals totals = session.totals();
             if (totals != displayed) {
                 setNumber(xp, totals.xp, displayed == null ? -1 : displayed.xp);
@@ -241,7 +312,7 @@ final class AmAmoledStatsView extends FrameLayout {
             // Feature 4: PokéStops / catch-only status
             String walk = AutomationManager.active() ? AutoWalkDynamic.managedStatus() : "";
             boolean catchOnly = AutomationManager.active() && AutomationManager.prioritizeCatchHoldingSpin();
-            String statusText = !walk.isEmpty() ? walk
+            String statusText = AutomationManager.paused() ? "Paused" : !walk.isEmpty() ? walk
                 : (catchOnly ? "Catch-only (bag full)" : (AutomationManager.active() ? "Catching active" : "Idle"));
             setText(walkStatus, statusText);
 
@@ -334,16 +405,12 @@ final class AmAmoledStatsView extends FrameLayout {
 
     private String accountName() {
         boolean verified = AccountProfiles.verified();
-        if (!verified) verifiedAccountName = null;
         if (Control.concealUsername()) return Control.concealUsernameText();
         if (!verified) return "Account unavailable";
-        if (verifiedAccountName == null) {
-            AccountProfileStore store = AccountProfiles.store();
-            AccountProfileStore.Profile profile = store == null ? null : store.get(AccountProfiles.currentId());
-            if (profile == null) return "Account unavailable";
-            verifiedAccountName = profile.trainer.isEmpty() ? profile.label : profile.trainer;
-        }
-        return verifiedAccountName;
+        AccountProfileStore store = AccountProfiles.store();
+        AccountProfileStore.Profile profile = store == null ? null : store.get(AccountProfiles.currentId());
+        if (profile == null) return "Account unavailable";
+        return profile.trainer.isEmpty() ? profile.label : profile.trainer;
     }
 
     private void setNumber(TextView view, long value, long before) {

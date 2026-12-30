@@ -21,7 +21,7 @@ class InstallPermissionsManifestTest(unittest.TestCase):
     def packaged(self, **options):
         return axml.add_account_restart_activity(axml.patch_manifest(fixture(**options)))
 
-    def test_both_permissions_are_declared_once_before_the_application(self):
+    def test_all_permissions_are_declared_once_before_the_application(self):
         for options in ({}, {'utf8': False}, {'styled': True}):
             with self.subTest(options=options):
                 before = self.packaged(**options)
@@ -33,7 +33,8 @@ class InstallPermissionsManifestTest(unittest.TestCase):
                 order = [name for _, event, name, _, depth in axml._walk(chunks, pool)
                          if event == 'start' and depth == 1 and name in ('uses-permission', 'application')]
                 self.assertEqual(order[-1], 'application')
-                self.assertEqual(order[-3:-1], ['uses-permission', 'uses-permission'])
+                self.assertEqual(order[-4:-1], ['uses-permission'] * 3)
+                self.assertEqual(declared.count('android.permission.SYSTEM_ALERT_WINDOW'), 1)
 
     def test_existing_declarations_are_kept(self):
         before = self.packaged()

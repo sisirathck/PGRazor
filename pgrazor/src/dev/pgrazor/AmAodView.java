@@ -5,38 +5,23 @@ import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
-import android.graphics.Path;
-import android.graphics.drawable.GradientDrawable;
+import android.graphics.Typeface;
 import android.graphics.drawable.RippleDrawable;
-import android.os.Build;
 import android.text.format.DateFormat;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.View;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextClock;
-import android.widget.TextView;
-import android.widget.ToggleButton;
-import java.text.NumberFormat;
 import java.util.Locale;
 
-/** Minimal clock in the game window, sharing the AMOLED stats session owned by Pad. */
+/** Extreme AOD. Android owns the minute and date updates, Pad owns the stats session. */
 final class AmAodView extends FrameLayout {
-    private static final int INK = 0xffcccccc;
-    private static final int MUTED = 0xff999999;
-    private static final int GREEN = 0xff83d8a4;
-    private final TextView trainerLevel, automation;
-    private final ToggleButton battery;
     private final Runnable returnToStats, batteryChanged;
-    private final NumberFormat numbers = NumberFormat.getIntegerInstance();
-    private final Runnable tick = this::refresh;
-    private int shownLevel = -1;
-    private int shownAutomation = -1;
 
-    AmAodView(Context context, Runnable amSettings, Runnable razorSettings, Runnable batteryChanged,
-              Runnable returnToGame, Runnable returnToStats) {
+    AmAodView(Context context, Runnable returnToStats, Runnable minimize, Runnable batteryChanged) {
         super(context);
         this.returnToStats = returnToStats;
         this.batteryChanged = batteryChanged;
@@ -44,73 +29,41 @@ final class AmAodView extends FrameLayout {
         setKeepScreenOn(true);
         setClickable(true);
         setFocusableInTouchMode(true);
-        if (Build.VERSION.SDK_INT >= 28) setAccessibilityPaneTitle("Always-on display");
+        setFitsSystemWindows(true);
+        setAccessibilityPaneTitle("Extreme AOD");
 
-        ScrollView scroll = new ScrollView(context);
-        scroll.setFillViewport(true);
-        scroll.setFitsSystemWindows(true);
-        scroll.setVerticalScrollBarEnabled(false);
-        scroll.setOverScrollMode(OVER_SCROLL_NEVER);
-        addView(scroll, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-
-        LinearLayout content = new LinearLayout(context);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setGravity(Gravity.CENTER);
-        content.setPadding(dp(12), dp(16), dp(12), dp(16));
-        scroll.addView(content);
-
+        LinearLayout clock = new LinearLayout(context);
+        clock.setOrientation(LinearLayout.VERTICAL);
         TextClock time = new TextClock(context);
         time.setFormat12Hour(pattern("hm"));
         time.setFormat24Hour(pattern("Hm"));
-        time.setTypeface(Theme.mono());
-        addText(content, time, 44, INK, 0);
-
+        time.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        time.setTextSize(54);
+        time.setTextColor(0xffcccccc);
+        time.setIncludeFontPadding(false);
+        clock.addView(time);
         TextClock date = new TextClock(context);
-        String dateFormat = pattern("EEE MMM d");
-        date.setFormat12Hour(dateFormat);
-        date.setFormat24Hour(dateFormat);
-        addText(content, date, 16, MUTED, 2);
-
-        trainerLevel = new TextView(context);
-        addText(content, trainerLevel, 16, INK, 12);
-        automation = new TextView(context);
-        addText(content, automation, 12, MUTED, 8);
-
-        LinearLayout settings = addRow(content, 20);
-        Button manager = button(context, "AM settings", amSettings);
-        manager.setContentDescription("Automation Manager settings");
-        addAction(settings, manager);
-        addAction(settings, button(context, "PGRazor settings", razorSettings));
-        battery = new BatteryButton(context);
-        battery.setOnCheckedChangeListener((view, checked) -> {
-            view.invalidate();
-            batteryChanged.run();
-        });
-        LinearLayout.LayoutParams batteryLayout = new LinearLayout.LayoutParams(dp(48), dp(48));
-        batteryLayout.setMarginStart(dp(4));
-        settings.addView(battery, batteryLayout);
-
-        LinearLayout navigation = addRow(content, 8);
-        addAction(navigation, button(context, "Return to game", returnToGame));
-        addAction(navigation, button(context, "Return to stats", returnToStats));
+        date.setFormat12Hour(pattern("EEE MMM d"));
+        date.setFormat24Hour(date.getFormat12Hour());
+        date.setTextSize(16);
+        date.setTextColor(0xff999999);
+        date.setPadding(Theme.dp(context, 3), Theme.dp(context, 4), 0, 0);
+        clock.addView(date);
+        LayoutParams group = new LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+        group.setMarginStart(Theme.dp(context, 32));
+        group.topMargin = Math.max(Theme.dp(context, 76), getResources().getDisplayMetrics().heightPixels / 5);
+        addView(clock, group);
+        addView(toolbar(context, returnToStats, null, null, minimize));
     }
-
-    boolean extremeBattery() { return battery.isChecked(); }
 
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         requestFocus();
-        refresh();
+        batteryChanged.run();
     }
 
-    @Override protected void onDetachedFromWindow() {
-        removeCallbacks(tick);
-        super.onDetachedFromWindow();
-    }
-
-    @Override public void onWindowFocusChanged(boolean hasWindowFocus) {
-        super.onWindowFocusChanged(hasWindowFocus);
-        // The settings and pocket-mode dialogs cover the clock in their own windows.
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
         batteryChanged.run();
     }
 
@@ -120,111 +73,96 @@ final class AmAodView extends FrameLayout {
         return true;
     }
 
-    private void refresh() {
-        int level = AccountProfiles.verifiedTrainerLevel();
-        if (level != shownLevel) {
-            shownLevel = level;
-            trainerLevel.setText(level > 0 ? "Trainer level " + numbers.format(level) : "Trainer level unavailable");
-        }
-        boolean running = AutomationManager.active() || AutomationManagerMultiAccount.running();
-        int state = AutomationManager.paused() ? 2 : running ? 1 : 0;
-        if (state != shownAutomation) {
-            shownAutomation = state;
-            automation.setText(state == 2 ? "Automation paused" : state == 1 ? "Automation running" : "Automation stopped");
-            automation.setTextColor(state == 2 ? 0xffe3b16a : state == 1 ? GREEN : MUTED);
-        }
-        postDelayed(tick, 1000);
-    }
-
     private static String pattern(String skeleton) {
         return DateFormat.getBestDateTimePattern(Locale.getDefault(), skeleton);
     }
 
-    private int dp(int value) { return SettingsUi.dp(getContext(), value); }
-
-    private void addText(LinearLayout content, TextView view, int size, int color, int gap) {
-        view.setGravity(Gravity.CENTER);
-        view.setTextSize(size);
-        view.setTextColor(color);
-        LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-        layout.topMargin = dp(gap);
-        content.addView(view, layout);
-    }
-
-    private LinearLayout addRow(LinearLayout content, int gap) {
-        LinearLayout row = new LinearLayout(getContext());
-        row.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
-        layout.topMargin = dp(gap);
-        content.addView(row, layout);
+    static LinearLayout toolbar(Context context, Runnable left, Runnable manager, Runnable settings, Runnable minimize) {
+        LinearLayout row = new LinearLayout(context);
+        int inset = Theme.dp(context, 8);
+        row.setPadding(inset, inset, inset, 0);
+        row.setLayoutParams(new LayoutParams(-1, -2, Gravity.TOP));
+        row.setLayoutDirection(LAYOUT_DIRECTION_LTR);
+        boolean extreme = manager == null;
+        row.addView(new Action(context, extreme ? Icon.BACK : Icon.BATTERY, left));
+        row.addView(new View(context), new LinearLayout.LayoutParams(0, 1, 1));
+        if (!extreme) {
+            row.addView(new Action(context, Icon.MANAGER, manager));
+            row.addView(new Action(context, Icon.SETTINGS, settings));
+            row.addView(new View(context), new LinearLayout.LayoutParams(0, 1, 1));
+        }
+        row.addView(new Action(context, Icon.MINIMIZE, minimize));
         return row;
     }
 
-    private void addAction(LinearLayout row, Button button) {
-        LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f);
-        layout.setMarginStart(dp(4));
-        layout.setMarginEnd(dp(4));
-        row.addView(button, layout);
+    private enum Icon {
+        BACK("Return to stats"), BATTERY("Extreme AOD"), MANAGER("Automation Manager settings"),
+        SETTINGS("PGRazor settings"), MINIMIZE("Minimize");
+        final String label;
+        Icon(String label) { this.label = label; }
     }
 
-    static Button button(Context context, String label, Runnable action) {
-        Button button = new Button(context);
-        styleButton(button);
-        int padding = SettingsUi.dp(context, 6);
-        button.setPadding(padding, padding, padding, padding);
-        button.setText(label);
-        button.setOnClickListener(view -> action.run());
-        return button;
-    }
+    private static final class Action extends Button {
+        private final Icon icon;
+        private final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-    private static void styleButton(Button button) {
-        Context context = button.getContext();
-        int target = SettingsUi.dp(context, 48);
-        button.setMinWidth(target);
-        button.setMinHeight(target);
-        button.setAllCaps(false);
-        button.setTextSize(13);
-        button.setTextColor(INK);
-        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x40ffffff),
-                SettingsUi.rounded(context, 0xff171717, 12), null));
-        button.setStateListAnimator(null);
-    }
-
-    private static final class BatteryButton extends ToggleButton {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path bolt = new Path();
-
-        BatteryButton(Context context) {
+        Action(Context context, Icon icon, Runnable action) {
             super(context);
-            styleButton(this);
-            setTextOn("");
-            setTextOff("");
-            setText("");
-            setContentDescription("Extreme battery mode");
-            if (Build.VERSION.SDK_INT >= 26) setTooltipText("Extreme battery mode");
-            bolt.moveTo(13, 7);
-            bolt.lineTo(9, 12);
-            bolt.lineTo(12, 12);
-            bolt.lineTo(11, 17);
-            bolt.lineTo(16, 11);
-            bolt.lineTo(13, 11);
-            bolt.close();
+            this.icon = icon;
+            int size = Theme.dp(context, 48);
+            setLayoutParams(new LinearLayout.LayoutParams(size, size));
+            setContentDescription(icon.label);
+            setTooltipText(icon.label);
+            setOnClickListener(v -> action.run());
+            setStateListAnimator(null);
+            setBackground(new RippleDrawable(ColorStateList.valueOf(0x40ffffff), null,
+                    SettingsUi.rounded(context, Color.WHITE, 24)));
+            pen.setStyle(Paint.Style.STROKE);
+            pen.setStrokeWidth(1.8f);
+            pen.setStrokeCap(Paint.Cap.ROUND);
+            pen.setColor(0xffaaaaaa);
         }
 
-        @Override protected void onDraw(Canvas canvas) {
-            super.onDraw(canvas);
-            float size = SettingsUi.dp(getContext(), 24);
-            canvas.save();
-            canvas.translate((getWidth() - size) / 2, (getHeight() - size) / 2);
-            canvas.scale(size / 24, size / 24);
-            paint.setColor(isChecked() ? GREEN : INK);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(1.5f);
-            canvas.drawRoundRect(2, 6, 20, 18, 2, 2, paint);
-            paint.setStyle(Paint.Style.FILL);
-            canvas.drawRect(21, 9, 23, 15, paint);
-            if (isChecked()) canvas.drawPath(bolt, paint);
-            canvas.restore();
+        @Override protected void onDraw(Canvas c) {
+            c.save();
+            c.translate(getWidth() / 2f, getHeight() / 2f);
+            float scale = getWidth() / 48f;
+            c.scale(scale, scale);
+            switch (icon) {
+                case BACK:
+                    c.drawLine(-8, 0, 8, 0, pen);
+                    c.drawLine(-8, 0, -1, -7, pen);
+                    c.drawLine(-8, 0, -1, 7, pen);
+                    break;
+                case BATTERY:
+                    c.drawRoundRect(-10, -6, 8, 6, 2, 2, pen);
+                    c.drawLine(11, -2, 11, 2, pen);
+                    c.drawLine(-4, 0, 2, 0, pen);
+                    c.drawLine(-1, -3, -1, 3, pen);
+                    break;
+                case MANAGER:
+                    for (int y = -6; y <= 6; y += 6) {
+                        int x = y == 0 ? 4 : -4;
+                        c.drawLine(-9, y, x - 2, y, pen);
+                        c.drawCircle(x, y, 2, pen);
+                        c.drawLine(x + 2, y, 9, y, pen);
+                    }
+                    break;
+                case SETTINGS:
+                    c.drawCircle(0, 0, 3, pen);
+                    c.drawCircle(0, 0, 7, pen);
+                    pen.setStrokeWidth(3);
+                    for (int i = 0; i < 8; i++) {
+                        c.drawLine(0, 7, 0, 9, pen);
+                        c.rotate(45);
+                    }
+                    pen.setStrokeWidth(1.8f);
+                    break;
+                case MINIMIZE:
+                    c.drawLine(-8, 4, 8, 4, pen);
+                    break;
+            }
+            c.restore();
         }
     }
 }

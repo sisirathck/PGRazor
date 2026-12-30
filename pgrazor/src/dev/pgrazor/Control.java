@@ -1560,6 +1560,8 @@ public final class Control {
                 GoogleBrowserAuth.onHostPaused(activity);
                 // The mini window pauses the game's activity but keeps it on screen and running: PGRazor stays on.
                 if (PipMode.keeps(activity)) return;
+                // Moving our singleTask to another display can pause it briefly. Stop still tears down.
+                if (pad != null && pad.activity == activity && pad.keepsAod()) return;
                 if (pad != null && pad.activity == activity) {
                     foreground = false; // Stop the independent movement clock before saving any windows.
                     try {

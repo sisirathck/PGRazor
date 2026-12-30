@@ -36,6 +36,7 @@ public final class Pad {
     private AmFloatingBar amBar;
     private AmAmoledStatsView amoledStats;
     private AmAodView aod;
+    private final AodPill pill;
     private View focusBeforeAmoled;
     private int gameAccessibilityBeforeAmoled;
     private boolean launcherMoved;
@@ -130,14 +131,18 @@ public final class Pad {
                 if(a==MotionEvent.ACTION_UP){if(!moved&&clickable)v.performClick();return true;}return true;}
         });
     }
+    static Path razorMark() {
+        Path r=new Path();r.moveTo(13,11);r.lineTo(29,11);r.lineTo(36,18);r.lineTo(29,26);r.lineTo(36,37);r.lineTo(26,37);r.lineTo(19,26);r.lineTo(19,37);r.lineTo(12,37);r.lineTo(17,19);r.lineTo(24,19);r.lineTo(23,22);r.lineTo(27,22);r.lineTo(30,18);r.lineTo(27,16);r.lineTo(12,16);r.close();return r;
+    }
     private final class RazorIcon extends View {
+        private final Path mark=razorMark();
         private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
         RazorIcon(Context c){super(c);setContentDescription("Open PGRazor settings. Drag to reposition.");setFocusable(true);setClickable(true);}
         protected void onDraw(Canvas c){super.onDraw(c);float scale=Math.min(getWidth(),getHeight())/48f;c.save();c.scale(scale,scale);
             paint.setStyle(Paint.Style.FILL);paint.setColor(surface());c.drawCircle(24,24,22.5f,paint);
             paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(1.3f);paint.setColor(Theme.border());c.drawCircle(24,24,22.1f,paint);
             paint.setStyle(Paint.Style.FILL);paint.setColor(ink());
-            Path r=new Path();r.moveTo(13,11);r.lineTo(29,11);r.lineTo(36,18);r.lineTo(29,26);r.lineTo(36,37);r.lineTo(26,37);r.lineTo(19,26);r.lineTo(19,37);r.lineTo(12,37);r.lineTo(17,19);r.lineTo(24,19);r.lineTo(23,22);r.lineTo(27,22);r.lineTo(30,18);r.lineTo(27,16);r.lineTo(12,16);r.close();c.drawPath(r,paint);
+            c.drawPath(mark,paint);
             // Status dot: the launcher doubles as a quiet "spoofing on" indicator.
             paint.setColor(Control.desiredEnabled()?accent():Theme.faint());c.drawCircle(38,38,3.6f,paint);
             c.restore();}
@@ -151,6 +156,7 @@ public final class Pad {
     private AlertDialog stopRouteDialog;
     public Pad(Activity host) {
         activity = host;
+        pill = new AodPill(host);
         // Resolve the initial palette before constructing any views. The listener below
         // follows subsequent system changes while this panel is attached.
         try {
@@ -541,7 +547,7 @@ public final class Pad {
     private void refresh() {
         if (!closed&&(!amoledCoverVisible()||settings.isVisible())) refreshSettingsScale();
         if(proximityPocketMode!=null)proximityPocketMode.sync(Control.proximityPocketMode());
-        if(aod==null){
+        if(!amoledCoverVisible()){
             if(!closed)GymItineraryDialog.checkReminder(activity);
             showShinyPopup();
             String routeReward=Control.takeGameRoutesRewardNotice();
@@ -858,7 +864,9 @@ public final class Pad {
         focusBeforeAmoled = parent.findFocus();
         if(amoledStats==null){
             AmAmoledSession session = SessionStats.openAmoled(SystemClock.elapsedRealtimeNanos());
-            amoledStats = new AmAmoledStatsView(activity, session, this::openAod, this::closeAmoledStats);
+            amoledStats = new AmAmoledStatsView(activity, session, this::openAod, this::minimizeAod,
+                    () -> AutomationManagerDialog.show(activity), this::openSettings,
+                    this::returnToGameFromAod, this::closeAmoledStats);
             syncAmoledVisibility();
             parent.addView(amoledStats, new FrameLayout.LayoutParams(-1, -1));
         }else{
@@ -893,14 +901,22 @@ public final class Pad {
 
     private void openAod() {
         if(closed||amoledStats==null||aod!=null)return;
-        aod = new AmAodView(activity, () -> AutomationManagerDialog.show(activity), this::openSettings,
-                this::updateAodBattery, this::returnToGameFromAod, this::returnToAmoledStats);
+        amoledStats.hideNavigation();
+        aod = new AmAodView(activity, this::returnToAmoledStats, this::minimizeAod, this::updateAodBattery);
         amoledStats.setVisibility(View.GONE);
         parent.addView(aod, new FrameLayout.LayoutParams(-1, -1));
     }
 
+    private void minimizeAod() {
+        if(closed||!amoledCoverVisible())return;
+        amoledStats.hideNavigation();
+        pill.minimize(this::updateAodBattery);
+    }
+
+    boolean keepsAod() { return pill.active(); }
+
     private void updateAodBattery() {
-        Control.setAodExtremeBattery(aod!=null&&aod.hasWindowFocus()&&aod.extremeBattery());
+        Control.setAodExtremeBattery(aod!=null&&aod.hasWindowFocus()&&!pill.active());
     }
 
     private void dismissAod() {
@@ -918,13 +934,14 @@ public final class Pad {
     }
 
     private void returnToGameFromAod() {
-        if(aod==null)return;
-        dismissAod();
+        if(amoledStats==null)return;
+        amoledStats.setVisibility(View.GONE);
         syncAmoledVisibility();
         refresh();
     }
 
     private void closeAmoledStats() {
+        pill.close();
         if(amoledStats==null)return;
         dismissAod();
         AmAmoledStatsView closing = amoledStats;
