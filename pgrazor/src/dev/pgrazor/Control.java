@@ -1548,6 +1548,7 @@ public final class Control {
             // their background workers still shut down on pause.
             private final java.util.WeakHashMap<Activity,Pad.Screen> screens=new java.util.WeakHashMap<>();
             public void onActivityResumed(Activity activity) {
+                if (pad != null && pad.activity == activity) pad.restoreAod();
                 GoogleBrowserAuth.onHostResumed(activity);
                 attach(activity);
                 Pad.Screen screen=screens.remove(activity);
@@ -1560,7 +1561,7 @@ public final class Control {
                 GoogleBrowserAuth.onHostPaused(activity);
                 // The mini window pauses the game's activity but keeps it on screen and running: PGRazor stays on.
                 if (PipMode.keeps(activity)) return;
-                // Moving our singleTask to another display can pause it briefly. Stop still tears down.
+                // The logo owns its own render target only during an explicit AOD minimize.
                 if (pad != null && pad.activity == activity && pad.keepsAod()) return;
                 if (pad != null && pad.activity == activity) {
                     foreground = false; // Stop the independent movement clock before saving any windows.
@@ -1576,9 +1577,12 @@ public final class Control {
                 if (pad != null && pad.activity == activity) { pad.close(); pad = null; }
             }
             public void onActivityCreated(Activity a, Bundle b) {}
-            public void onActivityStarted(Activity a) {}
+            public void onActivityStarted(Activity activity) {
+                if (pad != null && pad.activity == activity) pad.restoreAod();
+            }
             // A closed mini window stops the activity without another pause.
             public void onActivityStopped(Activity activity) {
+                if (pad != null && pad.activity == activity && pad.stopForPill()) return;
                 if (pad != null && pad.activity == activity) { pad.close(); pad = null; }
             }
             public void onActivitySaveInstanceState(Activity a, Bundle b) {}

@@ -1,17 +1,13 @@
 package dev.pgrazor;
 
 import android.app.Activity;
-import android.app.ActivityOptions;
 import android.content.Context;
-import android.content.Intent;
-import android.content.pm.PackageManager;
+
 import android.graphics.Canvas;
-import android.graphics.ImageFormat;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
-import android.hardware.display.DisplayManager;
-import android.hardware.display.VirtualDisplay;
+
 import android.media.Image;
 import android.media.ImageReader;
 import android.os.Handler;
@@ -19,128 +15,131 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
-import android.view.Display;
+import android.view.Surface;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.widget.Toast;
+import java.lang.reflect.Method;
 
-/** Move the existing game task to an app-owned display. Only the logo lives on display zero. */
+/** A tiny non-focusable window and a separate render target for the existing Unity player.
+ * Only a user-initiated minimize holds the Pad through stop. No Activity lifecycle is synthesized.
+ */
 final class AodPill {
     private final Activity host;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable sample = this::check;
-    private VirtualDisplay display;
+    private final AodPulse pulse = new AodPulse();
     private ImageReader sink;
+    private Object player;
+    private Method bind, resume;
     private WindowManager windows;
     private Logo logo;
     private Runnable batteryChanged;
-    private boolean moved, returning;
-    private long started, lastReport;
-    private final Pulse pulse = new Pulse();
+    private boolean stopped, returning, bound;
+    private long started, lastReport, frames;
 
     AodPill(Activity host) { this.host = host; }
 
-    boolean active() { return display != null; }
+    boolean active() { return logo != null; }
 
     void minimize(Runnable changed) {
         if (active()) return;
-        if (displayId() != Display.DEFAULT_DISPLAY ||
-                !host.getPackageManager().hasSystemFeature(PackageManager.FEATURE_ACTIVITIES_ON_SECONDARY_DISPLAYS)) {
-            message("This device does not support a separate game display");
-            return;
-        }
         if (!Settings.canDrawOverlays(host)) {
             message("Allow Display over other apps for " + host.getApplicationInfo().loadLabel(host.getPackageManager())
                     + " in Android Settings, then tap Minimize again");
             return;
         }
         try {
+            // The game provides UnityPlayerForActivityOrService. Use its public library API only.
+            player = host.getClass().getMethod("getUnityPlayerConnection").invoke(host);
+            bind = player.getClass().getMethod("displayChanged", int.class, Surface.class);
+            resume = player.getClass().getMethod("resume");
             Context context = host.getApplicationContext();
             windows = context.getSystemService(WindowManager.class);
             DisplayMetrics metrics = new DisplayMetrics();
             windows.getDefaultDisplay().getRealMetrics(metrics);
-            // Drain hardware buffers without reading or retaining game pixels.
-            sink = ImageReader.newInstance(metrics.widthPixels, metrics.heightPixels, ImageFormat.PRIVATE, 2);
+            // No game view in the overlay. Consume frames without copying or displaying pixels.
+            sink = ImageReader.newInstance(metrics.widthPixels, metrics.heightPixels, PixelFormat.RGBA_8888, 3);
             sink.setOnImageAvailableListener(reader -> {
-                if (reader == sink) {
-                    Image image = reader.acquireLatestImage();
-                    if (image != null) image.close();
+                if (reader != sink) return;
+                try (Image frame = reader.acquireLatestImage()) {
+                    if (frame != null) frames++;
                 }
             }, handler);
-            display = context.getSystemService(DisplayManager.class).createVirtualDisplay("PGRazor AOD",
-                    metrics.widthPixels, metrics.heightPixels, metrics.densityDpi, sink.getSurface(),
-                    DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY);
-            if (display == null) throw new IllegalStateException("No display");
-            logo = new Logo(context, metrics);
-            windows.addView(logo, logo.params);
-            moved = returning = false;
+            Logo view = new Logo(context, metrics);
+            windows.addView(view, view.params);
+            logo = view;
+            stopped = returning = false;
+            frames = lastReport = 0;
             started = SystemClock.elapsedRealtime();
-            lastReport = 0;
             pulse.reset(started);
             batteryChanged = changed;
             changed.run();
-            move(display.getDisplay().getDisplayId());
+            if (!host.moveTaskToBack(true)) {
+                close();
+                message("Android could not minimize the game");
+                return;
+            }
             handler.postDelayed(sample, 500);
-        } catch (RuntimeException failure) {
-            fail("Cannot minimize on this device", failure);
+        } catch (ReflectiveOperationException | RuntimeException failure) {
+            Control.event("aod-pill", "unavailable " + failure.getClass().getSimpleName());
+            close();
+            message("Minimize is unavailable for this game or device");
         }
     }
 
-    private int displayId() {
-        Display d = host.getWindow().getDecorView().getDisplay();
-        return d == null ? Display.INVALID_DISPLAY : d.getDisplayId();
-    }
-
-    private void move(int id) {
-        // UnityMainActivity is singleTask. Keep its Pad and native session on both moves.
-        Intent intent = new Intent(host, host.getClass()).setAction(Intent.ACTION_MAIN)
-                .addCategory(Intent.CATEGORY_LAUNCHER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        host.startActivity(intent, ActivityOptions.makeBasic().setLaunchDisplayId(id).toBundle());
-        Control.event("aod-pill", "requested display=" + id);
+    boolean onStopped() {
+        if (!active() || host.isFinishing() || host.isChangingConfigurations()) return false;
+        stopped = true;
+        // Wait for Android to finish stopping the original surface before binding the replacement.
+        handler.post(() -> {
+            if (!active() || !stopped || returning || bound) return;
+            try {
+                bound = Boolean.TRUE.equals(bind.invoke(player, 0, sink.getSurface()));
+                if (!bound) throw new IllegalStateException("No render target");
+                resume.invoke(player);
+                pulse.reset(SystemClock.elapsedRealtime());
+                Control.event("aod-pill", "render target attached");
+            } catch (ReflectiveOperationException | RuntimeException failed) {
+                Control.event("aod-pill", "render target failed " + failed.getClass().getSimpleName());
+                restore();
+            }
+        });
+        return true;
     }
 
     private void restore() {
         if (!active() || returning) return;
         returning = true;
         started = SystemClock.elapsedRealtime();
-        try { move(Display.DEFAULT_DISPLAY); }
-        catch (RuntimeException failure) {
-            returning = false;
-            Control.event("aod-pill", "restore failed " + failure.getClass().getSimpleName());
-            message("Open the game from the launcher to return to AOD");
-        }
+        PipMode.expand(host);
     }
 
     private void check() {
         if (!active()) return;
         long now = SystemClock.elapsedRealtime();
-        int id = displayId();
-        if (id == Display.DEFAULT_DISPLAY && (moved || returning)) {
-            Control.event("aod-pill", "restored");
+        if (!stopped && now - started > 3000) {
             close();
+            message("Android did not minimize the game");
             return;
         }
-        if (id == display.getDisplay().getDisplayId()) moved = true;
-        if (!moved && now - started > 3000) {
-            fail("Android did not move the game to a separate display", null);
-            return;
-        }
-        if (returning && now - started > 3000) {
+        if (returning && now - started > 4000) {
             returning = false;
             message("Open the game from the launcher to return to AOD");
+            pulse.reset(now);
         }
         long[] health = null;
         try { health = NativeCore.runtimeHealth(); }
         catch (LinkageError unavailable) { /* No running indication without a native reading. */ }
         boolean progressing = pulse.update(now, health);
-        boolean active = AutomationManager.active();
-        boolean running = moved && progressing && active && !AutomationManager.paused() && Control.connected();
-        logo.status(running, active || AutomationManagerMultiAccount.running());
+        boolean manager = AutomationManager.active();
+        boolean running = bound && progressing && manager && !AutomationManager.paused() && Control.connected();
+        logo.status(running, manager || AutomationManagerMultiAccount.running());
         if (now - lastReport >= 5000) {
-            Control.event("aod-pill", "display=" + id + " pulses=" + pulse.count + " manager=" + active
+            Control.event("aod-pill", "frames=" + frames + " pulses=" + pulse.count + " manager=" + manager
                     + " running=" + running);
             lastReport = now;
         }
@@ -151,42 +150,27 @@ final class AodPill {
         handler.postDelayed(sample, 500);
     }
 
-    private void fail(String message, RuntimeException error) {
-        Control.event("aod-pill", message + (error == null ? "" : " " + error.getClass().getSimpleName()));
-        close();
-        message(message);
-    }
-
     private void message(String text) { Toast.makeText(host, text, Toast.LENGTH_LONG).show(); }
 
     void close() {
         handler.removeCallbacks(sample);
-        if (logo != null && logo.isAttachedToWindow()) windows.removeViewImmediate(logo);
-        logo = null;
-        if (display != null) display.release();
-        display = null;
+        if (logo != null) {
+            windows.removeViewImmediate(logo);
+            logo = null;
+            Control.event("aod-pill", "closed frames=" + frames);
+        }
+        if (bound) {
+            try { bind.invoke(player, 0, null); }
+            catch (ReflectiveOperationException | RuntimeException failure) {
+                Control.event("aod-pill", "detach failed " + failure.getClass().getSimpleName());
+            }
+        }
+        bound = stopped = returning = false;
+        player = null;
         if (sink != null) sink.close();
         sink = null;
         if (batteryChanged != null) batteryChanged.run();
         batteryChanged = null;
-    }
-
-    /** Native scheduler counters, independent of the Java transport's connection lease. */
-    static final class Pulse {
-        long count, generation, progress;
-        boolean seen;
-        void reset(long now) { progress = now; count = -1; seen = false; }
-        boolean update(long now, long[] health) {
-            if (health == null || health.length != 7 || health[0] == 0 || health[1] != 0 || health[2] != 0) {
-                count = -1;
-                return seen = false;
-            }
-            if (count < 0 || generation != health[4] || health[3] < count) seen = false;
-            else if (health[3] > count) { progress = now; seen = true; }
-            count = health[3];
-            generation = health[4];
-            return seen && now - progress < 2000;
-        }
     }
 
     private final class Logo extends View {

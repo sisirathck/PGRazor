@@ -61,7 +61,7 @@ final class AmAmoledStatsView extends FrameLayout {
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setOverScrollMode(OVER_SCROLL_NEVER);
         LayoutParams body = new LayoutParams(-1, -1);
-        body.topMargin = dp(56);
+        body.topMargin = dp(76);
         addView(scroll, body);
         addView(AmAodView.toolbar(context, openAod, manager, settings, minimize));
 

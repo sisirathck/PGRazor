@@ -914,6 +914,8 @@ public final class Pad {
     }
 
     boolean keepsAod() { return pill.active(); }
+    boolean stopForPill() { return pill.onStopped(); }
+    void restoreAod() { if (pill.active()) pill.close(); }
 
     private void updateAodBattery() {
         Control.setAodExtremeBattery(aod!=null&&aod.hasWindowFocus()&&!pill.active());

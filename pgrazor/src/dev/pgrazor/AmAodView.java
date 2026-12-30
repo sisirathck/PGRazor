@@ -80,7 +80,7 @@ final class AmAodView extends FrameLayout {
     static LinearLayout toolbar(Context context, Runnable left, Runnable manager, Runnable settings, Runnable minimize) {
         LinearLayout row = new LinearLayout(context);
         int inset = Theme.dp(context, 8);
-        row.setPadding(inset, inset, inset, 0);
+        row.setPadding(inset, Theme.dp(context, 28), inset, 0);
         row.setLayoutParams(new LayoutParams(-1, -2, Gravity.TOP));
         row.setLayoutDirection(LAYOUT_DIRECTION_LTR);
         boolean extreme = manager == null;
