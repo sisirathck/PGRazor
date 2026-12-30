@@ -39,6 +39,13 @@ public final class Pad {
     private final AodPill pill;
     private View focusBeforeAmoled;
     private int gameAccessibilityBeforeAmoled;
+    private boolean amoledFullscreenApplied;
+    private int systemUiBeforeAmoled;
+    private int cutoutModeBeforeAmoled;
+    private int windowFlagsBeforeAmoled;
+    private boolean statusBarVisibleBeforeAmoled;
+    private boolean navBarVisibleBeforeAmoled;
+    private int systemBarsBehaviorBeforeAmoled;
     private boolean launcherMoved;
     private VgpToggle vgpToggle;
     private int appliedUiScale,appliedJoystickRadius;
@@ -895,6 +902,7 @@ public final class Pad {
             }
         }
         Control.setAmoledStatsVisible(covered);
+        syncAmoledFullscreen(covered);
         updateAodBattery();
         applyLayerVisibility();
         if(covered&&localTime!=null)localTime.refresh(false);
@@ -924,7 +932,84 @@ public final class Pad {
     void restoreAod() { if (pill.active()) pill.close(); }
 
     private void updateAodBattery() {
-        Control.setAodExtremeBattery(aod!=null&&aod.hasWindowFocus()&&!pill.active());
+        boolean extremeFocused = aod!=null&&aod.hasWindowFocus()&&!pill.active();
+        Control.setAodExtremeBattery(extremeFocused);
+        if(extremeFocused)hideSystemBars(activity.getWindow());
+    }
+
+    private void syncAmoledFullscreen(boolean covered) {
+        Window window = activity.getWindow();
+        if (window == null) return;
+        View decor = window.getDecorView();
+        if (covered) {
+            if (!amoledFullscreenApplied) {
+                amoledFullscreenApplied = true;
+                systemUiBeforeAmoled = decor.getSystemUiVisibility();
+                WindowManager.LayoutParams lp = window.getAttributes();
+                windowFlagsBeforeAmoled = lp.flags;
+                if (Build.VERSION.SDK_INT >= 28) cutoutModeBeforeAmoled = lp.layoutInDisplayCutoutMode;
+                if (Build.VERSION.SDK_INT >= 30) {
+                    WindowInsets insets = decor.getRootWindowInsets();
+                    statusBarVisibleBeforeAmoled = insets == null || insets.isVisible(WindowInsets.Type.statusBars());
+                    navBarVisibleBeforeAmoled = insets == null || insets.isVisible(WindowInsets.Type.navigationBars());
+                    WindowInsetsController controller = decor.isAttachedToWindow() ? window.getInsetsController() : null;
+                    if (controller != null) systemBarsBehaviorBeforeAmoled = controller.getSystemBarsBehavior();
+                }
+            }
+            hideSystemBars(window);
+        } else if (amoledFullscreenApplied) {
+            amoledFullscreenApplied = false;
+            WindowManager.LayoutParams lp = window.getAttributes();
+            if (Build.VERSION.SDK_INT >= 28 && lp.layoutInDisplayCutoutMode != cutoutModeBeforeAmoled) {
+                lp.layoutInDisplayCutoutMode = cutoutModeBeforeAmoled;
+                window.setAttributes(lp);
+            }
+            int managedFlags = WindowManager.LayoutParams.FLAG_FULLSCREEN
+                    | WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN;
+            window.clearFlags(managedFlags & ~windowFlagsBeforeAmoled);
+            window.addFlags(managedFlags & windowFlagsBeforeAmoled);
+            decor.setSystemUiVisibility(systemUiBeforeAmoled);
+            if (Build.VERSION.SDK_INT >= 30 && decor.isAttachedToWindow()) {
+                WindowInsetsController controller = window.getInsetsController();
+                if (controller != null) {
+                    controller.setSystemBarsBehavior(systemBarsBehaviorBeforeAmoled);
+                    int showMask = (statusBarVisibleBeforeAmoled ? WindowInsets.Type.statusBars() : 0)
+                            | (navBarVisibleBeforeAmoled ? WindowInsets.Type.navigationBars() : 0);
+                    if (showMask != 0) controller.show(showMask);
+                }
+            }
+        }
+    }
+
+    static void hideSystemBars(Window window) {
+        if (window == null) return;
+        WindowManager.LayoutParams lp = window.getAttributes();
+        if (Build.VERSION.SDK_INT >= 28) {
+            int cutoutMode = Build.VERSION.SDK_INT >= 30
+                    ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            if (lp.layoutInDisplayCutoutMode != cutoutMode) {
+                lp.layoutInDisplayCutoutMode = cutoutMode;
+                window.setAttributes(lp);
+            }
+        }
+        window.clearFlags(WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN);
+        window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        View decor = window.getDecorView();
+        if (Build.VERSION.SDK_INT >= 30 && decor.isAttachedToWindow()) {
+            WindowInsetsController controller = window.getInsetsController();
+            if (controller != null) {
+                controller.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            }
+        }
+        decor.setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                        | View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
     }
 
     private void dismissAod() {

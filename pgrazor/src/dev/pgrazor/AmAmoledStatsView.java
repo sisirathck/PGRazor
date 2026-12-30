@@ -260,6 +260,13 @@ final class AmAmoledStatsView extends FrameLayout {
         refresh();
     }
 
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused && isShown() && getContext() instanceof android.app.Activity) {
+            Pad.hideSystemBars(((android.app.Activity) getContext()).getWindow());
+        }
+    }
+
     @Override protected void onDetachedFromWindow() {
         hideNavigation();
         removeCallbacks(tick);
