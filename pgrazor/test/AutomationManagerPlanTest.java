@@ -15,8 +15,9 @@ public final class AutomationManagerPlanTest {
 
     private static void testRegistry() {
         List<AutomationStepRegistry.AutomationStepAdapter> adapters = AutomationStepRegistry.all();
-        assertEqual(4, adapters.size(), "registry count");
+        assertEqual(5, adapters.size(), "registry count");
         assertTrue(AutomationStepRegistry.get("auto_walk") != null, "auto_walk registered");
+        assertTrue(AutomationStepRegistry.get("auto_gym") != null, "auto_gym registered");
         assertTrue(AutomationStepRegistry.get("research") != null, "research registered");
         assertTrue(AutomationStepRegistry.get("gifts") != null, "gifts registered");
         assertTrue(AutomationStepRegistry.get("ez_dailies") != null, "ez_dailies registered");
@@ -24,22 +25,26 @@ public final class AutomationManagerPlanTest {
 
     private static void testRoundTrip() {
         AutomationManagerPlan.Step walk = AutomationManagerPlan.Step.walk(450);
+        AutomationManagerPlan.Step gym = AutomationManagerPlan.Step.create(AutomationManagerPlan.Kind.GYM);
         AutomationManagerPlan.Step research = AutomationManagerPlan.Step.create(AutomationManagerPlan.Kind.RESEARCH);
         AutomationManagerPlan.Step gifts = AutomationManagerPlan.Step.create(AutomationManagerPlan.Kind.GIFTS);
         AutomationManagerPlan.Step dailies = AutomationManagerPlan.Step.create(AutomationManagerPlan.Kind.DAILIES);
 
         Properties props = new Properties();
-        AutomationManagerPlan.write(props, Arrays.asList(walk, research, gifts, dailies));
+        AutomationManagerPlan.write(props, Arrays.asList(walk, gym, research, gifts, dailies));
         assertTrue(AutomationManagerPlan.hasKey(props), "plan key written");
 
         List<AutomationManagerPlan.Step> loaded = AutomationManagerPlan.read(props);
-        assertEqual(4, loaded.size(), "loaded step count");
+        assertEqual(5, loaded.size(), "loaded step count");
         assertEqual(AutomationManagerPlan.Kind.WALK, loaded.get(0).kind, "walk kind");
         assertEqual(450, loaded.get(0).count, "walk count");
-        assertEqual(AutomationManagerPlan.Kind.RESEARCH, loaded.get(1).kind, "research kind");
-        assertEqual(AutomationManagerPlan.Kind.GIFTS, loaded.get(2).kind, "gifts kind");
-        assertEqual(AutomationManagerPlan.Kind.DAILIES, loaded.get(3).kind, "dailies kind");
+        assertEqual(AutomationManagerPlan.Kind.GYM, loaded.get(1).kind, "gym kind");
+        assertEqual(5, loaded.get(1).count, "gym default target defenders");
+        assertEqual(AutomationManagerPlan.Kind.RESEARCH, loaded.get(2).kind, "research kind");
+        assertEqual(AutomationManagerPlan.Kind.GIFTS, loaded.get(3).kind, "gifts kind");
+        assertEqual(AutomationManagerPlan.Kind.DAILIES, loaded.get(4).kind, "dailies kind");
         assertEqual("450 POIs", loaded.get(0).summary(), "walk summary");
+        assertEqual("P1: free slots · P2: keep 5 defenders", loaded.get(1).summary(), "gym summary");
     }
 
     private static void testDefaultsAndValidation() {

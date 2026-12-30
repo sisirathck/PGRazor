@@ -41,12 +41,16 @@ public final class AutoGymDialog {
         button(body,"Gym list").setOnClickListener(v -> GymItineraryDialog.show(activity));
         final TextView area = button(body, "");
         final TextView travel = button(body, "");
+        final TextView targetDefenders = button(body, "");
+        final TextView runBudget = button(body, "");
         final TextView maxGyms = button(body, "");
         final CheckBox deploy = new CheckBox(ui);
-        deploy.setText("Place defenders (also fills open gyms)"); body.addView(deploy);
+        deploy.setText("Place defenders (P1: all neutral/vacant gyms)"); body.addView(deploy);
+        final CheckBox preferTag = new CheckBox(ui);
+        preferTag.setText("Prefer #Gym tag (fallback: lowest CP)"); body.addView(preferTag);
         final TextView tag = GymAutomationSettings.tagButton(activity, body);
         final CheckBox fallback = new CheckBox(ui);
-        fallback.setText("No tagged Pokémon: place lowest CP"); body.addView(fallback);
+        fallback.setText("Standalone slotter: lowest CP fallback"); body.addView(fallback);
         final CheckBox feed = new CheckBox(ui);
         feed.setText("Feed berries to your defenders"); body.addView(feed);
 
@@ -55,20 +59,23 @@ public final class AutoGymDialog {
         final Button stop = new Button(ui); stop.setAllCaps(false); stop.setText("Stop"); body.addView(stop);
 
         final boolean[] refreshing = {false};
-        final View[] config = {area, travel, maxGyms, deploy, tag, fallback, feed};
+        final View[] config = {area, travel, targetDefenders, runBudget, maxGyms, deploy, preferTag, tag, fallback, feed};
         final Runnable update = () -> {
             refreshing[0] = true;
             boolean running = AutoGym.running() || multi.running();
             status.setText(multi.status(AutoGym.status()));
             multi.refresh(running);
             area.setText("Area: " + AutoGymPreferences.radiusSummary(draft.radiusM));
-            travel.setText("Travel to gyms: " + (draft.walk ? "Walk" : "Teleport"));
-            maxGyms.setText("Gyms to take down: " + (draft.maxGyms == 0 ? "No limit" : String.valueOf(draft.maxGyms)));
+            travel.setText("Travel to gyms: " + (draft.walk ? "Walk" : "Teleport (respect cooldown)"));
+            targetDefenders.setText("Maintain defenders (P2): " + draft.targetDefenders);
+            runBudget.setText("Max run time: " + draft.maxRunMinutes + " min");
+            maxGyms.setText("Legacy battle cap (0 = uncapped P1): " + (draft.maxGyms == 0 ? "No limit" : String.valueOf(draft.maxGyms)));
             deploy.setChecked(draft.deploy);
+            preferTag.setChecked(draft.preferGymTag);
             fallback.setChecked(GymAutomationSettings.fallback());
             feed.setChecked(draft.feed);
             for (View v : config) SettingsUi.enabled(v, !running);
-            if (!draft.deploy) { SettingsUi.enabled(tag, false); SettingsUi.enabled(fallback, false); }
+            if (!draft.deploy) { SettingsUi.enabled(preferTag, false); SettingsUi.enabled(tag, false); SettingsUi.enabled(fallback, false); }
             start.setEnabled(!running);
             stop.setEnabled(running);
             refreshing[0] = false;
@@ -82,12 +89,17 @@ public final class AutoGymDialog {
             choose(activity, "Area", labels, i -> { draft.radiusM = choices[i]; apply(activity, draft, update); });
         });
         travel.setOnClickListener(v -> choose(activity, "Travel to gyms", new String[]{
-            "Walk\nMove there at walking speed",
-            "Teleport\nJump to the gym (waits for cooldown before battling)"
-        }, i -> { draft.walk = i == 0; apply(activity, draft, update); }));
-        maxGyms.setOnClickListener(v -> intInput(activity, draft, update, "Gyms to take down (0 = no limit)",
+            "Teleport (respect cooldown)\nJump to each gym and wait for cooldown",
+            "Walk\nMove there at walking speed"
+        }, i -> { draft.walk = i == 1; apply(activity, draft, update); }));
+        targetDefenders.setOnClickListener(v -> intInput(activity, draft, update, "Maintain defenders (P2, 1–20)",
+            AutoGymPreferences.TARGET_DEFENDERS_MIN, AutoGymPreferences.TARGET_DEFENDERS_MAX, draft.targetDefenders, n -> draft.targetDefenders = n));
+        runBudget.setOnClickListener(v -> intInput(activity, draft, update, "Max run time in minutes (1–60)",
+            AutoGymPreferences.MAX_RUN_MIN, AutoGymPreferences.MAX_RUN_MAX, draft.maxRunMinutes, n -> draft.maxRunMinutes = n));
+        maxGyms.setOnClickListener(v -> intInput(activity, draft, update, "Legacy battle cap (0 = no limit)",
             AutoGymPreferences.MAX_GYMS_MIN, AutoGymPreferences.MAX_GYMS_MAX, draft.maxGyms, n -> draft.maxGyms = n));
         deploy.setOnCheckedChangeListener((v, on) -> { if (!refreshing[0]) { draft.deploy = on; apply(activity, draft, update); } });
+        preferTag.setOnCheckedChangeListener((v, on) -> { if (!refreshing[0]) { draft.preferGymTag = on; apply(activity, draft, update); } });
         feed.setOnCheckedChangeListener((v, on) -> { if (!refreshing[0]) { draft.feed = on; apply(activity, draft, update); } });
         fallback.setOnCheckedChangeListener((v, on) -> { if (!refreshing[0]) { GymAutomationSettings.setFallback(on); update.run(); } });
 

@@ -36,6 +36,8 @@ public final class AutoGym {
     /** Placing defenders for the session; Gym automation's own switches still apply otherwise. */
     public static boolean deploys(){synchronized(LOCK){return (running||stopping)&&session!=null&&session.deploy;}}
     public static boolean feeds(){synchronized(LOCK){return running&&session!=null&&session.feed;}}
+    /** Auto Gym tries the Gym tag first and falls back to lowest CP when preferGymTag is enabled. */
+    public static boolean fallback(){synchronized(LOCK){return (running||stopping)&&session!=null&&session.preferGymTag;}}
     /** VGP+ stays off for a teleporting session; a walking one may catch and spin between gyms. */
     public static boolean pausesVgp(){synchronized(LOCK){return (running||stopping)&&(session==null||!session.walk);}}
     public static String status(){synchronized(LOCK){
@@ -57,7 +59,8 @@ public final class AutoGym {
         if(save)configure(copy);
         synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Already running.");session=copy.copy();token++;defeated=deployed=0;travelSerial=route=0;motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=false;message="Looking for gyms";}
         Control.event("auto-gym-session","Started; within "+AutoGymPreferences.radiusSummary(value.radiusM)+(value.walk?"; walking":"; teleporting")
-            +(value.deploy?"; placing defenders":"")+(value.maxGyms>0?"; up to "+value.maxGyms+" gyms":""));
+            +(value.deploy?"; placing defenders":"")+(value.preferGymTag?" (#Gym -> Lowest CP)":"")
+            +"; target "+value.targetDefenders+" defenders; budget "+value.maxRunMinutes+"m");
     }
     public static void stop(){synchronized(LOCK){if(!running&&!stopping)return;running=false;stopping=true;message="Stopping after the current gym";stopMovement();}}
     private static void stopMovement(){if(route!=0){Control.engine.stopRoute(route);route=0;}}
@@ -76,7 +79,8 @@ public final class AutoGym {
         synchronized(LOCK){
             if((!running&&!stopping)||session==null)return null;
             AutoGymPreferences p=session;
-            return "A1|"+token+"|"+(running?1:0)+"|"+(p.walk?1:0)+"|"+p.radiusM+"|"+cooldown+"|"+p.maxGyms+"|"+(p.deploy?1:0);
+            return "A1|"+token+"|"+(running?1:0)+"|"+(p.walk?1:0)+"|"+p.radiusM+"|"+cooldown+"|"+p.maxGyms+"|"+(p.deploy?1:0)
+                +"|"+p.targetDefenders+"|"+p.maxRunMinutes;
         }
     }
     public static void publish(String detail){

@@ -78,6 +78,9 @@ final class AutomationStepRegistry {
             AutomationManagerPlan.Kind.WALK,
             "Walk nearby PokéStops and Gyms (default 150, up to live max)"));
         register(new SimpleAdapter(
+            AutomationManagerPlan.Kind.GYM,
+            "P1: grab all free slots · P2: maintain defenders (default 5, coins < 50)"));
+        register(new SimpleAdapter(
             AutomationManagerPlan.Kind.RESEARCH,
             "Open Research checkboxes and keep them applied"));
         register(new SimpleAdapter(

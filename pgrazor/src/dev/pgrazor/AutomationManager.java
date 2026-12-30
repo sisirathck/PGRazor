@@ -26,6 +26,7 @@ final class AutomationManager {
     private static boolean stepStarted;
     private static boolean ownedDailies;
     private static boolean ownedGifts;
+    private static boolean ownedGym;
     private static String stepStatus = "";
 
     private AutomationManager() {}
@@ -48,6 +49,7 @@ final class AutomationManager {
             stepStarted = false;
             ownedDailies = false;
             ownedGifts = false;
+            ownedGym = false;
             stepStatus = "";
         }
         resetWalkRoll();
@@ -145,6 +147,12 @@ final class AutomationManager {
         return owned;
     }
 
+    static synchronized boolean takeOwnedGym() {
+        boolean owned = ownedGym;
+        ownedGym = false;
+        return owned;
+    }
+
     /** Advance the ordered activity stack on the main thread while AM is running. */
     static void tickPlan(boolean resumeOnFirst) {
         AutomationManagerPlan.Step step;
@@ -187,6 +195,51 @@ final class AutomationManager {
                     }
                     if (AutoWalkDynamic.managedFinished()) {
                         advanceStep();
+                    }
+                }
+                break;
+            }
+            case GYM: {
+                if (!started) {
+                    if (!AutoGym.running()) {
+                        AutoWalkDynamic.stopManaged();
+                        if (Control.engine.walking && !Control.gameRoutesRunning() && !Control.automationPlanning()) {
+                            Control.engine.stop();
+                            Control.saveState();
+                        }
+                        try {
+                            AutoGymPreferences settings = AutoGym.preferences();
+                            settings.targetDefenders = step.count;
+                            settings.maxGyms = 0; // Leave Priority 1 uncapped up to 20 active defenders.
+                            AutoGym.start(settings, false);
+                            synchronized (AutomationManager.class) {
+                                ownedGym = true;
+                                stepStarted = true;
+                                stepStatus = prefix + " — starting";
+                            }
+                        } catch (IllegalArgumentException | IllegalStateException busy) {
+                            Control.event("auto-gym-skip", busy.getMessage());
+                            synchronized (AutomationManager.class) {
+                                stepStatus = prefix + " — skipped (" + busy.getMessage() + ")";
+                            }
+                            advanceStep();
+                        }
+                    } else {
+                        synchronized (AutomationManager.class) {
+                            stepStarted = true;
+                            stepStatus = prefix + " — waiting";
+                        }
+                    }
+                } else if (!AutoGym.running()) {
+                    String finalGym = AutoGym.status();
+                    synchronized (AutomationManager.class) {
+                        ownedGym = false;
+                        stepStatus = prefix + (finalGym.isEmpty() ? " — done" : " — " + finalGym);
+                    }
+                    advanceStep();
+                } else {
+                    synchronized (AutomationManager.class) {
+                        stepStatus = prefix + " — " + AutoGym.status();
                     }
                 }
                 break;

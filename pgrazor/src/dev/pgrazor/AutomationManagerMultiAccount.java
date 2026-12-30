@@ -549,9 +549,10 @@ public final class AutomationManagerMultiAccount {
         }
 
         int trigger = switchTrigger();
-        boolean walkEnabled = AutomationManager.get(AutomationManagerPreferences.Setting.AUTO_WALK) != 0;
-        if ((trigger == TRIGGER_COMPLETION || trigger == TRIGGER_BOTH) && !walkEnabled) {
-            return "Turn on Auto-walk for completion-based switching.";
+        boolean hasActivities = !AutomationManager.activities().isEmpty()
+            || AutomationManager.get(AutomationManagerPreferences.Setting.AUTO_WALK) != 0;
+        if ((trigger == TRIGGER_COMPLETION || trigger == TRIGGER_BOTH) && !hasActivities) {
+            return "Add an activity before using completion-based switching.";
         }
 
         // Freeze AM settings so every account runs the same configuration.
@@ -628,8 +629,14 @@ public final class AutomationManagerMultiAccount {
             }
         }
         if (wasRunning && wasActive) {
+            boolean stopDailies = AutomationManager.takeOwnedDailies();
+            boolean stopGifts = AutomationManager.takeOwnedGifts();
+            boolean stopGym = AutomationManager.takeOwnedGym();
             AutomationManager.setActive(false);
             AutoWalkDynamic.stopManaged();
+            if (stopDailies) EzDailies.stop();
+            if (stopGifts) GiftBatchSettings.stop();
+            if (stopGym) AutoGym.stop();
         }
         return wasRunning;
     }
@@ -911,8 +918,14 @@ public final class AutomationManagerMultiAccount {
         }
 
         if (stopRun) {
+            boolean stopDailies = AutomationManager.takeOwnedDailies();
+            boolean stopGifts = AutomationManager.takeOwnedGifts();
+            boolean stopGym = AutomationManager.takeOwnedGym();
             AutomationManager.setActive(false);
             AutoWalkDynamic.stopManaged();
+            if (stopDailies) EzDailies.stop();
+            if (stopGifts) GiftBatchSettings.stop();
+            if (stopGym) AutoGym.stop();
             return;
         }
         if (doRestart) {

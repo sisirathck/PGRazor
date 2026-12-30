@@ -53,6 +53,7 @@ public final class GymAutomationSettings {
     public static String config(){stopForCooldown();return preferences.config(SmartCatchSettings.gymSpinActive());}
     /** Defender placement for Auto Gym; the caller checks the cooldown. */
     public static String autoGymConfig(boolean deploy,boolean feed){return preferences.autoGymConfig(deploy,feed,SmartCatchSettings.gymSpinActive());}
+    public static String autoGymConfig(boolean deploy,boolean feed,boolean fallbackOverride){return preferences.autoGymConfig(deploy,feed,fallbackOverride,SmartCatchSettings.gymSpinActive());}
     public static boolean enabled(){stopForCooldown();return (preferences.running()&&(preferences.deploy()||preferences.feed()))||SmartCatchSettings.gymSpinActive();}
     public static boolean running(){stopForCooldown();return preferences.running();}
     public static boolean feedEnabled(){stopForCooldown();return preferences.effectiveFeed();}

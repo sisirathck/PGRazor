@@ -88,16 +88,16 @@ int main() {
     assert(parse("A1|1|1|1|1000|0|0|0", cmd));
     q["near"] = 6000; q["far"] = 6000;
     assert(select_target(v, 1.0, 1.0, cmd, q, 5000, wall, 1.0, 1.0, true) == -1);
-    // A weak gym a little farther away beats a full one next door.
+    // Under Priority 2 scoring, fewer battles always beats a fuller closer gym (1 defender or 3 defenders < 6 defenders).
     assert(parse("A1|1|1|1|1000|0|0|1", cmd));
     {
         std::vector<Gym> w;
-        Gym full = enemy; full.fort_id = "full"; full.lon = 1.001;   // ~111 m, 6 defenders: 711
-        Gym weak = enemy; weak.fort_id = "weak"; weak.lon = 1.005; weak.slots = 5;  // ~556 m, 1 defender: 656
+        Gym full = enemy; full.fort_id = "full"; full.lon = 1.001;   // ~111 m, 6 defenders
+        Gym weak = enemy; weak.fort_id = "weak"; weak.lon = 1.005; weak.slots = 5;  // ~556 m, 1 defender
         w.push_back(full); w.push_back(weak);
         assert(select_target(w, 1.0, 1.0, cmd, {}, 0, wall, 1.0, 1.0, true) == 1);
-        w[1].slots = 3;  // 3 defenders: 856
-        assert(select_target(w, 1.0, 1.0, cmd, {}, 0, wall, 1.0, 1.0, true) == 0);
+        w[1].slots = 3;  // 3 defenders still fewer battles than 6 defenders
+        assert(select_target(w, 1.0, 1.0, cmd, {}, 0, wall, 1.0, 1.0, true) == 1);
         assert(defenders_of(full) == 6 && defenders_of(weak) == 6 - 5);
         Gym unknown = enemy; unknown.slots = -1; assert(defenders_of(unknown) == 6);
     }
@@ -133,6 +133,89 @@ int main() {
     assert(round_from_repeat_end(pgr_gym_repeat::END_LOSS) == Round::Loss);
     assert(round_from_repeat_end(pgr_gym_repeat::END_MANUAL_CANCEL) == Round::Loss);
     assert(round_from_repeat_end(pgr_gym_repeat::END_TIMEOUT) == Round::Other);
+
+    // Extended 9-field command (targetDefenders, maxRunMinutes) and legacy 7-field defaults.
+    assert(parse("A1|99|1|0|10000|0|0|1|5|12", c));
+    assert(c.token == 99 && !c.walk && c.radius_m == 10000 && c.max_gyms == 0 && c.deploy &&
+           c.target_defenders == 5 && c.max_run_minutes == 12);
+    assert(parse("A1|99|1|0|10000|0|0|1|8|15", c) && c.target_defenders == 8 && c.max_run_minutes == 15);
+    assert(!parse("A1|99|1|0|10000|0|0|1|0|12", c));
+    assert(!parse("A1|99|1|0|10000|0|0|1|21|12", c));
+    assert(!parse("A1|99|1|0|10000|0|0|1|5|61", c));
+
+    // Starter gate.
+    assert(starter_gate_reason(4, false) != nullptr);
+    assert(starter_gate_reason(5, true) != nullptr);
+    assert(starter_gate_reason(5, false) == nullptr);
+    assert(starter_gate_reason(0, false) == nullptr);
+
+    // Coin cap formula: FLOOR(minutes_defended / 10), cap at 50.
+    assert(expected_coins_from_minutes({9, 10, 19, 25}) == 4);
+    assert(expected_coins_from_minutes({500}) == 50);
+    assert(coin_cap_reached(47, 3));
+    assert(!coin_cap_reached(47, 2));
+    assert(!coin_cap_reached(-1, 50));
+
+    // Priority 1: nearest free slot (neutral or friendly vacant), respecting cooldown budget.
+    {
+        Command p1cmd;
+        assert(parse("A1|1|1|0|10000|0|0|1|5|12", p1cmd));
+        Gym vacant_far = own; vacant_far.fort_id = "vf"; vacant_far.lon = 1.01;     // ~1.1 km
+        Gym neutral_near = neutral; neutral_near.fort_id = "nn"; neutral_near.lon = 1.002; // ~222 m
+        Gym enemy_closer = enemy; enemy_closer.fort_id = "ec"; enemy_closer.lon = 1.0005;
+        std::vector<Gym> pg{vacant_far, neutral_near, enemy_closer};
+        assert(select_p1_free_slot(pg, 1.0, 1.0, p1cmd, {}, 0, wall, 1.0, 1.0, true) == 1);
+        // Budget too small for 1.1 km teleport cooldown (60 s), but fits 222 m (30 s).
+        assert(select_p1_free_slot(pg, 1.0, 1.0, p1cmd, {}, 0, wall, 1.0, 1.0, true, 40000) == 1);
+        assert(select_p1_free_slot(pg, 1.0, 1.0, p1cmd, {}, 0, wall, 1.0, 1.0, true, 10000) == -1);
+    }
+
+    // Priority 2: sort by total_battles_needed ASC, total_current_cp ASC, distance ASC.
+    {
+        Command p2cmd;
+        assert(parse("A1|1|1|0|10000|0|0|1|5|12", p2cmd));
+        Gym a = enemy; a.fort_id = "a"; a.lon = 1.001; // nearest
+        Gym b = enemy; b.fort_id = "b"; b.lon = 1.003;
+        Gym c2 = enemy; c2.fort_id = "c"; c2.lon = 1.002;
+        std::map<std::string, EnemyScore> scores;
+        scores["a"] = score_from_defenders({{1.0, 3000}});                      // 3 battles, 3000 CP
+        scores["b"] = score_from_defenders({{0.3, 1200}, {0.3, 1000}});          // 2 battles, 2200 CP
+        scores["c"] = score_from_defenders({{0.3, 900}, {0.3, 900}});            // 2 battles, 1800 CP (winner!)
+        std::vector<Gym> pg{a, b, c2};
+        assert(select_p2_enemy(pg, 1.0, 1.0, p2cmd, {}, 0, wall, 1.0, 1.0, &scores) == 2);
+        // Tie on battles and CP -> closer wins.
+        scores["b"] = score_from_defenders({{0.3, 900}, {0.3, 900}});
+        assert(select_p2_enemy(pg, 1.0, 1.0, p2cmd, {}, 0, wall, 1.0, 1.0, &scores) == 2);
+        pg[1].lon = 1.0005;
+        assert(select_p2_enemy(pg, 1.0, 1.0, p2cmd, {}, 0, wall, 1.0, 1.0, &scores) == 1);
+    }
+
+    // Remote heal / Golden Razz detection.
+    {
+        BattleBaseline base;
+        base.valid = true;
+        base.defender_count = 1;
+        base.motivations[100] = 0.35;
+        assert(!remote_heal_detected(base, 1, {{100, 0.35}}));
+        assert(!remote_heal_detected(base, 1, {{100, 0.20}}));
+        assert(remote_heal_detected(base, 1, {{100, 0.99}}));
+        assert(remote_heal_detected(base, 2, {{100, 0.35}, {200, 1.0}}));
+    }
+
+    // Concentric sweep waypoint generation for 10 km radius.
+    {
+        auto wp1k = generate_sweep_waypoints(35.67, 139.71, 1000);
+        assert(wp1k.size() == 1);
+        auto wp10k = generate_sweep_waypoints(35.67, 139.71, 10000);
+        assert(wp10k.size() >= 40 && wp10k.size() <= 80);
+        double max_d = 0.0;
+        for (const auto& wp : wp10k) {
+            const double d = distance_m(35.67, 139.71, wp.lat, wp.lon);
+            assert(d <= 10000.0);
+            if (d > max_d) max_d = d;
+        }
+        assert(max_d >= 9000.0);
+    }
 
     std::puts("auto_gym_policy_test: ok");
     return 0;

@@ -15,6 +15,7 @@ final class AutomationManagerPlan {
 
     enum Kind {
         WALK("auto_walk", "Auto-walk", "Number of POIs", 150, AutoWalkPlanner.MAX_STOPS),
+        GYM("auto_gym", "Auto Gym", "Target defenders (P2)", 5, AutoGymPreferences.TARGET_DEFENDERS_MAX),
         RESEARCH("research", "Research", "Auto-claim & task settings", 1, 1),
         GIFTS("gifts", "Send & Open Gifts", "Send available, open received", 1, 1),
         DAILIES("ez_dailies", "EZ Button Dailies", "Selected daily tasks", 1, 1);
@@ -85,6 +86,8 @@ final class AutomationManagerPlan {
             switch (kind) {
                 case WALK:
                     return count + (count == 1 ? " POI" : " POIs");
+                case GYM:
+                    return "P1: free slots · P2: keep " + count + (count == 1 ? " defender" : " defenders");
                 case RESEARCH:
                     return "Uses Research checkboxes";
                 case GIFTS:

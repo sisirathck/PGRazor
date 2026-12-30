@@ -148,7 +148,9 @@ bool gym_valid(Root &gym,const Permission &p,std::string *why=nullptr,double *me
  double d=distance(p.lat,p.lon,field<double>(f.get(),"Latitude","System.Double"),field<double>(f.get(),"Longitude","System.Double"));if(meters)*meters=d;
  if(!within_interaction_range(d))return reject("outside 80m");
  // Auto Gym: a neutral gym (no team) is claimed by placing a defender in it.
- if(!for_spin&&!boxed<bool>(call(gym.get(),"get_IsFriendly"),"System.Boolean")&&
+ // A gym Auto Gym just won is also accepted even while its map team flag is still updating.
+ const bool is_winner=for_deploy&&!won_fort.empty()&&string(field<void*>(f.get(),"FortId","System.String"))==won_fort;
+ if(!for_spin&&!is_winner&&!boxed<bool>(call(gym.get(),"get_IsFriendly"),"System.Boolean")&&
     !(allow_neutral&&boxed<bool>(call(gym.get(),"get_IsNeutral"),"System.Boolean")))return reject("not friendly");
  if(boxed<bool>(call(gym.get(),"get_InGymState"),"System.Boolean"))return reject("gym screen open");
  if(!field<bool>(f.get(),"Enabled","System.Boolean"))return reject("gym disabled");
@@ -326,9 +328,12 @@ bool prepare_selection(const Settings &settings){
  Root all(call(pending.bag.get(),"get_AllPokemon"));pending.enumerator=Root(virtual_call(all,h(H_INC_M_ENUMERATE)));require(bool(pending.enumerator),"inventory enumerator");pending.phase=4;return true;
 }
 bool snapshot_valid(const Permission &p){
- if(!p.allowed||p.config!=pending.config||!gym_valid(pending.gym,p))return false;
+ if(!p.allowed||p.config!=pending.config||!gym_valid(pending.gym,p,nullptr,nullptr,p.settings.deploy))return false;
  Root fresh=fort(pending.gym),reported(field<void*>(pending.details.get(),"PokemonFortProto","Holoholo.Rpc.PokemonFortProto"));
- return fresh&&reported&&string(field<void*>(fresh.get(),"FortId","System.String"))==pending.id&&string(field<void*>(reported.get(),"FortId","System.String"))==pending.id&&field<int>(fresh.get(),"Team","System.Int32")==field<int>(reported.get(),"Team","System.Int32");
+ if(!fresh||!reported||string(field<void*>(fresh.get(),"FortId","System.String"))!=pending.id||string(field<void*>(reported.get(),"FortId","System.String"))!=pending.id)return false;
+ // After winning a gym, Team transitions Enemy -> Neutral asynchronously on the client; allow the won fort through.
+ if(!won_fort.empty()&&pending.id==won_fort)return true;
+ return field<int>(fresh.get(),"Team","System.Int32")==field<int>(reported.get(),"Team","System.Int32");
 }
 std::string placement_source(){
  std::string source=pending.defender_tagged?" (tagged)":" (lowest CP fallback)";
@@ -395,13 +400,13 @@ void act(const Permission &p){
  }
  retry_no_action(clock_ms(),delay);
 }
-// A miss belongs to this gym's roster. Keep feeding it if requested, but let
-// another nearby gym take priority without waiting for this one's next check.
+// A miss belongs to this gym's roster when another species still fits (-2), or to the entire bag (-4).
 void no_match(const Permission &p,uint64_t now){
  pending.no_match=true;
  inspected[pending.id]=now+kNoMatchMs;
- note_deploy(pending.id,-2);
- if(choose(pending.candidates,{},p.settings.fallback))event("No eligible defender: matching species already in this gym");
+ const bool any_in_bag=choose(pending.candidates,{},p.settings.fallback)!=0;
+ note_deploy(pending.id,any_in_bag?-2:-4);
+ if(any_in_bag)event("No eligible defender: matching species already in this gym");
  else if(pending.tags.empty())event("Defender tag not found");
  else event("No eligible defender in storage for this gym");
  if(p.settings.feed&&issue_feed(p,true))return;
@@ -437,6 +442,14 @@ bool find_open_gym(const Permission &p,uint64_t now,const std::string &skip,Root
  if(!p.settings.deploy)return false;
  Root gyms=list_gyms();if(!gyms)return false;
  size_t n=fn<size_t(*)(void*)>(exp("array_length"))(gyms.get());require(n<=2048,"gym array bound");
+ // Prioritize the gym Auto Gym just defeated even if SlotsAvailable hasn't updated on the map yet.
+ if(!won_fort.empty()&&won_fort!=skip&&history.deploy_allowed(won_fort,now)){
+  for(size_t i=0;i<n;i++){Root gym(*reinterpret_cast<void**>(static_cast<char*>(gyms.get())+32+i*8));
+   if(!gym_valid(gym,p,nullptr,nullptr,true))continue;
+   Root f=fort(gym);std::string id=string(field<void*>(f.get(),"FortId","System.String"));
+   if(id==won_fort){*out=std::move(gym);*out_id=id;return true;}
+  }
+ }
  for(size_t i=0;i<n;i++){Root gym(*reinterpret_cast<void**>(static_cast<char*>(gyms.get())+32+i*8));
   if(!gym_valid(gym,p,nullptr,nullptr,true))continue;
   Root f=fort(gym);std::string id=string(field<void*>(f.get(),"FortId","System.String"));
@@ -514,12 +527,14 @@ void poll(const Permission &p){
  const char *name=pending.phase==2?"GymDeployOutProto":"GymFeedPokemonOutProto";require(response&&klass(response.get())==cls("Holoholo.Rpc",name),"gym response identity");
  bool ok=success(response.get());int result=result_value(response.get());int dust=pending.phase==3?field<int>(response.get(),"StardustAwarded","System.Int32"):0;
  if(pending.phase==2){
-  note_deploy(pending.id,ok?1:-1);
+  const std::string words=ok?"":result_words(response.get());
+  const bool max_defenders=!ok&&(words.find("max pokemon")!=std::string::npos||words.find("too many")!=std::string::npos||words.find("maximum")!=std::string::npos||words.find("limit")!=std::string::npos);
+  note_deploy(pending.id,ok?1:(max_defenders?-3:-1));
   if(ok){event("Defender deployed"+placement_source(),result);cooldown("Gym defender deployed");}
   else{
    // What this attempt was based on, so a refusal shows whether the gym read was out of date.
    std::string seen;try{seen=", saw "+std::to_string(defenders().size())+" defenders";const int open=open_slots(pending.gym);if(open>=0)seen+=", map showed "+std::to_string(open)+" free";}catch(const Failure&){}
-   event("Deployment declined: "+result_words(response.get())+seen+placement_source(),result);reserved.erase(pending.defender);
+   event("Deployment declined: "+words+seen+placement_source(),result);reserved.erase(pending.defender);
   }
  }
  else{event(ok?"Gym berry accepted":"Gym berry declined: "+result_words(response.get()),result,ok?dust:0);if(ok)cooldown("Gym berry feeding");else history.refuse(pending.defender,now);}
@@ -706,7 +721,14 @@ void pgr_gym_stop(uint64_t tid){if(initialized&&tid==owner&&tid==uint64_t(gettid
 void pgr_gym_remote_hold(bool hold){remote_hold=hold;}
 void pgr_gym_remote_status(const std::string &message,int dust,bool feeding){remote_active_until=feeding?clock_ms()+5000:0;event(message,0,dust);}
 void pgr_gym_allow_neutral(bool allow){allow_neutral=allow;if(!allow)won_fort.clear();}
-void pgr_gym_battle_won(const char *fort_id){won_fort=fort_id?fort_id:"";}
+void pgr_gym_battle_won(const char *fort_id){
+ won_fort=fort_id?fort_id:"";
+ if(!won_fort.empty()){
+  inspected.erase(won_fort);
+  next_scan=0;
+  if(paused){paused=false;resume_at=0;}
+ }
+}
 PgrGymDeployNote pgr_gym_last_deploy(){return deploy_note;}
 pgr_gym::History *pgr_gym_remote_history(const std::string &player){
  if(player.empty()||pending.phase)return nullptr;

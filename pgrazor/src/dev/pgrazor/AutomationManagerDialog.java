@@ -273,6 +273,7 @@ final class AutomationManagerDialog {
         AutomationStepRegistry.setUiBridge((id, rawActivity) -> {
             Activity target = rawActivity instanceof Activity ? (Activity) rawActivity : activity;
             if ("research".equals(id)) ResearchSettings.show(target);
+            else if ("auto_gym".equals(id)) AutoGymDialog.show(target);
             else if ("gifts".equals(id)) GiftBatchDialog.show(target);
             else if ("ez_dailies".equals(id)) EzDailiesDialog.show(target);
             else if ("auto_walk".equals(id)) {
@@ -421,6 +422,8 @@ final class AutomationManagerDialog {
                                          AutomationManagerPlan.Step step, Runnable[] refresh) {
         if (step.kind == AutomationManagerPlan.Kind.WALK) {
             editWalkStep(activity, index, () -> { if (refresh[0] != null) refresh[0].run(); });
+        } else if (step.kind == AutomationManagerPlan.Kind.GYM) {
+            editGymStep(activity, index, () -> { if (refresh[0] != null) refresh[0].run(); });
         } else if (step.kind == AutomationManagerPlan.Kind.RESEARCH) {
             ResearchSettings.show(activity);
         } else if (step.kind == AutomationManagerPlan.Kind.GIFTS) {
@@ -465,6 +468,10 @@ final class AutomationManagerDialog {
                     editWalkStep(activity, -1, () -> { if (refresh[0] != null) refresh[0].run(); });
                     return;
                 }
+                if (kind == AutomationManagerPlan.Kind.GYM) {
+                    editGymStep(activity, -1, () -> { if (refresh[0] != null) refresh[0].run(); });
+                    return;
+                }
                 if (kind == AutomationManagerPlan.Kind.RESEARCH) {
                     ResearchSettings.enableAllForManager();
                 }
@@ -502,6 +509,75 @@ final class AutomationManagerDialog {
         } catch (RuntimeException ignored) {
             return 0;
         }
+    }
+
+    private static void editGymStep(Activity activity, int index, Runnable saved) {
+        boolean adding = index < 0;
+        java.util.List<AutomationManagerPlan.Step> steps = AutomationManager.activities();
+        if (!adding && index >= steps.size()) return;
+        int initialCount = AutoGymPreferences.TARGET_DEFENDERS_DEFAULT;
+        if (!adding) {
+            AutomationManagerPlan.Step step = steps.get(index);
+            if (step.kind != AutomationManagerPlan.Kind.GYM) return;
+            initialCount = step.count;
+        }
+
+        Context ui = Theme.wrap(activity);
+        LinearLayout body = column(ui);
+        int pad = AutomationDesign.dp(ui, 16);
+        body.setPadding(pad, 0, pad, pad);
+
+        TextView label = new TextView(ui);
+        label.setText("P1 grabs all free slots (up to 20, coins < 50). P2 keeps this many defenders (1–20; default 5):");
+        body.addView(label);
+
+        EditText count = new EditText(ui);
+        count.setContentDescription("Target defenders");
+        count.setInputType(InputType.TYPE_CLASS_NUMBER);
+        count.setSingleLine(true);
+        count.setText(Integer.toString(initialCount));
+        body.addView(count);
+
+        Button more = new Button(ui);
+        more.setAllCaps(false);
+        more.setText("Auto Gym settings (radius, transport, tag)...");
+        body.addView(more);
+
+        AlertDialog dialog = Theme.builder(ui).setTitle(adding ? "Add Auto Gym" : "Auto Gym").setView(body)
+            .setPositiveButton(adding ? "Add" : "Save", null).setNegativeButton("Cancel", null).create();
+        more.setOnClickListener(v -> AutoGymDialog.show(activity));
+        DialogLifecycle.bind(activity, dialog, null);
+        dialog.setOnShowListener(view -> {
+            Theme.style(body);
+            Theme.chrome(dialog);
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
+                int requested;
+                try { requested = Integer.parseInt(count.getText().toString().trim()); }
+                catch (NumberFormatException invalid) { requested = 0; }
+                if (requested < AutoGymPreferences.TARGET_DEFENDERS_MIN
+                        || requested > AutoGymPreferences.TARGET_DEFENDERS_MAX) {
+                    count.setError("Enter " + AutoGymPreferences.TARGET_DEFENDERS_MIN + "–"
+                        + AutoGymPreferences.TARGET_DEFENDERS_MAX + " defenders.");
+                    return;
+                }
+                java.util.List<AutomationManagerPlan.Step> next =
+                    new java.util.ArrayList<>(AutomationManager.activities());
+                if (adding) {
+                    if (next.size() < AutomationManagerPlan.LIMIT) {
+                        next.add(new AutomationManagerPlan.Step(
+                            java.util.UUID.randomUUID().toString(),
+                            AutomationManagerPlan.Kind.GYM, requested, 0));
+                        AutomationManager.setActivities(next);
+                    }
+                } else if (index < next.size()) {
+                    next.set(index, next.get(index).withCount(requested));
+                    AutomationManager.setActivities(next);
+                }
+                saved.run();
+                dialog.dismiss();
+            });
+        });
+        dialog.show();
     }
 
     private static void editWalkStep(Activity activity, int index, Runnable saved) {

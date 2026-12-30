@@ -57,13 +57,19 @@ public final class GymAutomationPreferences {
     public synchronized String config(boolean gymSpinActive){
         return wire(running&&deploy,running&&feed,gymSpinActive,running&&feed&&feedRemote);
     }
-    /** Auto Gym's own deploy and feed choices, whatever this feature's switches say. It feeds nearby gyms only. */
+    /** Auto Gym's own deploy, feed, and optional lowest-CP fallback choice. It feeds nearby gyms only. */
     public synchronized String autoGymConfig(boolean deploy,boolean feed,boolean gymSpinActive){
         return wire(deploy,feed,gymSpinActive,false);
     }
+    public synchronized String autoGymConfig(boolean deploy,boolean feed,boolean fallbackOverride,boolean gymSpinActive){
+        return wireWithFallback(deploy,feed,fallbackOverride,gymSpinActive,false);
+    }
     /** Read by pgr_gym::parse; the tag is last because it may contain a semicolon. */
     private String wire(boolean deploy,boolean feed,boolean spin,boolean remote){
-        return "3;"+(deploy?1:0)+";"+(feed?1:0)+";"+(fallback?1:0)+";"+nanabReserve+";"+razzReserve+";"+(spin?1:0)+";"+(remote?1:0)+";"+tag;
+        return wireWithFallback(deploy,feed,fallback,spin,remote);
+    }
+    private String wireWithFallback(boolean deploy,boolean feed,boolean fb,boolean spin,boolean remote){
+        return "3;"+(deploy?1:0)+";"+(feed?1:0)+";"+(fb?1:0)+";"+nanabReserve+";"+razzReserve+";"+(spin?1:0)+";"+(remote?1:0)+";"+tag;
     }
     public synchronized boolean deploy(){return deploy;}
     public synchronized boolean feed(){return feed;}

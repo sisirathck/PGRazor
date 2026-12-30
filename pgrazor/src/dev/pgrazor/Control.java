@@ -350,10 +350,10 @@ public final class Control {
         if(walk&&!desiredEnabled)return NEEDS_SPOOFING;
         if(walk&&!motionAllowed())return "Wait for the location adapter to be ready.";
         vgp.setEnabled(false);
+        if(!walk) AutoWalkDynamic.stopManaged();
         if(resume) AutomationManager.resumeActive();
         else AutomationManager.setActive(true);
         AutomationManager.tickPlan(resume);
-        if(!walk) AutoWalkDynamic.stopManaged();
         return null;
     }
     static void stopAutomationManager(){
@@ -362,20 +362,29 @@ public final class Control {
         }
         boolean stopDailies = AutomationManager.takeOwnedDailies();
         boolean stopGifts = AutomationManager.takeOwnedGifts();
+        boolean stopGym = AutomationManager.takeOwnedGym();
+        boolean hadWalk = AutomationManager.hasWalkStep();
         AutomationManager.setActive(false);
         AutoWalkDynamic.stopManaged();
+        if (hadWalk && engine.walking && !gameRoutesRunning() && !automationPlanning()) {
+            engine.stop();
+            saveState();
+        }
         if(stopDailies) EzDailies.stop();
         if(stopGifts) GiftBatchSettings.stop();
+        if(stopGym) AutoGym.stop();
     }
     static void pauseAutomationManager(){
         if(!AutomationManager.active()||AutomationManager.paused())return;
         AutomationManager.setPaused(true);
+        AutoWalkDynamic.suspendManaged();
         AutomationManagerMultiAccount.onPauseChanged(true);
         event("automation-manager","PAUSED");
     }
     static void resumeAutomationManager(){
         if(!AutomationManager.active()||!AutomationManager.paused())return;
         AutomationManager.setPaused(false);
+        AutoWalkDynamic.resumeManaged();
         AutomationManagerMultiAccount.onPauseChanged(false);
         event("automation-manager","RESUMED");
     }
@@ -428,7 +437,7 @@ public final class Control {
         return base+";"+(app!=null&&dev.pgrazor.events.EventSettings.wildVgpSafari(app)?1:0)+";"+speed+";"+(SmartCatchSettings.shinyOnly()?1:0)+";"+(SmartCatchSettings.backgroundOnly()?1:0)+";"+(SmartCatchSettings.premiumIv()?1:0)+";"+(SmartCatchSettings.premiumRare()?1:0)+";"+SmartCatchSettings.maxBall();
     }
     /** Auto Gym places defenders through Gym automation, only while no cooldown is running. */
-    public static String gymAutomationConfig(){boolean deploy=AutoGym.deploys(),feed=AutoGym.feeds();return (deploy||feed)&&Cooldown.remaining()<=0?GymAutomationSettings.autoGymConfig(deploy,feed):GymAutomationSettings.config();}
+    public static String gymAutomationConfig(){boolean deploy=AutoGym.deploys(),feed=AutoGym.feeds();return (deploy||feed)&&Cooldown.remaining()<=0?GymAutomationSettings.autoGymConfig(deploy,feed,AutoGym.fallback()):GymAutomationSettings.config();}
     public static String buddyEmotionConfig(){return BuddyEmotionSettings.config();}
     public static boolean automationReady(){return hostLive()&&active()&&itemAccessAllowed();}
     /** For automations that walk or teleport: they need Location spoofing. */

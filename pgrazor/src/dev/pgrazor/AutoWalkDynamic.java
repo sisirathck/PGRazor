@@ -136,7 +136,9 @@ final class AutoWalkDynamic {
     static void stopManaged() {
         boolean stopped;
         synchronized (LOCK) {
-            stopped = managed && running && stopOwnedRoute();
+            boolean hadRoute = managed && route != 0 && Control.engine.stopRoute(route);
+            stopped = hadRoute || (managed && running && stopOwnedRoute());
+            route = 0;
             managed = false;
             managedSuspended = false;
         }

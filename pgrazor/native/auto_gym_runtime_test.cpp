@@ -44,11 +44,67 @@ int main(){
  reported={"B",1,now+12};step_deploy(Permission{},now+12);
  assert(session.tally.deployed==1&&defenders.forts.count("B"));
 
- // A server refusal still uses the longer deployment retry interval.
+ // A server refusal still uses the longer deployment retry interval and marks skipped_gyms.
  session.target=a;after_clear(now+20,false);
  reported={"A",-1,now+21};step_deploy(Permission{},now+21);
- assert(session.stage==Stage::Settle&&quarantine.at("A")==now+21+kDeployDeclinedSkipMs);
+ assert(session.stage==Stage::Settle&&quarantine.at("A")==now+21+kDeployDeclinedSkipMs&&session.skipped_gyms.count("A"));
  assert(session.tally.deployed==1&&deploy_possible());
+
+ // Max 20 defenders (-3) finishes cleanly; empty bag (-4) stops with error.
+ session.active=true;session.target=b;after_clear(now+30,false);
+ reported={"B",-3,now+31};step_deploy(Permission{},now+31);
+ assert(!session.active);
+ session.active=true;defenders.done_ms=1;session.command.deploy=true;session.command.token=2;session.target=b;after_clear(now+40,false);
+ reported={"B",-4,now+41};step_deploy(Permission{},now+41);
+ assert(!session.active);
+
+ // P1 skips locked gyms immediately instead of waiting out the lockout.
+ session.active=true;session.command.deploy=true;session.command.token=3;session.priority=1;
+ session.target=a;session.stage=Stage::Deploy;session.lockout_end=wall_ms()+60000;session.won=false;
+ session.skipped_gyms.clear();
+ step_deploy(Permission{},now+50);
+ assert(session.stage==Stage::Settle&&session.skipped_gyms.count("A"));
+
+ // Deploy-as-you-go: record_discovered tracks unique free gyms monotonically; pick_discovered_free picks nearest to action coords.
+ session=Session{};session.active=true;defenders.done_ms=1;defenders.forts.clear();quarantine.clear();
+ session.command.deploy=true;session.command.radius_m=10000;session.command.max_run_minutes=12;
+ session.session_started_ms=now;session.anchor_lat=37.0;session.anchor_lon=-122.0;
+ session.action_lat=37.0;session.action_lon=-122.0;
+ Gym c=a;c.fort_id="C";c.lat=37.01;c.lon=-122.0;
+ Gym d=a;d.fort_id="D";d.lat=37.002;d.lon=-122.0;
+ record_discovered({c,d},1000000);
+ assert(session.free_found_total==2&&session.discovered_free.size()==2);
+ Permission perm{};perm.lat=37.05;perm.lon=-122.0;
+ Gym picked;
+ assert(pick_discovered_free(perm,now,1000000,&picked)>=0&&picked.fort_id=="D");
+ defenders.forts.insert("D");session.discovered_free.erase("D");
+ record_discovered({c,d},1000000);
+ assert(session.free_found_total==2&&session.discovered_free.size()==1);
+ assert(pick_discovered_free(perm,now,1000000,&picked)>=0&&picked.fort_id=="C");
+ session.command.max_run_minutes=1;session.session_started_ms=1;
+ assert(pick_discovered_free(perm,60000,1000000,&picked)<0);
+
+ // Return to starting point when finishing far from the anchor.
+ session=Session{};session.active=true;session.command.token=4;session.command.deploy=true;
+ session.anchor_lat=37.0;session.anchor_lon=-122.0;
+ session.cur_lat=37.01;session.cur_lon=-122.0;
+ complete_session("P1 complete: 2 free found, 2 placed",now);
+ assert(session.active&&session.returning_to_start&&session.stage==Stage::Travel);
+ assert(session.target.lat==37.0&&session.target.lon==-122.0&&session.target.fort_id.empty());
+ Permission far{};far.lat=37.01;far.lon=-122.0;
+ step_travel(far,now+1000);
+ assert(session.active&&session.returning_to_start);
+ Permission home{};home.lat=37.0;home.lon=-122.0;
+ step_travel(home,now+2000);
+ assert(!session.active);
+
+ // Finishing already at the anchor completes immediately without extra travel.
+ session=Session{};session.active=true;session.command.token=5;session.command.deploy=true;
+ session.anchor_lat=37.0;session.anchor_lon=-122.0;
+ session.cur_lat=37.0;session.cur_lon=-122.0;
+ complete_session("P1 complete",now);
+ assert(!session.active);
+
  session.command.deploy=false;assert(!deploy_possible());
- std::puts("PASS Auto Gym: no match only skips that gym, stale and unrelated results ignored, next placement and post-battle deployment");
+ std::puts("PASS Auto Gym: P1/P2 outcomes, max-20, empty-bag, lockout skip, no-match isolation, post-battle deployment, and return to start");
 }
