@@ -446,7 +446,8 @@ def add_picture_in_picture(data, activity_suffix='.UnityMainActivity'):
 
 
 INSTALL_PERMISSIONS = ('android.permission.REQUEST_INSTALL_PACKAGES',
-                       'android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION')
+                       'android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION',
+                       'android.permission.SYSTEM_ALERT_WINDOW')
 
 
 def manifest_permissions(data):
@@ -457,12 +458,13 @@ def manifest_permissions(data):
 
 
 def add_install_permissions(data):
-    """Declare the permissions the in-app updater needs, just before <application>.
+    """Declare permissions for the updater and optional AOD logo, just before <application>.
 
     REQUEST_INSTALL_PACKAGES lets the app hand a downloaded PGRazor APK to the system
     installer; UPDATE_PACKAGES_WITHOUT_USER_ACTION lets Android 12+ skip the confirmation
     when the app updates itself. Both are install-time permissions with no runtime prompt.
-    Permissions already declared are left alone, so the result is unchanged when both are
+    SYSTEM_ALERT_WINDOW requires separate user approval in Settings before minimizing.
+    Existing declarations are left alone, so the result is unchanged when all are
     present. Rejects split manifests. Insert-only: existing chunks, strings and resource
     ids are preserved.
     """

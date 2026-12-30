@@ -10,7 +10,7 @@ import android.view.*;
 import android.widget.*;
 import java.util.Locale;
 
-/** An in-activity panel: no root or system-overlay permission needed. */
+/** In-activity controls. Only the optional minimized logo needs overlay permission. */
 public final class Pad {
     final Activity activity;
     private final FrameLayout parent;
@@ -35,6 +35,10 @@ public final class Pad {
     private LinearLayout launcherWidget;
     private AmFloatingBar amBar;
     private AmAmoledStatsView amoledStats;
+    private AmAodView aod;
+    private final AodPill pill;
+    private View focusBeforeAmoled;
+    private int gameAccessibilityBeforeAmoled;
     private boolean launcherMoved;
     private VgpToggle vgpToggle;
     private int appliedUiScale,appliedJoystickRadius;
@@ -127,14 +131,24 @@ public final class Pad {
                 if(a==MotionEvent.ACTION_UP){if(!moved&&clickable)v.performClick();return true;}return true;}
         });
     }
+    static Path razorMark() {
+        Path r = new Path();
+        r.moveTo(13,11); r.lineTo(29,11); r.lineTo(36,18); r.lineTo(29,26);
+        r.lineTo(36,37); r.lineTo(26,37); r.lineTo(19,26); r.lineTo(19,37);
+        r.lineTo(12,37); r.lineTo(17,19); r.lineTo(24,19); r.lineTo(23,22);
+        r.lineTo(27,22); r.lineTo(30,18); r.lineTo(27,16); r.lineTo(12,16);
+        r.close();
+        return r;
+    }
     private final class RazorIcon extends View {
+        private final Path mark=razorMark();
         private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
         RazorIcon(Context c){super(c);setContentDescription("Open PGRazor settings. Drag to reposition.");setFocusable(true);setClickable(true);}
         protected void onDraw(Canvas c){super.onDraw(c);float scale=Math.min(getWidth(),getHeight())/48f;c.save();c.scale(scale,scale);
             paint.setStyle(Paint.Style.FILL);paint.setColor(surface());c.drawCircle(24,24,22.5f,paint);
             paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(1.3f);paint.setColor(Theme.border());c.drawCircle(24,24,22.1f,paint);
             paint.setStyle(Paint.Style.FILL);paint.setColor(ink());
-            Path r=new Path();r.moveTo(13,11);r.lineTo(29,11);r.lineTo(36,18);r.lineTo(29,26);r.lineTo(36,37);r.lineTo(26,37);r.lineTo(19,26);r.lineTo(19,37);r.lineTo(12,37);r.lineTo(17,19);r.lineTo(24,19);r.lineTo(23,22);r.lineTo(27,22);r.lineTo(30,18);r.lineTo(27,16);r.lineTo(12,16);r.close();c.drawPath(r,paint);
+            c.drawPath(mark,paint);
             // Status dot: the launcher doubles as a quiet "spoofing on" indicator.
             paint.setColor(Control.desiredEnabled()?accent():Theme.faint());c.drawCircle(38,38,3.6f,paint);
             c.restore();}
@@ -148,6 +162,7 @@ public final class Pad {
     private AlertDialog stopRouteDialog;
     public Pad(Activity host) {
         activity = host;
+        pill = new AodPill(host);
         // Resolve the initial palette before constructing any views. The listener below
         // follows subsequent system changes while this panel is attached.
         try {
@@ -501,7 +516,7 @@ public final class Pad {
         if(quickMenu!=null)quickMenu.applyScale(scale);
     }
     private boolean joystickAllowed(){
-        return !closed&&amoledStats==null&&!layer.hidden()&&!settings.isVisible()
+        return !closed&&!amoledCoverVisible()&&!layer.hidden()&&!settings.isVisible()
             &&!(quickMenu!=null&&quickMenu.isShowing())&&Control.joystickOnMap();
     }
     private void refreshJoystickVisibility(){
@@ -536,18 +551,23 @@ public final class Pad {
     }
 
     private void refresh() {
-        if (!closed&&amoledStats==null) refreshSettingsScale();
-        if(!closed)GymItineraryDialog.checkReminder(activity);
+        if (!closed&&(!amoledCoverVisible()||settings.isVisible())) refreshSettingsScale();
         if(proximityPocketMode!=null)proximityPocketMode.sync(Control.proximityPocketMode());
-        showShinyPopup();
-        String routeReward=Control.takeGameRoutesRewardNotice();
-        if(!routeReward.isEmpty()&&!layer.hidden())Toast.makeText(activity,routeReward,Toast.LENGTH_LONG).show();
+        if(!amoledCoverVisible()){
+            if(!closed)GymItineraryDialog.checkReminder(activity);
+            showShinyPopup();
+            String routeReward=Control.takeGameRoutesRewardNotice();
+            if(!routeReward.isEmpty()&&!layer.hidden())Toast.makeText(activity,routeReward,Toast.LENGTH_LONG).show();
+        }
         if(amoledStats==null&&!closed&&layer.shown()&&!PipMode.active(activity)&&!settings.isVisible()
             &&AutomationManagerMultiAccount.running()&&AccountProfiles.verified()&&Control.mapShown()
             &&AutomationManagerMultiAccount.consumeReopenAmoled()){
             openAmoledStats();
         }
-        if(amoledStats!=null)return;
+        if(amoledCoverVisible()){
+            if(settings.isVisible())settings.refresh();
+            return;
+        }
 
         refreshJoystickVisibility();
         applyMapScale();
@@ -687,7 +707,7 @@ public final class Pad {
         dialog.show();
     }
     private void applyLayerVisibility(){
-        int shown=amoledStats==null?View.VISIBLE:View.INVISIBLE;
+        int shown=amoledCoverVisible()?View.INVISIBLE:View.VISIBLE;
         overlays.setVisibility(layer.shown()?shown:View.GONE);
     }
     private void setOverlaysHidden(boolean hidden){
@@ -838,7 +858,6 @@ public final class Pad {
     }
     /** Opens the existing settings panel full screen; the game runtime is left untouched. */
     void openSettings() {
-        closeAmoledStats();
         if(quickMenu!=null)quickMenu.hide();
         stick.release(true);
         settings.show(); settings.applyInsets(settings.view().getRootWindowInsets());
@@ -847,25 +866,97 @@ public final class Pad {
     }
 
     private void openAmoledStats() {
-        long startedAt = SystemClock.elapsedRealtimeNanos();
-        if(closed||amoledStats!=null||!layer.shown()||PipMode.active(activity)||settings.isVisible())return;
-        AmAmoledSession session = SessionStats.openAmoled(startedAt);
-        amoledStats = new AmAmoledStatsView(activity, session, this::closeAmoledStats);
-        Control.setAmoledStatsVisible(true);
+        if(closed||amoledCoverVisible()||!layer.shown()||PipMode.active(activity)||settings.isVisible())return;
+        focusBeforeAmoled = parent.findFocus();
+        if(amoledStats==null){
+            AmAmoledSession session = SessionStats.openAmoled(SystemClock.elapsedRealtimeNanos());
+            amoledStats = new AmAmoledStatsView(activity, session, this::openAod, this::minimizeAod,
+                    () -> AutomationManagerDialog.show(activity), this::openSettings,
+                    this::returnToGameFromAod, this::closeAmoledStats);
+            syncAmoledVisibility();
+            parent.addView(amoledStats, new FrameLayout.LayoutParams(-1, -1));
+        }else{
+            amoledStats.show();
+            syncAmoledVisibility();
+        }
+    }
+
+    private boolean amoledCoverVisible() {
+        return aod!=null||(amoledStats!=null&&amoledStats.getVisibility()==View.VISIBLE);
+    }
+
+    private void syncAmoledVisibility() {
+        boolean covered = amoledCoverVisible();
+        if(covered!=Control.amoledStatsVisible()){
+            View game = activity.findViewById(android.R.id.content);
+            if(game!=null){
+                if(covered)gameAccessibilityBeforeAmoled=game.getImportantForAccessibility();
+                game.setImportantForAccessibility(covered?View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS:gameAccessibilityBeforeAmoled);
+            }
+        }
+        Control.setAmoledStatsVisible(covered);
+        updateAodBattery();
         applyLayerVisibility();
-        if(localTime!=null)localTime.refresh(false);
+        if(covered&&localTime!=null)localTime.refresh(false);
         refreshJoystickVisibility();
-        parent.addView(amoledStats, new FrameLayout.LayoutParams(-1, -1));
+        if(!covered){
+            if(focusBeforeAmoled!=null&&focusBeforeAmoled.isShown())focusBeforeAmoled.requestFocus();
+            focusBeforeAmoled=null;
+        }
+    }
+
+    private void openAod() {
+        if(closed||amoledStats==null||aod!=null)return;
+        amoledStats.hideNavigation();
+        aod = new AmAodView(activity, this::returnToAmoledStats, this::minimizeAod, this::updateAodBattery);
+        amoledStats.setVisibility(View.GONE);
+        parent.addView(aod, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    private void minimizeAod() {
+        if(closed||!amoledCoverVisible())return;
+        amoledStats.hideNavigation();
+        pill.minimize(this::updateAodBattery);
+    }
+
+    boolean keepsAod() { return pill.active(); }
+    boolean stopForPill() { return pill.onStopped(); }
+    void restoreAod() { if (pill.active()) pill.close(); }
+
+    private void updateAodBattery() {
+        Control.setAodExtremeBattery(aod!=null&&aod.hasWindowFocus()&&!pill.active());
+    }
+
+    private void dismissAod() {
+        if(aod==null)return;
+        AmAodView closing = aod;
+        aod = null;
+        updateAodBattery();
+        parent.removeView(closing);
+    }
+
+    private void returnToAmoledStats() {
+        if(aod==null||amoledStats==null)return;
+        dismissAod();
+        amoledStats.show();
+    }
+
+    private void returnToGameFromAod() {
+        if(amoledStats==null)return;
+        amoledStats.setVisibility(View.GONE);
+        syncAmoledVisibility();
+        refresh();
     }
 
     private void closeAmoledStats() {
+        pill.close();
         if(amoledStats==null)return;
+        dismissAod();
         AmAmoledStatsView closing = amoledStats;
         amoledStats = null;
         closing.close();
         parent.removeView(closing);
-        Control.setAmoledStatsVisible(false);
-        applyLayerVisibility();
+        syncAmoledVisibility();
     }
     /** Shared quick teleport for the Favorites and Teleport modals; validates readiness. */
     private boolean quickTeleport(double latitude, double longitude) {

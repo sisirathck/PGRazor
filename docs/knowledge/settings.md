@@ -4,6 +4,16 @@
 
 Open **R → Settings** and tap **Session stats** below the coordinates. Tap or swipe to move between **Last hour**, **Last 24 hours** and **Last 7 days**. Look at **Caught** for successful catches and **Seen** for encounters. The 24-hour total is a rolling window, so it can decrease during a session.
 
+## How do I use the always-on display?
+
+Open **AMOLED stats** from the Automation Manager bar. **Device time** follows Android. **Game time** follows the time zone at your in-game coordinates. A dash beside **Trainer level** means the game has yet to report a level for the verified profile. The sliders open Automation Manager settings and the gear opens PGRazor settings.
+
+Tap the battery at top left to open **Extreme AOD**. The clock uses the device date and time. While it has focus, the game uses Minimal graphics and a 20 FPS cap. The arrow returns to the same stats session and restores your graphics preferences.
+
+Tap empty space on the dashboard to reveal **Return to game** and **Exit AMOLED**. Returning to the game keeps the baseline for the next time you open stats. Exiting ends the session.
+
+To minimize, first allow **Display over other apps** for Pokémon GO in Android Settings. Tap the minus at top right on either AOD screen. On supported devices, drag the logo to move it and tap it to restore the same screen. Green means the manager is running with recent game activity. Amber means paused or waiting. Gray means stopped. Android can hide overlays on protected screens such as Settings. Open Pokémon GO from the launcher to return if the logo is hidden. The game keeps rendering offscreen and still uses battery. Android can stop a background process, and an account restart reopens stats in the game.
+
 ## Can I apply Auto Transfer to Pokémon already in storage?
 
 Use the game’s multi-select in storage to choose existing Pokémon. **Bulk transfer any Pokémon** expands which Pokémon you can select, including shinies and Legendaries. It does not apply your automatic keep rules to old catches. Review the selection before confirming.

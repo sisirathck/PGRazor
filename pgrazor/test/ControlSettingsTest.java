@@ -3,6 +3,11 @@ package dev.pgrazor;
 /** Two separate JVM processes verify saved choices survive a cold start. */
 public final class ControlSettingsTest {
     public static void main(String[] args) throws Exception {
+        if (args[0].equals("aod-battery")) {
+            Control.setBatteryLowRes(true);
+            checkAodBattery();
+            return;
+        }
         android.app.Application app=new android.app.Application() {
             public java.io.File getFilesDir(){return new java.io.File(args[1]);}
         };
@@ -81,5 +86,31 @@ public final class ControlSettingsTest {
                 throw new AssertionError("Queued settings were not flushed to disk before exit");
         }
         System.out.println("PASS: settings "+args[0]);
+    }
+
+    private static void checkAodBattery() {
+        expectBattery("B3|1|0|0|0|0");
+        Control.setAodExtremeBattery(true);
+        expectBattery("B3|1|0|0|0|0");
+        Control.setAmoledStatsVisible(true);
+        expectBattery("B3|1|0|0|1|0");
+        Control.setAodExtremeBattery(true);
+        expectBattery("B3|1|1|1|1|0");
+        if (!Control.batteryLowRes() || Control.batteryFps20() || Control.batteryLowQuality()) {
+            throw new AssertionError("Extreme battery mode changed the saved settings");
+        }
+        Control.setAodExtremeBattery(false);
+        expectBattery("B3|1|0|0|1|0");
+        Control.setAodExtremeBattery(true);
+        Control.setAmoledStatsVisible(false);
+        expectBattery("B3|1|0|0|0|0");
+        Control.setAmoledStatsVisible(true);
+        expectBattery("B3|1|0|0|1|0");
+        Control.setAmoledStatsVisible(false);
+    }
+
+    private static void expectBattery(String expected) {
+        String actual = Control.batteryConfig();
+        if (!expected.equals(actual)) throw new AssertionError("Expected " + expected + ", got " + actual);
     }
 }

@@ -1186,7 +1186,7 @@ public final class Control {
     // the game at 20 fps, and turns off shadows, anti-aliasing and far detail, putting the game's own
     // values back when a setting is turned off.
     private static volatile boolean batteryLowRes, batteryFps20, batteryLowQuality, proximityPocketMode, pocketBlackout, amoledStatsVisible;
-    private static volatile boolean batteryNoWorld;
+    private static volatile boolean batteryNoWorld, aodExtremeBattery;
     public static boolean batteryNoWorld(){return batteryNoWorld;}
     public static void setBatteryNoWorld(boolean on){batteryNoWorld=on;saveSettings();event("battery","hide 3D world "+(on?"ON":"OFF"));}
     public static boolean batteryLowRes(){return batteryLowRes;}
@@ -1200,13 +1200,22 @@ public final class Control {
     public static void setProximityPocketMode(boolean on){proximityPocketMode=on;if(!on)pocketBlackout=false;saveSettings();event("battery","proximity pocket mode "+(on?"ON":"OFF"));}
     static void setPocketBlackout(boolean on){pocketBlackout=on;}
     static boolean amoledStatsVisible(){return amoledStatsVisible;}
-    static void setAmoledStatsVisible(boolean on){amoledStatsVisible=on;if(on){catchOutcome.invalidate();mapThrowOutcome.invalidate();}}
+    static void setAmoledStatsVisible(boolean on){
+        if(!on)aodExtremeBattery=false;
+        if(amoledStatsVisible==on)return;
+        amoledStatsVisible=on;
+        if(on){catchOutcome.invalidate();mapThrowOutcome.invalidate();}
+    }
+    static void setAodExtremeBattery(boolean on){aodExtremeBattery=on&&amoledStatsVisible;}
     /** "B3|lowRes|fps20|minimalGraphics|blackScreen|noWorld" for the native graphics module (transport slot 20). */
     public static String batteryConfig(){
-        boolean amoledOrHandoff=amoledStatsVisible||(AutomationManagerMultiAccount.pendingReopenAmoled()&&mapShown());
-        StringBuilder s=new StringBuilder("B3|").append(batteryLowRes?1:0).append('|').append(batteryFps20?1:0).append('|').append(batteryLowQuality?1:0).append('|').append((ShundoSniper.dark()||pocketBlackout||amoledOrHandoff)?1:0);
-        s.append('|').append(batteryNoWorld?1:0);
-        return s.toString();}
+        boolean covered=amoledStatsVisible;
+        boolean extreme=covered&&aodExtremeBattery;
+        boolean amoledOrHandoff=covered||(AutomationManagerMultiAccount.pendingReopenAmoled()&&mapShown());
+        return "B3|"+(batteryLowRes?1:0)+"|"+((batteryFps20||extreme)?1:0)+"|"
+            +((batteryLowQuality||extreme)?1:0)+"|"+((ShundoSniper.dark()||pocketBlackout||amoledOrHandoff)?1:0)
+            +"|"+(batteryNoWorld?1:0);
+    }
     // Smart healing (off by default): the native module heals with the cheapest mix of potions and
     // revives. healWhen: 0 after battles, 1 periodically, 2 both. healThreshold: heal below this percent
     // of max HP, 100 = any missing HP. healStatus is the module's last problem or this session's items.
@@ -1554,6 +1563,7 @@ public final class Control {
             // their background workers still shut down on pause.
             private final java.util.WeakHashMap<Activity,Pad.Screen> screens=new java.util.WeakHashMap<>();
             public void onActivityResumed(Activity activity) {
+                if (pad != null && pad.activity == activity) pad.restoreAod();
                 GoogleBrowserAuth.onHostResumed(activity);
                 attach(activity);
                 Pad.Screen screen=screens.remove(activity);
@@ -1566,6 +1576,8 @@ public final class Control {
                 GoogleBrowserAuth.onHostPaused(activity);
                 // The mini window pauses the game's activity but keeps it on screen and running: PGRazor stays on.
                 if (PipMode.keeps(activity)) return;
+                // The logo owns its own render target only during an explicit AOD minimize.
+                if (pad != null && pad.activity == activity && pad.keepsAod()) return;
                 if (pad != null && pad.activity == activity) {
                     foreground = false; // Stop the independent movement clock before saving any windows.
                     try {
@@ -1580,9 +1592,12 @@ public final class Control {
                 if (pad != null && pad.activity == activity) { pad.close(); pad = null; }
             }
             public void onActivityCreated(Activity a, Bundle b) {}
-            public void onActivityStarted(Activity a) {}
+            public void onActivityStarted(Activity activity) {
+                if (pad != null && pad.activity == activity) pad.restoreAod();
+            }
             // A closed mini window stops the activity without another pause.
             public void onActivityStopped(Activity activity) {
+                if (pad != null && pad.activity == activity && pad.stopForPill()) return;
                 if (pad != null && pad.activity == activity) { pad.close(); pad = null; }
             }
             public void onActivitySaveInstanceState(Activity a, Bundle b) {}

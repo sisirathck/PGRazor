@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **AMOLED stats** now pairs your session dashboard with device and game clocks, Trainer level and settings shortcuts. The battery opens a minimal Extreme AOD clock. On supported devices, minimize either screen to a draggable PGRazor logo.
+
 ## v0.3.33
 
 [Full release notes](docs/releases/v0.3.33.md)

@@ -67,6 +67,12 @@ final class AccountProfiles {
     static String currentId(){return startupId;}
     /** The signed-in account is known to be this session's profile. */
     static boolean verified(){return verified;}
+    /** Last level reported by the game for the verified signed-in account, or 0 while unknown. */
+    static int verifiedTrainerLevel(){
+        if(!verified||switching||restarting||deleting||store==null)return 0;
+        AccountProfileStore.Profile profile=store.get(startupId);
+        return profile==null?0:profile.level;
+    }
     static boolean matchesAutomationIdentity(String id){return verified&&!switching&&!restarting&&id!=null&&id.equals(observed);}
     static AccountProfileStore store(){return store;}
     static boolean canSwitch(){return store!=null&&available&&verified&&!switching&&!restarting&&!deleting;}

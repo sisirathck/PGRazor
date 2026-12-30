@@ -163,7 +163,7 @@ public class AccountProfiles {
  public static void logoutFailed(){} static void signInResetComplete(){} static void sessionSaved(){}
 }""",
     'dev/pgrazor/Pad.java': '''package dev.pgrazor;
-public class Pad {public final android.app.Activity activity; public Pad(android.app.Activity a){activity=a;latest=this;} public void close(){} public void openSettings(){} public void openSniper(){sniperOpens++;} public int sniperOpens; public void confirmStopRoute(){} public void confirmMapTeleport(double lat,double lon,int mode,int epoch){teleports++;destination=lat;} public void holdReady(){}
+public class Pad {boolean keepsAod(){return false;} boolean stopForPill(){return false;} void restoreAod(){} public final android.app.Activity activity; public Pad(android.app.Activity a){activity=a;latest=this;} public void close(){} public void openSettings(){} public void openSniper(){sniperOpens++;} public int sniperOpens; public void confirmStopRoute(){} public void confirmMapTeleport(double lat,double lon,int mode,int epoch){teleports++;destination=lat;} public void holdReady(){}
  public int teleports; public double destination;
  public static class Screen {}
  public static Pad latest;
@@ -360,6 +360,10 @@ class ControlJavaTests(unittest.TestCase):
             compiled = subprocess.run([str(compiler), '-encoding', 'UTF-8', '-d', str(classes),
                                        *map(str, sources)], capture_output=True, text=True, timeout=30)
             self.assertEqual(compiled.returncode, 0, compiled.stdout + compiled.stderr)
+            with self.subTest(policy='AOD battery'):
+                battery = subprocess.run([str(runtime), '-cp', str(classes), 'dev.pgrazor.ControlSettingsTest', 'aod-battery'],
+                                         capture_output=True, text=True, timeout=15)
+                self.assertEqual(battery.returncode, 0, battery.stdout + battery.stderr)
             manager = subprocess.run([str(runtime), '-cp', str(classes), 'dev.pgrazor.AutomationManagerTest'],
                                      capture_output=True, text=True, timeout=15)
             self.assertEqual(manager.returncode, 0, manager.stdout + manager.stderr)

@@ -37,11 +37,12 @@ static void retargetState(java.io.File f){}
 static void flushAccountWrites() throws java.io.IOException{}
 static void quiesceAccounts() throws java.io.IOException{}}''',
     'dev/pgrazor/AccountProfileStore.java': '''package dev.pgrazor; class AccountProfileStore {
-static class Profile {String id="default",label="Default";}
+static class Profile {String id="default",label="Default"; int level;}
+final Profile profile=new Profile();
 AccountProfileStore(java.io.File f){} Profile selected(){return new Profile();}
 void cancelPending() throws java.io.IOException{} String pendingId(){return "";}
 java.util.List<Profile> list(){return java.util.Collections.emptyList();}
-Profile get(String id){return new Profile();} Profile observeIdentity(String id,String trainer){return new Profile();}
+Profile get(String id){return profile;} Profile observeIdentity(String id,String trainer){return new Profile();}
 void rename(String id,String name){} void selectVerified(String id){} void activatePending(){}
 static final int MAX_LEVEL=100; void setLevel(String id,int level){} void reorder(java.util.List<String> ids){}
 static class ProfileLimitException extends java.io.IOException {}
@@ -95,6 +96,13 @@ field("switching",true);require(!AccountProfiles.allowed());field("switching",fa
 field("restarting",true);require(!AccountProfiles.allowed());field("restarting",false);
 support.invoke(null,true);require(!AccountProfiles.allowed()); // supported: wait for the verified identity as before
 field("verified",true);require(AccountProfiles.allowed());
+require(AccountProfiles.verifiedTrainerLevel()==0);
+Field store=AccountProfiles.class.getDeclaredField("store");store.setAccessible(true);
+AccountProfileStore profiles=new AccountProfileStore(null);store.set(null,profiles);
+require(AccountProfiles.verifiedTrainerLevel()==0);
+profiles.profile.level=53;require(AccountProfiles.verifiedTrainerLevel()==53);
+field("switching",true);require(AccountProfiles.verifiedTrainerLevel()==0);
+field("switching",false);field("verified",false);require(AccountProfiles.verifiedTrainerLevel()==0);
 System.out.println("PASS account restart lifecycle: resume gap, duplicate request, timeout, destroyed activity, unavailable helper, immediate handoff");
 }}
 ''',
