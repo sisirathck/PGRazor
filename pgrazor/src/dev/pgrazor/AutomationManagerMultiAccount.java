@@ -827,10 +827,17 @@ public final class AutomationManagerMultiAccount {
                         save();
                     }
 
-                    // Poll Auto-walk completion as the default activity completion hook.
-                    if (!pendingActivityDone && AutoWalkDynamic.managedFinished()) {
-                        pendingActivityDone = true;
-                        pendingActivityReason = AutoWalkDynamic.managedFinishReason();
+                    // Poll the full AM activity stack when configured, otherwise Auto-walk completion.
+                    if (!pendingActivityDone) {
+                        if (!AutomationManager.activities().isEmpty()) {
+                            if (AutomationManager.planCompleted()) {
+                                pendingActivityDone = true;
+                                pendingActivityReason = "activities completed";
+                            }
+                        } else if (AutoWalkDynamic.managedFinished()) {
+                            pendingActivityDone = true;
+                            pendingActivityReason = AutoWalkDynamic.managedFinishReason();
+                        }
                     }
 
                     boolean shouldSwitch = false;
@@ -857,6 +864,11 @@ public final class AutomationManagerMultiAccount {
                     }
 
                     if (shouldSwitch) {
+                        String hold = switchHoldReason();
+                        if (!hold.isEmpty()) {
+                            lastMessage = profileLabel(cur) + " · waiting for " + hold;
+                            break;
+                        }
                         consecutiveFailures = 0;
                         String doneId = order.get(index);
                         String doneLabel = profileLabel(doneId);
@@ -1110,6 +1122,13 @@ public final class AutomationManagerMultiAccount {
         AccountProfileStore.Profile p = AccountSwitcher.profile(id);
         if (p == null) return "Account";
         return p.trainer != null && !p.trainer.isEmpty() ? p.trainer : p.label;
+    }
+
+    private static String switchHoldReason() {
+        if (EzDailies.incenseActive() || OneShotAutomation.incenseRunning()) return "Daily Incense";
+        if (EzDailies.running()) return "EZ Dailies";
+        String boost = Control.activeBoostHoldReason();
+        return boost == null ? "" : boost;
     }
 
     private static String formatClock(long ms) {

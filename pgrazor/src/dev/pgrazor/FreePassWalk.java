@@ -41,31 +41,18 @@ final class FreePassWalk {
     State tick(MotionEngine engine, long now, boolean allowed) {
         synchronized (engine) {
             if (!allowed || !engine.enabled || engine.speedKmh <= 0) return skip("walking unavailable or paused");
-            if (owned == 0) {
+            if (arrivedAt == 0) {
                 if (engine.routeGeneration() != originGeneration || engine.walking) return skip("movement changed");
                 double meters = AutoWalkPlanner.meters(engine.latitude, engine.longitude, lat, lon);
                 if (!Double.isFinite(meters) || meters < 1) return skip("gym location unavailable or already reached");
                 if (meters > limit) return skip("nearest raid is " + (int)Math.ceil(meters) + " m away (limit " + limit + " m)");
-                engine.walkRoute(new double[][]{{lat, lon}});
-                owned = engine.routeGeneration();
-                lastProgress = now;
-                remaining = meters;
-            }
-            if (engine.routeGeneration() != owned) return skip("movement changed");
-            MotionEngine.RouteProgress progress = engine.routeProgress();
-            if (progress.active) {
-                if (progress.remainingMeters < remaining) {
-                    remaining = progress.remainingMeters;
-                    lastProgress = now;
-                }
-                if (now - lastProgress > 30000) return skip("walk stalled");
-                status = "walking to the gym (" + (int)Math.ceil(remaining) + " m left)";
+                engine.position(lat, lon);
+                arrivedAt = now;
+                status = "teleported to gym (" + (int)Math.ceil(meters) + " m); waiting for location";
                 return State.WAIT;
             }
-            if (progress.visited != 1 || AutoWalkPlanner.meters(engine.latitude, engine.longitude, lat, lon) > 1)
-                return skip("walk interrupted");
+            if (engine.routeGeneration() != originGeneration) return skip("movement changed");
             // Let the game receive the new location before retrying once.
-            if (arrivedAt == 0) arrivedAt = now;
             status = "waiting for location to update";
             if (now - arrivedAt < 3000) return State.WAIT;
             pending = false;

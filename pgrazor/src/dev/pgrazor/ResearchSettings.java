@@ -41,6 +41,21 @@ public final class ResearchSettings {
     public static String config() { return preferences.config(); }
     static boolean automating() { return preferences.automating(); }
 
+    /** Turn on all Research auto-claim, task completion, and encounter catch toggles for AM. */
+    static void enableAllForManager() {
+        preferences.setClaim(true);
+        preferences.setClaimSpecial(true);
+        preferences.setClaimTimed(true);
+        preferences.setClaimOther(true);
+        preferences.setTasks(true);
+        preferences.setTaskSnapshot(true);
+        preferences.setTaskThrow(true);
+        preferences.setTaskBerry(true);
+        preferences.setTaskEvolve(true);
+        preferences.setCatchEncounters(true);
+        Control.saveSettings();
+    }
+
     /** Native "research" events: the observed catalog, or one request result. */
     public static void publish(String detail) {
         try {

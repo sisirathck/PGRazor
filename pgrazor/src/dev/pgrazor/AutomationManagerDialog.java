@@ -94,6 +94,7 @@ final class AutomationManagerDialog {
         // ── Refresh hooks ──
         final Runnable[] autoTagRefresh = new Runnable[1];
         final Runnable[] multiRefresh = new Runnable[1];
+        final Runnable[] activitiesRefresh = new Runnable[1];
         Runnable updateRun = () -> {
             boolean multiRunning = AutomationManagerMultiAccount.running();
             boolean active = AutomationManager.active() || multiRunning;
@@ -122,13 +123,14 @@ final class AutomationManagerDialog {
                 stopBtn.setVisibility(View.VISIBLE);
             }
             String multi = multiRunning ? AutomationManagerMultiAccount.statusText() : "";
-            String walk = AutomationManager.active() ? AutoWalkDynamic.managedStatus() : "";
-            String status = !active ? "Ready to run Catching, Auto-tag and optional Auto-walk."
+            String activityStatus = AutomationManager.active() ? AutomationManager.currentActivityStatus() : "";
+            String status = !active ? "Ready to run Catching, Auto-tag and your stacked activities."
                 : (paused ? "Paused — tap Resume to continue."
-                    : (!multi.isEmpty() ? multi : (walk.isEmpty() ? "Catching active." : walk)));
+                    : (!multi.isEmpty() ? multi : (activityStatus.isEmpty() ? "Catching active." : activityStatus)));
             if (!status.contentEquals(walkStatus.getText())) walkStatus.setText(status);
             if (autoTagRefresh[0] != null) autoTagRefresh[0].run();
             if (multiRefresh[0] != null) multiRefresh[0].run();
+            if (activitiesRefresh[0] != null) activitiesRefresh[0].run();
         };
 
         primaryBtn.setOnClickListener(view -> {
@@ -183,18 +185,34 @@ final class AutomationManagerDialog {
         globalCard.addView(itemsCard);
         body.addView(globalCard, cardMargins(ui));
 
-        // ── Activities (Tier 1 card) ──
+        // ── Activities (Tier 1 card with header Add button & ordered stack) ──
+        LinearLayout activitiesHeader = row(ui);
+        activitiesHeader.setGravity(Gravity.CENTER_VERTICAL);
+        activitiesHeader.setPadding(0, AutomationDesign.dp(ui, 8), 0, AutomationDesign.dp(ui, 6));
         TextView activitiesLabel = AutomationDesign.eyebrow(ui, "ACTIVITIES");
-        activitiesLabel.setPadding(0, AutomationDesign.dp(ui, 8), 0, AutomationDesign.dp(ui, 6));
-        body.addView(activitiesLabel);
+        activitiesHeader.addView(activitiesLabel, new LinearLayout.LayoutParams(0, -2, 1f));
+        Button addActivityBtn = new Button(ui);
+        addActivityBtn.setAllCaps(false);
+        addActivityBtn.setText("+ Add");
+        addActivityBtn.setTextSize(12f);
+        addActivityBtn.setTypeface(Theme.medium());
+        addActivityBtn.setTextColor(AutomationDesign.teal());
+        addActivityBtn.setBackground(SettingsUi.ripple(AutomationDesign.tealSoftBackground(ui, 8f)));
+        addActivityBtn.setStateListAnimator(null);
+        addActivityBtn.setPadding(AutomationDesign.dp(ui, 12), AutomationDesign.dp(ui, 4),
+            AutomationDesign.dp(ui, 12), AutomationDesign.dp(ui, 4));
+        activitiesHeader.addView(addActivityBtn, new LinearLayout.LayoutParams(-2, AutomationDesign.dp(ui, 30)));
+        body.addView(activitiesHeader);
 
         LinearLayout activitiesCard = tier1Card(ui);
-        activitiesCard.setPadding(0, 0, 0, 0);
-        final TextView[] walkVal = new TextView[1];
-        AutomationDesign.subRow(ui, activitiesCard, "Auto-walk", walkVal, false, true, view ->
-            editAutoWalk(activity, () -> walkVal[0].setText(autoWalkValue())));
-        walkVal[0].setText(autoWalkValue());
+        activitiesCard.setPadding(AutomationDesign.dp(ui, 8), AutomationDesign.dp(ui, 8),
+            AutomationDesign.dp(ui, 8), AutomationDesign.dp(ui, 8));
+        LinearLayout activitiesList = column(ui);
+        activitiesCard.addView(activitiesList);
         body.addView(activitiesCard, cardMargins(ui));
+
+        activitiesRefresh[0] = buildActivitiesSection(activity, ui, activitiesList, activitiesRefresh);
+        addActivityBtn.setOnClickListener(view -> openAddActivityPicker(activity, ui, activitiesRefresh));
 
         // ── Multi-account (Tier 1 card with Tier 2 disclosure) ──
         TextView multiLabel = AutomationDesign.eyebrow(ui, "MULTI-ACCOUNT");
@@ -251,31 +269,281 @@ final class AutomationManagerDialog {
         dialog.show();
     }
 
-    private static String autoWalkValue() {
-        return AutomationManager.get(AUTO_WALK) == 0
-            ? "Off" : AutomationManager.get(AUTO_WALK_POIS) + " POIs";
+    private static void installActivityUiBridge(Activity activity, Runnable[] refresh) {
+        AutomationStepRegistry.setUiBridge((id, rawActivity) -> {
+            Activity target = rawActivity instanceof Activity ? (Activity) rawActivity : activity;
+            if ("research".equals(id)) ResearchSettings.show(target);
+            else if ("gifts".equals(id)) GiftBatchDialog.show(target);
+            else if ("ez_dailies".equals(id)) EzDailiesDialog.show(target);
+            else if ("auto_walk".equals(id)) {
+                java.util.List<AutomationManagerPlan.Step> list = AutomationManager.activities();
+                for (int i = 0; i < list.size(); i++) {
+                    if (list.get(i).kind == AutomationManagerPlan.Kind.WALK) {
+                        editWalkStep(target, i, () -> { if (refresh[0] != null) refresh[0].run(); });
+                        return;
+                    }
+                }
+            }
+        });
     }
 
-    private static void editAutoWalk(Activity activity, Runnable saved) {
+    private static Runnable buildActivitiesSection(Activity activity, Context ui,
+                                                   LinearLayout list, Runnable[] refresh) {
+        installActivityUiBridge(activity, refresh);
+        final String[] lastKey = {""};
+        return () -> {
+            java.util.List<AutomationManagerPlan.Step> steps = AutomationManager.activities();
+            boolean running = AutomationManager.active() || AutomationManagerMultiAccount.running();
+            StringBuilder key = new StringBuilder();
+            key.append(running ? "1" : "0").append('|');
+            key.append(ResearchSettings.automating() ? "R1" : "R0").append('|');
+            for (AutomationManagerPlan.Step s : steps) key.append(s.encode()).append(';');
+            String current = key.toString();
+            if (current.equals(lastKey[0])) return;
+            lastKey[0] = current;
+
+            list.removeAllViews();
+            if (steps.isEmpty()) {
+                TextView empty = SettingsUi.caption(ui, "No activities added. Tap + Add to stack one.");
+                empty.setPadding(AutomationDesign.dp(ui, 8), AutomationDesign.dp(ui, 10),
+                    AutomationDesign.dp(ui, 8), AutomationDesign.dp(ui, 10));
+                list.addView(empty);
+                return;
+            }
+            for (int i = 0; i < steps.size(); i++) {
+                final int index = i;
+                final AutomationManagerPlan.Step step = steps.get(i);
+                LinearLayout row = row(ui);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setBackground(AutomationDesign.tier2Background(ui));
+                int pad = AutomationDesign.dp(ui, 10);
+                row.setPadding(pad, pad, AutomationDesign.dp(ui, 6), pad);
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+                if (i > 0) rlp.topMargin = AutomationDesign.dp(ui, 6);
+
+                TextView badge = new TextView(ui);
+                badge.setText(Integer.toString(i + 1));
+                badge.setTextSize(11f);
+                badge.setTypeface(Theme.medium());
+                badge.setGravity(Gravity.CENTER);
+                badge.setTextColor(AutomationDesign.teal());
+                badge.setBackground(AutomationDesign.tealSoftBackground(ui, 12f));
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                    AutomationDesign.dp(ui, 24), AutomationDesign.dp(ui, 24));
+                blp.rightMargin = AutomationDesign.dp(ui, 10);
+                row.addView(badge, blp);
+
+                LinearLayout info = column(ui);
+                TextView title = new TextView(ui);
+                title.setText(step.title());
+                title.setTextSize(14f);
+                title.setTypeface(Theme.medium());
+                title.setTextColor(AutomationDesign.textPrimary());
+                info.addView(title);
+                TextView subtitle = SettingsUi.caption(ui, stepSummary(step));
+                subtitle.setTextColor(AutomationDesign.textMuted());
+                info.addView(subtitle);
+                info.setOnClickListener(v -> openStepSettings(activity, index, step, refresh));
+                row.addView(info, new LinearLayout.LayoutParams(0, -2, 1f));
+
+                if (i > 0) {
+                    row.addView(activityActionBtn(ui, "↑", "Move " + step.title() + " up",
+                        AutomationDesign.textPrimary(), !running, () -> {
+                            java.util.List<AutomationManagerPlan.Step> next = new java.util.ArrayList<>(AutomationManager.activities());
+                            if (index <= 0 || index >= next.size()) return;
+                            java.util.Collections.swap(next, index, index - 1);
+                            AutomationManager.setActivities(next);
+                            lastKey[0] = "";
+                            if (refresh[0] != null) refresh[0].run();
+                        }));
+                }
+                if (i < steps.size() - 1) {
+                    row.addView(activityActionBtn(ui, "↓", "Move " + step.title() + " down",
+                        AutomationDesign.textPrimary(), !running, () -> {
+                            java.util.List<AutomationManagerPlan.Step> next = new java.util.ArrayList<>(AutomationManager.activities());
+                            if (index < 0 || index >= next.size() - 1) return;
+                            java.util.Collections.swap(next, index, index + 1);
+                            AutomationManager.setActivities(next);
+                            lastKey[0] = "";
+                            if (refresh[0] != null) refresh[0].run();
+                        }));
+                }
+                row.addView(activityActionBtn(ui, "✕", "Remove " + step.title(),
+                    AutomationDesign.amber(), !running, () -> {
+                        java.util.List<AutomationManagerPlan.Step> next = new java.util.ArrayList<>(AutomationManager.activities());
+                        if (index < 0 || index >= next.size()) return;
+                        next.remove(index);
+                        AutomationManager.setActivities(next);
+                        lastKey[0] = "";
+                        if (refresh[0] != null) refresh[0].run();
+                    }));
+
+                list.addView(row, rlp);
+            }
+        };
+    }
+
+    private static String stepSummary(AutomationManagerPlan.Step step) {
+        if (step.kind == AutomationManagerPlan.Kind.RESEARCH) {
+            return ResearchSettings.automating()
+                ? "Active · tap to edit checkboxes"
+                : "Off · tap to tick checkboxes";
+        }
+        return step.summary();
+    }
+
+    private static View activityActionBtn(Context ui, String label, String desc,
+                                          int color, boolean enabled, Runnable action) {
+        TextView btn = new TextView(ui);
+        btn.setText(label);
+        btn.setTextSize(14f);
+        btn.setTypeface(Theme.medium());
+        btn.setGravity(Gravity.CENTER);
+        btn.setTextColor(color);
+        btn.setAlpha(enabled ? 1f : 0.35f);
+        btn.setContentDescription(desc);
+        btn.setMinimumWidth(AutomationDesign.dp(ui, 30));
+        btn.setMinimumHeight(AutomationDesign.dp(ui, 30));
+        btn.setPadding(AutomationDesign.dp(ui, 6), AutomationDesign.dp(ui, 4),
+            AutomationDesign.dp(ui, 6), AutomationDesign.dp(ui, 4));
+        btn.setOnClickListener(v -> {
+            if (!enabled) {
+                Toast.makeText(ui, "Stop Automation Manager before reordering or removing activities.",
+                    Toast.LENGTH_SHORT).show();
+                return;
+            }
+            action.run();
+        });
+        return btn;
+    }
+
+    private static void openStepSettings(Activity activity, int index,
+                                         AutomationManagerPlan.Step step, Runnable[] refresh) {
+        if (step.kind == AutomationManagerPlan.Kind.WALK) {
+            editWalkStep(activity, index, () -> { if (refresh[0] != null) refresh[0].run(); });
+        } else if (step.kind == AutomationManagerPlan.Kind.RESEARCH) {
+            ResearchSettings.show(activity);
+        } else if (step.kind == AutomationManagerPlan.Kind.GIFTS) {
+            GiftBatchDialog.show(activity);
+        } else if (step.kind == AutomationManagerPlan.Kind.DAILIES) {
+            EzDailiesDialog.show(activity);
+        }
+    }
+
+    private static void openAddActivityPicker(Activity activity, Context ui, Runnable[] refresh) {
+        if (AutomationManager.active() || AutomationManagerMultiAccount.running()) {
+            Toast.makeText(ui, "Stop Automation Manager before adding activities.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        java.util.List<AutomationManagerPlan.Step> existing = AutomationManager.activities();
+        if (existing.size() >= AutomationManagerPlan.LIMIT) {
+            Toast.makeText(ui, "Maximum of " + AutomationManagerPlan.LIMIT + " activities reached.",
+                Toast.LENGTH_SHORT).show();
+            return;
+        }
+        LinearLayout body = column(ui);
+        int pad = AutomationDesign.dp(ui, 12);
+        body.setPadding(pad, AutomationDesign.dp(ui, 4), pad, pad);
+        final AlertDialog[] holder = new AlertDialog[1];
+        for (final AutomationStepRegistry.AutomationStepAdapter adapter : AutomationStepRegistry.all()) {
+            LinearLayout item = column(ui);
+            item.setBackground(AutomationDesign.tier2Background(ui));
+            item.setPadding(pad, pad, pad, pad);
+            TextView label = new TextView(ui);
+            label.setText(adapter.label());
+            label.setTextSize(14f);
+            label.setTypeface(Theme.medium());
+            label.setTextColor(AutomationDesign.textPrimary());
+            item.addView(label);
+            TextView sub = SettingsUi.caption(ui, adapter.subtitle());
+            sub.setTextColor(AutomationDesign.textMuted());
+            item.addView(sub);
+            item.setOnClickListener(v -> {
+                AutomationManagerPlan.Kind kind = AutomationManagerPlan.Kind.fromId(adapter.id());
+                if (holder[0] != null) holder[0].dismiss();
+                if (kind == AutomationManagerPlan.Kind.WALK) {
+                    editWalkStep(activity, -1, () -> { if (refresh[0] != null) refresh[0].run(); });
+                    return;
+                }
+                if (kind == AutomationManagerPlan.Kind.RESEARCH) {
+                    ResearchSettings.enableAllForManager();
+                }
+                java.util.List<AutomationManagerPlan.Step> next =
+                    new java.util.ArrayList<>(AutomationManager.activities());
+                next.add(AutomationManagerPlan.Step.create(kind));
+                AutomationManager.setActivities(next);
+                if (refresh[0] != null) refresh[0].run();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.topMargin = AutomationDesign.dp(ui, 6);
+            body.addView(item, lp);
+        }
+        AlertDialog dialog = Theme.builder(ui)
+            .setTitle("Add activity")
+            .setView(body)
+            .setNegativeButton("Cancel", null)
+            .create();
+        holder[0] = dialog;
+        DialogLifecycle.bind(activity, dialog, null);
+        dialog.setOnShowListener(ignored -> {
+            Theme.style(body);
+            Theme.chrome(dialog);
+        });
+        dialog.show();
+    }
+
+    private static int liveNearbyPoiMax() {
+        try {
+            String snapshot = Control.mapPoiSnapshot();
+            if (snapshot == null || snapshot.isEmpty()) return 0;
+            AutoWalkDynamic.Stops stops = AutoWalkDynamic.parse(snapshot);
+            if (stops == null || stops.points == null) return 0;
+            return Math.min(AutoWalkPlanner.filter(stops.points).length, AutoWalkPlanner.MAX_STOPS);
+        } catch (RuntimeException ignored) {
+            return 0;
+        }
+    }
+
+    private static void editWalkStep(Activity activity, int index, Runnable saved) {
+        boolean adding = index < 0;
+        java.util.List<AutomationManagerPlan.Step> steps = AutomationManager.activities();
+        if (!adding && index >= steps.size()) return;
+        int initialCount = 150;
+        if (!adding) {
+            AutomationManagerPlan.Step step = steps.get(index);
+            if (step.kind != AutomationManagerPlan.Kind.WALK) return;
+            initialCount = step.count;
+        }
+
+        int liveMax = liveNearbyPoiMax();
         Context ui = Theme.wrap(activity);
         LinearLayout body = column(ui);
         int pad = AutomationDesign.dp(ui, 16);
         body.setPadding(pad, 0, pad, pad);
-        CheckBox include = new CheckBox(ui);
-        include.setText("Include Auto-walk when starting");
-        include.setChecked(AutomationManager.get(AUTO_WALK) != 0);
-        body.addView(include);
+
         TextView label = new TextView(ui);
-        label.setText("Number of POIs");
+        label.setText(liveMax > 0
+            ? "Number of POIs (nearby max: " + liveMax + ", limit " + AutoWalkPlanner.MAX_STOPS + ")"
+            : "Number of POIs (1–" + AutoWalkPlanner.MAX_STOPS + "; default 150)");
         body.addView(label);
+
         EditText count = new EditText(ui);
         count.setContentDescription("Number of POIs");
         count.setInputType(InputType.TYPE_CLASS_NUMBER);
         count.setSingleLine(true);
-        count.setText(Integer.toString(AutomationManager.get(AUTO_WALK_POIS)));
+        count.setText(Integer.toString(initialCount));
         body.addView(count);
-        AlertDialog dialog = Theme.builder(ui).setTitle("Auto-walk").setView(body)
-            .setPositiveButton("Save", null).setNegativeButton("Cancel", null).create();
+
+        if (liveMax > 0) {
+            Button useMax = new Button(ui);
+            useMax.setAllCaps(false);
+            useMax.setText("Use nearby max (" + liveMax + ")");
+            useMax.setOnClickListener(v -> count.setText(Integer.toString(liveMax)));
+            body.addView(useMax);
+        }
+
+        AlertDialog dialog = Theme.builder(ui).setTitle(adding ? "Add Auto-walk" : "Auto-walk").setView(body)
+            .setPositiveButton(adding ? "Add" : "Save", null).setNegativeButton("Cancel", null).create();
         DialogLifecycle.bind(activity, dialog, null);
         dialog.setOnShowListener(view -> {
             Theme.style(body);
@@ -284,11 +552,21 @@ final class AutomationManagerDialog {
                 int requested;
                 try { requested = Integer.parseInt(count.getText().toString().trim()); }
                 catch (NumberFormatException invalid) { requested = 0; }
-                if (!AUTO_WALK_POIS.valid(requested)) {
-                    count.setError("Enter " + AUTO_WALK_POIS.min + "–" + AUTO_WALK_POIS.max + " POIs.");
+                if (requested < 1 || requested > AutoWalkPlanner.MAX_STOPS) {
+                    count.setError("Enter 1–" + AutoWalkPlanner.MAX_STOPS + " POIs.");
                     return;
                 }
-                AutomationManager.configureAutoWalk(include.isChecked(), requested);
+                java.util.List<AutomationManagerPlan.Step> next =
+                    new java.util.ArrayList<>(AutomationManager.activities());
+                if (adding) {
+                    if (next.size() < AutomationManagerPlan.LIMIT) {
+                        next.add(AutomationManagerPlan.Step.walk(requested));
+                        AutomationManager.setActivities(next);
+                    }
+                } else if (index < next.size()) {
+                    next.set(index, next.get(index).withCount(requested));
+                    AutomationManager.setActivities(next);
+                }
                 saved.run();
                 dialog.dismiss();
             });

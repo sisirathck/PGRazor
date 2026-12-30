@@ -1,5 +1,8 @@
 package dev.pgrazor;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Properties;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -13,11 +16,17 @@ final class AutomationManager {
     private static final int BATCH_RADIUS_SHIFT = 8;
     private static final AutomationManagerPreferences prefs = new AutomationManagerPreferences();
     static final AutoTagPreferences autoTag = new AutoTagPreferences();
+    private static final List<AutomationManagerPlan.Step> activities = new ArrayList<>();
     private static volatile boolean active;
     private static volatile boolean paused;
     private static long nextWalkRoll;
     private static int rolledSpeed = -1;
     private static int spunStops;
+    private static int stepCursor = -1;
+    private static boolean stepStarted;
+    private static boolean ownedDailies;
+    private static boolean ownedGifts;
+    private static String stepStatus = "";
 
     private AutomationManager() {}
 
@@ -25,10 +34,22 @@ final class AutomationManager {
     static boolean paused() { return active && paused; }
 
     static synchronized void setActive(boolean enabled) {
-        if (enabled && !active) spunStops = 0;
+        if (enabled && !active) {
+            spunStops = 0;
+            stepCursor = activities.isEmpty() ? -1 : 0;
+            stepStarted = false;
+            stepStatus = "";
+        }
         active = enabled;
         paused = false;
-        if (!enabled) prefs.resetPrioritizeCatchState();
+        if (!enabled) {
+            prefs.resetPrioritizeCatchState();
+            stepCursor = -1;
+            stepStarted = false;
+            ownedDailies = false;
+            ownedGifts = false;
+            stepStatus = "";
+        }
         resetWalkRoll();
     }
 
@@ -36,6 +57,7 @@ final class AutomationManager {
     static synchronized void resumeActive() {
         active = true;
         paused = false;
+        if (stepCursor < 0 && !activities.isEmpty()) stepCursor = 0;
         resetWalkRoll();
     }
 
@@ -49,11 +71,219 @@ final class AutomationManager {
         setActive(false);
         prefs.load(properties);
         autoTag.read(properties);
+        activities.clear();
+        if (AutomationManagerPlan.hasKey(properties)) {
+            activities.addAll(AutomationManagerPlan.read(properties));
+        } else if (prefs.get(AUTO_WALK) != 0) {
+            activities.addAll(AutomationManagerPlan.defaultPlan(prefs.get(AUTO_WALK_POIS)));
+        }
+        syncLegacyWalkPrefs();
     }
 
     static synchronized void write(Properties properties) {
+        syncLegacyWalkPrefs();
         prefs.write(properties);
         autoTag.write(properties);
+        AutomationManagerPlan.write(properties, activities);
+    }
+
+    static synchronized List<AutomationManagerPlan.Step> activities() {
+        return Collections.unmodifiableList(new ArrayList<>(activities));
+    }
+
+    static void setActivities(List<AutomationManagerPlan.Step> updated) {
+        synchronized (AutomationManager.class) {
+            activities.clear();
+            if (updated != null) {
+                for (AutomationManagerPlan.Step step : updated) {
+                    if (activities.size() >= AutomationManagerPlan.LIMIT) break;
+                    if (step != null) activities.add(step);
+                }
+            }
+            syncLegacyWalkPrefs();
+        }
+        Control.saveSettings();
+    }
+
+    private static void syncLegacyWalkPrefs() {
+        for (AutomationManagerPlan.Step step : activities) {
+            if (step.kind == AutomationManagerPlan.Kind.WALK) {
+                prefs.set(AUTO_WALK, 1);
+                prefs.set(AUTO_WALK_POIS, step.count);
+                return;
+            }
+        }
+        prefs.set(AUTO_WALK, 0);
+    }
+
+    static synchronized boolean hasWalkStep() {
+        for (AutomationManagerPlan.Step step : activities) {
+            if (step.kind == AutomationManagerPlan.Kind.WALK) return true;
+        }
+        return false;
+    }
+
+    static synchronized String currentActivityStatus() {
+        if (!active) return "";
+        if (stepStatus != null && !stepStatus.isEmpty()) return stepStatus;
+        return AutoWalkDynamic.managedStatus();
+    }
+
+    static synchronized boolean planCompleted() {
+        return active && !activities.isEmpty() && stepCursor >= activities.size();
+    }
+
+    static synchronized boolean takeOwnedDailies() {
+        boolean owned = ownedDailies;
+        ownedDailies = false;
+        return owned;
+    }
+
+    static synchronized boolean takeOwnedGifts() {
+        boolean owned = ownedGifts;
+        ownedGifts = false;
+        return owned;
+    }
+
+    /** Advance the ordered activity stack on the main thread while AM is running. */
+    static void tickPlan(boolean resumeOnFirst) {
+        AutomationManagerPlan.Step step;
+        int index;
+        int total;
+        boolean started;
+        synchronized (AutomationManager.class) {
+            if (!active || paused) return;
+            total = activities.size();
+            if (total == 0) {
+                stepCursor = -1;
+                stepStatus = "Catching active.";
+                return;
+            }
+            if (stepCursor < 0) stepCursor = 0;
+            if (stepCursor >= total) {
+                stepStatus = "All " + total + " activities completed.";
+                return;
+            }
+            index = stepCursor;
+            step = activities.get(index);
+            started = stepStarted;
+        }
+
+        String prefix = (index + 1) + "/" + total + " · " + step.title();
+        switch (step.kind) {
+            case WALK: {
+                if (!started) {
+                    if (!(resumeOnFirst && AutoWalkDynamic.resumeManaged())) {
+                        AutoWalkDynamic.startManaged(step.count);
+                    }
+                    synchronized (AutomationManager.class) {
+                        stepStarted = true;
+                        stepStatus = prefix + " (" + step.count + " POIs)";
+                    }
+                } else {
+                    String walkMsg = AutoWalkDynamic.managedStatus();
+                    synchronized (AutomationManager.class) {
+                        stepStatus = walkMsg.isEmpty() ? prefix : prefix + " — " + walkMsg;
+                    }
+                    if (AutoWalkDynamic.managedFinished()) {
+                        advanceStep();
+                    }
+                }
+                break;
+            }
+            case RESEARCH: {
+                // Research runs automatically from ResearchSettings checkboxes once enabled by the user.
+                synchronized (AutomationManager.class) {
+                    stepStatus = ResearchSettings.automating()
+                        ? prefix + " — active"
+                        : prefix + " — open Research to tick boxes";
+                }
+                advanceStep();
+                break;
+            }
+            case GIFTS: {
+                if (!started) {
+                    if (!GiftBatchSettings.running()) {
+                        if (!Control.giftsAllowed()) {
+                            synchronized (AutomationManager.class) {
+                                stepStatus = prefix + " — skipped (gifts unavailable)";
+                            }
+                            advanceStep();
+                            break;
+                        }
+                        try {
+                            GiftBatchSettings.start(GiftBatchSettings.fullBagDefault(),
+                                GiftBatchSettings.pinPostcardsDefault());
+                            synchronized (AutomationManager.class) {
+                                ownedGifts = true;
+                                stepStarted = true;
+                                stepStatus = prefix + " — running";
+                            }
+                        } catch (IllegalStateException busy) {
+                            synchronized (AutomationManager.class) {
+                                stepStatus = prefix + " — skipped (" + busy.getMessage() + ")";
+                            }
+                            advanceStep();
+                        }
+                    } else {
+                        synchronized (AutomationManager.class) {
+                            stepStarted = true;
+                            stepStatus = prefix + " — waiting";
+                        }
+                    }
+                } else if (!GiftBatchSettings.running()) {
+                    synchronized (AutomationManager.class) {
+                        ownedGifts = false;
+                    }
+                    advanceStep();
+                } else {
+                    synchronized (AutomationManager.class) {
+                        stepStatus = prefix + " — running";
+                    }
+                }
+                break;
+            }
+            case DAILIES: {
+                if (!started) {
+                    if (!EzDailies.running()) {
+                        try {
+                            int mask = step.dailyMask != 0 ? step.dailyMask : EzDailies.steps();
+                            EzDailies.start(mask);
+                            synchronized (AutomationManager.class) {
+                                ownedDailies = true;
+                                stepStarted = true;
+                                stepStatus = prefix + " — running";
+                            }
+                        } catch (IllegalStateException busy) {
+                            synchronized (AutomationManager.class) {
+                                stepStatus = prefix + " — skipped (" + busy.getMessage() + ")";
+                            }
+                            advanceStep();
+                        }
+                    } else {
+                        synchronized (AutomationManager.class) {
+                            stepStarted = true;
+                            stepStatus = prefix + " — waiting";
+                        }
+                    }
+                } else if (!EzDailies.running()) {
+                    synchronized (AutomationManager.class) {
+                        ownedDailies = false;
+                    }
+                    advanceStep();
+                } else {
+                    synchronized (AutomationManager.class) {
+                        stepStatus = prefix + " — " + EzDailies.status();
+                    }
+                }
+                break;
+            }
+        }
+    }
+
+    private static synchronized void advanceStep() {
+        stepCursor++;
+        stepStarted = false;
     }
 
     static boolean autoTagEnabled() { return autoTag.enabled(); }
@@ -105,6 +335,22 @@ final class AutomationManager {
         synchronized (AutomationManager.class) {
             prefs.set(AUTO_WALK_POIS, count);
             prefs.set(AUTO_WALK, enabled ? 1 : 0);
+            int walkIdx = -1;
+            for (int i = 0; i < activities.size(); i++) {
+                if (activities.get(i).kind == AutomationManagerPlan.Kind.WALK) {
+                    walkIdx = i;
+                    break;
+                }
+            }
+            if (enabled) {
+                if (walkIdx >= 0) {
+                    activities.set(walkIdx, activities.get(walkIdx).withCount(count));
+                } else if (activities.size() < AutomationManagerPlan.LIMIT) {
+                    activities.add(AutomationManagerPlan.Step.walk(count));
+                }
+            } else if (walkIdx >= 0) {
+                activities.remove(walkIdx);
+            }
         }
         Control.saveSettings();
     }

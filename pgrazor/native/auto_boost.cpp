@@ -80,10 +80,11 @@ struct Boost {
  uint64_t not_before=0;int misses=0;bool pending=false;  // pending: used, not yet seen active
 };
 struct State {
- Root buffs_service,items,master;void *buff_iface=nullptr,*buff_base=nullptr,*is_active=nullptr;int main_menu=0;
+ Root buffs_service,items,master;void *buff_iface=nullptr,*buff_base=nullptr,*incense_class=nullptr,*is_active=nullptr;int main_menu=0;
  void *screen_class=nullptr,*state_field=nullptr,*find_all=nullptr,*alive=nullptr;
  int confirm=-1;uint64_t confirm_until=0,next_confirm=0;  // the boost whose screen we opened, and until when
  Boost boost[2]={{"Lucky Egg","LuckyEgg"},{"Star Piece","StarPiece"}};
+ int last_active_mask=-1;
  uint64_t next_poll=0;
 } st;
 
@@ -108,23 +109,37 @@ void prepare(){
   st.alive=method(cls("UnityEngine","Object"),"op_Implicit",1);
   void *item=cls("Holoholo.Rpc","Item");
   st.boost[0].klass=cls("Niantic.Holoholo.Items","LuckyEgg");st.boost[1].klass=cls("Niantic.Holoholo.Items","StarPiece");
+  st.incense_class=cls("Niantic.Holoholo.Items","Incense");
   for(auto &b:st.boost){b.item=literal(item,b.item_field);require(b.item>0,b.item_field);}
  }
 }
-// Which of the two boosts is running: an active LuckyEgg / StarPiece object in the buff list.
-void running(bool active[2]){
+// Which timed buffs are running: Lucky Egg (bit 1), Star Piece (bit 2), Incense/Daily Incense (bit 4).
+int running(bool active[2]){
  active[0]=active[1]=false;
- Root list(call(st.buffs_service.get(),"get_ActiveBuffs"));if(!list)return;
+ int mask=0;
+ Root list(call(st.buffs_service.get(),"get_ActiveBuffs"));if(!list)return 0;
  void *k=klass(list.get());
  const int n=unbox<int32_t>(invoke(method(k,"get_Count",0),list.get()));require(n>=0&&n<=256,"buff list size");
- if(!n)return;
+ if(!n)return 0;
  Root array(fn<void*(*)(void*,uintptr_t)>(exp("array_new"))(st.buff_iface,uintptr_t(n)));require(bool(array),"buff list copy");
  int zero=0;void *args[]={array.get(),&zero};invoke(method(k,"CopyTo",2),list.get(),args);
  for(int i=0;i<n;++i){
   void *b=at<void*>(array.get(),0x20+size_t(i)*8);if(!b)continue;
   void *bk=klass(b);
-  for(int j=0;j<2;++j)if(bk==st.boost[j].klass&&unbox<bool>(invoke(st.is_active,b)))active[j]=true;
+  if(!unbox<bool>(invoke(st.is_active,b)))continue;
+  for(int j=0;j<2;++j)if(bk==st.boost[j].klass){active[j]=true;mask|=(1<<j);}
+  if(st.incense_class&&(bk==st.incense_class||fn<bool(*)(void*,void*,bool)>(exp("class_is_subclass_of"))(bk,st.incense_class,false)))mask|=4;
  }
+ return mask;
+}
+void emit_active(int mask){
+ if(mask==st.last_active_mask)return;
+ st.last_active_mask=mask;
+ std::string label;
+ if(mask&1)label+="Lucky Egg";
+ if(mask&2){if(!label.empty())label+=", ";label+="Star Piece";}
+ if(mask&4){if(!label.empty())label+=", ";label+="Incense";}
+ event(std::string("{\"phase\":\"active\",\"mask\":")+std::to_string(mask)+",\"label\":\""+label+"\"}");
 }
 // The open buff screen (GuiController.currentState 2), if any.
 Root open_screen(){
@@ -165,7 +180,9 @@ void ensure_init(const PgrSharedMetadataOutput *metadata,uint64_t tid){
 void tick(const Config &c,uint64_t now){
  const bool want[2]={c.egg,c.star};
  prepare();
- bool active[2];running(active);
+ bool active[2];
+ emit_active(running(active));
+ if(!c.egg&&!c.star)return;
  for(int j=0;j<2;++j){
   Boost &b=st.boost[j];
   if(active[j]){b.pending=false;b.misses=0;continue;}
@@ -192,18 +209,18 @@ void pgr_auto_boost_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata){
    require(fn<void*(*)()>(boot.runtime.thread_current)()!=nullptr,"owner thread not attached");
    confirm(now);return;
   }
-  if((!c.egg&&!c.star)||!on_map||now<st.next_poll)return;
+  if(!on_map||now<st.next_poll)return;
   st.next_poll=now+kPollMs;
   ensure_init(metadata,tid);
   require(fn<void*(*)()>(boot.runtime.thread_current)()!=nullptr,"owner thread not attached");
   tick(c,now);
  }catch(const Failure &f){
-  st.buffs_service.reset();st.items.reset();st.master.reset();st.confirm=-1;st.next_poll=now+kPollMs*6;  // resolved again later
+  st.buffs_service.reset();st.items.reset();st.master.reset();st.confirm=-1;st.last_active_mask=-1;st.next_poll=now+kPollMs*6;  // resolved again later
   status("error",std::string("Auto boosts paused: ")+f.where);
  }catch(...){faulted=true;status("error","Auto boosts stopped after an unexpected error");}
 }
 void pgr_auto_boost_stop(uint64_t tid){
  if(!initialized||tid!=owner||tid!=uint64_t(gettid()))return;
- st.buffs_service.reset();st.items.reset();st.master.reset();st.confirm=-1;
+ st.buffs_service.reset();st.items.reset();st.master.reset();st.confirm=-1;st.last_active_mask=-1;
  for(auto &b:st.boost){b.pending=false;b.misses=0;b.not_before=0;}
 }

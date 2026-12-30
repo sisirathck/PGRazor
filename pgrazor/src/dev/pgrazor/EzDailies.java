@@ -39,14 +39,15 @@ public final class EzDailies {
     private static final Object LOCK = new Object();
     private static int steps = ALL;
     static final int MAX_PASS_METERS = 5000;
-    private static int passMeters, runPassMeters;
+    static final int DEFAULT_PASS_METERS = 500;
+    private static int passMeters = DEFAULT_PASS_METERS, runPassMeters;
     private static final FreePassWalk passWalk = new FreePassWalk();
     static int passMeters() { synchronized (LOCK) { return passMeters; } }
     static int readPassMeters(Properties p) {
         try {
-            int n = Integer.parseInt(p.getProperty("ezPassMeters", "0"));
-            return n >= 0 && n <= MAX_PASS_METERS ? n : 0;
-        } catch (NumberFormatException invalid) { return 0; }
+            int n = Integer.parseInt(p.getProperty("ezPassMeters", Integer.toString(DEFAULT_PASS_METERS)));
+            return n >= 0 && n <= MAX_PASS_METERS ? n : DEFAULT_PASS_METERS;
+        } catch (NumberFormatException invalid) { return DEFAULT_PASS_METERS; }
     }
     static void setPassMeters(int n) {
         if (n < 0 || n > MAX_PASS_METERS) throw new IllegalArgumentException("Invalid distance");
@@ -93,6 +94,10 @@ public final class EzDailies {
         Control.saveSettings();
     }
     public static boolean running() { synchronized (LOCK) { return running; } }
+    /** True while EZ Dailies is on the Daily Incense step or the incense walk is still active. */
+    public static boolean incenseActive() {
+        synchronized (LOCK) { return (running && current == Step.INCENSE.ordinal()) || OneShotAutomation.incenseRunning(); }
+    }
     static boolean passActive() { synchronized (LOCK) { return current(Step.RAID) && runPassMeters > 0; } }
     /** True while the Team Leader training step runs. */
     public static boolean trainingRunning() { synchronized (LOCK) { return running && current == Step.LEADER.ordinal(); } }

@@ -49,6 +49,7 @@ public final class Control {
         AutoGym.reset();
         StampRally.reset();
         GiftBatchSettings.reset();Friends.reset();Trade.reset();AccountSwitcher.reset();
+        activeBoostLabel="";
         EzDailies.reset();
         gameRoutes.stop("Account switch"); gameRoutesPlanning=false; gameRoutes.setPlanning(false); autoWalkPlanning=false;
         AutomationManager.setActive(false);
@@ -345,22 +346,26 @@ public final class Control {
     }
     private static String startAutomationManagerSingle(boolean resume){
         if(!automationReady()||!vgpReady)return "Wait for the game and Autopilot support to be ready.";
-        boolean walk = AutomationManager.get(AutomationManagerPreferences.Setting.AUTO_WALK)!=0;
+        boolean walk = AutomationManager.hasWalkStep();
         if(walk&&!desiredEnabled)return NEEDS_SPOOFING;
         if(walk&&!motionAllowed())return "Wait for the location adapter to be ready.";
         vgp.setEnabled(false);
         if(resume) AutomationManager.resumeActive();
         else AutomationManager.setActive(true);
-        if(walk && !(resume && AutoWalkDynamic.resumeManaged()))AutoWalkDynamic.startManaged(AutomationManager.get(AutomationManagerPreferences.Setting.AUTO_WALK_POIS));
-        else if(!walk) AutoWalkDynamic.stopManaged();
+        AutomationManager.tickPlan(resume);
+        if(!walk) AutoWalkDynamic.stopManaged();
         return null;
     }
     static void stopAutomationManager(){
         if(AutomationManagerMultiAccount.running()){
             AutomationManagerMultiAccount.stop();
         }
+        boolean stopDailies = AutomationManager.takeOwnedDailies();
+        boolean stopGifts = AutomationManager.takeOwnedGifts();
         AutomationManager.setActive(false);
         AutoWalkDynamic.stopManaged();
+        if(stopDailies) EzDailies.stop();
+        if(stopGifts) GiftBatchSettings.stop();
     }
     static void pauseAutomationManager(){
         if(!AutomationManager.active()||AutomationManager.paused())return;
@@ -450,6 +455,16 @@ public final class Control {
     /** Allow encounter Auto Throw for verified Galarian birds during a Daily Incense walk. */
     private static volatile boolean incenseBirdAuto;
     public static boolean incenseBirdAuto(){return incenseBirdAuto;}
+    private static volatile String activeBoostLabel = "";
+    static String activeBoostHoldReason(){return activeBoostLabel;}
+    static void publishAutoBoost(String detail){
+        try{
+            org.json.JSONObject o=new org.json.JSONObject(detail);
+            if("active".equals(o.optString("phase",""))){
+                activeBoostLabel=o.optString("label","");
+            }
+        }catch(Exception ignored){}
+    }
     public static void setIncenseBirdAuto(boolean value){incenseBirdAuto=value;saveSettings();event("incense-bird-auto",value?"ON":"OFF");}
     // Skip the teleport cooldown confirmation: teleports start right away (a toast shows the cooldown).
     private static volatile boolean skipTeleportConfirm;
@@ -1683,6 +1698,7 @@ public final class Control {
         AutoGym.reset();
         StampRally.reset();
         GiftBatchSettings.reset();Friends.reset();Trade.reset();AccountSwitcher.reset();
+        activeBoostLabel="";
         EzDailies.reset();
         foreground = false; autoWalkPlanning=false;mapPoiOpen=false;mapPoiLeaseAt=0;mapPoiSnapshot="";mapPoiAt=0; mapTapEpoch++; invalidateQuickBallOutcome(); cameraSampleRequest.set(false); invalidateCameraHeading("App backgrounded");
         // Preserve managed progress for a transient multi-account resume.
@@ -1833,6 +1849,7 @@ public final class Control {
         AutoMax.tick(joystickHeld);
         AutoGym.tick(joystickHeld);
         AutoWalkDynamic.tick(joystickHeld);
+        AutomationManager.tickPlan(false);
         AutomationManagerMultiAccount.tick();
         StampRally.tick(joystickHeld);
         EzDailies.tick(joystickHeld);
@@ -1869,6 +1886,7 @@ public final class Control {
         AutoGym.reset();
         StampRally.reset();
         GiftBatchSettings.reset();Friends.reset();Trade.reset();AccountSwitcher.reset();
+        activeBoostLabel="";
         EzDailies.reset();
         BatchEvolutionSettings.reset();
         synchronized(stateLock) {
@@ -1888,7 +1906,7 @@ public final class Control {
             quickMenuRows=QUICK_MENU_DEFAULT_ROWS;
             joystickRadius=JOYSTICK_RADIUS_AUTO;
             idleWalking=false;engine.setIdleWalking(false);
-            incenseBirdAuto=false; // A profile with no settings file starts with manual throws.
+            incenseBirdAuto=true; // Auto-catch Galarian birds (forced Excellent curveball) by default.
             SmartCatchSettings.read(new Properties());
             GymAutomationSettings.read(new Properties());
             AutoRaid.read(new Properties());
@@ -1935,7 +1953,7 @@ public final class Control {
                 idleWalking=Boolean.parseBoolean(p.getProperty("idleWalking","false"));engine.setIdleWalking(idleWalking);
                 cooldownOverlay=Boolean.parseBoolean(p.getProperty("cooldownOverlay","false"));
                 skipTeleportConfirm=Boolean.parseBoolean(p.getProperty("skipTeleportConfirm","false"));
-                incenseBirdAuto=Boolean.parseBoolean(p.getProperty("incenseBirdAuto","false"));
+                incenseBirdAuto=Boolean.parseBoolean(p.getProperty("incenseBirdAuto","true"));
                 localTimeOverlay=Boolean.parseBoolean(p.getProperty("localTimeOverlay","false"));
                 encounterCounter=Boolean.parseBoolean(p.getProperty("encounterCounter","true"));encounterOverlay=Boolean.parseBoolean(p.getProperty("encounterOverlay","false"));
                 quickSummaryEnabled=Boolean.parseBoolean(p.getProperty("autoDismiss","false"));
@@ -2358,6 +2376,7 @@ public final class Control {
             try{String message=new org.json.JSONObject(detail).optString("message","");if(!message.isEmpty())setVgpStatus(message);}catch(Exception ignored){}
         }
         if("buddy-emotion".equals(kind))BuddyEmotionSettings.publish(detail);
+        if("auto-boost".equals(kind))publishAutoBoost(detail);
         if("remote-gym".equals(kind)||"incense-bird".equals(kind)||"incense-session".equals(kind)||"incense-open".equals(kind))OneShotAutomation.publish(kind,detail);
         if("batch-evolution".equals(kind))BatchEvolutionSettings.publish(detail);
         if("auto-tag".equals(kind)&&detail.startsWith("{")){
