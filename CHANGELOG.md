@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Always-on display** adds a black clock, date, Trainer level and automation indicator to AMOLED stats, with settings shortcuts and an AOD-only extreme battery toggle.
+- **AMOLED stats** now pairs your session dashboard with device and game clocks, Trainer level and settings shortcuts. The battery opens a minimal Extreme AOD clock. On supported devices, minimize either screen to a draggable PGRazor logo.
 
 ## v0.3.33
 

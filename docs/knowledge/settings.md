@@ -6,11 +6,13 @@ Open **R → Settings** and tap **Session stats** below the coordinates. Tap or 
 
 ## How do I use the always-on display?
 
-Open **AMOLED stats** from the Automation Manager bar and tap **AOD**. The clock follows your device's date, time zone and 12- or 24-hour setting. Trainer level appears once the game has reported a level for the verified signed-in account. The automation indicator shows running, paused or stopped.
+Open **AMOLED stats** from the Automation Manager bar. **Device time** follows Android. **Game time** follows the time zone at your in-game coordinates. A dash beside **Trainer level** means the game has yet to report a level for the verified profile. The sliders open Automation Manager settings and the gear opens PGRazor settings.
 
-**AM settings** and **PGRazor settings** open their existing screens and return to the clock when dismissed. Tap the battery icon to add the 20 FPS cap and Minimal graphics to the clock's reduced render scale. This applies on the clock only and leaves your saved graphics settings intact.
+Tap the battery at top left to open **Extreme AOD**. The clock uses the device date and time. While it has focus, the game uses Minimal graphics and a 20 FPS cap. The arrow returns to the same stats session and restores your graphics preferences.
 
-**Return to stats** shows the same AMOLED session. **Return to game** hides the clock, and opening **AMOLED stats** again brings back the same session. Use **Exit AMOLED** on the stats screen to end it.
+Tap empty space on the dashboard to reveal **Return to game** and **Exit AMOLED**. Returning to the game keeps the baseline for the next time you open stats. Exiting ends the session.
+
+To minimize, first allow **Display over other apps** for Pokémon GO in Android Settings. Tap the minus at top right on either AOD screen. On supported devices, drag the logo to move it and tap it to restore the same screen. Green means the manager is running with recent game activity. Amber means paused or waiting. Gray means stopped. Android can hide overlays on protected screens such as Settings. Open Pokémon GO from the launcher to return if the logo is hidden. The game keeps rendering offscreen and still uses battery. Android can stop a background process, and an account restart reopens stats in the game.
 
 ## Can I apply Auto Transfer to Pokémon already in storage?
 

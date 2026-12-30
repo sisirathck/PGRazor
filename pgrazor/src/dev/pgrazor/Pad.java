@@ -10,7 +10,7 @@ import android.view.*;
 import android.widget.*;
 import java.util.Locale;
 
-/** An in-activity panel: no root or system-overlay permission needed. */
+/** In-activity controls. Only the optional minimized logo needs overlay permission. */
 public final class Pad {
     final Activity activity;
     private final FrameLayout parent;
@@ -132,7 +132,13 @@ public final class Pad {
         });
     }
     static Path razorMark() {
-        Path r=new Path();r.moveTo(13,11);r.lineTo(29,11);r.lineTo(36,18);r.lineTo(29,26);r.lineTo(36,37);r.lineTo(26,37);r.lineTo(19,26);r.lineTo(19,37);r.lineTo(12,37);r.lineTo(17,19);r.lineTo(24,19);r.lineTo(23,22);r.lineTo(27,22);r.lineTo(30,18);r.lineTo(27,16);r.lineTo(12,16);r.close();return r;
+        Path r = new Path();
+        r.moveTo(13,11); r.lineTo(29,11); r.lineTo(36,18); r.lineTo(29,26);
+        r.lineTo(36,37); r.lineTo(26,37); r.lineTo(19,26); r.lineTo(19,37);
+        r.lineTo(12,37); r.lineTo(17,19); r.lineTo(24,19); r.lineTo(23,22);
+        r.lineTo(27,22); r.lineTo(30,18); r.lineTo(27,16); r.lineTo(12,16);
+        r.close();
+        return r;
     }
     private final class RazorIcon extends View {
         private final Path mark=razorMark();

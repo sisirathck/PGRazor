@@ -2,12 +2,10 @@ package dev.pgrazor;
 
 import android.app.Activity;
 import android.content.Context;
-
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
-
 import android.media.Image;
 import android.media.ImageReader;
 import android.os.Handler;
@@ -15,9 +13,9 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
-import android.view.Surface;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.Surface;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.WindowManager;
@@ -38,8 +36,8 @@ final class AodPill {
     private WindowManager windows;
     private Logo logo;
     private Runnable batteryChanged;
-    private boolean stopped, returning, bound;
-    private long started, lastReport, frames;
+    private boolean stopped, returning, bound, restoreFailed;
+    private long started, lastReport, frames, lastFrame;
 
     AodPill(Activity host) { this.host = host; }
 
@@ -66,14 +64,14 @@ final class AodPill {
             sink.setOnImageAvailableListener(reader -> {
                 if (reader != sink) return;
                 try (Image frame = reader.acquireLatestImage()) {
-                    if (frame != null) frames++;
+                    if (frame != null) { frames++; lastFrame = SystemClock.elapsedRealtime(); }
                 }
             }, handler);
             Logo view = new Logo(context, metrics);
             windows.addView(view, view.params);
             logo = view;
-            stopped = returning = false;
-            frames = lastReport = 0;
+            stopped = returning = restoreFailed = false;
+            frames = lastReport = lastFrame = 0;
             started = SystemClock.elapsedRealtime();
             pulse.reset(started);
             batteryChanged = changed;
@@ -121,13 +119,18 @@ final class AodPill {
     private void check() {
         if (!active()) return;
         long now = SystemClock.elapsedRealtime();
-        if (!stopped && now - started > 3000) {
-            close();
-            message("Android did not minimize the game");
-            return;
+        // A busy map load can take several seconds to deliver onStop.
+        if (!stopped && !returning && now - started > 12000) {
+            if (host.hasWindowFocus()) {
+                close();
+                message("Android did not minimize the game");
+                return;
+            }
+            if (!restoreFailed) restore();
         }
         if (returning && now - started > 4000) {
             returning = false;
+            restoreFailed = true;
             message("Open the game from the launcher to return to AOD");
             pulse.reset(now);
         }
@@ -136,14 +139,16 @@ final class AodPill {
         catch (LinkageError unavailable) { /* No running indication without a native reading. */ }
         boolean progressing = pulse.update(now, health);
         boolean manager = AutomationManager.active();
-        boolean running = bound && progressing && manager && !AutomationManager.paused() && Control.connected();
+        boolean running = bound && progressing && lastFrame != 0 && now - lastFrame < 2000
+                && manager && !AutomationManager.paused() && Control.connected() && AccountProfiles.allowed();
         logo.status(running, manager || AutomationManagerMultiAccount.running());
         if (now - lastReport >= 5000) {
             Control.event("aod-pill", "frames=" + frames + " pulses=" + pulse.count + " manager=" + manager
                     + " running=" + running);
             lastReport = now;
         }
-        if (!returning && (!Settings.canDrawOverlays(host) || now - pulse.progress > 8000)) {
+        if (!returning && !restoreFailed && (!Settings.canDrawOverlays(host)
+                || (stopped && now - pulse.progress > 8000))) {
             message("Returning to AOD. Android could not keep the logo and game active");
             restore();
         }
@@ -155,7 +160,8 @@ final class AodPill {
     void close() {
         handler.removeCallbacks(sample);
         if (logo != null) {
-            windows.removeViewImmediate(logo);
+            try { windows.removeViewImmediate(logo); }
+            catch (IllegalArgumentException removed) { /* Window already gone. */ }
             logo = null;
             Control.event("aod-pill", "closed frames=" + frames);
         }
@@ -177,6 +183,7 @@ final class AodPill {
         private final WindowManager.LayoutParams params;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path mark = Pad.razorMark();
+        private static final int RUNNING = 0xff54dfad, WAITING = 0xffffbf57, STOPPED = 0xffa1a8b2;
         private final int slop, maxX, maxY;
         private int x, y, color;
         private float downX, downY;
@@ -199,7 +206,7 @@ final class AodPill {
         }
 
         void status(boolean running, boolean paused) {
-            int next = running ? 0xff54dfad : paused ? 0xffffbf57 : 0xffa1a8b2;
+            int next = running ? RUNNING : paused ? WAITING : STOPPED;
             if (next == color) return;
             color = next;
             setContentDescription("PGRazor. Automation " + (running ? "running" : paused ? "paused or waiting" : "stopped")
@@ -219,9 +226,9 @@ final class AodPill {
             paint.setColor(color);
             canvas.drawCircle(39, 39, 6, paint);
             paint.setColor(0xff10171f);
-            if (color == 0xff54dfad) {
+            if (color == RUNNING) {
                 canvas.drawCircle(39, 39, 2, paint);
-            } else if (color == 0xffffbf57) {
+            } else if (color == WAITING) {
                 canvas.drawRect(36, 36, 38, 42, paint);
                 canvas.drawRect(40, 36, 42, 42, paint);
             } else canvas.drawRect(36, 36, 42, 42, paint);

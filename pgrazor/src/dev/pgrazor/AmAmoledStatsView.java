@@ -83,12 +83,11 @@ final class AmAmoledStatsView extends FrameLayout {
         account.setTextColor(INK);
         account.setTextSize(16);
         account.setTypeface(Theme.medium());
-        account.setGravity(Gravity.CENTER);
+        account.setGravity(Gravity.START);
         account.setMaxLines(2);
         account.setEllipsize(TextUtils.TruncateAt.END);
         if (Build.VERSION.SDK_INT >= 28) account.setAccessibilityHeading(true);
         profile.addView(account, new LinearLayout.LayoutParams(-2, -2, 1f));
-        account.setGravity(Gravity.START);
         level = new TextView(context);
         level.setTextSize(14);
         level.setTextColor(INK);
@@ -179,6 +178,7 @@ final class AmAmoledStatsView extends FrameLayout {
         clock.setTextColor(INK);
         clock.setId(generateViewId());
         title.setLabelFor(clock.getId());
+        clock.setGravity(gravity);
         column.addView(clock);
         row.addView(column, new LinearLayout.LayoutParams(0, -2, 1f));
     }
@@ -201,7 +201,14 @@ final class AmAmoledStatsView extends FrameLayout {
         actions.setVisibility(VISIBLE);
         actions.requestRectangleOnScreen(new android.graphics.Rect(0, 0, actions.getWidth(), actions.getHeight()));
         removeCallbacks(hideActions);
-        postDelayed(hideActions, 6000);
+        int timeout = 6000;
+        if (Build.VERSION.SDK_INT >= 29) {
+            android.view.accessibility.AccessibilityManager accessibility =
+                    getContext().getSystemService(android.view.accessibility.AccessibilityManager.class);
+            timeout = accessibility.getRecommendedTimeoutMillis(timeout,
+                    android.view.accessibility.AccessibilityManager.FLAG_CONTENT_CONTROLS);
+        }
+        postDelayed(hideActions, timeout);
     }
 
     void hideNavigation() {
@@ -276,7 +283,7 @@ final class AmAmoledStatsView extends FrameLayout {
         long nowMs = SystemClock.elapsedRealtime();
         long elapsedMs = session.elapsedMs(nowMs);
         session.recordElapsedTick(nowMs);
-        if (isShown() && !Control.pocketBlackout()) {
+        if (isShown() && getWindowVisibility() == VISIBLE && !Control.pocketBlackout()) {
             setText(account, accountName());
             int value = AccountProfiles.verifiedTrainerLevel();
             setText(level, "Trainer level " + (value > 0 ? numbers.format(value) : UNKNOWN));
