@@ -94,6 +94,19 @@ inline int expected_coins_from_minutes(const std::vector<int64_t>& minutes_defen
     return total;
 }
 
+// Live projection between Today refreshes: exact second ages plus elapsed milliseconds.
+inline int expected_coins_at(const std::vector<int64_t>& ages_seconds, int64_t elapsed_ms) {
+    const int64_t elapsed_sec = elapsed_ms > 0 ? elapsed_ms / 1000 : 0;
+    int total = 0;
+    for (int64_t age : ages_seconds) {
+        if (age < 0) continue;
+        const int64_t live = age + elapsed_sec;
+        if (live >= 600) total += static_cast<int>(std::min<int64_t>(kDailyCoinCap, live / 600));
+        if (total >= kDailyCoinCap) return kDailyCoinCap;
+    }
+    return total;
+}
+
 inline bool coin_cap_reached(int earned_coins_today, int expected_coins) {
     if (earned_coins_today < 0) return false;
     const int exp = expected_coins > 0 ? expected_coins : 0;

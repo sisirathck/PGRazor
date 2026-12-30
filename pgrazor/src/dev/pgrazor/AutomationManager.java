@@ -202,6 +202,14 @@ final class AutomationManager {
             case GYM: {
                 if (!started) {
                     if (!AutoGym.running()) {
+                        if (AutoGym.coinGoalReached()) {
+                            Control.event("auto-gym-skip", "Daily 50-coin cap reached");
+                            synchronized (AutomationManager.class) {
+                                stepStatus = prefix + " — skipped (Daily 50-coin cap reached)";
+                            }
+                            advanceStep();
+                            break;
+                        }
                         AutoWalkDynamic.stopManaged();
                         if (Control.engine.walking && !Control.gameRoutesRunning() && !Control.automationPlanning()) {
                             Control.engine.stop();

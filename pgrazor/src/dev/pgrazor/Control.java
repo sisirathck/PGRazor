@@ -446,7 +446,9 @@ public final class Control {
     public static boolean automationPlanning(){return autoWalkPlanning||gameRoutesPlanning;}
     public static String oneShotAutomationConfig(){String raid=AutoRaid.config();if(raid!=null)return raid;String rocket=AutoRocket.config();if(rocket!=null)return rocket;String max=AutoMax.config();if(max!=null)return max;String gym=AutoGym.config();if(gym!=null)return gym;String stamp=StampRally.config();if(stamp!=null)return stamp;String dailies=EzDailies.config();if(dailies!=null)return dailies;String gift=GiftBatchSettings.config();if(gift!=null)return gift;String trade=Trade.config();if(trade!=null)return trade;String friends=Friends.config();if(friends!=null)return friends;
         String team=TrainerTeam.config();
-        return team!=null&&!OneShotAutomation.enabled()?team:OneShotAutomation.config();}
+        if(team!=null&&!OneShotAutomation.enabled())return team;
+        String oneShot=OneShotAutomation.config();
+        return oneShot!=null?oneShot:AutoGym.todayRequested()?"GYM-TODAY":null;}
     public static String batchEvolutionConfig(){return BatchEvolutionSettings.config();}
     public static String pokemonDumpConfig(){return PokemonDumpSettings.config();}
     public static String researchConfig(){return ResearchSettings.config();}

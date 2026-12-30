@@ -24,13 +24,49 @@ public final class AutoGym {
     private static boolean running,stopping;
     private static String message="Not running";
     private static int defeated,deployed;
+    private static final DefenderGoal goal = new DefenderGoal();
+    private static volatile long todayLease;
+    static void requestToday() { todayLease = SystemClock.elapsedRealtime() + 10_000L; }
+    static boolean todayRequested() { return SystemClock.elapsedRealtime() < todayLease; }
+    private static String day() {
+        double lat = Control.currentLatitude(), lon = Control.currentLongitude();
+        if (!CooldownState.valid(lat, lon)) return "";
+        String zone = LocalTimeClock.known(TimeZoneLookup.zoneId(lat, lon));
+        if (zone == null) return "";
+        java.text.SimpleDateFormat date = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US);
+        date.setTimeZone(java.util.TimeZone.getTimeZone(zone));
+        return AccountProfiles.currentId() + "|" + date.format(new java.util.Date());
+    }
+    static DefenderGoal.Display defenderDisplay() {
+        return goal.display(day(), SystemClock.elapsedRealtime());
+    }
+    static boolean coinGoalReached() {
+        return goal.coinGoalReached(day(), SystemClock.elapsedRealtime());
+    }
+    static int targetDefenders() {
+        synchronized (LOCK) { return session != null ? session.targetDefenders : preferences.targetDefenders; }
+    }
+    private static void observeToday(JSONObject event) {
+        String key = day();
+        if (key.isEmpty()) return;
+        long now = SystemClock.elapsedRealtime();
+        int coins = event.optInt("coins", -1);
+        synchronized (goal) {
+            if (event.optInt("bagRead") == 1)
+                goal.observe(key, event.optString("ids"), coins, event.optString("timers"), now,
+                    event.optInt("direct") == 1, event.optString("roster"));
+            else goal.observeCoins(key, coins);
+            if (event.optInt("gymsRead") == 1 || !event.optString("todayTimers").isEmpty())
+                goal.displayTimers(key, event.optString("todayTimers"), event.optString("todaySpecies"), now);
+        }
+    }
     public static AutoGymPreferences preferences(){synchronized(LOCK){return preferences.copy();}}
     public static void configure(AutoGymPreferences value){
         AutoGymPreferences copy=value.copy();copy.validate();
         synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Stop Auto Gym before changing its settings.");preferences=copy;}
         Control.saveSettings();
     }
-    public static void read(Properties p){synchronized(LOCK){preferences=new AutoGymPreferences();preferences.read(p);running=stopping=false;session=null;token++;route=travelSerial=0;message="Not running";}}
+    public static void read(Properties p){goal.clear();synchronized(LOCK){preferences=new AutoGymPreferences();preferences.read(p);running=stopping=false;session=null;token++;route=travelSerial=0;message="Not running";}}
     public static void write(Properties p){synchronized(LOCK){preferences.write(p);}}
     public static boolean running(){synchronized(LOCK){return running||stopping;}}
     /** Placing defenders for the session; Gym automation's own switches still apply otherwise. */
@@ -86,6 +122,7 @@ public final class AutoGym {
     public static void publish(String detail){
         try{
             JSONObject event=new JSONObject(detail);
+            if ("today-goal".equals(event.optString("phase"))) { observeToday(event); return; }
             long received=event.getLong("token");
             synchronized(LOCK){
                 if(received!=token||(!running&&!stopping))return;

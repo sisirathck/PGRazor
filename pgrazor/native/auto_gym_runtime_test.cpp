@@ -106,5 +106,16 @@ int main(){
  assert(!session.active);
 
  session.command.deploy=false;assert(!deploy_possible());
- std::puts("PASS Auto Gym: P1/P2 outcomes, max-20, empty-bag, lockout skip, no-match isolation, post-battle deployment, and return to start");
+
+ // Live Today projection advances with elapsed seconds between refreshes (49 -> 50 stops Auto Gym).
+ session=Session{};session.active=true;session.today_ready=true;session.today_degraded=false;
+ session.today_earned=49;session.today_expected=0;
+ session.today_ages_sec={599};session.today_at_ms=10000;
+ assert(!session_coin_cap_reached(10000));
+ assert(session_coin_cap_reached(11000));
+ assert(expected_coins_at({599,599},0)==0);
+ assert(expected_coins_at({599,599},1000)==2);
+ assert(expected_coins_at({30000,600},0)==50);
+
+ std::puts("PASS Auto Gym: P1/P2 outcomes, max-20, empty-bag, lockout skip, no-match isolation, post-battle deployment, coin cap tick, and return to start");
 }

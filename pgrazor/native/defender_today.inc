@@ -60,6 +60,9 @@ struct TodayData {
  int coins=-1;
  bool gyms=false;
  std::vector<int64_t> minutes_defended;
+ std::string timers;
+ std::map<uint64_t,int64_t> ages;
+ std::vector<uint64_t> order;
  int active_count=0;
  void section(void *s){
   require(today_class(s)=="TodayViewSectionProto","Today section");
@@ -86,9 +89,19 @@ struct TodayData {
    require(today_class(pk)=="GymPokemonProto","Today defender");
    int64_t stamp=today_number<int64_t>(pk,"DeployedTimestampMs","Int64");
    if(stamp>0&&stamp<=now){
-    minutes_defended.push_back((now-stamp)/60000);
-   }else{
-    minutes_defended.push_back(0);
+    const int64_t age=(now-stamp)/1000;
+    minutes_defended.push_back(age/60);
+    uint64_t id=0;
+    try{
+     try{id=today_number<uint64_t>(pk,"PokemonId","UInt64");}
+     catch(const Failure&){id=uint64_t(today_number<int64_t>(pk,"PokemonId","Int64"));}
+     if(id)ages[id]=age;
+    }catch(const Failure&){}
+    order.push_back(id);
+    char buf[40];
+    std::snprintf(buf,sizeof(buf),"%lld:%02d:%02d",(long long)(age/3600),int(age/60%60),int(age%60));
+    if(!timers.empty())timers+=",";
+    timers+=buf;
    }
    ++active_count;
   });
@@ -133,6 +146,9 @@ inline int poll_today(int64_t now,TodayData &data){
    if(!data.gyms&&part.gyms){
     data.gyms=true;
     data.minutes_defended=part.minutes_defended;
+    data.timers=part.timers;
+    data.ages=part.ages;
+    data.order=part.order;
     data.active_count=part.active_count;
    }
   });

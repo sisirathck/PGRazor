@@ -151,7 +151,7 @@ Root service(const char *ns,const char *name){
 
 // --- Transport ------------------------------------------------------------------------------
 const PgrRuntimeTransportApi *transport(){return static_cast<const PgrRuntimeTransportApi*>(pgrazor_runtime_transport_api(1));}
-struct Permission {bool coherent=false,empty=false,valid=false,foreground=false,map_ready=false,coords=false;double lat=0,lon=0;Command command;};
+struct Permission {bool coherent=false,empty=false,valid=false,foreground=false,map_ready=false,coords=false,today=false;double lat=0,lon=0;Command command;};
 Permission read_permission(){
  Permission p;auto tr=transport();
  if(!tr||!tr->sample||!tr->get_string||!tr->get_bool||!tr->get_double)return p;
@@ -163,6 +163,7 @@ Permission read_permission(){
  p.coherent=true;p.foreground=fg==1;p.map_ready=map==1;
  p.coords=hl==1&&ho==1&&valid_coordinates(lat,lon);p.lat=lat;p.lon=lon;
  if(!n){p.empty=true;return p;}
+ if(n==9&&!std::memcmp(raw,"GYM-TODAY",9)){p.today=true;return p;}
  p.valid=parse_command(raw,n,p.command);
  return p;
 }
@@ -203,6 +204,8 @@ struct Session {
  bool starter_checked=false;
  bool today_ready=false,today_degraded=false;
  int today_earned=0,today_expected=0,today_active_count=0;
+ std::vector<int64_t> today_ages_sec;
+ int64_t today_at_ms=0;
  int64_t session_started_ms=0,no_target_since=0;
  int64_t stage_ms=0,last_step=0,last_scan=0,last_check=0,last_heartbeat=0,last_tap=0,travel_deadline=0,gone_ms=0;
  uint64_t travel_seq=0;
@@ -271,8 +274,14 @@ int active_defender_count(){
 int p1_defender_cap(){
  return session.today_degraded?std::min(kMaxActiveDefenders,session.command.target_defenders):kMaxActiveDefenders;
 }
-bool session_coin_cap_reached(){
- return session.today_ready&&!session.today_degraded&&coin_cap_reached(session.today_earned,session.today_expected);
+int current_today_expected(int64_t now){
+ if(!session.today_ages_sec.empty()&&session.today_at_ms>0&&now>=session.today_at_ms){
+  return expected_coins_at(session.today_ages_sec,now-session.today_at_ms);
+ }
+ return session.today_expected;
+}
+bool session_coin_cap_reached(int64_t now){
+ return session.today_ready&&!session.today_degraded&&coin_cap_reached(session.today_earned,current_today_expected(now));
 }
 void skip(const std::string &fort,int64_t until){
  if(fort.empty())return;
@@ -311,7 +320,7 @@ void complete_session(const std::string &message,int64_t now){
  finish("done",message);
 }
 void next(int64_t now,const std::string &why){
- if(session_coin_cap_reached()){complete_session("Daily 50-coin cap reached",now);return;}
+ if(session_coin_cap_reached(now)){complete_session("Daily 50-coin cap reached",now);return;}
  if(active_defender_count()>=kMaxActiveDefenders){complete_session("Max 20 defenders active",now);return;}
  if(session.today_degraded&&active_defender_count()>=session.command.target_defenders){
   complete_session("Reached "+std::to_string(session.command.target_defenders)+" defenders (coin telemetry unavailable)",now);return;
@@ -462,7 +471,23 @@ void note_modal(){
 }
 
 #include "defender_today.inc"
-void reset_today(){today=TodayRefresh{};}
+struct TodayCache {bool valid=false;int earned=0,expected=0,active_count=0;std::vector<int64_t> ages_sec;int64_t at=0;std::string player;};
+TodayCache last_today;
+int64_t today_next_read=0,today_next_bag=0;
+void reset_today(){today=TodayRefresh{};last_today=TodayCache{};today_next_read=0;today_next_bag=0;}
+std::vector<int64_t> ages_from_today(const TodayData &data){
+ std::vector<int64_t> ages;
+ if(!data.order.empty()&&!data.ages.empty()){
+  for(uint64_t id:data.order){
+   auto it=data.ages.find(id);
+   if(it!=data.ages.end()&&it->second>=0)ages.push_back(it->second);
+  }
+ }
+ if(ages.empty()&&!data.minutes_defended.empty()){
+  for(int64_t m:data.minutes_defended)if(m>=0)ages.push_back(m*60);
+ }
+ return ages;
+}
 
 // Starter gate: trainer level >= 5 and team != Unset.
 const char *check_starter_gate(){
@@ -485,6 +510,20 @@ const char *check_starter_gate(){
 // Refresh TodayView coins & defender timers once per session (retry once before degrading safely).
 bool ensure_today(int64_t now){
  if(session.today_ready)return true;
+ if(last_today.valid&&now>=last_today.at&&now-last_today.at<600000){
+  try{
+   if(today_player()==last_today.player){
+    session.today_earned=last_today.earned;
+    session.today_expected=last_today.expected;
+    session.today_active_count=last_today.active_count;
+    session.today_ages_sec=last_today.ages_sec;
+    session.today_at_ms=last_today.at;
+    session.today_ready=true;
+    session.today_degraded=false;
+    return true;
+   }
+  }catch(const Failure&){}
+ }
  try{
   TodayData data;
   const int rc=poll_today(now,data);
@@ -493,8 +532,11 @@ bool ensure_today(int64_t now){
    session.today_earned=data.coins;
    session.today_expected=expected_coins_from_minutes(data.minutes_defended);
    session.today_active_count=data.active_count;
+   session.today_ages_sec=ages_from_today(data);
+   session.today_at_ms=now;
    session.today_ready=true;
    session.today_degraded=false;
+   last_today={true,session.today_earned,session.today_expected,data.active_count,session.today_ages_sec,now,today.player};
    diag("today","earned="+std::to_string(session.today_earned)+" expected="+std::to_string(session.today_expected)+
         " defenders="+std::to_string(data.active_count));
    return true;
@@ -671,25 +713,107 @@ bool check_remote_heal(int64_t now){
 }
 
 // The player's defenders, from the Pokémon bag: one CopyTo of get_AllPokemon (the path Smart healing
-// uses; the bag's enumerator failed on a live game), every kDefenderRescanMs. Always returns false.
+// uses; the bag's enumerator failed on a live game). Optional roster/names feed AOD DefenderGoal.
+std::set<std::string> read_defending(int &scanned,std::string *roster=nullptr,const TodayData *data=nullptr,std::string *names=nullptr){
+ Root bag=service("Niantic.Holoholo","IPokemonBag");require(bool(bag),"Pokémon bag");
+ Root all(call(bag.get(),"get_AllPokemon"));require(bool(all),"Pokémon list");
+ static void *pokemon_k=nullptr,*fort_f=nullptr;
+ if(!fort_f){pokemon_k=cls("Holoholo.Rpc","PokemonProto");fort_f=field_info(pokemon_k,"deployedFortId_");}
+ void *k=klass(all.get());
+ const int n=unbox<int32_t>(invoke(method(k,"get_Count",0),all.get()));require(n>=0&&n<=30000,"Pokémon count");
+ Root array(fn<void*(*)(void*,uintptr_t)>(exp("array_new"))(pokemon_k,uintptr_t(n)));require(bool(array),"Pokémon copy");
+ int zero=0;void *args[]={array.get(),&zero};invoke(method(k,"CopyTo",2),all.get(),args);
+ std::set<std::string> forts;
+ for(int i=0;i<n;++i){
+  void *pk=*reinterpret_cast<void**>(static_cast<char*>(array.get())+0x20+size_t(i)*8);
+  if(!pk||klass(pk)!=pokemon_k)continue;
+  const std::string id=text(read<void*>(pk,fort_f));if(id.empty()||!forts.insert(id).second||!roster)continue;
+  try{
+   uint64_t key=today_number<uint64_t>(pk,"id_","UInt64");
+   int species=today_number<int32_t>(pk,"pokemonId_","Int32");
+   int64_t age=-1;
+   if(data&&data->ages.count(key))age=data->ages.at(key);
+   else{
+    try{int64_t duration=today_number<int64_t>(pk,"deployedDurationMs_","Int64");
+    if(duration>0)age=duration/1000;}catch(const Failure&){}
+   }
+   if(!roster->empty())*roster+=",";
+   *roster+=std::to_string(key)+":"+std::to_string(species)+":"+std::to_string(age);
+  }catch(const Failure&){ /* Keep the count even when details are unavailable. */ }
+ }
+ if(forts.empty()&&data&&names&&!data->order.empty()){
+  std::map<uint64_t,int> species;
+  try{
+   for(int i=0;i<n&&species.size()<data->ages.size();++i){
+    void *pk=*reinterpret_cast<void**>(static_cast<char*>(array.get())+0x20+size_t(i)*8);
+    if(!pk||klass(pk)!=pokemon_k)continue;
+    auto key=today_number<uint64_t>(pk,"id_","UInt64");
+    if(data->ages.count(key))species[key]=today_number<int32_t>(pk,"pokemonId_","Int32");
+   }
+  }catch(const Failure&){}
+  for(auto id:data->order){
+   if(!names->empty())*names+=",";
+   *names+=std::to_string(species[id]);
+  }
+ }
+ scanned=n;return forts;
+}
+void observe_today(int64_t now){
+ if(now<today_next_read)return;
+ today_next_read=now+500;
+ if(!md)return;
+ if(now<today_next_bag&&!today.request&&now<today.next)return;
+ today_next_read=now+1600;
+ if(!ready){auto api=static_cast<const PgrBootApi*>(pgrazor_runtime_bootstrap_api(1));boot.version=1;boot.size=sizeof(boot);require(api&&api->snapshot(&boot)==0,"Runtime unavailable");ready=true;}
+ TodayData data;bool direct=false;
+ static std::string last_today_err,last_bag_err;
+ try{
+  const int rc=poll_today(now,data);
+  direct=(rc==1&&data.coins>=0);
+  if(direct){
+   const int exp_coins=expected_coins_from_minutes(data.minutes_defended);
+   const std::vector<int64_t> ages=ages_from_today(data);
+   last_today={true,data.coins,exp_coins,data.active_count,ages,now,today.player};
+   if(session.active){
+    session.today_earned=data.coins;
+    session.today_expected=exp_coins;
+    session.today_active_count=data.active_count;
+    session.today_ages_sec=ages;
+    session.today_at_ms=now;
+    session.today_ready=true;
+    session.today_degraded=false;
+   }
+  }
+  last_today_err.clear();
+ }catch(const Failure &f){
+  today.request=Root();
+  if(last_today_err!=f.where){last_today_err=f.where;diag("today",std::string("refresh failed: ")+f.where);}
+ }
+ if(!today.request)today.service=Root();
+ const auto &timers=data.timers;
+ const int amount=direct?data.coins:-1;
+ if(amount<0&&!data.gyms&&now<today_next_bag)return;
+ int scanned=0;
+ std::string roster,names;
+ std::set<std::string> forts;
+ try{forts=read_defending(scanned,&roster,data.gyms?&data:nullptr,&names);last_bag_err.clear();}
+ catch(const Failure &f){scanned=0;roster.clear();names.clear();if(last_bag_err!=f.where){last_bag_err=f.where;diag("today",std::string("roster read failed: ")+f.where);}}
+ if(forts.empty()&&data.gyms&&!data.order.empty())today.next=now+90000;
+ else if(data.gyms&&forts.size()>data.order.size())today.next=std::min(today.next,now+60000);
+ today_next_bag=now+(scanned?30000:5000);
+ if(!scanned&&amount<0&&!data.gyms)return;
+ if(scanned&&session.active){
+  defenders.forts=forts;defenders.done_ms=now;defenders.scanned=scanned;defenders.failures=0;
+ }
+ std::string ids;
+ for(auto &id:forts){if(!ids.empty())ids+=",";ids+=id;}
+ emit("{\"phase\":\"today-goal\",\"bagRead\":"+std::to_string(scanned>0)+",\"gymsRead\":"+std::to_string(data.gyms)+",\"direct\":"+std::to_string(direct?1:0)+",\"todaySpecies\":"+quote(names)+",\"todayTimers\":"+quote(timers)+",\"roster\":"+quote(roster)+",\"ids\":"+quote(ids)+",\"coins\":"+std::to_string(amount)+",\"timers\":"+quote(timers)+"}");
+}
 bool step_defenders(int64_t now){
  if(defenders.failures>=2)return false;
  if(defenders.done_ms&&now-defenders.done_ms<kDefenderRescanMs)return false;
  try{
-  Root bag=service("Niantic.Holoholo","IPokemonBag");if(!bag)return false;
-  Root all(call(bag.get(),"get_AllPokemon"));require(bool(all),"Pokémon list");
-  static void *pokemon_k=nullptr,*fort_f=nullptr;
-  if(!fort_f){pokemon_k=cls("Holoholo.Rpc","PokemonProto");fort_f=field_info(pokemon_k,"deployedFortId_");}
-  void *k=klass(all.get());
-  const int n=unbox<int32_t>(invoke(method(k,"get_Count",0),all.get()));require(n>=0&&n<=30000,"Pokémon count");
-  Root array(fn<void*(*)(void*,uintptr_t)>(exp("array_new"))(pokemon_k,uintptr_t(n)));require(bool(array),"Pokémon copy");
-  int zero=0;void *args[]={array.get(),&zero};invoke(method(k,"CopyTo",2),all.get(),args);
-  std::set<std::string> forts;
-  for(int i=0;i<n;++i){
-   void *pk=*reinterpret_cast<void**>(static_cast<char*>(array.get())+0x20+size_t(i)*8);
-   if(!pk||klass(pk)!=pokemon_k)continue;
-   const std::string id=text(read<void*>(pk,fort_f));if(!id.empty())forts.insert(id);
-  }
+  int n=0;auto forts=read_defending(n);
   defenders.forts.swap(forts);defenders.done_ms=now;defenders.failures=0;defenders.scanned=n;
   diag("defenders",gyms_text(int(defenders.forts.size()))+" already defended, "+std::to_string(n)+" Pokémon checked");
   return false;
@@ -718,7 +842,8 @@ void after_clear(int64_t now,bool ours){
  session.won=ours;pgr_gym_battle_won(ours?session.target.fort_id.c_str():"");
  if(deploy_possible()){
   session.deploy_from=now;session.deploy_started=0;enter(Stage::Deploy,now);
-  status("deploying",ours?"P2: Gym defeated; placing a defender":"P1: Placing a defender");return;
+  status("deploying",ours?"P2: Gym defeated · placing defender"
+   :"P1: "+std::to_string(session.free_found_total)+" free found · placing defender");return;
  }
  if(!ours)skip(session.target.fort_id,now+kFailSkipMs);
  next(now,ours?"Gym defeated ("+std::to_string(session.tally.defeated)+")":"Gym already cleared; moving on");
@@ -784,7 +909,7 @@ std::string sweep_progress_text(){
 }
 void step_sweep(const Permission &p,int64_t now){
  if(session.stop_requested){finish("stopped","Stopped after "+gyms_text(session.tally.defeated));return;}
- if(session_coin_cap_reached()){complete_session("Daily 50-coin cap reached",now);return;}
+ if(session_coin_cap_reached(now)){complete_session("Daily 50-coin cap reached",now);return;}
  if(active_defender_count()>=kMaxActiveDefenders){complete_session("Max 20 defenders active",now);return;}
  if(session.sweep_index>=session.sweep_waypoints.size()||remaining_budget_ms(now)<=kSweepDeployReserveMs){
   finish_sweep(now);return;
@@ -821,8 +946,7 @@ void step_sweep(const Permission &p,int64_t now){
        " placed="+std::to_string(session.tally.deployed));
   session.last_scan=0;
   enter(Stage::Scan,now);
-  status("scanning","P1: Found free gym at "+std::to_string(session.sweep_index)+"/"+
-         std::to_string(session.sweep_waypoints.size())+" · placing now");
+  status("scanning","P1: "+std::to_string(session.free_found_total)+" free found · going to free gym");
   return;
  }
  if(session.sweep_index>=session.sweep_waypoints.size()||remaining_budget_ms(now)<=kSweepDeployReserveMs){
@@ -844,7 +968,7 @@ void step_scan(const Permission &p,int64_t now){
   if(session.message!="Checking daily coins & defenders")status("scanning","Checking daily coins & defenders");
   return;
  }
- if(session_coin_cap_reached()){complete_session("Daily 50-coin cap reached",now);return;}
+ if(session_coin_cap_reached(now)){complete_session("Daily 50-coin cap reached",now);return;}
  const bool checking=session.command.deploy&&step_defenders(now);
  if(checking&&!defenders_known()){
   if(session.message!="Checking your defenders")status("scanning","Checking your defenders");
@@ -972,12 +1096,16 @@ void step_scan(const Permission &p,int64_t now){
  const double d=distance_m(p.lat,p.lon,session.target.lat,session.target.lon);
  const double cd_d=distance_m(ref_lat,ref_lon,session.target.lat,session.target.lon);
  if(d<=kArriveM){
-  status("waiting",session.priority==1?"P1: Free Slots · at gym":"P2: Battling · at gym");
+  const std::string at_msg=session.priority==1
+   ?"P1: "+std::to_string(session.free_found_total)+" free found · at "+(session.target.neutral?"neutral gym":"free gym")
+   :"P2: "+std::to_string(session.discovered_enemy.size())+" enemy found · at enemy gym";
+  status("waiting",at_msg);
   session.travel_deadline=now+kLongTravelSlackMs;enter(Stage::Travel,now);return;
  }
  ++session.travel_seq;
- const std::string travel_msg=(session.priority==1?"P1: Free Slots ("+std::to_string(session.free_found_total)+" found) · ":"P2: Battling · ")+
-  std::string(session.command.walk?"Walking (":"Teleporting (")+std::to_string(int(cd_d))+" m)";
+ const std::string travel_msg=session.priority==1
+  ?"P1: "+std::to_string(session.free_found_total)+" free found · going to "+(session.target.neutral?"neutral gym":"free gym")+" ("+std::to_string(int(cd_d))+" m)"
+  :"P2: "+std::to_string(session.discovered_enemy.size())+" enemy found · going to enemy gym ("+std::to_string(int(cd_d))+" m)";
  status("travel",travel_msg,travel_extra(session.target.lat,session.target.lon));
  session.travel_deadline=now+(session.command.walk?int64_t(d/0.8*1000):0)+kLongTravelSlackMs;
  enter(Stage::Travel,now);
@@ -1025,9 +1153,9 @@ void step_travel(const Permission &p,int64_t now){
   if(now-session.last_heartbeat>=kHeartbeatMs||session.message!=wait_msg)status("waiting",wait_msg);
   return;
  }
- if(session_coin_cap_reached()){complete_session("Daily 50-coin cap reached",now);return;}
+ if(session_coin_cap_reached(now)){complete_session("Daily 50-coin cap reached",now);return;}
  if(!p.map_ready)return;
- if(session.kind==Kind::Deploy){session.deploy_from=now;session.deploy_started=0;enter(Stage::Deploy,now);status("deploying","P1: Placing a defender");return;}
+ if(session.kind==Kind::Deploy){session.deploy_from=now;session.deploy_started=0;enter(Stage::Deploy,now);status("deploying","P1: "+std::to_string(session.free_found_total)+" free found · placing defender");return;}
  enter(Stage::Heal,now);
 }
 void step_heal(int64_t now){
@@ -1283,9 +1411,10 @@ void step_deploy(const Permission &p,int64_t now){
    session.discovered_free.erase(id);
    session.action_lat=session.target.lat;
    session.action_lon=session.target.lon;
+   today_next_bag=0;today_next_read=0;
    session.won=false;pgr_gym_battle_won("");
    if(active_defender_count()>=kMaxActiveDefenders){complete_session("Max 20 defenders active",now);return;}
-   if(session_coin_cap_reached()){complete_session("Daily 50-coin cap reached",now);return;}
+   if(session_coin_cap_reached(now)){complete_session("Daily 50-coin cap reached",now);return;}
    next(now,std::string(session.priority==1?"P1: Free Slots":"P2: Battling")+" · defender placed ("+std::to_string(session.tally.deployed)+
         (session.free_found_total>0?"/"+std::to_string(session.free_found_total)+" found":"")+")");
    return;
@@ -1348,6 +1477,9 @@ bool pgr_auto_gym_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata){
  const Permission p=read_permission();
  if(!p.coherent)return session.active;
  const int64_t now=clock_ms();
+ if(p.foreground&&p.coords&&(p.today||p.valid)){
+  try{observe_today(now);}catch(const Failure&){today=TodayRefresh{};}
+ }else if(today.request){today=TodayRefresh{};}
  if(!session.active){
   if(!p.valid||!p.command.running||p.command.token<=finished_token)return false;
   if(!p.foreground||!p.coords)return false;

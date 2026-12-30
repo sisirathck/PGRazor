@@ -30,8 +30,10 @@ final class AmAmoledStatsView extends FrameLayout {
     private final AmAmoledSession session;
     private final Runnable exit;
     private final NumberFormat numbers = NumberFormat.getIntegerInstance();
-    private final TextView account, xp, dust, caught, elapsed, stops, km, walkStatus;
-    private final LinearLayout rotationBox, tableBox, tableRows;
+    private final TextView account, xp, dust, caught, elapsed, stops, km, walkStatus, defending, defenderCoins;
+    private final LinearLayout rotationBox, defenderRows, tableBox, tableRows;
+    private org.json.JSONObject speciesNames;
+    private boolean speciesLoaded;
     private final TextView rotCycle, rotTimer, rotPrev, rotNext;
     private final TextView gameTime, level;
     private final LocalTimeClock gameClock = new LocalTimeClock();
@@ -118,8 +120,16 @@ final class AmAmoledStatsView extends FrameLayout {
         elapsed = addMetric(content, "Elapsed time");
         stops = addMetric(content, "PokéStops spun");
         km = addMetric(content, "Distance walked");
+        defending = addMetric(content, "Defending");
+        defenderCoins = addMetric(content, "Coins today");
+        defenderRows = new LinearLayout(context);
+        defenderRows.setOrientation(LinearLayout.VERTICAL);
+        defenderRows.setPadding(0, 0, 0, dp(4));
+        defenderRows.setVisibility(View.GONE);
+        content.addView(defenderRows, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
         walkStatus = addMetric(content, "Activity status");
         walkStatus.setTextSize(12);
+        walkStatus.setMaxLines(2);
 
         // ── Feature 5: Per-profile cumulative totals across switches ──
         tableBox = new LinearLayout(context);
@@ -284,6 +294,7 @@ final class AmAmoledStatsView extends FrameLayout {
         long elapsedMs = session.elapsedMs(nowMs);
         session.recordElapsedTick(nowMs);
         if (isShown() && getWindowVisibility() == VISIBLE && !Control.pocketBlackout()) {
+            AutoGym.requestToday();
             setText(account, accountName());
             int value = AccountProfiles.verifiedTrainerLevel();
             setText(level, "Trainer level " + (value > 0 ? numbers.format(value) : UNKNOWN));
@@ -316,12 +327,21 @@ final class AmAmoledStatsView extends FrameLayout {
             } else {
                 rotationBox.setVisibility(View.GONE);
             }
-            // Feature 4: PokéStops / catch-only status
-            String walk = AutomationManager.active() ? AutoWalkDynamic.managedStatus() : "";
-            boolean catchOnly = AutomationManager.active() && AutomationManager.prioritizeCatchHoldingSpin();
-            String statusText = AutomationManager.paused() ? "Paused" : !walk.isEmpty() ? walk
-                : (catchOnly ? "Catch-only (bag full)" : (AutomationManager.active() ? "Catching active" : "Idle"));
+            // Feature 4: activity status (AM plan / Auto Gym / Auto-walk / catch-only)
+            String statusText;
+            if (AutomationManager.paused()) {
+                statusText = "Paused";
+            } else if (AutomationManager.active()) {
+                String plan = AutomationManager.currentActivityStatus();
+                boolean catchOnly = AutomationManager.prioritizeCatchHoldingSpin();
+                statusText = !plan.isEmpty() ? plan : (catchOnly ? "Catch-only (bag full)" : "Catching active");
+            } else if (AutoGym.running()) {
+                statusText = "Auto Gym — " + AutoGym.status();
+            } else {
+                statusText = "Idle";
+            }
             setText(walkStatus, statusText);
+            refreshDefenders();
 
             // Feature 5: refresh per-profile totals table every 3 seconds
             int tableTick = (int) (seconds / 3L);
@@ -331,6 +351,64 @@ final class AmAmoledStatsView extends FrameLayout {
             }
         }
         postDelayed(tick, 1000L - elapsedMs % 1000L);
+    }
+
+    private void refreshDefenders() {
+        DefenderGoal.Display d = AutoGym.defenderDisplay();
+        int target = AutoGym.targetDefenders();
+        setText(defending, d.count < 0 ? UNKNOWN
+            : (d.count == 0 ? "0" + (target > 0 ? " / " + target : "")
+            : d.count + (target > 0 ? " / " + target : "")));
+        String coinText;
+        if (d.earned < 0) {
+            coinText = UNKNOWN;
+        } else if (d.earned >= DefenderGoal.CAP) {
+            coinText = "50/50 (cap)";
+        } else if (d.total < 0) {
+            coinText = d.earned + "/50";
+        } else {
+            int expected = Math.max(0, d.total - d.earned);
+            coinText = d.earned + " · ~" + expected + " exp · " + d.total + "/50";
+        }
+        setText(defenderCoins, coinText);
+        defenderRows.setVisibility(d.count > 0 ? View.VISIBLE : View.GONE);
+        if (d.count <= 0) return;
+        if (!speciesLoaded) {
+            speciesLoaded = true;
+            try { speciesNames = PokemonSpeciesDialog.readNames(getContext()); }
+            catch (Throwable ignored) { speciesNames = null; }
+        }
+        while (defenderRows.getChildCount() > d.count) defenderRows.removeViewAt(d.count);
+        for (int i = 0; i < d.count; i++) {
+            if (i == defenderRows.getChildCount()) {
+                LinearLayout row = new LinearLayout(getContext());
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(8), dp(1), 0, dp(1));
+                TextView nameView = new TextView(getContext());
+                nameView.setTextColor(MUTED);
+                nameView.setTextSize(11.5f);
+                nameView.setSingleLine(true);
+                nameView.setEllipsize(TextUtils.TruncateAt.END);
+                row.addView(nameView, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+                TextView timeView = new TextView(getContext());
+                timeView.setTextColor(INK);
+                timeView.setTextSize(11.5f);
+                timeView.setTypeface(Theme.mono());
+                timeView.setGravity(Gravity.END);
+                row.addView(timeView);
+                defenderRows.addView(row, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+            }
+            LinearLayout row = (LinearLayout) defenderRows.getChildAt(i);
+            int dex = i < d.species.length ? d.species[i] : 0;
+            String name = dex <= 0 ? "Defender " + (i + 1)
+                : speciesNames == null ? "#" + dex : speciesNames.optString(Integer.toString(dex), "#" + dex);
+            setText((TextView) row.getChildAt(0), name);
+            String timing = i < d.durations.length ? d.durations[i] : UNKNOWN;
+            if (i < d.coins.length && d.coins[i] >= 0) {
+                timing += " · ~" + d.coins[i] + (d.coins[i] == 1 ? " coin" : " coins");
+            }
+            setText((TextView) row.getChildAt(1), timing);
+        }
     }
 
     private void refreshTable() {
