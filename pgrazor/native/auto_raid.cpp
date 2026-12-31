@@ -403,6 +403,7 @@ void maybe_emit_heartbeat(int64_t now_ms) {
 struct RaidBerrySnapshot {
     int active = 0, razz = 0, golden = 0;
     bool can_feed = false;
+    int pinap = 0, silver_pinap = 0;
 };
 enum RaidBerryResult { BerryAccepted = 0, BerryNoStock = 1, BerryRefused = 2 };
 struct RuntimeAdapter {
@@ -1236,7 +1237,8 @@ void step_encounter(uint64_t tid, int64_t now_ms) {
             return;
         }
         if (result == BerryNoStock) {
-            session.berry_unavailable |= session.berry_item == 706 ? 2u : 1u;
+            const unsigned bit = session.berry_item == 708 ? 8u : session.berry_item == 705 ? 4u : session.berry_item == 706 ? 2u : 1u;
+            session.berry_unavailable |= bit;
             emit_status(session.command.token, "catching", "Selected berry unavailable; checking fallback", tracker.completed_raids);
         } else {
             session.berry_prepared = true;
@@ -1337,11 +1339,14 @@ void step_encounter(uint64_t tid, int64_t now_ms) {
         session.berry_wait_started_ms = 0;
         const int item = stock.active ? 0 : pgr_auto_raid::select_raid_berry(session.command.berry_mode,
             (session.berry_unavailable & 1u) ? 0 : stock.razz,
-            (session.berry_unavailable & 2u) ? 0 : stock.golden);
+            (session.berry_unavailable & 2u) ? 0 : stock.golden,
+            (session.berry_unavailable & 4u) ? 0 : stock.pinap,
+            (session.berry_unavailable & 8u) ? 0 : stock.silver_pinap);
         emit_raw_event("{\"token\":"+json_quote(std::to_string(session.command.token))+
             ",\"phase\":\"berry-choice\",\"preferred\":"+std::to_string(session.command.berry_mode)+
             ",\"selected\":"+std::to_string(item)+",\"active\":"+std::to_string(stock.active)+
             ",\"razzStock\":"+std::to_string(stock.razz)+",\"goldenStock\":"+std::to_string(stock.golden)+
+            ",\"pinapStock\":"+std::to_string(stock.pinap)+",\"silverPinapStock\":"+std::to_string(stock.silver_pinap)+
             ",\"unavailableMask\":"+std::to_string(session.berry_unavailable)+"}");
         if (item) {
             session.berry_item = item;
@@ -1349,8 +1354,11 @@ void step_encounter(uint64_t tid, int64_t now_ms) {
             session.uncertain_action = true;
             session.berry_promise = adapter().submit_raid_berry(session.coord_encounter.get(), session.raid_map_pokemon.get(), item);
             require(bool(session.berry_promise), "Berry request returned no promise; check the encounter (not retried)");
-            emit_status(session.command.token, "catching", item == 706 ? "Applying Golden Razz Berry" :
-                session.command.berry_mode == 706 ? "Golden Razz unavailable; applying Razz Berry" : "Applying Razz Berry", tracker.completed_raids);
+            const char* label = item == 708 ? "Applying Silver Pinap Berry"
+                : item == 705 ? (session.command.berry_mode == 708 ? "Silver Pinap unavailable; applying Pinap Berry" : "Applying Pinap Berry")
+                : item == 706 ? "Applying Golden Razz Berry"
+                : session.command.berry_mode == 706 ? "Golden Razz unavailable; applying Razz Berry" : "Applying Razz Berry";
+            emit_status(session.command.token, "catching", label, tracker.completed_raids);
             return;
         }
         session.berry_prepared = true;

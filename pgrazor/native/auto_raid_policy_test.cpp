@@ -1183,11 +1183,11 @@ int main() {
         Command c;
         std::string legacy=Wire{}.str();
         CHECK(parse_command(legacy.data(),legacy.size(),c) && c.berry_mode==0);
-        for(int mode:{0,701,706}){
+        for(int mode:{0,701,705,706,708}){
             std::string wire="R2"+legacy.substr(2)+"|"+std::to_string(mode);
             CHECK(parse_command(wire.data(),wire.size(),c) && c.berry_mode==mode);
         }
-        for(const char* suffix:{"","|","|-1","|705","|707","|706x","|706|0","|999999999999999999999999"}){
+        for(const char* suffix:{"","|","|-1","|702","|707","|709","|706x","|706|0","|999999999999999999999999"}){
             std::string wire="R2"+legacy.substr(2)+suffix;
             CHECK(!parse_command(wire.data(),wire.size(),c));
         }
@@ -1206,9 +1206,14 @@ int main() {
         CHECK(select_raid_berry(0,5,5)==0);
         CHECK(select_raid_berry(701,1,5)==701);
         CHECK(select_raid_berry(701,0,5)==0);
+        CHECK(select_raid_berry(705,0,0,2,0)==705);
+        CHECK(select_raid_berry(705,5,5,0,2)==0);
         CHECK(select_raid_berry(706,5,1)==706);
         CHECK(select_raid_berry(706,1,0)==701);
         CHECK(select_raid_berry(706,0,0)==0);
+        CHECK(select_raid_berry(708,0,0,2,1)==708);
+        CHECK(select_raid_berry(708,0,0,2,0)==705);
+        CHECK(select_raid_berry(708,5,5,0,0)==0);
     }
     test_parse_valid();
     test_parse_malformed();

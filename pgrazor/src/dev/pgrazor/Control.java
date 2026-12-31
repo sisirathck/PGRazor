@@ -363,6 +363,10 @@ public final class Control {
         boolean stopDailies = AutomationManager.takeOwnedDailies();
         boolean stopGifts = AutomationManager.takeOwnedGifts();
         boolean stopGym = AutomationManager.takeOwnedGym();
+        boolean stopRaid = AutomationManager.takeOwnedRaid();
+        boolean stopRocket = AutomationManager.takeOwnedRocket();
+        boolean stopMax = AutomationManager.takeOwnedMax();
+        boolean stopSniper = AutomationManager.takeOwnedSniper();
         boolean hadWalk = AutomationManager.hasWalkStep();
         AutomationManager.setActive(false);
         AutoWalkDynamic.stopManaged();
@@ -373,6 +377,10 @@ public final class Control {
         if(stopDailies) EzDailies.stop();
         if(stopGifts) GiftBatchSettings.stop();
         if(stopGym) AutoGym.stop();
+        if(stopRaid) AutoRaid.stop();
+        if(stopRocket) AutoRocket.stop();
+        if(stopMax) AutoMax.stop();
+        if(stopSniper) ShundoSniper.stopFromManager();
     }
     static void pauseAutomationManager(){
         if(!AutomationManager.active()||AutomationManager.paused())return;
@@ -508,7 +516,7 @@ public final class Control {
     private static volatile boolean encounterBerryEnabled;
     private static volatile boolean berryReady;
     /** Effective choice the native feeder reads: 0 (no feeding) whenever the overlay master is off. */
-    public static int autoBerry(){return encounterBerryEnabled?autoBerrySelected():0;}
+    public static int autoBerry(){int r=AutoRocket.berryOverride();if(r!=0)return r;int m=AutoMax.berryOverride();if(m!=0)return m;return encounterBerryEnabled?autoBerrySelected():0;}
     /** Raw user selection shown in the overlay; retained while the master is off so it can be re-enabled. */
     public static int autoBerrySelected(){int[] ids=BerryPriority.parse(berryPriority);for(int id:ids)if(berryCount(id)>0)return id;return ids.length==0?0:ids[0];}
     public static String berryPriority(){return berryPriority;}
@@ -531,7 +539,7 @@ public final class Control {
     private static volatile boolean battlesReady;
     private static volatile String battleStatus="Waiting for battle support";
     /** What the game uses: the Dynamax auto attacks are on while Auto Max runs, else the user's choice. */
-    public static int battleOptions(){return battleOptions|(AutoMax.running()?AutoMax.BATTLE_OPTIONS:0)|(AutoGym.running()?AutoGym.BATTLE_OPTIONS:0);}
+    public static int battleOptions(){return battleOptions|(AutoRaid.running()?AutoRaid.BATTLE_OPTIONS:0)|(AutoMax.running()?AutoMax.BATTLE_OPTIONS:0)|(AutoGym.running()?AutoGym.BATTLE_OPTIONS:0);}
     /** The user's own battle choices, for the settings screen. */
     public static int battleOptionsSetting(){return battleOptions;}
     public static String battleStatus(){return battleStatus;}
@@ -1653,6 +1661,19 @@ public final class Control {
     static void autoRaidTravel(long session,long travel,double latitude,double longitude) {
         synchronized(stateLock) { AutoRaid.travel(session,travel,latitude,longitude); }
     }
+    static void autoRaidReturn(long session,double latitude,double longitude,boolean walk) {
+        synchronized(stateLock) { AutoRaid.returnToStart(session,latitude,longitude,walk); }
+    }
+    static void shundoReturn(double latitude,double longitude,boolean walk) {
+        synchronized(stateLock) {
+            if(!automationReady())return;
+            try{
+                if(walk)walkRoute(new double[][]{{latitude,longitude}});
+                else teleport(latitude,longitude);
+                event("shundo-sniper-return","Returning to session start point");
+            }catch(IllegalArgumentException ignored){}
+        }
+    }
     static void autoRocketTravel(long session,long travel,double latitude,double longitude) {
         synchronized(stateLock) { AutoRocket.travel(session,travel,latitude,longitude); }
     }
@@ -2340,7 +2361,7 @@ public final class Control {
             }catch(Exception ignored){}
             return;
         }
-        if("catch-record".equals(kind)){Cooldown.noteCatch(detail);LiveShare.recordCatchJson(detail);return;}  // not logged: one per catch, sent on only when sharing; Cooldown history shows the Pokémon
+        if("catch-record".equals(kind)){Cooldown.noteCatch(detail);LiveShare.recordCatchJson(detail);AutoRocket.observeCatch(detail);ShundoSniper.observeCatch(detail);return;}  // not logged: one per catch, sent on only when sharing; Cooldown history shows the Pokémon
         if("encounter-record".equals(kind)){LiveShare.recordEncounterJson(detail);return;}  // not logged: wild/scanned encounters, sent only when sharing
         if("raid-lobby".equals(kind)){LiveShare.recordRaidLobby(detail);return;}  // not logged: Auto-Raid lobby size, sent only when sharing
         if("nearby".equals(kind)){nearby.accept(detail);return;}  // not logged: a snapshot every 1.5 s while Nearby is open
@@ -2367,6 +2388,7 @@ public final class Control {
         if("auto-raid".equals(kind))AutoRaid.publish(detail);
         if("auto-rocket".equals(kind))AutoRocket.publish(detail);
         if("auto-max".equals(kind))AutoMax.publish(detail);
+        if("auto-max-mp".equals(kind))AutoMax.observeMpTotals(detail);
         if("auto-gym".equals(kind))AutoGym.publish(detail);
         if("trainer-level".equals(kind))try{AccountProfiles.level(Integer.parseInt(detail.trim()));}catch(RuntimeException ignored){}
         if("trainer-team".equals(kind))TrainerTeam.publish(detail);

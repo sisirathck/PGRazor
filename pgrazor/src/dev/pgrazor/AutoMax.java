@@ -23,6 +23,8 @@ public final class AutoMax {
     private static AutoMaxPreferences preferences=new AutoMaxPreferences(), session;
     private static long token=System.currentTimeMillis(), lastEvent, route, travelSerial, motionGeneration;
     private static boolean running,stopping;
+    private static String lastPhase="";
+    private static int mpTotal = -1, mpCapacity = -1, mpToday = -1, mpLimit = -1;
     private static String message="Not running";
     private static int completed;
     public static AutoMaxPreferences preferences(){synchronized(LOCK){return preferences.copy();}}
@@ -36,6 +38,43 @@ public final class AutoMax {
     public static boolean running(){synchronized(LOCK){return running||stopping;}}
     /** VGP+ stays off for a teleporting session; a walking one lets the native controller run it between Power Spots. */
     public static boolean pausesVgp(){synchronized(LOCK){return (running||stopping)&&(session==null||!session.walk);}}
+    static boolean isScanningNoTarget(){synchronized(LOCK){return running&&("scanning".equals(lastPhase)||"waiting".equals(lastPhase));}}
+    static int berryOverride(){
+        int mode;
+        synchronized(LOCK){if((!running&&!stopping)||session==null)return 0;mode=session.berryMode;}
+        if(mode==AutoRocketPreferences.BERRY_SILVER_PINAP){
+            if(Control.berryCount(AutoRocketPreferences.BERRY_SILVER_PINAP)>0)return AutoRocketPreferences.BERRY_SILVER_PINAP;
+            if(Control.berryCount(AutoRocketPreferences.BERRY_PINAP)>0)return AutoRocketPreferences.BERRY_PINAP;
+            return 0;
+        }
+        if(mode==AutoRocketPreferences.BERRY_GOLDEN_RAZZ){
+            if(Control.berryCount(AutoRocketPreferences.BERRY_GOLDEN_RAZZ)>0)return AutoRocketPreferences.BERRY_GOLDEN_RAZZ;
+            if(Control.berryCount(AutoRocketPreferences.BERRY_RAZZ)>0)return AutoRocketPreferences.BERRY_RAZZ;
+            return 0;
+        }
+        return mode>0&&Control.berryCount(mode)>0?mode:0;
+    }
+    static void observeMpTotals(String detail){
+        if(detail==null||!detail.startsWith("{"))return;
+        try{
+            JSONObject obj=new JSONObject(detail);
+            int total=obj.optInt("total",-1),cap=obj.optInt("capacity",-1),today=obj.optInt("today",-1),lim=obj.optInt("limit",-1);
+            synchronized(LOCK){
+                if(total>=0)mpTotal=total;
+                if(cap>=0)mpCapacity=cap;
+                if(today>=0)mpToday=today;
+                if(lim>=0)mpLimit=lim;
+            }
+        }catch(Exception ignored){}
+    }
+    static String mpSummary(){
+        synchronized(LOCK){
+            if(mpTotal<0||mpCapacity<0)return "Max Particles: waiting for map data";
+            String base="Max Particles: "+mpTotal+"/"+mpCapacity;
+            if(mpToday>=0&&mpLimit>=0)base+=" · today "+mpToday+"/"+mpLimit;
+            return base;
+        }
+    }
     public static String status(){synchronized(LOCK){return message+(session==null?"":" · "+completed+"/"+session.maxBattles+" battles");}}
     public static void start(AutoMaxPreferences value){start(value,true);}
     /** save=false: a multi-account run uses its own settings without writing them into this account's. */
@@ -47,13 +86,13 @@ public final class AutoMax {
         if(Control.engine.walking||Control.gameRoutesRunning()||Control.automationPlanning())throw new IllegalStateException("Stop the current walk or Route first.");
         AutoMaxPreferences copy=value.copy();copy.validate();
         if(save)configure(copy);
-        synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Already running.");session=copy.copy();token++;completed=0;travelSerial=route=0;motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=false;message="Looking for Max Battles";}
+        synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Already running.");session=copy.copy();token++;completed=0;travelSerial=route=0;lastPhase="";motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=false;message="Looking for Max Battles";}
         Control.event("auto-max-session","Started; "+AutoMaxPreferences.tierSummary(value.tierMask)+(value.bosses.isEmpty()?"":"; bosses "+value.bosses)
             +"; min trainers "+value.minPlayers+(value.station?"; stationing":"")+(value.collect?"; collecting Max Particles":""));
     }
     public static void stop(){synchronized(LOCK){if(!running&&!stopping)return;running=false;stopping=true;message="Stopping after the current battle";stopMovement();}}
     private static void stopMovement(){if(route!=0){Control.engine.stopRoute(route);route=0;}}
-    public static void reset(){synchronized(LOCK){stopMovement();running=stopping=false;token++;session=null;travelSerial=0;message="Not running";}}
+    public static void reset(){synchronized(LOCK){stopMovement();running=stopping=false;token++;session=null;travelSerial=0;lastPhase="";message="Not running";}}
     /** Called by the main movement loop. Manual movement ends the session's travel. */
     public static void tick(boolean manual){synchronized(LOCK){
         if(!running&&!stopping)return;
@@ -87,7 +126,11 @@ public final class AutoMax {
                     if(serial<=0||!Double.isFinite(lat)||!Double.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)
                         throw new IllegalArgumentException("Invalid travel");
                 }
+                lastPhase=phase;
                 message=event.optString("message",message);
+                if(running&&session!=null&&session.stopWhenOutOfMp&&message!=null&&message.toLowerCase(java.util.Locale.ROOT).contains("not enough max particles")){
+                    running=false;stopping=true;stopMovement();
+                }
                 completed=Math.min(session.maxBattles,Math.max(completed,event.optInt("completed",completed)));
                 if("done".equals(phase)||"stopped".equals(phase)||"error".equals(phase)){stopMovement();running=stopping=false;return;}
                 // Never keep walking once a Power Spot is opened, whatever the travel state.

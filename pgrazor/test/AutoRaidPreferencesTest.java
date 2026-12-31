@@ -32,6 +32,10 @@ public final class AutoRaidPreferencesTest {
         p.goldenRazzBerry = true; eq(AutoRaidPreferences.BERRY_GOLDEN_RAZZ, p.berryMode()); eq(706, p.berryMode());
         p.razzBerry = false; eq(AutoRaidPreferences.BERRY_GOLDEN_RAZZ, p.berryMode()); // Golden alone keeps its fallback
         p.goldenRazzBerry = false; eq(AutoRaidPreferences.BERRY_NONE, p.berryMode());
+        p.pinapBerry = true; eq(AutoRaidPreferences.BERRY_PINAP, p.berryMode()); eq(705, p.berryMode());
+        p.silverPinapBerry = true; eq(AutoRaidPreferences.BERRY_SILVER_PINAP, p.berryMode()); eq(708, p.berryMode());
+        p.pinapBerry = false; eq(AutoRaidPreferences.BERRY_SILVER_PINAP, p.berryMode()); // Silver keeps Pinap fallback
+        p.silverPinapBerry = false; eq(AutoRaidPreferences.BERRY_NONE, p.berryMode());
 
         // Tier summary: no bits is "any"; bits render in display order.
         eq("Any tier", AutoRaidPreferences.tierSummary(AutoRaidPreferences.TIER_ANY));
@@ -135,10 +139,12 @@ public final class AutoRaidPreferencesTest {
         configured.maxRaids = 20; configured.stopOnShiny = true; configured.minPlayers = 4;
         configured.waitSeconds = 90; configured.walk = true; configured.freePass = false; configured.premiumPass = true;
         configured.razzBerry = true; configured.goldenRazzBerry = true; configured.maxDistanceKm = 5;
+        configured.pinapBerry = true; configured.silverPinapBerry = true;
+        configured.returnToStart = true; configured.idleSkipSeconds = 90;
         configured.validate();
         Properties saved = new Properties();
         configured.write(saved);
-        eq(13, saved.size());
+        eq(17, saved.size());
         AutoRaidPreferences restored = new AutoRaidPreferences();
         restored.read(saved);
         eq(configured.tierMask, restored.tierMask); eq(configured.bosses, restored.bosses);
@@ -147,7 +153,9 @@ public final class AutoRaidPreferencesTest {
         eq(configured.walk, restored.walk); eq(configured.freePass, restored.freePass);
         eq(configured.premiumPass, restored.premiumPass); eq(5, restored.maxDistanceKm);
         eq(configured.razzBerry, restored.razzBerry); eq(configured.goldenRazzBerry, restored.goldenRazzBerry);
-        eq(AutoRaidPreferences.BERRY_GOLDEN_RAZZ, restored.berryMode());
+        eq(configured.pinapBerry, restored.pinapBerry); eq(configured.silverPinapBerry, restored.silverPinapBerry);
+        eq(configured.returnToStart, restored.returnToStart); eq(configured.idleSkipSeconds, restored.idleSkipSeconds);
+        eq(AutoRaidPreferences.BERRY_SILVER_PINAP, restored.berryMode());
 
         // copy() isolation: mutating the copy leaves the source untouched.
         AutoRaidPreferences source = configured.copy();
@@ -155,12 +163,16 @@ public final class AutoRaidPreferencesTest {
         clone.tierMask = AutoRaidPreferences.TIER_ANY; clone.bosses = ""; clone.maxRaids = 1;
         clone.stopOnShiny = false; clone.minPlayers = 1; clone.waitSeconds = 15; clone.walk = false;
         clone.freePass = true; clone.premiumPass = false; clone.razzBerry = false; clone.goldenRazzBerry = false;
+        clone.pinapBerry = false; clone.silverPinapBerry = false;
+        clone.returnToStart = false; clone.idleSkipSeconds = 0;
         truth(source.tierMask == configured.tierMask && source.bosses.equals(configured.bosses)
             && source.maxRaids == 20 && source.stopOnShiny && source.walk && source.premiumPass
-            && source.razzBerry && source.goldenRazzBerry,
+            && source.razzBerry && source.goldenRazzBerry && source.pinapBerry && source.silverPinapBerry
+            && source.returnToStart && source.idleSkipSeconds == 90,
             "copy does not share mutable state with the source");
         truth(clone.maxRaids == 1 && !clone.premiumPass && clone.bosses.isEmpty()
-            && !clone.razzBerry && !clone.goldenRazzBerry && clone.berryMode() == AutoRaidPreferences.BERRY_NONE,
+            && !clone.razzBerry && !clone.goldenRazzBerry && !clone.pinapBerry && !clone.silverPinapBerry
+            && !clone.returnToStart && clone.idleSkipSeconds == 0 && clone.berryMode() == AutoRaidPreferences.BERRY_NONE,
             "clone holds its own values");
 
         System.out.println("AutoRaidPreferences: " + checks + " checks passed");

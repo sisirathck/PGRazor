@@ -58,4 +58,7 @@ public class Control {
     public static void autoRaidTravel(long received, long serial, double lat, double lon) {
         AutoRaid.travel(received, serial, lat, lon);
     }
+    public static void autoRaidReturn(long received, double lat, double lon, boolean walk) {
+        AutoRaid.returnToStart(received, lat, lon, walk);
+    }
 }

@@ -81,6 +81,18 @@ final class AutomationStepRegistry {
             AutomationManagerPlan.Kind.GYM,
             "P1: grab all free slots · P2: maintain defenders (default 5, coins < 50)"));
         register(new SimpleAdapter(
+            AutomationManagerPlan.Kind.RAID,
+            "Join matching raids with per-step tiers, bosses, passes, berries, skip & return"));
+        register(new SimpleAdapter(
+            AutomationManagerPlan.Kind.ROCKET,
+            "Battle Rocket stops with per-step targets, types, berry, shiny stop & skip"));
+        register(new SimpleAdapter(
+            AutomationManagerPlan.Kind.MAX,
+            "Join Max Battles with per-step tiers, bosses, wait, berry, MP stop & live list"));
+        register(new SimpleAdapter(
+            AutomationManagerPlan.Kind.SNIPER,
+            "Snipe shinies with per-step exit goal, IV filter, species, walk & return"));
+        register(new SimpleAdapter(
             AutomationManagerPlan.Kind.RESEARCH,
             "Open Research checkboxes and keep them applied"));
         register(new SimpleAdapter(

@@ -102,6 +102,13 @@ public final class ShundoSniper {
     private static boolean excludeCaught;
     private static int gapSeconds = DEFAULT_GAP;
     private static boolean walkToTargets;
+    private static boolean returnToStart;
+    private static boolean managedRun;
+    private static int managedExitMode, managedTargetShinies, managedMaxMinutes, managedCaught;
+    private static long managedStartedMs;
+    private static boolean hasOrigin;
+    private static double originLat, originLon;
+    private static ShundoSniperPreferences globalBackup;
     private static volatile boolean encounterIdOnly;
     private static int maxKm;
     private static int minIv = 100;
@@ -187,6 +194,7 @@ public final class ShundoSniper {
             excludeCaught = "true".equals(p.getProperty("shundoExcludeCaught"));
             gapSeconds = gap(p.getProperty("shundoGap", String.valueOf(DEFAULT_GAP)));
             walkToTargets = "true".equals(p.getProperty("shundoWalk"));
+            returnToStart = "true".equals(p.getProperty("shundoReturnToStart"));
             applyEncounterIdOnly("true".equals(p.getProperty("shundoEncounterIdOnly")));
             maxKm = maxKm(p.getProperty("shundoMaxKm", "0"));
             minIv = minIv(p.getProperty("shundoMinIv", "100"));
@@ -209,6 +217,7 @@ public final class ShundoSniper {
             p.setProperty("shundoExcludeCaught", String.valueOf(excludeCaught));
             p.setProperty("shundoGap", String.valueOf(gapSeconds));
             p.setProperty("shundoWalk", String.valueOf(walkToTargets));
+            p.setProperty("shundoReturnToStart", String.valueOf(returnToStart));
             p.setProperty("shundoEncounterIdOnly", String.valueOf(encounterIdOnly));
             p.setProperty("shundoMaxKm", String.valueOf(maxKm));
             p.setProperty("shundoMinIv", String.valueOf(minIv));
@@ -503,9 +512,126 @@ public final class ShundoSniper {
         }
     }
 
+    private static void scheduleReturnLocked() {
+        if (!returnToStart || !hasOrigin) return;
+        final double lat = originLat, lon = originLon;
+        final boolean walkBack = walkToTargets;
+        hasOrigin = false;
+        main.post(() -> Control.shundoReturn(lat, lon, walkBack));
+    }
+
+    private static void restoreGlobalBackupLocked() {
+        if (globalBackup == null) return;
+        ShundoSniperPreferences g = globalBackup;
+        globalBackup = null;
+        minIv = g.minIv;
+        catchAll = g.catchAll;
+        backgroundsOnly = g.backgroundsOnly;
+        excludeCaught = g.excludeCaught;
+        walkToTargets = g.walkToTargets;
+        gapSeconds = g.gapSeconds;
+        maxKm = g.maxKm;
+        returnToStart = g.returnToStart;
+        species.clear(); species.addAll(parseSpecies(g.species));
+        excluded.clear(); excluded.addAll(parseSpecies(g.excluded));
+    }
+
+    static ShundoSniperPreferences snapshotPreferences() {
+        synchronized (LOCK) {
+            ShundoSniperPreferences src = globalBackup != null ? globalBackup : null;
+            if (src != null) return src.copy();
+            ShundoSniperPreferences p = new ShundoSniperPreferences();
+            p.minIv = minIv;
+            p.catchAll = catchAll;
+            p.backgroundsOnly = backgroundsOnly;
+            p.excludeCaught = excludeCaught;
+            p.walkToTargets = walkToTargets;
+            p.gapSeconds = gapSeconds;
+            p.maxKm = maxKm;
+            p.returnToStart = returnToStart;
+            p.species = ShundoSpeciesFilter.list(species);
+            p.excluded = ShundoSpeciesFilter.list(excluded);
+            return p;
+        }
+    }
+
+    /** Starts Shiny Sniper from an Automation Manager plan step. Returns null on success, or a skip reason. */
+    static String startFromManager(Context context, ShundoSniperPreferences stepPrefs) {
+        if (context == null) return "Context unavailable.";
+        if (!Control.desiredEnabled()) return Control.NEEDS_SPOOFING;
+        if (!SniperAccess.signedIn(context)) return SniperAccess.NEEDS_SIGN_IN;
+        if (AutoRaid.running()) return "Stop Auto-Raid first.";
+        if (AutoRocket.running()) return "Stop Auto Rocket first.";
+        if (AutoMax.running()) return "Stop Auto Max first.";
+        if (AutoGym.running()) return "Stop Auto Gym first.";
+        if (StampRally.running()) return "Stop PokéStop Tour first.";
+        if (!hasSource()) return "Pick a connected source first.";
+        if (!LiveShare.ready()) return LiveShare.unavailable();
+        ShundoSniperPreferences draft = stepPrefs == null ? snapshotPreferences() : stepPrefs.copy();
+        draft.validate();
+        synchronized (LOCK) {
+            if (enabled) return "Already running.";
+            globalBackup = snapshotPreferences();
+            minIv = draft.minIv;
+            catchAll = draft.catchAll;
+            backgroundsOnly = draft.backgroundsOnly;
+            excludeCaught = draft.excludeCaught;
+            walkToTargets = draft.walkToTargets;
+            gapSeconds = draft.gapSeconds;
+            maxKm = draft.maxKm;
+            returnToStart = draft.returnToStart;
+            species.clear(); species.addAll(parseSpecies(draft.species));
+            excluded.clear(); excluded.addAll(parseSpecies(draft.excluded));
+            managedRun = true;
+            managedExitMode = draft.exitMode;
+            managedTargetShinies = draft.targetShinies;
+            managedMaxMinutes = draft.maxMinutes;
+            managedCaught = 0;
+            managedStartedMs = System.currentTimeMillis();
+            resumeAt = 0;
+            app = context.getApplicationContext();
+            startLocked();
+        }
+        Control.event("shundo-sniper", "ON (AM step: " + draft.summary() + ")");
+        return null;
+    }
+
+    static void stopFromManager() {
+        synchronized (LOCK) {
+            if (!enabled && resumeAt == 0) {
+                managedRun = false;
+                restoreGlobalBackupLocked();
+                return;
+            }
+            stopLocked("Stopped by Automation Manager.");
+        }
+    }
+
+    static void observeCatch(String detail) {
+        if (detail == null) return;
+        boolean shouldStop = false;
+        int caughtNow = 0, targetNow = 0;
+        synchronized (LOCK) {
+            if (!enabled || !managedRun || managedExitMode != ShundoSniperPreferences.EXIT_SHINIES) return;
+            boolean shiny = detail.contains("\"shiny\":true");
+            if (!shiny && !catchAll) return;
+            managedCaught++;
+            caughtNow = managedCaught;
+            targetNow = managedTargetShinies;
+            if (managedCaught >= managedTargetShinies) {
+                shouldStop = true;
+                stopLocked("Caught " + caughtNow + "/" + targetNow + (catchAll ? " targets." : " shinies."));
+            }
+        }
+        if (shouldStop) Control.event("shundo-sniper-done", "Reached target " + caughtNow + "/" + targetNow);
+    }
+
     private static void stopLocked(String reason) {
         enabled = false;
         resumeAt = 0;
+        scheduleReturnLocked();
+        managedRun = false;
+        restoreGlobalBackupLocked();
         resetRunLocked();
         stopWorker();
         status = "Stopped. " + reason;
@@ -533,8 +659,8 @@ public final class ShundoSniper {
             resumeAt = 0;  // pressing Start or closing the card replaces a pending automatic start
             if (on == enabled) return;
             if (on && !LiveShare.ready()) { stopLocked(LiveShare.unavailable()); return; }
-            if (on) { app = context.getApplicationContext(); startLocked(); }
-            else { enabled = false; resetRunLocked(); status = ""; stopWorker(); }
+            if (on) { app = context.getApplicationContext(); managedRun = false; startLocked(); }
+            else { enabled = false; scheduleReturnLocked(); managedRun = false; restoreGlobalBackupLocked(); resetRunLocked(); status = ""; stopWorker(); }
         }
         Control.event("shundo-sniper", on ? "ON" : "OFF");
     }
@@ -554,6 +680,10 @@ public final class ShundoSniper {
     // Under LOCK, with app set: what pressing Start does.
     private static void startLocked() {
         enabled = true; resetRunLocked();
+        originLat = Control.engine.latitude;
+        originLon = Control.engine.longitude;
+        hasOrigin = Double.isFinite(originLat) && Double.isFinite(originLon)
+            && Math.abs(originLat) <= 90 && Math.abs(originLon) <= 180;
         status = "Checking Shiny Sniper access...";
         SniperSharing run = new SniperSharing();
         session = run;
@@ -649,7 +779,7 @@ public final class ShundoSniper {
                         lastMissingSeen = seen; lastMissingLat = target.lat; lastMissingLon = target.lon;
                         missed++;
                         done(name + " · not found here");
-                        if ((stuck || empty) && app != null) {
+                        if ((stuck || empty) && app != null && !managedRun) {
                             enabled = false; resetRunLocked(); stopWorker();
                             long delay = resumeDelay(Math.random());
                             resumeAt = System.currentTimeMillis() + delay;
@@ -657,10 +787,8 @@ public final class ShundoSniper {
                             Control.event("shundo-sniper", (stuck ? "OFF: game not following teleports" : "OFF: map not loading") + "; resume in " + delay / 1000 + " s");
                             resumeLater(delay);
                         } else if (stuck || empty) {
-                            enabled = false; stopWorker();
-                            status = stuck ? "Stopped: the game stopped following teleports. Restart Pokémon GO, then turn Shiny Sniper on again."
-                                : "Stopped: the map stopped loading Pokémon. Restart Pokémon GO, then turn Shiny Sniper on again.";
-                            Control.event("shundo-sniper", stuck ? "OFF: game not following teleports" : "OFF: map not loading");
+                            stopLocked(stuck ? "The game stopped following teleports. Restart Pokémon GO, then turn Shiny Sniper on again."
+                                : "The map stopped loading Pokémon. Restart Pokémon GO, then turn Shiny Sniper on again.");
                         }
                         return;
                     }
@@ -707,6 +835,11 @@ public final class ShundoSniper {
         try {
             synchronized (LOCK) {
                 if (!enabled || session != run) return;
+                if (managedRun && managedExitMode == ShundoSniperPreferences.EXIT_MINUTES
+                        && System.currentTimeMillis() - managedStartedMs >= managedMaxMinutes * 60_000L) {
+                    stopLocked("Completed " + managedMaxMinutes + " min sniper step.");
+                    return;
+                }
                 if (!LiveShare.ready()) { stopLocked(LiveShare.unavailable()); return; }
                 long elapsed = android.os.SystemClock.elapsedRealtime(), retryAt = LiveShare.retryAt();
                 switch (run.action(elapsed, retryAt)) {
@@ -1690,6 +1823,13 @@ public final class ShundoSniper {
             travelOptions.run();
             Control.saveSettings();
         });
+        CheckBox returnBox = new CheckBox(ui); returnBox.setText("Return to start point when stopped");
+        synchronized (LOCK) { returnBox.setChecked(returnToStart); }
+        returnBox.setOnCheckedChangeListener((v, checked) -> {
+            synchronized (LOCK) { returnToStart = checked; }
+            Control.saveSettings();
+        });
+        body.addView(returnBox);
         gapButton.setOnClickListener(v -> {
             AlertDialog choose = ChoiceList.attach(Theme.builder(ui).setTitle("Time between teleports")
                 .setNegativeButton("Cancel", null).create(), GAP_LABELS, i -> {

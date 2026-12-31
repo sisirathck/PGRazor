@@ -27,6 +27,13 @@ final class AutomationManager {
     private static boolean ownedDailies;
     private static boolean ownedGifts;
     private static boolean ownedGym;
+    private static boolean ownedRaid;
+    private static boolean ownedRocket;
+    private static boolean ownedMax;
+    private static boolean ownedSniper;
+    private static long raidIdleSinceMs;
+    private static long rocketIdleSinceMs;
+    private static long maxIdleSinceMs;
     private static String stepStatus = "";
 
     private AutomationManager() {}
@@ -50,6 +57,13 @@ final class AutomationManager {
             ownedDailies = false;
             ownedGifts = false;
             ownedGym = false;
+            ownedRaid = false;
+            ownedRocket = false;
+            ownedMax = false;
+            ownedSniper = false;
+            raidIdleSinceMs = 0;
+            rocketIdleSinceMs = 0;
+            maxIdleSinceMs = 0;
             stepStatus = "";
         }
         resetWalkRoll();
@@ -153,6 +167,30 @@ final class AutomationManager {
         return owned;
     }
 
+    static synchronized boolean takeOwnedRaid() {
+        boolean owned = ownedRaid;
+        ownedRaid = false;
+        return owned;
+    }
+
+    static synchronized boolean takeOwnedRocket() {
+        boolean owned = ownedRocket;
+        ownedRocket = false;
+        return owned;
+    }
+
+    static synchronized boolean takeOwnedMax() {
+        boolean owned = ownedMax;
+        ownedMax = false;
+        return owned;
+    }
+
+    static synchronized boolean takeOwnedSniper() {
+        boolean owned = ownedSniper;
+        ownedSniper = false;
+        return owned;
+    }
+
     /** Advance the ordered activity stack on the main thread while AM is running. */
     static void tickPlan(boolean resumeOnFirst) {
         AutomationManagerPlan.Step step;
@@ -248,6 +286,266 @@ final class AutomationManager {
                 } else {
                     synchronized (AutomationManager.class) {
                         stepStatus = prefix + " — " + AutoGym.status();
+                    }
+                }
+                break;
+            }
+            case RAID: {
+                if (!started) {
+                    if (!AutoRaid.running()) {
+                        AutoWalkDynamic.stopManaged();
+                        if (Control.engine.walking && !Control.gameRoutesRunning() && !Control.automationPlanning()) {
+                            Control.engine.stop();
+                            Control.saveState();
+                        }
+                        try {
+                            AutoRaidPreferences settings = AutoRaid.preferences();
+                            if (!step.config.isEmpty()) settings.read(step.configProperties());
+                            settings.maxRaids = step.count;
+                            AutoRaid.start(settings, false);
+                            synchronized (AutomationManager.class) {
+                                ownedRaid = true;
+                                raidIdleSinceMs = 0;
+                                stepStarted = true;
+                                stepStatus = prefix + " — starting";
+                            }
+                        } catch (IllegalArgumentException | IllegalStateException busy) {
+                            Control.event("auto-raid-skip", busy.getMessage());
+                            synchronized (AutomationManager.class) {
+                                stepStatus = prefix + " — skipped (" + busy.getMessage() + ")";
+                            }
+                            advanceStep();
+                        }
+                    } else {
+                        synchronized (AutomationManager.class) {
+                            stepStarted = true;
+                            raidIdleSinceMs = 0;
+                            stepStatus = prefix + " — waiting";
+                        }
+                    }
+                } else if (!AutoRaid.running()) {
+                    String finalRaid = AutoRaid.status();
+                    synchronized (AutomationManager.class) {
+                        ownedRaid = false;
+                        raidIdleSinceMs = 0;
+                        stepStatus = prefix + (finalRaid.isEmpty() ? " — done" : " — " + finalRaid);
+                    }
+                    advanceStep();
+                } else {
+                    AutoRaidPreferences stepPrefs = AutoRaid.preferences();
+                    if (!step.config.isEmpty()) stepPrefs.read(step.configProperties());
+                    long idleLimitMs = stepPrefs.idleSkipSeconds > 0 ? stepPrefs.idleSkipSeconds * 1000L : 0L;
+                    if (idleLimitMs > 0 && AutoRaid.isScanningNoTarget()) {
+                        long now = System.currentTimeMillis();
+                        boolean skip = false;
+                        synchronized (AutomationManager.class) {
+                            if (raidIdleSinceMs == 0) raidIdleSinceMs = now;
+                            else if (now - raidIdleSinceMs >= idleLimitMs) skip = true;
+                        }
+                        if (skip) {
+                            Control.event("auto-raid-skip", "No matching raids for " + stepPrefs.idleSkipSeconds + "s");
+                            AutoRaid.stop();
+                            synchronized (AutomationManager.class) {
+                                stepStatus = prefix + " — no raids for " + stepPrefs.idleSkipSeconds + "s; advancing";
+                            }
+                            break;
+                        }
+                    } else {
+                        synchronized (AutomationManager.class) { raidIdleSinceMs = 0; }
+                    }
+                    synchronized (AutomationManager.class) {
+                        stepStatus = prefix + " — " + AutoRaid.status();
+                    }
+                }
+                break;
+            }
+            case ROCKET: {
+                if (!started) {
+                    if (!AutoRocket.running()) {
+                        AutoWalkDynamic.stopManaged();
+                        if (Control.engine.walking && !Control.gameRoutesRunning() && !Control.automationPlanning()) {
+                            Control.engine.stop();
+                            Control.saveState();
+                        }
+                        try {
+                            AutoRocketPreferences settings = AutoRocket.preferences();
+                            if (!step.config.isEmpty()) settings.read(step.configProperties());
+                            settings.maxBattles = step.count;
+                            AutoRocket.start(settings, false);
+                            synchronized (AutomationManager.class) {
+                                ownedRocket = true;
+                                rocketIdleSinceMs = 0;
+                                stepStarted = true;
+                                stepStatus = prefix + " — starting";
+                            }
+                        } catch (IllegalArgumentException | IllegalStateException busy) {
+                            Control.event("auto-rocket-skip", busy.getMessage());
+                            synchronized (AutomationManager.class) {
+                                stepStatus = prefix + " — skipped (" + busy.getMessage() + ")";
+                            }
+                            advanceStep();
+                        }
+                    } else {
+                        synchronized (AutomationManager.class) {
+                            stepStarted = true;
+                            rocketIdleSinceMs = 0;
+                            stepStatus = prefix + " — waiting";
+                        }
+                    }
+                } else if (!AutoRocket.running()) {
+                    String finalRocket = AutoRocket.status();
+                    synchronized (AutomationManager.class) {
+                        ownedRocket = false;
+                        rocketIdleSinceMs = 0;
+                        stepStatus = prefix + (finalRocket.isEmpty() ? " — done" : " — " + finalRocket);
+                    }
+                    advanceStep();
+                } else {
+                    AutoRocketPreferences stepPrefs = AutoRocket.preferences();
+                    if (!step.config.isEmpty()) stepPrefs.read(step.configProperties());
+                    long idleLimitMs = stepPrefs.idleSkipSeconds > 0 ? stepPrefs.idleSkipSeconds * 1000L : 0L;
+                    if (idleLimitMs > 0 && AutoRocket.isScanningNoTarget()) {
+                        long now = System.currentTimeMillis();
+                        boolean skip = false;
+                        synchronized (AutomationManager.class) {
+                            if (rocketIdleSinceMs == 0) rocketIdleSinceMs = now;
+                            else if (now - rocketIdleSinceMs >= idleLimitMs) skip = true;
+                        }
+                        if (skip) {
+                            Control.event("auto-rocket-skip", "No Rocket stops for " + stepPrefs.idleSkipSeconds + "s");
+                            AutoRocket.stop();
+                            synchronized (AutomationManager.class) {
+                                stepStatus = prefix + " — no Rocket stops for " + stepPrefs.idleSkipSeconds + "s; advancing";
+                            }
+                            break;
+                        }
+                    } else {
+                        synchronized (AutomationManager.class) { rocketIdleSinceMs = 0; }
+                    }
+                    synchronized (AutomationManager.class) {
+                        stepStatus = prefix + " — " + AutoRocket.status();
+                    }
+                }
+                break;
+            }
+            case MAX: {
+                if (!started) {
+                    if (!AutoMax.running()) {
+                        AutoWalkDynamic.stopManaged();
+                        if (Control.engine.walking && !Control.gameRoutesRunning() && !Control.automationPlanning()) {
+                            Control.engine.stop();
+                            Control.saveState();
+                        }
+                        try {
+                            AutoMaxPreferences settings = AutoMax.preferences();
+                            if (!step.config.isEmpty()) settings.read(step.configProperties());
+                            settings.maxBattles = step.count;
+                            AutoMax.start(settings, false);
+                            synchronized (AutomationManager.class) {
+                                ownedMax = true;
+                                maxIdleSinceMs = 0;
+                                stepStarted = true;
+                                stepStatus = prefix + " — starting";
+                            }
+                        } catch (IllegalArgumentException | IllegalStateException busy) {
+                            Control.event("auto-max-skip", busy.getMessage());
+                            synchronized (AutomationManager.class) {
+                                stepStatus = prefix + " — skipped (" + busy.getMessage() + ")";
+                            }
+                            advanceStep();
+                        }
+                    } else {
+                        synchronized (AutomationManager.class) {
+                            stepStarted = true;
+                            maxIdleSinceMs = 0;
+                            stepStatus = prefix + " — waiting";
+                        }
+                    }
+                } else if (!AutoMax.running()) {
+                    String finalMax = AutoMax.status();
+                    synchronized (AutomationManager.class) {
+                        ownedMax = false;
+                        maxIdleSinceMs = 0;
+                        stepStatus = prefix + (finalMax.isEmpty() ? " — done" : " — " + finalMax);
+                    }
+                    advanceStep();
+                } else {
+                    AutoMaxPreferences stepPrefs = AutoMax.preferences();
+                    if (!step.config.isEmpty()) stepPrefs.read(step.configProperties());
+                    long idleLimitMs = stepPrefs.idleSkipSeconds > 0 ? stepPrefs.idleSkipSeconds * 1000L : 0L;
+                    if (idleLimitMs > 0 && AutoMax.isScanningNoTarget()) {
+                        long now = System.currentTimeMillis();
+                        boolean skip = false;
+                        synchronized (AutomationManager.class) {
+                            if (maxIdleSinceMs == 0) maxIdleSinceMs = now;
+                            else if (now - maxIdleSinceMs >= idleLimitMs) skip = true;
+                        }
+                        if (skip) {
+                            Control.event("auto-max-skip", "No Power Spots for " + stepPrefs.idleSkipSeconds + "s");
+                            AutoMax.stop();
+                            synchronized (AutomationManager.class) {
+                                stepStatus = prefix + " — no Power Spots for " + stepPrefs.idleSkipSeconds + "s; advancing";
+                            }
+                            break;
+                        }
+                    } else {
+                        synchronized (AutomationManager.class) { maxIdleSinceMs = 0; }
+                    }
+                    synchronized (AutomationManager.class) {
+                        stepStatus = prefix + " — " + AutoMax.status();
+                    }
+                }
+                break;
+            }
+            case SNIPER: {
+                if (!started) {
+                    if (!ShundoSniper.active()) {
+                        AutoWalkDynamic.stopManaged();
+                        if (Control.engine.walking && !Control.gameRoutesRunning() && !Control.automationPlanning()) {
+                            Control.engine.stop();
+                            Control.saveState();
+                        }
+                        try {
+                            ShundoSniperPreferences settings = ShundoSniper.snapshotPreferences();
+                            if (!step.config.isEmpty()) settings.read(step.configProperties());
+                            else settings.targetShinies = step.count;
+                            String refused = ShundoSniper.startFromManager(Control.application(), settings);
+                            if (refused != null) {
+                                Control.event("shundo-sniper-skip", refused);
+                                synchronized (AutomationManager.class) {
+                                    stepStatus = prefix + " — skipped (" + refused + ")";
+                                }
+                                advanceStep();
+                            } else {
+                                synchronized (AutomationManager.class) {
+                                    ownedSniper = true;
+                                    stepStarted = true;
+                                    stepStatus = prefix + " — " + settings.summary();
+                                }
+                            }
+                        } catch (IllegalArgumentException | IllegalStateException busy) {
+                            Control.event("shundo-sniper-skip", busy.getMessage());
+                            synchronized (AutomationManager.class) {
+                                stepStatus = prefix + " — skipped (" + busy.getMessage() + ")";
+                            }
+                            advanceStep();
+                        }
+                    } else {
+                        synchronized (AutomationManager.class) {
+                            stepStarted = true;
+                            stepStatus = prefix + " — waiting";
+                        }
+                    }
+                } else if (!ShundoSniper.active()) {
+                    String finalSniper = ShundoSniper.statusText();
+                    synchronized (AutomationManager.class) {
+                        ownedSniper = false;
+                        stepStatus = prefix + (finalSniper.isEmpty() ? " — done" : " — " + finalSniper);
+                    }
+                    advanceStep();
+                } else {
+                    synchronized (AutomationManager.class) {
+                        stepStatus = prefix + " — " + ShundoSniper.statusText();
                     }
                 }
                 break;

@@ -31,7 +31,9 @@ public final class AutoRaidPreferences {
     public static final int[] DISTANCE_CHOICES_KM = {0, 1, 2, 5, 10};
 
     /** Bonus-catch berry item ids sent to the controller. */
-    public static final int BERRY_NONE = 0, BERRY_RAZZ = 701, BERRY_GOLDEN_RAZZ = 706;
+    public static final int BERRY_NONE = 0, BERRY_RAZZ = 701, BERRY_PINAP = 705, BERRY_GOLDEN_RAZZ = 706, BERRY_SILVER_PINAP = 708;
+    public static final int IDLE_SKIP_DEFAULT = 0, IDLE_SKIP_MIN = 0, IDLE_SKIP_MAX = 600;
+    public static final int[] IDLE_SKIP_CHOICES = {0, 30, 60, 120, 180, 300};
 
     /** Tier filter bitmask; {@link #TIER_ANY} joins any tier. */
     public int tierMask = TIER_ANY;
@@ -61,19 +63,32 @@ public final class AutoRaidPreferences {
     public boolean premiumPass = false;
     /** Throw a Razz Berry on bonus catches. */
     public boolean razzBerry = false;
+    /** Throw a Pinap Berry on bonus catches. */
+    public boolean pinapBerry = false;
     /**
      * Prefer a Golden Razz Berry on bonus catches. When this is set the controller always falls back to
      * a regular Razz Berry once no Golden remain, whether or not {@link #razzBerry} is also set.
      */
     public boolean goldenRazzBerry = false;
+    /**
+     * Prefer a Silver Pinap Berry on bonus catches. Falls back to a regular Pinap Berry when unavailable.
+     */
+    public boolean silverPinapBerry = false;
+    /** Return to where the session started after finishing cleanly (done/stopped). */
+    public boolean returnToStart = false;
+    /** In Automation Manager plans, skip to the next step if no matching raid is found for this many seconds (0 = wait). */
+    public int idleSkipSeconds = IDLE_SKIP_DEFAULT;
 
     /**
-     * The bonus-catch berry item id sent to the controller: {@link #BERRY_GOLDEN_RAZZ} when Golden is
-     * chosen (Golden preferred, with a regular Razz fallback regardless of the {@link #razzBerry} box),
-     * {@link #BERRY_RAZZ} when only the Razz box is chosen, or {@link #BERRY_NONE} when neither is.
+     * The bonus-catch berry item id sent to the controller: Silver Pinap (708, falls back to Pinap)
+     * takes priority, then Golden Razz (706, falls back to Razz), then Pinap (705), then Razz (701).
      */
     public synchronized int berryMode() {
-        return goldenRazzBerry ? BERRY_GOLDEN_RAZZ : razzBerry ? BERRY_RAZZ : BERRY_NONE;
+        return silverPinapBerry ? BERRY_SILVER_PINAP
+            : goldenRazzBerry ? BERRY_GOLDEN_RAZZ
+            : pinapBerry ? BERRY_PINAP
+            : razzBerry ? BERRY_RAZZ
+            : BERRY_NONE;
     }
 
     /** Whether {@code km} is one of {@link #DISTANCE_CHOICES_KM}. */
@@ -179,7 +194,11 @@ public final class AutoRaidPreferences {
         c.freePass = freePass;
         c.premiumPass = premiumPass;
         c.razzBerry = razzBerry;
+        c.pinapBerry = pinapBerry;
         c.goldenRazzBerry = goldenRazzBerry;
+        c.silverPinapBerry = silverPinapBerry;
+        c.returnToStart = returnToStart;
+        c.idleSkipSeconds = idleSkipSeconds;
         return c;
     }
 
@@ -201,6 +220,8 @@ public final class AutoRaidPreferences {
             throw new IllegalArgumentException("Choose a distance limit of 1, 2, 5 or 10 km, or no limit.");
         if (!freePass && !premiumPass)
             throw new IllegalArgumentException("Allow the free daily pass or Premium passes before starting.");
+        if (idleSkipSeconds < IDLE_SKIP_MIN || idleSkipSeconds > IDLE_SKIP_MAX)
+            throw new IllegalArgumentException("No-target skip timeout must be 0-" + IDLE_SKIP_MAX + " seconds.");
     }
 
     private static int number(Properties p, String key, int fallback, int min, int max) {
@@ -229,7 +250,11 @@ public final class AutoRaidPreferences {
         freePass = flag(p, "FreePass", true);
         premiumPass = flag(p, "PremiumPass", false);
         razzBerry = flag(p, "RazzBerry", false);
+        pinapBerry = flag(p, "PinapBerry", false);
         goldenRazzBerry = flag(p, "GoldenRazzBerry", false);
+        silverPinapBerry = flag(p, "SilverPinapBerry", false);
+        returnToStart = flag(p, "ReturnToStart", false);
+        idleSkipSeconds = number(p, "IdleSkipSeconds", IDLE_SKIP_DEFAULT, IDLE_SKIP_MIN, IDLE_SKIP_MAX);
     }
 
     /** Writes every field under the {@code autoRaid} prefix (e.g. {@code autoRaidTierMask}). */
@@ -246,6 +271,10 @@ public final class AutoRaidPreferences {
         p.setProperty("autoRaidFreePass", String.valueOf(freePass));
         p.setProperty("autoRaidPremiumPass", String.valueOf(premiumPass));
         p.setProperty("autoRaidRazzBerry", String.valueOf(razzBerry));
+        p.setProperty("autoRaidPinapBerry", String.valueOf(pinapBerry));
         p.setProperty("autoRaidGoldenRazzBerry", String.valueOf(goldenRazzBerry));
+        p.setProperty("autoRaidSilverPinapBerry", String.valueOf(silverPinapBerry));
+        p.setProperty("autoRaidReturnToStart", String.valueOf(returnToStart));
+        p.setProperty("autoRaidIdleSkipSeconds", String.valueOf(idleSkipSeconds));
     }
 }

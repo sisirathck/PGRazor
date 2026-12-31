@@ -274,6 +274,10 @@ final class AutomationManagerDialog {
             Activity target = rawActivity instanceof Activity ? (Activity) rawActivity : activity;
             if ("research".equals(id)) ResearchSettings.show(target);
             else if ("auto_gym".equals(id)) AutoGymDialog.show(target);
+            else if ("auto_raid".equals(id)) AutoRaidDialog.show(target);
+            else if ("auto_rocket".equals(id)) AutoRocketDialog.show(target);
+            else if ("auto_max".equals(id)) AutoMaxDialog.show(target);
+            else if ("shundo_sniper".equals(id)) ShundoSniper.show(target);
             else if ("gifts".equals(id)) GiftBatchDialog.show(target);
             else if ("ez_dailies".equals(id)) EzDailiesDialog.show(target);
             else if ("auto_walk".equals(id)) {
@@ -424,6 +428,14 @@ final class AutomationManagerDialog {
             editWalkStep(activity, index, () -> { if (refresh[0] != null) refresh[0].run(); });
         } else if (step.kind == AutomationManagerPlan.Kind.GYM) {
             editGymStep(activity, index, () -> { if (refresh[0] != null) refresh[0].run(); });
+        } else if (step.kind == AutomationManagerPlan.Kind.RAID) {
+            editRaidStep(activity, index, () -> { if (refresh[0] != null) refresh[0].run(); });
+        } else if (step.kind == AutomationManagerPlan.Kind.ROCKET) {
+            editRocketStep(activity, index, () -> { if (refresh[0] != null) refresh[0].run(); });
+        } else if (step.kind == AutomationManagerPlan.Kind.MAX) {
+            editMaxStep(activity, index, () -> { if (refresh[0] != null) refresh[0].run(); });
+        } else if (step.kind == AutomationManagerPlan.Kind.SNIPER) {
+            editSniperStep(activity, index, () -> { if (refresh[0] != null) refresh[0].run(); });
         } else if (step.kind == AutomationManagerPlan.Kind.RESEARCH) {
             ResearchSettings.show(activity);
         } else if (step.kind == AutomationManagerPlan.Kind.GIFTS) {
@@ -472,6 +484,22 @@ final class AutomationManagerDialog {
                     editGymStep(activity, -1, () -> { if (refresh[0] != null) refresh[0].run(); });
                     return;
                 }
+                if (kind == AutomationManagerPlan.Kind.RAID) {
+                    editRaidStep(activity, -1, () -> { if (refresh[0] != null) refresh[0].run(); });
+                    return;
+                }
+                if (kind == AutomationManagerPlan.Kind.ROCKET) {
+                    editRocketStep(activity, -1, () -> { if (refresh[0] != null) refresh[0].run(); });
+                    return;
+                }
+                if (kind == AutomationManagerPlan.Kind.MAX) {
+                    editMaxStep(activity, -1, () -> { if (refresh[0] != null) refresh[0].run(); });
+                    return;
+                }
+                if (kind == AutomationManagerPlan.Kind.SNIPER) {
+                    editSniperStep(activity, -1, () -> { if (refresh[0] != null) refresh[0].run(); });
+                    return;
+                }
                 if (kind == AutomationManagerPlan.Kind.RESEARCH) {
                     ResearchSettings.enableAllForManager();
                 }
@@ -509,6 +537,144 @@ final class AutomationManagerDialog {
         } catch (RuntimeException ignored) {
             return 0;
         }
+    }
+
+    private static void editSniperStep(Activity activity, int index, Runnable saved) {
+        final boolean adding = index < 0;
+        java.util.List<AutomationManagerPlan.Step> steps = AutomationManager.activities();
+        if (!adding && index >= steps.size()) return;
+        ShundoSniperPreferences seed = ShundoSniper.snapshotPreferences();
+        if (!adding) {
+            AutomationManagerPlan.Step step = steps.get(index);
+            if (step.kind != AutomationManagerPlan.Kind.SNIPER) return;
+            if (!step.config.isEmpty()) seed.read(step.configProperties());
+            else seed.targetShinies = step.count;
+        }
+        ShundoSniperStepDialog.show(activity, seed, updated -> {
+            java.util.Properties props = new java.util.Properties();
+            updated.write(props);
+            String encoded = AutomationManagerPlan.encodeConfig(props);
+            int count = Math.max(ShundoSniperPreferences.TARGET_MIN,
+                Math.min(ShundoSniperPreferences.TARGET_MAX, updated.targetShinies));
+            java.util.List<AutomationManagerPlan.Step> next =
+                new java.util.ArrayList<>(AutomationManager.activities());
+            if (adding) {
+                if (next.size() < AutomationManagerPlan.LIMIT) {
+                    next.add(new AutomationManagerPlan.Step(
+                        java.util.UUID.randomUUID().toString(),
+                        AutomationManagerPlan.Kind.SNIPER, count, 0, encoded));
+                    AutomationManager.setActivities(next);
+                }
+            } else if (index < next.size()) {
+                next.set(index, next.get(index).withCountAndConfig(count, encoded));
+                AutomationManager.setActivities(next);
+            }
+            saved.run();
+        });
+    }
+
+    private static void editMaxStep(Activity activity, int index, Runnable saved) {
+        final boolean adding = index < 0;
+        java.util.List<AutomationManagerPlan.Step> steps = AutomationManager.activities();
+        if (!adding && index >= steps.size()) return;
+        AutoMaxPreferences seed = AutoMax.preferences();
+        if (!adding) {
+            AutomationManagerPlan.Step step = steps.get(index);
+            if (step.kind != AutomationManagerPlan.Kind.MAX) return;
+            if (!step.config.isEmpty()) seed.read(step.configProperties());
+            seed.maxBattles = step.count;
+        } else {
+            seed.idleSkipSeconds = 60;
+            seed.stopWhenOutOfMp = true;
+        }
+        AutoMaxDialog.showForStep(activity, seed, updated -> {
+            java.util.Properties props = new java.util.Properties();
+            updated.write(props);
+            String encoded = AutomationManagerPlan.encodeConfig(props);
+            java.util.List<AutomationManagerPlan.Step> next =
+                new java.util.ArrayList<>(AutomationManager.activities());
+            if (adding) {
+                if (next.size() < AutomationManagerPlan.LIMIT) {
+                    next.add(new AutomationManagerPlan.Step(
+                        java.util.UUID.randomUUID().toString(),
+                        AutomationManagerPlan.Kind.MAX, updated.maxBattles, 0, encoded));
+                    AutomationManager.setActivities(next);
+                }
+            } else if (index < next.size()) {
+                next.set(index, next.get(index).withCountAndConfig(updated.maxBattles, encoded));
+                AutomationManager.setActivities(next);
+            }
+            saved.run();
+        });
+    }
+
+    private static void editRocketStep(Activity activity, int index, Runnable saved) {
+        final boolean adding = index < 0;
+        java.util.List<AutomationManagerPlan.Step> steps = AutomationManager.activities();
+        if (!adding && index >= steps.size()) return;
+        AutoRocketPreferences seed = AutoRocket.preferences();
+        if (!adding) {
+            AutomationManagerPlan.Step step = steps.get(index);
+            if (step.kind != AutomationManagerPlan.Kind.ROCKET) return;
+            if (!step.config.isEmpty()) seed.read(step.configProperties());
+            seed.maxBattles = step.count;
+        } else {
+            seed.idleSkipSeconds = 60;
+        }
+        AutoRocketDialog.showForStep(activity, seed, updated -> {
+            java.util.Properties props = new java.util.Properties();
+            updated.write(props);
+            String encoded = AutomationManagerPlan.encodeConfig(props);
+            java.util.List<AutomationManagerPlan.Step> next =
+                new java.util.ArrayList<>(AutomationManager.activities());
+            if (adding) {
+                if (next.size() < AutomationManagerPlan.LIMIT) {
+                    next.add(new AutomationManagerPlan.Step(
+                        java.util.UUID.randomUUID().toString(),
+                        AutomationManagerPlan.Kind.ROCKET, updated.maxBattles, 0, encoded));
+                    AutomationManager.setActivities(next);
+                }
+            } else if (index < next.size()) {
+                next.set(index, next.get(index).withCountAndConfig(updated.maxBattles, encoded));
+                AutomationManager.setActivities(next);
+            }
+            saved.run();
+        });
+    }
+
+    private static void editRaidStep(Activity activity, int index, Runnable saved) {
+        final boolean adding = index < 0;
+        java.util.List<AutomationManagerPlan.Step> steps = AutomationManager.activities();
+        if (!adding && index >= steps.size()) return;
+        AutoRaidPreferences seed = AutoRaid.preferences();
+        if (!adding) {
+            AutomationManagerPlan.Step step = steps.get(index);
+            if (step.kind != AutomationManagerPlan.Kind.RAID) return;
+            if (!step.config.isEmpty()) seed.read(step.configProperties());
+            seed.maxRaids = step.count;
+        } else {
+            seed.idleSkipSeconds = 60;
+            seed.returnToStart = true;
+        }
+        AutoRaidDialog.showForStep(activity, seed, updated -> {
+            java.util.Properties props = new java.util.Properties();
+            updated.write(props);
+            String encoded = AutomationManagerPlan.encodeConfig(props);
+            java.util.List<AutomationManagerPlan.Step> next =
+                new java.util.ArrayList<>(AutomationManager.activities());
+            if (adding) {
+                if (next.size() < AutomationManagerPlan.LIMIT) {
+                    next.add(new AutomationManagerPlan.Step(
+                        java.util.UUID.randomUUID().toString(),
+                        AutomationManagerPlan.Kind.RAID, updated.maxRaids, 0, encoded));
+                    AutomationManager.setActivities(next);
+                }
+            } else if (index < next.size()) {
+                next.set(index, next.get(index).withCountAndConfig(updated.maxRaids, encoded));
+                AutomationManager.setActivities(next);
+            }
+            saved.run();
+        });
     }
 
     private static void editGymStep(Activity activity, int index, Runnable saved) {

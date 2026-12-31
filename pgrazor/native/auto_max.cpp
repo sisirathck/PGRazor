@@ -1059,9 +1059,11 @@ bool pgr_vgp_max_particles_tick(uint64_t tid,const PgrSharedMetadataOutput *meta
  const bool requesting=vgp_mp.stage!=VgpMpStage::Idle;
  if(busy||!tid||tid!=uint64_t(gettid()))return requesting;
  if(owner&&owner!=tid)return requesting;
+ // The nearby map feed reads the wallet even when VGP+ collection is idle.
+ if(metadata)md=metadata;
  if(!armed&&!requesting&&!vgp_mp.armed)return false;
  struct Guard{Guard(){busy=true;}~Guard(){busy=false;}}guard;
- owner=tid;if(metadata)md=metadata;
+ owner=tid;
  const Permission p=read_permission();
  if(!p.coherent)return requesting;
  const int64_t now=clock_ms();
@@ -1092,6 +1094,19 @@ size_t pgr_auto_max_nearby_stations(uint64_t tid,PgrNearbyStation* out,size_t ma
    ready=true;
   }
   if(!boot.runtime.thread_current||fn<void*(*)()>(boot.runtime.thread_current)()==nullptr)return 0;
+  static int64_t last_mp_emit_ms=0;
+  const int64_t mp_now=clock_ms();
+  if(mp_now-last_mp_emit_ms>=10000){
+   last_mp_emit_ms=mp_now;
+   try{
+    MpTotals t;
+    if(vgp_mp_totals(&t)&&t.capacity>0){
+     char buf[128];
+     std::snprintf(buf,sizeof(buf),"{\"total\":%d,\"capacity\":%d,\"today\":%d,\"limit\":%d}",t.total,t.capacity,t.today,t.limit);
+     emit(buf,"auto-max-mp");
+    }
+   }catch(...){}
+  }
   std::vector<Candidate> found;
   scan(&found,nullptr);
   std::set<std::string> seen;
