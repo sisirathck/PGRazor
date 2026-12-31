@@ -3,6 +3,9 @@
 ## Unreleased
 
 - **AMOLED stats** now pairs your session dashboard with device and game clocks, Trainer level and settings shortcuts. The battery opens a minimal Extreme AOD clock. On supported devices, minimize either screen to a draggable PGRazor logo.
+- **Automation Manager** waits for battles and encounters before switching accounts. Auto-Raid retries brief readiness failures, and you can review an unresolved raid and continue to the next activity.
+- **Auto Max** uses the configured lobby wait and per-boss battle limits, checks which Power Spot confirmation is open, and can throw in the bonus encounter when berry controls are unavailable.
+- **Settings backups** now preserve all Auto-Raid, Auto Max, Auto Rocket and Auto Gym preferences.
 
 ## v0.3.33
 
