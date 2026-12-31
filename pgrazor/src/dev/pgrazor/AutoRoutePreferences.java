@@ -20,6 +20,7 @@ final class AutoRoutePreferences {
     public int maxStartKm = DEFAULT_DISTANCE_KM;
     public boolean exchangeGifts = true;
     public boolean returnToStart = false;
+    public StepBoostPreferences boosts = new StepBoostPreferences();
 
     static boolean validDistance(int km) {
         for (int choice : DISTANCE_CHOICES_KM) if (choice == km) return true;
@@ -35,6 +36,7 @@ final class AutoRoutePreferences {
         c.maxStartKm = maxStartKm;
         c.exchangeGifts = exchangeGifts;
         c.returnToStart = returnToStart;
+        c.boosts = boosts == null ? new StepBoostPreferences() : boosts.copy();
         return c;
     }
 
@@ -73,6 +75,8 @@ final class AutoRoutePreferences {
         if (!validDistance(maxStartKm)) maxStartKm = DEFAULT_DISTANCE_KM;
         exchangeGifts = boolProp(p, "ExchangeGifts", true);
         returnToStart = boolProp(p, "ReturnToStart", false);
+        boosts = new StepBoostPreferences();
+        boosts.read(p);
     }
 
     void write(Properties p) {
@@ -83,6 +87,7 @@ final class AutoRoutePreferences {
         p.setProperty("routeStepMaxStartKm", String.valueOf(maxStartKm));
         p.setProperty("routeStepExchangeGifts", String.valueOf(exchangeGifts));
         p.setProperty("routeStepReturnToStart", String.valueOf(returnToStart));
+        if (boosts != null) boosts.write(p);
     }
 
     String summary() {
@@ -92,6 +97,8 @@ final class AutoRoutePreferences {
         if (forwardOnly) base += " · fwd only";
         if (exchangeGifts) base += " · Mateo";
         if (returnToStart) base += " · return";
+        String boostSummary = boosts == null ? "" : boosts.summary();
+        if (!boostSummary.isEmpty()) base += " · " + boostSummary;
         return base;
     }
 }

@@ -113,8 +113,16 @@ final class AutomationManagerPlan {
 
         String summary() {
             switch (kind) {
-                case WALK:
-                    return count + (count == 1 ? " POI" : " POIs");
+                case WALK: {
+                    String base = count + (count == 1 ? " POI" : " POIs");
+                    if (!config.isEmpty()) {
+                        StepBoostPreferences b = new StepBoostPreferences();
+                        b.read(configProperties());
+                        String bs = b.summary();
+                        if (!bs.isEmpty()) return base + " · " + bs;
+                    }
+                    return base;
+                }
                 case ROUTE: {
                     AutoRoutePreferences p = new AutoRoutePreferences();
                     if (!config.isEmpty()) p.read(configProperties());

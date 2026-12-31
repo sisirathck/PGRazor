@@ -36,6 +36,12 @@ final class AutomationManager {
     private static boolean routeReturnToStart;
     private static boolean routeHasOrigin;
     private static double routeOriginLat, routeOriginLon;
+    private static boolean routeBoostFallbackWalking;
+    private static StepBoostPreferences activeStepBoosts;
+    private static int stepBoostHoldMask;
+    private static int stepBoostSeenMask;
+    private static boolean stepBoostWantEgg, stepBoostWantStar, stepBoostWantIncense, stepBoostWantDaily;
+    private static long stepBoostStartedMs;
     private static long raidIdleSinceMs;
     private static long rocketIdleSinceMs;
     private static long maxIdleSinceMs;
@@ -71,6 +77,8 @@ final class AutomationManager {
             routeGiftOverride = null;
             routeReturnToStart = false;
             routeHasOrigin = false;
+            routeBoostFallbackWalking = false;
+            clearStepBoostsLocked();
             raidIdleSinceMs = 0;
             rocketIdleSinceMs = 0;
             maxIdleSinceMs = 0;
@@ -207,11 +215,78 @@ final class AutomationManager {
         routeGiftOverride = null;
         routeReturnToStart = false;
         routeHasOrigin = false;
+        routeBoostFallbackWalking = false;
+        clearStepBoostsLocked();
         return owned;
     }
 
     static synchronized boolean routeGiftOverride(boolean fallback) {
         return routeGiftOverride != null ? routeGiftOverride : fallback;
+    }
+
+    private static void clearStepBoostsLocked() {
+        activeStepBoosts = null;
+        stepBoostHoldMask = 0;
+        stepBoostSeenMask = 0;
+        stepBoostWantEgg = stepBoostWantStar = stepBoostWantIncense = stepBoostWantDaily = false;
+        stepBoostStartedMs = 0;
+    }
+
+    private static void initStepBoostsLocked(StepBoostPreferences prefs) {
+        clearStepBoostsLocked();
+        if (prefs == null || !prefs.any()) return;
+        activeStepBoosts = prefs.copy();
+        stepBoostHoldMask = prefs.holdMask();
+        stepBoostWantEgg = prefs.luckyEgg;
+        stepBoostWantStar = prefs.starPiece;
+        stepBoostWantIncense = prefs.incense;
+        stepBoostWantDaily = prefs.dailyIncense;
+        stepBoostStartedMs = System.currentTimeMillis();
+    }
+
+    /** Returns a temporary B2 auto-boost config while a WALK/ROUTE step requests one-shot boosts, else null. */
+    static synchronized String stepBoostConfigOverride(boolean globalEgg, boolean globalStar) {
+        if (!active || paused || activeStepBoosts == null) return null;
+        int egg = (globalEgg || stepBoostWantEgg) ? 1 : 0;
+        int star = (globalStar || stepBoostWantStar) ? 1 : 0;
+        int inc = stepBoostWantIncense ? 1 : 0;
+        int daily = stepBoostWantDaily ? 1 : 0;
+        return "B2|" + egg + "|" + star + "|" + inc + "|" + daily;
+    }
+
+    /** Updates one-shot flags once a boost is observed active, so a second item is never popped. */
+    private static boolean stepBoostsStillHolding(int activeMask) {
+        long now = System.currentTimeMillis();
+        synchronized (AutomationManager.class) {
+            if (activeStepBoosts == null || stepBoostHoldMask == 0) return false;
+            int observed = activeMask & stepBoostHoldMask;
+            if ((observed & StepBoostPreferences.MASK_EGG) != 0) {
+                stepBoostSeenMask |= StepBoostPreferences.MASK_EGG;
+                stepBoostWantEgg = false;
+            }
+            if ((observed & StepBoostPreferences.MASK_STAR) != 0) {
+                stepBoostSeenMask |= StepBoostPreferences.MASK_STAR;
+                stepBoostWantStar = false;
+            }
+            if ((observed & StepBoostPreferences.MASK_INCENSE) != 0) {
+                stepBoostSeenMask |= StepBoostPreferences.MASK_INCENSE;
+                stepBoostWantIncense = false;
+                stepBoostWantDaily = false;
+            }
+            // Hold with no hardcoded duration cap as long as any requested boost is active in-game.
+            if (observed != 0) return true;
+            // Brief grace right after start while native activates the requested boost(s).
+            boolean anyPending = stepBoostWantEgg || stepBoostWantStar || stepBoostWantIncense || stepBoostWantDaily;
+            return anyPending && (stepBoostSeenMask == 0) && (now - stepBoostStartedMs < StepBoostPreferences.ACTIVATION_GRACE_MS);
+        }
+    }
+
+    private static String boostHoldLabel(int activeMask) {
+        String label = Control.activeBoostHoldReason();
+        if (label != null && !label.isEmpty()) return label;
+        synchronized (AutomationManager.class) {
+            return activeStepBoosts == null ? "boosts" : activeStepBoosts.summary();
+        }
     }
 
     /** Advance the ordered activity stack on the main thread while AM is running. */
@@ -242,20 +317,34 @@ final class AutomationManager {
         switch (step.kind) {
             case WALK: {
                 if (!started) {
+                    StepBoostPreferences boosts = new StepBoostPreferences();
+                    if (!step.config.isEmpty()) boosts.read(step.configProperties());
                     if (!(resumeOnFirst && AutoWalkDynamic.resumeManaged())) {
                         AutoWalkDynamic.startManaged(step.count);
                     }
                     synchronized (AutomationManager.class) {
+                        initStepBoostsLocked(boosts);
                         stepStarted = true;
-                        stepStatus = prefix + " (" + step.count + " POIs)";
+                        stepStatus = prefix + " (" + step.count + " POIs)"
+                            + (boosts.any() ? " · " + boosts.summary() : "");
                     }
                 } else {
+                    int activeMask = Control.activeBoostMask();
+                    boolean holding = stepBoostsStillHolding(activeMask);
                     String walkMsg = AutoWalkDynamic.managedStatus();
                     synchronized (AutomationManager.class) {
-                        stepStatus = walkMsg.isEmpty() ? prefix : prefix + " — " + walkMsg;
+                        String suffix = holding && activeStepBoosts != null
+                            ? " · holding for " + boostHoldLabel(activeMask) : "";
+                        stepStatus = (walkMsg.isEmpty() ? prefix : prefix + " — " + walkMsg) + suffix;
                     }
                     if (AutoWalkDynamic.managedFinished()) {
-                        advanceStep();
+                        if (holding) {
+                            // Keep walking different POIs until all selected boost timers end.
+                            AutoWalkDynamic.extendManagedLimit(Math.max(20, step.count));
+                        } else {
+                            synchronized (AutomationManager.class) { clearStepBoostsLocked(); }
+                            advanceStep();
+                        }
                     }
                 }
                 break;
@@ -282,6 +371,8 @@ final class AutomationManager {
                                 routeHasOrigin = validOrigin;
                                 routeOriginLat = lat;
                                 routeOriginLon = lon;
+                                routeBoostFallbackWalking = false;
+                                initStepBoostsLocked(settings.boosts);
                             }
                             String refused = Control.startGameRoutesForManager(settings);
                             if (refused != null) {
@@ -290,6 +381,7 @@ final class AutomationManager {
                                     routeGiftOverride = null;
                                     routeReturnToStart = false;
                                     routeHasOrigin = false;
+                                    clearStepBoostsLocked();
                                     stepStatus = prefix + " — skipped (" + refused + ")";
                                 }
                                 advanceStep();
@@ -306,6 +398,7 @@ final class AutomationManager {
                                 routeGiftOverride = null;
                                 routeReturnToStart = false;
                                 routeHasOrigin = false;
+                                clearStepBoostsLocked();
                                 stepStatus = prefix + " — skipped (" + busy.getMessage() + ")";
                             }
                             advanceStep();
@@ -316,28 +409,87 @@ final class AutomationManager {
                             stepStatus = prefix + " — waiting";
                         }
                     }
-                } else if (!Control.gameRoutesRunning()) {
-                    boolean doReturn;
-                    double retLat, retLon;
-                    synchronized (AutomationManager.class) {
-                        ownedRoutes = false;
-                        routeGiftOverride = null;
-                        doReturn = routeReturnToStart && routeHasOrigin;
-                        retLat = routeOriginLat;
-                        retLon = routeOriginLon;
-                        routeReturnToStart = false;
-                        routeHasOrigin = false;
-                        String finalStatus = Control.gameRoutesStatus();
-                        stepStatus = prefix + (finalStatus.isEmpty() ? " — done" : " — " + finalStatus);
-                    }
-                    if (doReturn && Control.automationReady()) {
-                        try { Control.walkRoute(new double[][]{{retLat, retLon}}); }
-                        catch (IllegalArgumentException ignored) {}
-                    }
-                    advanceStep();
                 } else {
-                    synchronized (AutomationManager.class) {
-                        stepStatus = prefix + " — " + Control.gameRoutesStatus();
+                    int activeMask = Control.activeBoostMask();
+                    boolean holding = stepBoostsStillHolding(activeMask);
+                    if (routeBoostFallbackWalking) {
+                        if (!holding) {
+                            AutoWalkDynamic.stopManaged();
+                            boolean doReturn;
+                            double retLat, retLon;
+                            synchronized (AutomationManager.class) {
+                                routeBoostFallbackWalking = false;
+                                ownedRoutes = false;
+                                routeGiftOverride = null;
+                                clearStepBoostsLocked();
+                                doReturn = routeReturnToStart && routeHasOrigin;
+                                retLat = routeOriginLat;
+                                retLon = routeOriginLon;
+                                routeReturnToStart = false;
+                                routeHasOrigin = false;
+                                stepStatus = prefix + " — boosts finished";
+                            }
+                            if (doReturn && Control.automationReady()) {
+                                try { Control.walkRoute(new double[][]{{retLat, retLon}}); }
+                                catch (IllegalArgumentException ignored) {}
+                            }
+                            advanceStep();
+                        } else if (AutoWalkDynamic.managedFinished()) {
+                            AutoWalkDynamic.extendManagedLimit(20);
+                        } else {
+                            synchronized (AutomationManager.class) {
+                                stepStatus = prefix + " — holding (" + boostHoldLabel(activeMask) + ") · " + AutoWalkDynamic.managedStatus();
+                            }
+                        }
+                        break;
+                    }
+                    if (!Control.gameRoutesRunning()) {
+                        if (holding) {
+                            // Try another route first; if none are eligible, fall back to Auto-walk until boosts finish.
+                            AutoRoutePreferences extra = new AutoRoutePreferences();
+                            if (!step.config.isEmpty()) extra.read(step.configProperties());
+                            extra.maxRoutes = 1;
+                            String refused = null;
+                            try { refused = Control.startGameRoutesForManager(extra); }
+                            catch (IllegalArgumentException | IllegalStateException err) { refused = err.getMessage(); }
+                            if (refused == null) {
+                                synchronized (AutomationManager.class) {
+                                    stepStatus = prefix + " — next route for " + boostHoldLabel(activeMask);
+                                }
+                            } else {
+                                AutoWalkDynamic.startManaged(150);
+                                synchronized (AutomationManager.class) {
+                                    routeBoostFallbackWalking = true;
+                                    stepStatus = prefix + " — auto-walking for " + boostHoldLabel(activeMask);
+                                }
+                            }
+                            break;
+                        }
+                        boolean doReturn;
+                        double retLat, retLon;
+                        synchronized (AutomationManager.class) {
+                            ownedRoutes = false;
+                            routeGiftOverride = null;
+                            clearStepBoostsLocked();
+                            doReturn = routeReturnToStart && routeHasOrigin;
+                            retLat = routeOriginLat;
+                            retLon = routeOriginLon;
+                            routeReturnToStart = false;
+                            routeHasOrigin = false;
+                            String finalStatus = Control.gameRoutesStatus();
+                            stepStatus = prefix + (finalStatus.isEmpty() ? " — done" : " — " + finalStatus);
+                        }
+                        if (doReturn && Control.automationReady()) {
+                            try { Control.walkRoute(new double[][]{{retLat, retLon}}); }
+                            catch (IllegalArgumentException ignored) {}
+                        }
+                        advanceStep();
+                    } else {
+                        synchronized (AutomationManager.class) {
+                            String suffix = holding && activeStepBoosts != null
+                                ? " · holding for " + boostHoldLabel(activeMask) : "";
+                            stepStatus = prefix + " — " + Control.gameRoutesStatus() + suffix;
+                        }
                     }
                 }
                 break;

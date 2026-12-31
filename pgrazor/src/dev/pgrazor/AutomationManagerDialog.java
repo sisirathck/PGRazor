@@ -785,15 +785,56 @@ final class AutomationManagerDialog {
         dialog.show();
     }
 
+    static void addStepBoostCheckboxes(Context ui, LinearLayout body, StepBoostPreferences draft) {
+        TextView heading = new TextView(ui);
+        heading.setText("Timed boosts (use once & keep walking until over)");
+        heading.setTextSize(13f);
+        heading.setTypeface(Theme.medium());
+        heading.setPadding(0, AutomationDesign.dp(ui, 10), 0, AutomationDesign.dp(ui, 2));
+        body.addView(heading);
+
+        CheckBox daily = new CheckBox(ui);
+        daily.setText("Daily Adventure Incense (if available)");
+        daily.setChecked(draft.dailyIncense);
+        daily.setOnCheckedChangeListener((v, on) -> draft.dailyIncense = on);
+        body.addView(daily);
+
+        CheckBox incense = new CheckBox(ui);
+        incense.setText("Incense (normal — fallback if Daily unavailable)");
+        incense.setChecked(draft.incense);
+        incense.setOnCheckedChangeListener((v, on) -> draft.incense = on);
+        body.addView(incense);
+
+        CheckBox star = new CheckBox(ui);
+        star.setText("Star Piece");
+        star.setChecked(draft.starPiece);
+        star.setOnCheckedChangeListener((v, on) -> draft.starPiece = on);
+        body.addView(star);
+
+        CheckBox egg = new CheckBox(ui);
+        egg.setText("Lucky Egg");
+        egg.setChecked(draft.luckyEgg);
+        egg.setOnCheckedChangeListener((v, on) -> draft.luckyEgg = on);
+        body.addView(egg);
+
+        TextView note = SettingsUi.caption(ui,
+            "Activates one of each checked item (never pops a second). Daily Adventure Incense runs first if available; "
+            + "falls back to normal Incense (never both together). Continues walking different POIs/routes until active timers finish.");
+        note.setTextColor(AutomationDesign.textMuted());
+        body.addView(note);
+    }
+
     private static void editWalkStep(Activity activity, int index, Runnable saved) {
         boolean adding = index < 0;
         java.util.List<AutomationManagerPlan.Step> steps = AutomationManager.activities();
         if (!adding && index >= steps.size()) return;
         int initialCount = 150;
+        StepBoostPreferences boosts = new StepBoostPreferences();
         if (!adding) {
             AutomationManagerPlan.Step step = steps.get(index);
             if (step.kind != AutomationManagerPlan.Kind.WALK) return;
             initialCount = step.count;
+            if (!step.config.isEmpty()) boosts.read(step.configProperties());
         }
 
         int liveMax = liveNearbyPoiMax();
@@ -823,6 +864,8 @@ final class AutomationManagerDialog {
             body.addView(useMax);
         }
 
+        addStepBoostCheckboxes(ui, body, boosts);
+
         AlertDialog dialog = Theme.builder(ui).setTitle(adding ? "Add Auto-walk" : "Auto-walk").setView(body)
             .setPositiveButton(adding ? "Add" : "Save", null).setNegativeButton("Cancel", null).create();
         DialogLifecycle.bind(activity, dialog, null);
@@ -837,15 +880,23 @@ final class AutomationManagerDialog {
                     count.setError("Enter 1–" + AutoWalkPlanner.MAX_STOPS + " POIs.");
                     return;
                 }
+                String encoded = "";
+                if (boosts.any()) {
+                    java.util.Properties props = new java.util.Properties();
+                    boosts.write(props);
+                    encoded = AutomationManagerPlan.encodeConfig(props);
+                }
                 java.util.List<AutomationManagerPlan.Step> next =
                     new java.util.ArrayList<>(AutomationManager.activities());
                 if (adding) {
                     if (next.size() < AutomationManagerPlan.LIMIT) {
-                        next.add(AutomationManagerPlan.Step.walk(requested));
+                        next.add(new AutomationManagerPlan.Step(
+                            java.util.UUID.randomUUID().toString(),
+                            AutomationManagerPlan.Kind.WALK, requested, 0, encoded));
                         AutomationManager.setActivities(next);
                     }
                 } else if (index < next.size()) {
-                    next.set(index, next.get(index).withCount(requested));
+                    next.set(index, next.get(index).withCountAndConfig(requested, encoded));
                     AutomationManager.setActivities(next);
                 }
                 saved.run();

@@ -78,6 +78,38 @@ final class AutoWalkDynamic {
         start(stopLimit, false, false, true);
     }
 
+    /** Extend a finished managed walk without clearing {@code visited}, so different POIs are selected. */
+    static void extendManagedLimit(int extraStops) {
+        synchronized (LOCK) {
+            if (!managed) {
+                startManaged(Math.max(1, Math.min(AutoWalkPlanner.MAX_STOPS, extraStops)));
+                return;
+            }
+            int nextLimit = Math.min(AutoWalkPlanner.MAX_STOPS, Math.max(done, limit) + Math.max(1, extraStops));
+            if (nextLimit <= done) {
+                // Reached hard cap; clear visited so walking can continue smoothly for the remaining boost timer.
+                visited.clear();
+                lap.clear();
+                nextLimit = Math.min(AutoWalkPlanner.MAX_STOPS, done + Math.max(1, extraStops));
+            }
+            limit = nextLimit;
+            running = true;
+            waiting = false;
+            managedSuspended = false;
+            finishReason = "";
+            route = 0;
+            arrivedAt = 0;
+            pickedAt = 0;
+            waitingSince = 0;
+            generation = Control.engine.routeGeneration();
+        }
+        Control.event("autowalk-dynamic", "Extended managed walk for active boost timer (limit=" + nextLimitLabel(extraStops) + ")");
+    }
+
+    private static int nextLimitLabel(int extraStops) {
+        synchronized (LOCK) { return limit > 0 ? limit : extraStops; }
+    }
+
     private static void start(int stopLimit, boolean luredFirst, boolean looping, boolean byManager) {
         synchronized (LOCK) {
             if (managed && running && route != 0) Control.engine.stopRoute(route);

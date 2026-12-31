@@ -70,7 +70,7 @@ Config configured(bool &on_map){
  if(!tr||tr->sample(&a)||!a.snapshot_fresh||a.fault||tr->get_string(26,s,sizeof(s)-1,&n)||n>=sizeof(s))return {};
  s[n]=0;c=parse(s);if(!c.valid)return {};
  int active=0,ready=0,map=0;tr->get_bool(3,&active);tr->get_bool(16,&ready);tr->get_bool(38,&map);
- if(!active||!ready){c.egg=c.star=false;}
+ if(!active||!ready){c.egg=c.star=c.incense=c.daily_incense=false;}
  on_map=pgr_automation_map_ready(active&&ready,map!=0);return c;
 }
 
@@ -83,7 +83,8 @@ struct State {
  Root buffs_service,items,master;void *buff_iface=nullptr,*buff_base=nullptr,*incense_class=nullptr,*is_active=nullptr;int main_menu=0;
  void *screen_class=nullptr,*state_field=nullptr,*find_all=nullptr,*alive=nullptr;
  int confirm=-1;uint64_t confirm_until=0,next_confirm=0;  // the boost whose screen we opened, and until when
- Boost boost[2]={{"Lucky Egg","LuckyEgg"},{"Star Piece","StarPiece"}};
+ int daily_incense_item=0;uint64_t daily_not_before=0;bool daily_pending=false;int daily_misses=0;
+ Boost boost[3]={{"Lucky Egg","LuckyEgg"},{"Star Piece","StarPiece"},{"Incense","IncenseOrdinary"}};
  int last_active_mask=-1;
  uint64_t next_poll=0;
 } st;
@@ -110,12 +111,14 @@ void prepare(){
   void *item=cls("Holoholo.Rpc","Item");
   st.boost[0].klass=cls("Niantic.Holoholo.Items","LuckyEgg");st.boost[1].klass=cls("Niantic.Holoholo.Items","StarPiece");
   st.incense_class=cls("Niantic.Holoholo.Items","Incense");
+  st.boost[2].klass=st.incense_class;
   for(auto &b:st.boost){b.item=literal(item,b.item_field);require(b.item>0,b.item_field);}
+  st.daily_incense_item=literal(item,"IncenseDailyAdventure");
  }
 }
 // Which timed buffs are running: Lucky Egg (bit 1), Star Piece (bit 2), Incense/Daily Incense (bit 4).
-int running(bool active[2]){
- active[0]=active[1]=false;
+int running(bool active[3]){
+ active[0]=active[1]=active[2]=false;
  int mask=0;
  Root list(call(st.buffs_service.get(),"get_ActiveBuffs"));if(!list)return 0;
  void *k=klass(list.get());
@@ -128,7 +131,9 @@ int running(bool active[2]){
   void *bk=klass(b);
   if(!unbox<bool>(invoke(st.is_active,b)))continue;
   for(int j=0;j<2;++j)if(bk==st.boost[j].klass){active[j]=true;mask|=(1<<j);}
-  if(st.incense_class&&(bk==st.incense_class||fn<bool(*)(void*,void*,bool)>(exp("class_is_subclass_of"))(bk,st.incense_class,false)))mask|=4;
+  if(st.incense_class&&(bk==st.incense_class||fn<bool(*)(void*,void*,bool)>(exp("class_is_subclass_of"))(bk,st.incense_class,false))){
+   active[2]=true;mask|=4;
+  }
  }
  return mask;
 }
@@ -177,12 +182,29 @@ void ensure_init(const PgrSharedMetadataOutput *metadata,uint64_t tid){
  auto api=static_cast<const PgrBootApi*>(pgrazor_runtime_bootstrap_api(1));boot.version=1;boot.size=sizeof(boot);
  require(api&&api->snapshot(&boot)==0,"runtime unavailable");md=metadata;require(md,"shared metadata");owner=tid;initialized=true;
 }
+bool try_daily_incense(uint64_t now){
+ if(st.daily_incense_item<=0||now<st.daily_not_before)return false;
+ int active_inc=unbox<int32_t>(call(st.buffs_service.get(),"get_ActiveIncense"));
+ if(active_inc!=0)return false;
+ Root daily=resolve(cls("Items.PlayerBuffs.Incense","IDailyIncenseService"));
+ if(!daily||!unbox<bool>(call(daily.get(),"get_IsUsable"))){
+  st.daily_not_before=now+kBackoffMs;
+  return false;
+ }
+ int arg=st.daily_incense_item;void *args[]={&arg};
+ call(st.buffs_service.get(),"ActivateBuffItem",1,args);
+ st.daily_pending=true;st.daily_not_before=now+kSettleMs;
+ status("used","Daily Adventure Incense used");
+ return true;
+}
 void tick(const Config &c,uint64_t now){
- const bool want[2]={c.egg,c.star};
+ const bool want[3]={c.egg,c.star,c.incense};
  prepare();
- bool active[2];
- emit_active(running(active));
- if(!c.egg&&!c.star)return;
+ bool active[3];
+ const int mask=running(active);
+ emit_active(mask);
+ if(!c.egg&&!c.star&&!c.incense&&!c.daily_incense)return;
+ // Lucky Egg and Star Piece first (independent of incense).
  for(int j=0;j<2;++j){
   Boost &b=st.boost[j];
   if(active[j]){b.pending=false;b.misses=0;continue;}
@@ -194,6 +216,31 @@ void tick(const Config &c,uint64_t now){
   if(should_use(true,false,stock(b),now,b.not_before)){
    if(open_screen())return;  // a buff screen is already open (the player's): leave it alone
    use(j,now);return;        // one item per tick
+  }
+ }
+ // Incense slot: never run Daily Adventure Incense and normal Incense together.
+ // If Daily Adventure Incense is requested, try it first; fall back to normal Incense only when unavailable.
+ if(active[2]){
+  st.daily_pending=false;st.daily_misses=0;
+  st.boost[2].pending=false;st.boost[2].misses=0;
+  return;
+ }
+ if(st.daily_pending&&now>=st.daily_not_before){
+  st.daily_pending=false;
+  if(++st.daily_misses>=kMaxMisses){st.daily_misses=0;st.daily_not_before=now+kBackoffMs;}
+ }
+ if(c.daily_incense&&!st.daily_pending&&now>=st.daily_not_before){
+  try{if(try_daily_incense(now))return;}catch(const Failure&){st.daily_not_before=now+kBackoffMs;}
+ }
+ if(c.incense&&!st.daily_pending){
+  Boost &inc=st.boost[2];
+  if(inc.pending&&now>=inc.not_before){
+   inc.pending=false;
+   if(++inc.misses>=kMaxMisses){inc.misses=0;inc.not_before=now+kBackoffMs;status("warning","Incense did not start; trying again in 10 minutes");return;}
+  }
+  if(!inc.pending&&should_use(true,false,stock(inc),now,inc.not_before)){
+   if(open_screen())return;
+   use(2,now);return;
   }
  }
 }
@@ -222,5 +269,6 @@ void pgr_auto_boost_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata){
 void pgr_auto_boost_stop(uint64_t tid){
  if(!initialized||tid!=owner||tid!=uint64_t(gettid()))return;
  st.buffs_service.reset();st.items.reset();st.master.reset();st.confirm=-1;st.last_active_mask=-1;
+ st.daily_pending=false;st.daily_misses=0;st.daily_not_before=0;
  for(auto &b:st.boost){b.pending=false;b.misses=0;b.not_before=0;}
 }

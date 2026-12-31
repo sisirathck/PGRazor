@@ -49,7 +49,7 @@ public final class Control {
         AutoGym.reset();
         StampRally.reset();
         GiftBatchSettings.reset();Friends.reset();Trade.reset();AccountSwitcher.reset();
-        activeBoostLabel="";
+        activeBoostLabel=""; activeBoostMask=0;
         EzDailies.reset();
         gameRoutes.stop("Account switch"); gameRoutesPlanning=false; gameRoutes.setPlanning(false); autoWalkPlanning=false;
         AutomationManager.setActive(false);
@@ -488,12 +488,15 @@ public final class Control {
     private static volatile boolean incenseBirdAuto;
     public static boolean incenseBirdAuto(){return incenseBirdAuto;}
     private static volatile String activeBoostLabel = "";
+    private static volatile int activeBoostMask;
     static String activeBoostHoldReason(){return activeBoostLabel;}
+    static int activeBoostMask(){return activeBoostMask;}
     static void publishAutoBoost(String detail){
         try{
             org.json.JSONObject o=new org.json.JSONObject(detail);
             if("active".equals(o.optString("phase",""))){
                 activeBoostLabel=o.optString("label","");
+                activeBoostMask=o.optInt("mask",0);
             }
         }catch(Exception ignored){}
     }
@@ -1010,7 +1013,11 @@ public final class Control {
     public static void setAutoLuckyEgg(boolean on){autoLuckyEgg=on;saveSettings();event("auto-lucky-egg",on?"ON":"OFF");}
     public static boolean autoStarPiece(){return autoStarPiece;}
     public static void setAutoStarPiece(boolean on){autoStarPiece=on;saveSettings();event("auto-star-piece",on?"ON":"OFF");}
-    public static String autoBoostConfig(){return "B1|"+(autoLuckyEgg?1:0)+"|"+(autoStarPiece?1:0);}
+    public static String autoBoostConfig(){
+        String stepOverride = AutomationManager.stepBoostConfigOverride(autoLuckyEgg, autoStarPiece);
+        if (stepOverride != null) return stepOverride;
+        return "B1|"+(autoLuckyEgg?1:0)+"|"+(autoStarPiece?1:0);
+    }
     // Conceal username (off by default): replaces the active account's trainer name in game UI text
     // with "PGRazor" or a custom 1..24 alphanumeric name. Slot 30, "U2|enabled|name".
     static final String CONCEAL_USERNAME_DEFAULT="PGRazor";
@@ -1758,7 +1765,7 @@ public final class Control {
         AutoGym.reset();
         StampRally.reset();
         GiftBatchSettings.reset();Friends.reset();Trade.reset();AccountSwitcher.reset();
-        activeBoostLabel="";
+        activeBoostLabel=""; activeBoostMask=0;
         EzDailies.reset();
         foreground = false; autoWalkPlanning=false;mapPoiOpen=false;mapPoiLeaseAt=0;mapPoiSnapshot="";mapPoiAt=0; mapTapEpoch++; invalidateQuickBallOutcome(); cameraSampleRequest.set(false); invalidateCameraHeading("App backgrounded");
         // Preserve managed progress for a transient multi-account resume.
@@ -1946,7 +1953,7 @@ public final class Control {
         AutoGym.reset();
         StampRally.reset();
         GiftBatchSettings.reset();Friends.reset();Trade.reset();AccountSwitcher.reset();
-        activeBoostLabel="";
+        activeBoostLabel=""; activeBoostMask=0;
         EzDailies.reset();
         BatchEvolutionSettings.reset();
         synchronized(stateLock) {

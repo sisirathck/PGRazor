@@ -52,6 +52,9 @@ final class AutoRouteStepDialog {
         returnStart.setText("Return to start point when step finishes");
         body.addView(returnStart);
 
+        if (draft.boosts == null) draft.boosts = new StepBoostPreferences();
+        AutomationManagerDialog.addStepBoostCheckboxes(ui, body, draft.boosts);
+
         final Button openRoutes = new Button(ui);
         openRoutes.setAllCaps(false);
         openRoutes.setText("Open Game Routes (nearby list)...");

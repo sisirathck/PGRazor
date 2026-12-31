@@ -10,12 +10,19 @@ void pgr_auto_boost_tick(uint64_t tid,const PgrSharedMetadataOutput *metadata);
 void pgr_auto_boost_stop(uint64_t tid);
 
 namespace pgr_auto_boost {
-struct Config {bool valid=false,egg=false,star=false;};
-// "B1|0/1|0/1"; anything else is invalid (both off).
+struct Config {bool valid=false,egg=false,star=false,incense=false,daily_incense=false;};
+// "B1|0/1|0/1" or "B2|egg|star|incense|dailyIncense"; anything else is invalid (all off).
 inline Config parse(const char *s){
- Config c;int e=0,st=0,end=0;
- if(!s||std::sscanf(s,"B1|%d|%d%n",&e,&st,&end)!=2||s[end]||(e!=0&&e!=1)||(st!=0&&st!=1))return c;
- c.valid=true;c.egg=e==1;c.star=st==1;return c;
+ Config c;int e=0,st=0,inc=0,daily=0,end=0;
+ if(!s)return c;
+ if(std::sscanf(s,"B1|%d|%d%n",&e,&st,&end)==2&&!s[end]&&(e==0||e==1)&&(st==0||st==1)){
+  c.valid=true;c.egg=e==1;c.star=st==1;return c;
+ }
+ if(std::sscanf(s,"B2|%d|%d|%d|%d%n",&e,&st,&inc,&daily,&end)==4&&!s[end]
+    &&(e==0||e==1)&&(st==0||st==1)&&(inc==0||inc==1)&&(daily==0||daily==1)){
+  c.valid=true;c.egg=e==1;c.star=st==1;c.incense=inc==1;c.daily_incense=daily==1;return c;
+ }
+ return c;
 }
 // Whether to use the item now: wanted, not active, in stock, and not inside the wait after the last
 // use (or the longer back-off after uses that did not start the boost).

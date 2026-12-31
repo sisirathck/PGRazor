@@ -29,7 +29,16 @@ public final class AutomationManagerPlanTest {
     }
 
     private static void testRoundTrip() {
-        AutomationManagerPlan.Step walk = AutomationManagerPlan.Step.walk(450);
+        StepBoostPreferences walkBoosts = new StepBoostPreferences();
+        walkBoosts.dailyIncense = true;
+        walkBoosts.incense = true;
+        walkBoosts.starPiece = true;
+        walkBoosts.luckyEgg = true;
+        Properties walkBoostProps = new Properties();
+        walkBoosts.write(walkBoostProps);
+        AutomationManagerPlan.Step walk = new AutomationManagerPlan.Step(
+            "walk-step-1", AutomationManagerPlan.Kind.WALK, 450, 0,
+            AutomationManagerPlan.encodeConfig(walkBoostProps));
         AutomationManagerPlan.Step gym = AutomationManagerPlan.Step.create(AutomationManagerPlan.Kind.GYM);
         AutoRaidPreferences raidPrefs = new AutoRaidPreferences();
         raidPrefs.tierMask = AutoRaidPreferences.TIER_FIVE_STAR | AutoRaidPreferences.TIER_MEGA;
@@ -88,7 +97,10 @@ public final class AutomationManagerPlanTest {
         assertEqual(AutomationManagerPlan.Kind.RESEARCH, loaded.get(4).kind, "research kind");
         assertEqual(AutomationManagerPlan.Kind.GIFTS, loaded.get(5).kind, "gifts kind");
         assertEqual(AutomationManagerPlan.Kind.DAILIES, loaded.get(6).kind, "dailies kind");
-        assertEqual("450 POIs", loaded.get(0).summary(), "walk summary");
+        assertEqual("450 POIs · Daily→Incense+Star Piece+Lucky Egg", loaded.get(0).summary(), "walk summary");
+        StepBoostPreferences decodedBoosts = new StepBoostPreferences();
+        decodedBoosts.read(loaded.get(0).configProperties());
+        assertTrue(decodedBoosts.dailyIncense && decodedBoosts.incense && decodedBoosts.starPiece && decodedBoosts.luckyEgg, "walk boosts round-trip");
         assertEqual("P1: free slots · P2: keep 5 defenders", loaded.get(1).summary(), "gym summary");
     }
 
