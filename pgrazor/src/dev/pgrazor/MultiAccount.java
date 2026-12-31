@@ -354,7 +354,8 @@ public final class MultiAccount {
                         return;
                     }
                     if (TrainerTeam.required(kind)) {
-                        if (Control.engine.walking || Control.gameRoutesRunning() || Control.automationPlanning()) {
+                        if (Control.engine.walking || Control.gameRoutesRunning()
+                                || (kind != Kind.RAID && Control.automationPlanning())) {
                             if (inPhase > READY_MS) advance("not started: walk or route active");
                             else message = name + ": waiting for walk to stop";
                             return;
@@ -398,7 +399,7 @@ public final class MultiAccount {
                     String name = AccountSwitcher.trainer(cur);
                     if (!AccountSwitcher.ready() || !Control.automationReady() || !Control.clearAutomationMap()
                             || otherRunning(null) || Control.engine.walking || Control.gameRoutesRunning()
-                            || Control.automationPlanning()) {
+                            || (kind != Kind.RAID && Control.automationPlanning())) {
                         message = name + ": waiting for the game to be ready";
                         return;
                     }

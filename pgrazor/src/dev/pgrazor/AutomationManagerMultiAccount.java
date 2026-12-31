@@ -641,11 +641,9 @@ public final class AutomationManagerMultiAccount {
     /** Stops the rotation cleanly, cancelling any pending switch and clearing the handoff token. */
     static boolean stop() {
         boolean wasRunning;
-        boolean wasActive;
         synchronized (LOCK) {
             load();
             wasRunning = running;
-            wasActive = PHASE_RUNNING.equals(phase);
             if (wasRunning) {
                 running = false;
                 watchdogPending = false;
@@ -665,16 +663,6 @@ public final class AutomationManagerMultiAccount {
                 recordEvent(EV_STOP, index, order.size(), "Stopped by user");
                 save();
             }
-        }
-        if (wasRunning && wasActive) {
-            boolean stopDailies = AutomationManager.takeOwnedDailies();
-            boolean stopGifts = AutomationManager.takeOwnedGifts();
-            boolean stopGym = AutomationManager.takeOwnedGym();
-            AutomationManager.setActive(false);
-            AutoWalkDynamic.stopManaged();
-            if (stopDailies) EzDailies.stop();
-            if (stopGifts) GiftBatchSettings.stop();
-            if (stopGym) AutoGym.stop();
         }
         return wasRunning;
     }
@@ -965,24 +953,7 @@ public final class AutomationManagerMultiAccount {
         }
 
         if (stopRun) {
-            boolean stopDailies = AutomationManager.takeOwnedDailies();
-            boolean stopGifts = AutomationManager.takeOwnedGifts();
-            boolean stopGym = AutomationManager.takeOwnedGym();
-            boolean stopRaid = AutomationManager.takeOwnedRaid();
-            boolean stopRocket = AutomationManager.takeOwnedRocket();
-            boolean stopMax = AutomationManager.takeOwnedMax();
-            boolean stopSniper = AutomationManager.takeOwnedSniper();
-            boolean stopRoutes = AutomationManager.takeOwnedRoutes();
-            AutomationManager.setActive(false);
-            AutoWalkDynamic.stopManaged();
-            if (stopDailies) EzDailies.stop();
-            if (stopGifts) GiftBatchSettings.stop();
-            if (stopGym) AutoGym.stop();
-            if (stopRaid) AutoRaid.stop();
-            if (stopRocket) AutoRocket.stop();
-            if (stopMax) AutoMax.stop();
-            if (stopSniper) ShundoSniper.stopFromManager();
-            if (stopRoutes) Control.stopGameRoutes();
+            Control.stopAutomationManagerVisit();
             return;
         }
         if (doRestart) {

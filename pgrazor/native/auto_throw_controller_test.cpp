@@ -10,6 +10,7 @@
 #include "vgp_results.h"
 #include "safari_ball_policy.h"
 #include "auto_throw_values.h"
+#include "catch_berry_items.h"
 #include "smart_catch.h"
 namespace {
 struct Failure {std::string where;};
@@ -26,7 +27,8 @@ struct Root {
 int gui,interaction,state,pokemon,ball,bag,promise,response,probability;
 union Box {bool b;int i;} boxed;
 bool fresh=true,foreground=true,coherent=true,ownership=true,ready=true,in_play=false,photo=false,full_bread=false;
-bool premium_setting=false, expect_excellent=false, berries_allowed=true, berry_control=true;
+bool premium_setting=false, expect_excellent=false, berries_allowed=true, berry_control=true, berry_bindings=true;
+bool pinap_metadata=true;
 int species=150;
 int selected=1,stock=10,active_berry=0,attempts=0,polls=0,completions=0,last_completion=0,rearm=0,result=2,poll_rc=PGR_VR_PENDING;
 int64_t now=10000;
@@ -56,7 +58,17 @@ Root find_live_unity_object(void*){return Root(&gui);}
 Root resolve_di_service(const char*,const char*){return Root(&bag);}
 std::string real_read_account_id(){return account;}
 int read_enum_literal(void*,const char* n){return std::string(n)=="CapturedPokemon"?1:3;}
-int item_literal_opt(const char* n){return std::string(n)=="PremierBall"?5:std::string(n)=="BeastBall"?6:7;}
+int item_literal_opt(const char* n){
+ const std::string name=n;
+ if(name=="PremierBall")return 5;
+ if(name=="BeastBall")return 6;
+ if(name=="WildBall")return 7;
+ if(name=="RazzBerry")return 701;
+ if(name=="GoldenRazzBerry")return 706;
+ if(name=="PinapBerry")return pinap_metadata?705:-1;
+ if(name=="GoldenPinapBerry")return 708;
+ return -1;
+}
 void* find_field_by_name_checked(void*,const char* name,const char* =nullptr){return std::string(name)=="Status"?&berry_status:&berry_sent;}
 template<class T>T read_field_val(void*,void*){return T{};}
 template<> int32_t read_field_val<int32_t>(void*,void* field){return *static_cast<int*>(field);}
@@ -84,8 +96,8 @@ void* call_obj(void* o,const char* method,int=0,void** args=nullptr){
  throw Failure{"Unexpected fixture call: "+n};
 }
 void pgr_catch_chance_enter(void* o){assert(o==&interaction);++rearm;}
-bool real_ensure_berry_ready(){return true;}
-void* require_map_method(void*,const char*,int,const char*,const char*,const char*){return nullptr;}
+bool real_ensure_berry_ready(){require(berry_bindings,"Berry method unavailable");return true;}
+void* require_map_method(void*,const char*,int,const char*,const char*,const char*){return &bag;}
 void* invoke_method(void*,void*,void** args){berry_sent=*static_cast<int*>(args[0]);return &promise;}
 int rewrite_throw(void* b,PgrThrowValue* v){assert(b==&ball);v->radius=0.5f;v->bullseye=1;v->spinning=0;return 0;}
 PgrThrowApi throws_api{1,sizeof(PgrThrowApi),nullptr,nullptr,nullptr,rewrite_throw};
@@ -115,7 +127,7 @@ void reset(){
  fresh=foreground=coherent=ownership=ready=true;in_play=photo=false;selected=1;stock=10;active_berry=0;
  attempts=polls=completions=rearm=0;poll_rc=PGR_VR_PENDING;result=2;now=10000;account="account";
  settings="C3|1|1|75|0|0|1|0";
- premium_setting=expect_excellent=false;berries_allowed=berry_control=true;species=150;
+ premium_setting=expect_excellent=false;berries_allowed=berry_control=berry_bindings=pinap_metadata=true;species=150;
 }
 void tick(bool raid=false){now+=1300;try{step_manual_throw(1,raid);}catch(const Failure& f){throw_block(f.where);}}
 }
@@ -171,6 +183,14 @@ int main(){
  reset();full_bread=true;selected=5;pokemon_class="RaidMapPokemon";premium_setting=true;berry_control=false;
  settings="C3|1|1|75|705|0|1|0";tick();assert(!berry_sent&&attempts==1);
  poll_rc=PGR_VR_DONE;result=1;tick();assert(completions==1);
+ // The game has no SilverPinapBerry literal. It may expose GoldenPinapBerry instead.
+ assert(item_literal_opt("SilverPinapBerry")==-1&&catch_berry_has_id(708,item_literal_opt));
+ reset();full_bread=true;selected=5;settings="C3|1|1|75|705|0|1|0";
+ tick();assert(berry_sent==705&&!attempts);tick();tick();assert(attempts==1);
+ reset();full_bread=true;selected=5;settings="C3|1|1|75|705|0|1|0";pinap_metadata=false;
+ tick();assert(!berry_sent&&attempts==1&&!manual_throw.blocked);
+ reset();full_bread=true;selected=5;settings="C3|1|1|75|705|0|1|0";berry_bindings=false;
+ tick();assert(!berry_sent&&attempts==1&&!manual_throw.blocked);
  reset();selected=5;pokemon_class="RaidMapPokemon";berry_control=false;
  settings="C3|1|1|75|705|0|1|0";tick();assert(!berry_sent&&!attempts);
  reset();rocket_keeps=1;selected=5;pokemon_class="IncidentMapPokemon";tick();poll_rc=PGR_VR_DONE;result=1;tick();tick();assert(completions==1&&transfers==0);  // Auto Rocket keeping everything

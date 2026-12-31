@@ -166,7 +166,8 @@ public final class AutomationManagerTest {
         tickWithPois("{\"points\":[{\"lat\":10,\"lon\":20.00020}]}", 500);
         check(Control.ownsAutoWalk(), "Manager owns its active route");
         Control.stopAutomationManager();
-        check(!Control.engine.walking && !Control.vgpAllowed(), "Stop ends the manager's route and catch permission");
+        check(!Control.engine.walking && !AutoWalkDynamic.running() && !Control.vgpAllowed(),
+            "Stop immediately ends the manager's route and catch permission");
 
         check(Control.startAutomationManager() == null, "Start can wait for a fresh POI snapshot again");
         tickWithPois("", 500);
@@ -174,6 +175,23 @@ public final class AutomationManagerTest {
         check(AutoWalkDynamic.managedStatus().equals("No more nearby POIs · 0/2 POIs"),
             "A run without loaded POIs ends its wait and reports the actual count");
         Control.stopAutomationManager();
+    }
+
+    private static void stopOnlyOwnedMovement() {
+        AutomationManager.setActivities(java.util.Collections.emptyList());
+        AutomationManager.setActive(true);
+        Control.startManagerReturnWalk(10, 20.001);
+        check(Control.engine.walking, "AM return route is active");
+        Control.stopAutomationManager();
+        check(!Control.engine.walking, "Stop cancels an AM return route even without an Auto-walk activity");
+        AutomationManager.configureAutoWalk(true, 2);
+        AutomationManager.setActive(true);
+        Control.startManagerReturnWalk(10, 20.001);
+        Control.walkTo(10, 20.002);
+        Control.stopAutomationManager();
+        check(Control.engine.walking && Control.engine.targetLongitude == 20.002,
+            "Stopping AM preserves a destination walk the player started");
+        Control.engine.stop();
     }
 
     private static void pauseAndAutoTag() throws Exception {
@@ -257,6 +275,7 @@ public final class AutomationManagerTest {
         pokestops();
         walking();
         activity();
+        stopOnlyOwnedMovement();
         pauseAndAutoTag();
         reviewRaid();
     }

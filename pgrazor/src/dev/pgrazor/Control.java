@@ -374,6 +374,9 @@ public final class Control {
         if(AutomationManagerMultiAccount.running()){
             AutomationManagerMultiAccount.stop();
         }
+        stopAutomationManagerVisit();
+    }
+    static void stopAutomationManagerVisit(){
         boolean stopDailies = AutomationManager.takeOwnedDailies();
         boolean stopGifts = AutomationManager.takeOwnedGifts();
         boolean stopGym = AutomationManager.takeOwnedGym();
@@ -382,13 +385,11 @@ public final class Control {
         boolean stopMax = AutomationManager.takeOwnedMax();
         boolean stopSniper = AutomationManager.takeOwnedSniper();
         boolean stopRoutes = AutomationManager.takeOwnedRoutes();
-        boolean hadWalk = AutomationManager.hasWalkStep();
         AutomationManager.setActive(false);
         AutoWalkDynamic.stopManaged();
-        if (hadWalk && engine.walking && !gameRoutesRunning() && !automationPlanning()) {
-            engine.stop();
-            saveState();
-        }
+        if(engine.stopRoute(managerReturnWalk))saveState();
+        managerReturnWalk=0;
+        AutoRaid.cancelManagedReturn();
         if(stopDailies) EzDailies.stop();
         if(stopGifts) GiftBatchSettings.stop();
         if(stopGym) AutoGym.stop();
@@ -1735,6 +1736,11 @@ public final class Control {
         engine.walkRoute(waypoints, loop);
         if (!foreground || !canEnable()) engine.pause();
         saveState();
+    }
+    private static long managerReturnWalk;
+    static void startManagerReturnWalk(double lat,double lon){
+        walkRoute(new double[][]{{lat,lon}});
+        managerReturnWalk=engine.activeRouteToken();
     }
     // Only an explicit Auto Walk may keep advancing without fresh UI decisions. A replacement
     // walk, joystick input, teleport or cancellation changes the engine generation.

@@ -6,6 +6,7 @@
 - **Automation Manager** waits for battles and encounters before switching accounts. Auto-Raid retries brief readiness failures, and you can review an unresolved raid and continue to the next activity.
 - **Auto Max** uses the configured lobby wait and per-boss battle limits, checks which Power Spot confirmation is open, and can throw in the bonus encounter when berry controls are unavailable.
 - **Settings backups** now preserve all Auto-Raid, Auto Max, Auto Rocket and Auto Gym preferences.
+- **Auto-Raid** no longer starts a return walk after Stop, and an open route planner no longer blocks a raid start. **Auto Max** continues catching if a selected berry is unavailable in the bonus encounter.
 
 ## v0.3.33
 

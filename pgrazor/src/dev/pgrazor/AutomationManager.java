@@ -516,7 +516,7 @@ final class AutomationManager {
                                 stepStatus = prefix + " — boosts finished";
                             }
                             if (doReturn && Control.automationReady()) {
-                                try { Control.walkRoute(new double[][]{{retLat, retLon}}); }
+                                try { Control.startManagerReturnWalk(retLat, retLon); }
                                 catch (IllegalArgumentException ignored) {}
                             }
                             advanceStep();
@@ -566,7 +566,7 @@ final class AutomationManager {
                             stepStatus = prefix + (finalStatus.isEmpty() ? " — done" : " — " + finalStatus);
                         }
                         if (doReturn && Control.automationReady()) {
-                            try { Control.walkRoute(new double[][]{{retLat, retLon}}); }
+                            try { Control.startManagerReturnWalk(retLat, retLon); }
                             catch (IllegalArgumentException ignored) {}
                         }
                         advanceStep();
@@ -658,7 +658,7 @@ final class AutomationManager {
                             Control.event("auto-raid-step", "source=" + (fromStep ? "step" : "global")
                                 + " bosses=" + (settings.bosses.isEmpty() ? "any" : settings.bosses)
                                 + " max=" + settings.maxRaids);
-                            AutoRaid.start(settings, false);
+                            AutoRaid.startManaged(settings);
                             synchronized (AutomationManager.class) {
                                 ownedRaid = true;
                                 raidStartRetryUntilMs = 0;

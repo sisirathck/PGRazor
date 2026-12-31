@@ -98,6 +98,7 @@ def main(argv=None):
             if source.stem == 'auto_throw_controller_test':
                 extra_flags = ['-fexceptions']
                 entry['included_source_sha256'] = native_build.sha256(root/'native/auto_throw_controller.inc')
+                entry['catch_berry_items_sha256'] = native_build.sha256(root/'native/catch_berry_items.h')
             if source.stem == 'raid_premium_berries_test':
                 extra_flags = [root/'native/encounter_berries.cpp']
                 entry['included_source_sha256'] = native_build.sha256(root/'native/encounter_berries_test.cpp')
@@ -133,7 +134,7 @@ def main(argv=None):
                 entry['included_source_sha256'] = native_build.sha256(root/'native'/source.name.replace('_runtime_test.cpp','.cpp'))
             if source.stem in ('auto_raid_runtime_test','auto_raid_policy_test'):
                 names=['auto_raid_policy.h']
-                if source.stem=='auto_raid_runtime_test': names+=['auto_raid_game_map.inc','auto_raid_game_catch.inc','auto_throw_game.inc','auto_throw_controller.inc','managed_helpers.inc','catch_helpers.inc','safari_ball_policy.h']
+                if source.stem=='auto_raid_runtime_test': names+=['auto_raid_game_map.inc','auto_raid_game_catch.inc','auto_throw_game.inc','auto_throw_controller.inc','managed_helpers.inc','catch_helpers.inc','catch_berry_items.h','safari_ball_policy.h']
                 entry['included_contract_sha256']={name:native_build.sha256(root/'native'/name) for name in names}
             if source.stem == 'gym_repeat_runtime_test':
                 vendor = native_build.ensure_dobby(root, download=False)

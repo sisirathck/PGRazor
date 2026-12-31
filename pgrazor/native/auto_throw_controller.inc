@@ -266,12 +266,13 @@ void step_manual_throw(uint64_t tid,bool raid_owns_game) {
     if((bird||(permission.berries_allowed&&(premium||permission.config.berry)))&&!manual_throw.berry_prepared&&
        !unbox_val<int32_t>(call_obj(manual_throw.interaction.get(),"get_ActiveBerry"))){
         int berry=0;
+        auto berry_stocked=[&](int id){return catch_berry_has_id(id,item_literal_opt)&&count(id)>0;};
         if(bird||premium){
-            if(!manual_throw.golden_unavailable&&count(PGR_SMART_BERRY_GOLDEN_RAZZ)>0)
+            if(!manual_throw.golden_unavailable&&berry_stocked(PGR_SMART_BERRY_GOLDEN_RAZZ))
                 berry=PGR_SMART_BERRY_GOLDEN_RAZZ;
-            else if(!manual_throw.razz_unavailable&&count(PGR_SMART_BERRY_RAZZ)>0)
+            else if(!manual_throw.razz_unavailable&&berry_stocked(PGR_SMART_BERRY_RAZZ))
                 berry=PGR_SMART_BERRY_RAZZ;
-        }else if(count(permission.config.berry)>0){
+        }else if(berry_stocked(permission.config.berry)){
             berry=permission.config.berry;
         }
         if(berry){
@@ -279,10 +280,19 @@ void step_manual_throw(uint64_t tid,bool raid_owns_game) {
             if(!can_use_berry&&!max_encounter){throw_wait("Waiting for berry controls");return;}
             // Some Max encounters offer a ball while their berry control is disabled.
             // Berries are optional there, so a saved preference must not stall the catch.
+            void* use=nullptr;
             if(can_use_berry){
-                real_ensure_berry_ready();
-                void* use=require_map_method(obj_klass(bag.get()),"UseItemForEncounter",2,
-                    "Niantic.Promises.IPromise<Holoholo.Rpc.UseItemEncounterOutProto>","Holoholo.Rpc.Item","Niantic.Holoholo.Map.IItemEncounterContext");
+                try{
+                    real_ensure_berry_ready();
+                    use=require_map_method(obj_klass(bag.get()),"UseItemForEncounter",2,
+                        "Niantic.Promises.IPromise<Holoholo.Rpc.UseItemEncounterOutProto>","Holoholo.Rpc.Item","Niantic.Holoholo.Map.IItemEncounterContext");
+                }catch(const Failure& unavailable){
+                    if(!max_encounter)throw;
+                    manual_throw.berry_prepared=true;
+                    throw_event("berry-skipped","Max berry unavailable: "+unavailable.where);
+                }
+            }
+            if(use){
                 manual_throw.premium_berry=premium;
                 manual_throw.berry_item=berry;manual_throw.uncertain=true;manual_throw.promise_ms=now;
                 void* args[]={&berry,manual_throw.pokemon.get()};manual_throw.promise=Root(invoke_method(use,bag.get(),args));

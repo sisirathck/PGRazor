@@ -119,21 +119,21 @@ public final class AutoRaidControllerTest {
         GymAutomationSettings.active = false;
 
         Control.gameRoute = true;
-        requireThrows(() -> AutoRaid.start(prefs()), "walk or Route", "start refused during a game Route");
+        requireThrows(() -> AutoRaid.start(prefs()), "in-game Route", "start refused during a game Route");
         Control.gameRoute = false;
 
         Control.engine.walkRoute(new double[][]{{10.0, 10.0}});
         require(Control.engine.walking, "engine walking precondition");
-        requireThrows(() -> AutoRaid.start(prefs()), "walk or Route", "start refused while the engine walks");
+        requireThrows(() -> AutoRaid.start(prefs()), "active walk", "start refused while the engine walks");
         Control.engine = new MotionEngine();
-
-        Control.planning = true;
-        requireThrows(() -> AutoRaid.start(prefs()), "walk or Route", "start refused while planning");
-        Control.planning = false;
 
         require(AutoRaid.config() == null, "no session survived the refusals");
         require(Control.saves == 0, "a refused start never persists settings");
         require(Control.vgp, "a refused start never disables VGP");
+
+        Control.planning = true;
+        AutoRaid.start(prefs());
+        require(AutoRaid.running(), "a passive planner cannot masquerade as active movement");
     }
 
     /** A clean start freezes a session copy; the caller's object and later edits can't reach it. */
@@ -583,6 +583,37 @@ public final class AutoRaidControllerTest {
         require(!AutoRaid.rotationSafe(), "manual review does not fabricate a controller outcome");
     }
 
+    private static void testReturnMovementOwnership() {
+        setup();
+        AutoRaidPreferences goBack = prefs();
+        goBack.returnToStart = true;
+        goBack.walk = true;
+        AutoRaid.startManaged(goBack);
+        long original = token();
+        AutoRaid.stop();
+        AutoRaid.publish("{\"token\":" + original + ",\"phase\":\"stopped\",\"outcome\":\"none\"}");
+        Handler.drain();
+        require(Control.walks == 0, "Stop never launches a return walk after native acknowledgement");
+
+        for (boolean safeToStart : new boolean[]{false, true}) {
+            setup();
+            AutoRaid.startManaged(goBack);
+            long completed = token();
+            Control.engine.position(38, -123);
+            AutoRaid.publish("{\"token\":" + completed + ",\"phase\":\"done\",\"outcome\":\"caught\"}");
+            if (!safeToStart) {
+                AutoRaid.cancelManagedReturn();
+                Handler.drain();
+                require(Control.walks == 0, "AM Stop cancels a return queued by a completed raid");
+            } else {
+                Handler.drain();
+                require(Control.engine.walking && Control.walks == 1, "a completed raid still walks back when requested");
+                AutoRaid.start(prefs());
+                require(AutoRaid.running() && !Control.engine.walking, "a new standalone raid replaces its previous return walk");
+            }
+        }
+    }
+
     private static void testBirdRotation() {
         setup();
         MultiAccount.Kind daily=MultiAccount.Kind.DAILIES;
@@ -634,6 +665,7 @@ public final class AutoRaidControllerTest {
         testTrainerTeams();
         testTeamVerifiedStartRetry();
         testRaidReviewToken();
+        testReturnMovementOwnership();
         testAccountRotation();
         testBirdRotation();
         System.out.println("PASS AutoRaid: " + checks + " checks");

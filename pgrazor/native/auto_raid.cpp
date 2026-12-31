@@ -12,6 +12,7 @@
 #include "vgp_controller.h"
 extern int pgrazor_hook(void*,void*,void**);
 #include "auto_throw_values.h"
+#include "catch_berry_items.h"
 #include "catch_chance.h"
 #include "safari_ball_policy.h"
 #include "auto_raid_policy.h"

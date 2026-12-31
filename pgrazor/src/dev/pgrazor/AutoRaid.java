@@ -17,6 +17,8 @@ public final class AutoRaid {
     private static AutoRaidPreferences preferences=new AutoRaidPreferences(), session;
     private static long token=System.currentTimeMillis(), lastEvent, route, travelSerial, abandonedSerial, motionGeneration;
     private static boolean running,stopping;
+    private static boolean managedSession,returnPending;
+    private static long returnRoute;
     private static boolean hasStart;
     private static double startLat, startLon;
     private static String lastPhase="";
@@ -50,15 +52,25 @@ public final class AutoRaid {
         if(!Control.automationReady())throw new IllegalStateException(WAIT_FOR_GAME);
         if(MultiAccount.blocks(MultiAccount.Kind.RAID)||EzDailies.running()||AutoRocket.running()||AutoMax.running()||AutoGym.running()||StampRally.running()||OneShotAutomation.enabled()||GiftBatchSettings.running()||Friends.running()||Trade.running()||BatchEvolutionSettings.enabled()||ShundoSniper.active()||GymAutomationSettings.running())
             throw new IllegalStateException("Stop the current automation before starting Auto-Raid.");
-        if(Control.engine.walking||Control.gameRoutesRunning()||Control.automationPlanning())throw new IllegalStateException("Stop the current walk or Route first.");
+        if(Control.gameRoutesRunning())throw new IllegalStateException("Stop the active in-game Route before starting Auto-Raid.");
+        synchronized(LOCK){
+            if(Control.engine.walking&&(returnRoute==0||returnRoute!=Control.engine.activeRouteToken()))
+                throw new IllegalStateException("Stop the active walk before starting Auto-Raid.");
+        }
         value.validate();
     }
     /** save=false: a multi-account or Automation Manager run uses its own settings without writing them into this account's. */
     static void start(AutoRaidPreferences value,boolean save){
+        start(value,save,false);
+    }
+    static void startManaged(AutoRaidPreferences value){start(value,false,true);}
+    private static void start(AutoRaidPreferences value,boolean save,boolean managed){
         AutoRaidPreferences copy=value.copy();validateStart(copy);
         if(save)configure(copy);
         synchronized(LOCK){
             if(running||stopping)throw new IllegalStateException("Already running.");
+            cancelReturn();
+            managedSession=managed;
             session=copy.copy();token++;completed=0;travelSerial=abandonedSerial=route=0;
             startLat=Control.engine.latitude;startLon=Control.engine.longitude;
             hasStart=Double.isFinite(startLat)&&Double.isFinite(startLon)&&Math.abs(startLat)<=90&&Math.abs(startLon)<=180;
@@ -67,10 +79,13 @@ public final class AutoRaid {
         }
         Control.event("auto-raid-session","Started; Premium passes "+(value.premiumPass?"allowed":"disabled"));
     }
-    public static void stop(){synchronized(LOCK){if(!running&&!stopping)return;running=false;stopping=true;message="Stopping; waiting for the current raid action";stopMovement();}}
+    public static void stop(){synchronized(LOCK){cancelReturn();if(!running&&!stopping)return;running=false;stopping=true;message="Stopping; waiting for the current raid action";stopMovement();}}
     private static void stopMovement(){if(route!=0){Control.engine.stopRoute(route);route=0;}}
-    public static void reset(){synchronized(LOCK){stopMovement();running=stopping=false;token++;session=null;travelSerial=abandonedSerial=0;hasStart=false;lastPhase="";message="Not running";}}
+    private static void cancelReturn(){returnPending=false;Control.engine.stopRoute(returnRoute);returnRoute=0;}
+    static void cancelManagedReturn(){synchronized(LOCK){if(managedSession)cancelReturn();}}
+    public static void reset(){synchronized(LOCK){cancelReturn();stopMovement();running=stopping=managedSession=false;token++;session=null;travelSerial=abandonedSerial=0;hasStart=false;lastPhase="";message="Not running";}}
     static void suspend(){synchronized(LOCK){
+        cancelReturn();
         if(!running&&!stopping)return;
         stopMovement();running=stopping=false;token++;
         message="Stopped: the raid was interrupted; check the game before restarting.";
@@ -111,10 +126,10 @@ public final class AutoRaid {
                 if("done".equals(phase)||"stopped".equals(phase)||"error".equals(phase)){
                     String outcome=event.optString("outcome","");
                     rotationSafe="none".equals(outcome)||"lost".equals(outcome)||"caught".equals(outcome)||"fled".equals(outcome);
-                    boolean doReturn=rotationSafe&&!"error".equals(phase)&&session.returnToStart&&hasStart;
+                    returnPending=!stopping&&rotationSafe&&!"error".equals(phase)&&session.returnToStart&&hasStart;
                     double retLat=startLat,retLon=startLon;boolean retWalk=session.walk;
                     stopMovement();running=stopping=false;
-                    if(doReturn)MAIN.post(()->Control.autoRaidReturn(received,retLat,retLon,retWalk));
+                    if(returnPending)MAIN.post(()->Control.autoRaidReturn(received,retLat,retLon,retWalk));
                     return;
                 }
                 // The raid was given up: stop walking to it, or the walk goes on while the next one is chosen.
@@ -142,10 +157,11 @@ public final class AutoRaid {
         }catch(IllegalArgumentException unavailable){stop();message="Stopping: "+unavailable.getMessage();}
     }}
     static void returnToStart(long received,double lat,double lon,boolean walk){synchronized(LOCK){
-        if(received!=token||running||stopping)return;
+        if(received!=token||running||stopping||!returnPending)return;
+        returnPending=false;
         if(!Control.automationReady())return;
         try{
-            if(walk)Control.walkRoute(new double[][]{{lat,lon}});
+            if(walk){Control.walkRoute(new double[][]{{lat,lon}});returnRoute=Control.engine.activeRouteToken();}
             else Control.teleport(lat,lon);
             Control.event("auto-raid-return","Returning to session start point");
         }catch(IllegalArgumentException ignored){}

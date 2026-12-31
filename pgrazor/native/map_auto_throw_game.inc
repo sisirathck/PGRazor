@@ -134,7 +134,7 @@ int map_stock(int item){
     void* args[]={&item};return unbox_val<int>(call_obj(bag.get(),"GetItemCount",1,args));
 }
 Root map_real_berry(void* raw,int berry){
-    Root target(raw);if(map_stock(berry)<=0)return Root();
+    Root target(raw);if(!catch_berry_has_id(berry,item_literal_opt)||map_stock(berry)<=0)return Root();
     // A spawn type the berry call does not accept is thrown at without a berry.
     void* context=resolve_class_optional("Niantic.Holoholo.Map","IItemEncounterContext");
     if(!context||!fn<bool(*)(void*,void*)>(boot.meta.class_is_assignable_from)(context,obj_klass(target.get())))return Root();
