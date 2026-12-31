@@ -235,7 +235,8 @@ public final class MultiAccount {
             if (TrainerTeam.required(k)) frozen.setProperty("unassignedTeam", teamMode(k).name());
             kind = k; home = cur; settings = write(frozen); ids.clear(); ids.addAll(order); results.clear();
             if (kind == Kind.RAID) {
-                raidStarted = System.currentTimeMillis();
+                // The timestamp also identifies persisted slot logs across restarts.
+                raidStarted = Math.max(System.currentTimeMillis(), raidStarted + 1);
                 raidAccounts = order.size();
                 openRaidLog();
             }

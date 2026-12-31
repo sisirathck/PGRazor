@@ -3,6 +3,7 @@ public final class ControlItemCatalogTest {
     static void check(boolean value,String message){if(!value)throw new AssertionError(message);}
     static void flag(String name,boolean value)throws Exception{java.lang.reflect.Field f=Control.class.getDeclaredField(name);f.setAccessible(true);f.setBoolean(null,value);}
     public static void main(String[] args)throws Exception{
+        Control.inventory.enabled = false; // Exercise on-demand sampling with item automation disabled.
         Control.configureQuickSummary(true);Control.setQuickSummaryReady(true,"Ready");
         flag("foreground",true);Control.connect();Control.setItemReady(true,"Ready");
         check(Control.itemAccessAllowed(),"Shared item readiness remains available with auto-discard off");

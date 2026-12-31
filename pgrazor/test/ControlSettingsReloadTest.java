@@ -14,7 +14,7 @@ public final class ControlSettingsReloadTest {
         if(Control.settingsScalePercent()!=100)throw new AssertionError("Settings must default to 100%");
         if(Control.gymRepeatEnabled())throw new AssertionError("Gym repeat should default off");
         if(Control.raidPremiumCatch())throw new AssertionError("Raid premium catch should default off");
-        if(Control.incenseBirdAuto())throw new AssertionError("Galarian bird auto-catch should default off");
+        if(Control.incenseBirdAuto())throw new AssertionError("Bird automation must stay off before preferences load");
         if(Control.localTimeOverlay())throw new AssertionError("Local clock should default off");
         if(!Control.vgpStatusOverlay())throw new AssertionError("VGP status overlay should default on");
         load.setAccessible(true); load.invoke(null,app);
@@ -46,7 +46,10 @@ public final class ControlSettingsReloadTest {
         Field writer=Control.class.getDeclaredField("settingsWriter"); writer.setAccessible(true);
         ((SettingsWriter)writer.get(null)).submit(legacy);
         load.invoke(null,app);
-        if(Control.incenseBirdAuto())throw new AssertionError("Profile without bird preference should use manual throws");
+        if(!Control.incenseBirdAuto())throw new AssertionError("Missing preference should use the current bird auto-catch default");
+        Control.setIncenseBirdAuto(false);
+        load.invoke(null,app);
+        if(Control.incenseBirdAuto())throw new AssertionError("Saved manual bird throws lost on reload");
         if(Control.idleWalking())throw new AssertionError("Idle walking import did not apply false");
         if(Control.gymRepeatEnabled())throw new AssertionError("Gym repeat import did not apply false");
         if(Control.raidPremiumCatch())throw new AssertionError("Raid premium catch import did not apply false");

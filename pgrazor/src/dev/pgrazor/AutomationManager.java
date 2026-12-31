@@ -1012,6 +1012,10 @@ final class AutomationManager {
         return active && !paused && prefs.get(PRIORITIZE_CATCH) != 0;
     }
 
+    static boolean dashboardCatchOnly() {
+        return active && !paused && prefs.isPrioritizeCatchActive();
+    }
+
     static boolean prioritizeCatchHoldingSpin() {
         if (!active || paused || prefs.get(PRIORITIZE_CATCH) == 0) {
             prefs.resetPrioritizeCatchState();

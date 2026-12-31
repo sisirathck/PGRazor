@@ -340,7 +340,7 @@ class ControlJavaTests(unittest.TestCase):
                 'RocketLineups.java', 'RaidLineup.java', 'AutoRaidPreferences.java', 'AutoRocketPreferences.java', 'AutoMaxPreferences.java', 'ShundoSniperPreferences.java', 'AutoRoutePreferences.java', 'StepBoostPreferences.java',
                 'MapCatchStatus.java', 'MotionEngine.java', 'MotionLoop.java', 'LocationState.java', 'GameRoutesController.java',
                 'CameraHeadingState.java', 'CameraSteering.java', 'JoystickVisibilityState.java',
-                'BerryPriority.java', 'MapTapSequence.java', 'CooldownState.java',
+                'BerryPriority.java', 'MapTapSequence.java', 'CooldownState.java', 'BattleFeed.java',
                 'VgpController.java', 'CatchOutcomeController.java', 'OverlayLayerState.java', 'SettingsWriter.java', 'SmartCatchPreferences.java', 'VgpTriggerPreferences.java', 'SessionStatsHistory.java', 'AutoGymPreferences.java', 'GymAutomationPreferences.java', 'BuddyEmotionPreferences.java', 'ResearchPreferences.java',
                 'NearbyController.java', 'NearbyData.java', 'NearbyMerger.java', 'NearbyItem.java', 'NearbyCombiner.java', 'PokemonTypes.java'))
             sources.extend([ROOT / 'test/ControlWildEventTest.java', ROOT / 'test/ControlEggInventoryTest.java', ROOT / 'test/ControlAdventureSyncTest.java', ROOT / 'test/ControlLogRetentionTest.java', ROOT / 'test/ControlQuickSummaryTest.java',ROOT / 'test/ControlQuickBallTest.java',

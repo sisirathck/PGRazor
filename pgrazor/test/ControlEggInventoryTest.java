@@ -6,6 +6,7 @@ public final class ControlEggInventoryTest {
         java.lang.reflect.Field f=Control.class.getDeclaredField(name);f.setAccessible(true);f.set(null,value);
     }
     public static void main(String[] args)throws Exception{
+        Control.inventory.enabled = false; // Isolate incubator policy from automatic inventory management.
         for(boolean skip:new boolean[]{false,true})for(boolean incubate:new boolean[]{false,true})for(boolean egg:new boolean[]{false,true}){
             set("skipCutscenes",skip);set("autoIncubate",incubate);set("friendLevelUpLuckyEgg",egg);
             String expected=(incubate?"K6|":"K3|")+(skip?1:0)+"|"+(incubate?1:0)+"|"+(egg?1:0)+(incubate?"|0|1":"");

@@ -288,6 +288,12 @@ final class AmAmoledStatsView extends FrameLayout {
         activity.setExpanded(expanded);
         rotation.setExpanded(expanded);
         outcomes.setExpanded(expanded);
+        if (!expanded) {
+            resources.setExpanded(false);
+            health.setExpanded(false);
+            history.setExpanded(false);
+            profileTotals.setExpanded(false);
+        }
     }
 
     private void showDisplayOptions() {
@@ -426,7 +432,7 @@ final class AmAmoledStatsView extends FrameLayout {
         BattleFeed.Frame battle = BattleFeed.current();
         AutomationManager.DashboardActivity step = AutomationManager.dashboardActivity();
         boolean walking = step.step != null && step.step.kind == AutomationManagerPlan.Kind.WALK;
-        boolean catchOnly = active && AutomationManager.prioritizeCatchHoldingSpin();
+        boolean catchOnly = active && AutomationManager.dashboardCatchOnly();
         boolean connected = Control.connected();
         String schedulerState = schedulerState(now);
         boolean stalled = "faulted".equals(schedulerState) || "no-pulse-progress".equals(schedulerState)
@@ -441,7 +447,7 @@ final class AmAmoledStatsView extends FrameLayout {
         setText(level, value > 0 ? "Lv. " + numbers.format(value) : "");
         gameTime.setVisibility(display.gameClock() ? VISIBLE : GONE);
         if (display.gameClock()) {
-            String clock = gameClock.label(Control.engine.latitude, Control.engine.longitude, wall,
+            String clock = gameClock.label(Control.currentLatitude(), Control.currentLongitude(), wall,
                     DateFormat.is24HourFormat(getContext()), Locale.getDefault());
             setText(gameTime, "Game time  ·  " + clock);
         }
@@ -696,8 +702,8 @@ final class AmAmoledStatsView extends FrameLayout {
 
     private void updateResources(long now) {
         boolean showBonuses = display.bonuses();
-        boosts.setVisibility(showBonuses ? VISIBLE : GONE);
-        dailyIncense.setVisibility(showBonuses ? VISIBLE : GONE);
+        ((View) boosts.getParent()).setVisibility(showBonuses ? VISIBLE : GONE);
+        ((View) dailyIncense.getParent()).setVisibility(showBonuses ? VISIBLE : GONE);
         if (showBonuses) {
             String boost = Control.activeBoostHoldReason();
             setText(boosts, boost.isEmpty() ? "None reported" : boost);
