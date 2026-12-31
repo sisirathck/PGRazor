@@ -353,6 +353,11 @@ public final class MultiAccount {
                         return;
                     }
                     if (TrainerTeam.required(kind)) {
+                        if (Control.engine.walking || Control.gameRoutesRunning() || Control.automationPlanning()) {
+                            if (inPhase > READY_MS) advance("not started: walk or route active");
+                            else message = name + ": waiting for walk to stop";
+                            return;
+                        }
                         Properties config = read(settings);
                         try {
                             validateTeamStart(kind, config);
@@ -426,7 +431,14 @@ public final class MultiAccount {
         synchronized (LOCK) {
             orphan = !running || kind != startKind;
             if (!orphan) {
-                if (refused != null) advance("not started: " + refused);
+                if (refused != null) {
+                    if (System.currentTimeMillis() - phaseWall <= READY_MS
+                            && refused.startsWith("Wait for the game")) {
+                        message = startWho + ": " + refused;
+                    } else {
+                        advance("not started: " + refused);
+                    }
+                }
                 else { enter("active", startWho + ": started"); startedHere = true; save(); }
             }
         }

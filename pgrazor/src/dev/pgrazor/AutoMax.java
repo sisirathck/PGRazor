@@ -36,8 +36,8 @@ public final class AutoMax {
     public static void read(Properties p){synchronized(LOCK){preferences=new AutoMaxPreferences();preferences.read(p);running=stopping=false;session=null;token++;route=travelSerial=0;message="Not running";}}
     public static void write(Properties p){synchronized(LOCK){preferences.write(p);}}
     public static boolean running(){synchronized(LOCK){return running||stopping;}}
-    /** VGP+ stays off for a teleporting session; a walking one lets the native controller run it between Power Spots. */
-    public static boolean pausesVgp(){synchronized(LOCK){return (running||stopping)&&(session==null||!session.walk);}}
+    /** VGP+ stays off for a teleporting session or when specific bosses are selected; a walking unrestricted session lets it run between Power Spots. */
+    public static boolean pausesVgp(){synchronized(LOCK){return (running||stopping)&&(session==null||!session.walk||!session.bosses.isEmpty());}}
     static boolean isScanningNoTarget(){synchronized(LOCK){return running&&("scanning".equals(lastPhase)||"waiting".equals(lastPhase));}}
     static int berryOverride(){
         int mode;
@@ -87,7 +87,7 @@ public final class AutoMax {
         AutoMaxPreferences copy=value.copy();copy.validate();
         if(save)configure(copy);
         synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Already running.");session=copy.copy();token++;completed=0;travelSerial=route=0;lastPhase="";motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=false;message="Looking for Max Battles";}
-        Control.event("auto-max-session","Started; "+AutoMaxPreferences.tierSummary(value.tierMask)+(value.bosses.isEmpty()?"":"; bosses "+value.bosses)
+        Control.event("auto-max-session","Started; "+AutoMaxPreferences.tierSummary(value.tierMask)+"; bosses "+(value.bosses.isEmpty()?"any":value.bosses)
             +"; min trainers "+value.minPlayers+(value.station?"; stationing":"")+(value.collect?"; collecting Max Particles":""));
     }
     public static void stop(){synchronized(LOCK){if(!running&&!stopping)return;running=false;stopping=true;message="Stopping after the current battle";stopMovement();}}

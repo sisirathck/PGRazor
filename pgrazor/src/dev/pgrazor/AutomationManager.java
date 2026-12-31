@@ -588,8 +588,12 @@ final class AutomationManager {
                         }
                         try {
                             AutoRaidPreferences settings = AutoRaid.preferences();
-                            if (!step.config.isEmpty()) settings.read(step.configProperties());
+                            boolean fromStep = !step.config.isEmpty();
+                            if (fromStep) settings.read(step.configProperties());
                             settings.maxRaids = step.count;
+                            Control.event("auto-raid-step", "source=" + (fromStep ? "step" : "global")
+                                + " bosses=" + (settings.bosses.isEmpty() ? "any" : settings.bosses)
+                                + " max=" + settings.maxRaids);
                             AutoRaid.start(settings, false);
                             synchronized (AutomationManager.class) {
                                 ownedRaid = true;
@@ -613,6 +617,16 @@ final class AutomationManager {
                     }
                 } else if (!AutoRaid.running()) {
                     String finalRaid = AutoRaid.status();
+                    if (!AutoRaid.rotationSafe() || Control.catchScreenVisible()) {
+                        Control.event("auto-raid-hold", "Unresolved raid outcome; pausing AM: " + finalRaid);
+                        synchronized (AutomationManager.class) {
+                            ownedRaid = false;
+                            raidIdleSinceMs = 0;
+                            paused = true;
+                            stepStatus = prefix + " — paused (check raid): " + finalRaid;
+                        }
+                        break;
+                    }
                     synchronized (AutomationManager.class) {
                         ownedRaid = false;
                         raidIdleSinceMs = 0;
@@ -726,8 +740,12 @@ final class AutomationManager {
                         }
                         try {
                             AutoMaxPreferences settings = AutoMax.preferences();
-                            if (!step.config.isEmpty()) settings.read(step.configProperties());
+                            boolean fromStep = !step.config.isEmpty();
+                            if (fromStep) settings.read(step.configProperties());
                             settings.maxBattles = step.count;
+                            Control.event("auto-max-step", "source=" + (fromStep ? "step" : "global")
+                                + " bosses=" + (settings.bosses.isEmpty() ? "any" : settings.bosses)
+                                + " max=" + settings.maxBattles);
                             AutoMax.start(settings, false);
                             synchronized (AutomationManager.class) {
                                 ownedMax = true;

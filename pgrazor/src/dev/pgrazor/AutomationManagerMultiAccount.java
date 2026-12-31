@@ -955,11 +955,21 @@ public final class AutomationManagerMultiAccount {
             boolean stopDailies = AutomationManager.takeOwnedDailies();
             boolean stopGifts = AutomationManager.takeOwnedGifts();
             boolean stopGym = AutomationManager.takeOwnedGym();
+            boolean stopRaid = AutomationManager.takeOwnedRaid();
+            boolean stopRocket = AutomationManager.takeOwnedRocket();
+            boolean stopMax = AutomationManager.takeOwnedMax();
+            boolean stopSniper = AutomationManager.takeOwnedSniper();
+            boolean stopRoutes = AutomationManager.takeOwnedRoutes();
             AutomationManager.setActive(false);
             AutoWalkDynamic.stopManaged();
             if (stopDailies) EzDailies.stop();
             if (stopGifts) GiftBatchSettings.stop();
             if (stopGym) AutoGym.stop();
+            if (stopRaid) AutoRaid.stop();
+            if (stopRocket) AutoRocket.stop();
+            if (stopMax) AutoMax.stop();
+            if (stopSniper) ShundoSniper.stopFromManager();
+            if (stopRoutes) Control.stopGameRoutes();
             return;
         }
         if (doRestart) {
@@ -1180,6 +1190,11 @@ public final class AutomationManagerMultiAccount {
     private static String switchHoldReason() {
         if (EzDailies.incenseActive() || OneShotAutomation.incenseRunning()) return "Daily Incense";
         if (EzDailies.running()) return "EZ Dailies";
+        if (AutoRaid.running()) return "Auto-Raid";
+        if (AutoMax.running()) return "Auto Max";
+        if (AutoRocket.running()) return "Auto Rocket";
+        if (AutoGym.running()) return "Auto Gym";
+        if (Control.catchScreenVisible()) return "open encounter";
         String boost = Control.activeBoostHoldReason();
         return boost == null ? "" : boost;
     }

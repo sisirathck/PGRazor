@@ -29,6 +29,7 @@ extern int pgrazor_hook(void*,void*,void**);
 #include <atomic>
 #include <algorithm>
 #include <cmath>
+#include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -87,7 +88,7 @@ constexpr int64_t kMapSettleMs            = 2000;   // let the catch screen clos
 constexpr int64_t kUnderMinRetryMs        = 180000;
 constexpr int64_t kTransientRetryMs       = 120000;
 constexpr int64_t kPassConfirmTimeoutMs   = 15000;
-constexpr int64_t kPassAwardWaitMs        = 5000;   // the game's free-pass award lands just after the raid screen opens
+constexpr int64_t kPassAwardWaitMs        = 10000;   // allow extra settle time on slower/20 FPS AOD frames
 constexpr int64_t kBattleTimeoutMs        = 360000;
 constexpr int64_t kResolveTimeoutMs       = 45000;
 constexpr int64_t kEncounterTimeoutMs     = 300000;
@@ -219,6 +220,7 @@ struct ActiveSession {
     Root raid_state;
     Root approach_ui;
     Root ticket_modal;
+    Root raid_join_error;
     Root lobby_ui;
     Root resolve_ui;
     Root raid_map_pokemon;
@@ -235,6 +237,8 @@ struct ActiveSession {
     pgr_auto_raid::PassSelectionResult pass_decision{};
     int modal_cycle_attempts = 0;
     bool join_invoked = false;
+    bool join_error_dismissed = false;
+    bool recovering_refused_join = false;
 
     // Lobby / battle / resolve / encounter tracking
     int64_t stage_started_ms = 0;
@@ -248,6 +252,9 @@ struct ActiveSession {
     int64_t lobby_entered_ms = 0;
     int64_t promise_started_ms = 0;
     int64_t encounter_missing_ms = 0;
+    int64_t encounter_map_ready_ms = 0;
+    uint64_t encounter_id = 0;
+    bool encounter_reopen_attempted = false;
     const char* outcome = "none";
     int throws_made = 0;
     bool resolve_confirmed = false;
@@ -261,6 +268,9 @@ struct ActiveSession {
 
     void release_roots() {
         encounter_missing_ms = 0;
+        encounter_map_ready_ms = 0;
+        encounter_id = 0;
+        encounter_reopen_attempted = false;
         berry_promise.reset();
         berry_interaction.reset();
         berry_item = 0;
@@ -273,6 +283,8 @@ struct ActiveSession {
         resolve_ui.reset();
         lobby_ui.reset();
         ticket_modal.reset();
+        raid_join_error.reset();
+        join_error_dismissed = false;
         approach_ui.reset();
         raid_state.reset();
         gym_root_state.reset();
@@ -295,6 +307,7 @@ struct ActiveSession {
         pass_decision = pgr_auto_raid::PassSelectionResult{};
         modal_cycle_attempts = 0;
         join_invoked = false;
+        recovering_refused_join = false;
         stage_started_ms = 0;
         last_step_ms = 0;
         last_dialogue_check_ms = 0;
@@ -437,10 +450,11 @@ struct RuntimeAdapter {
     void (*leave_lobby)(void* lobby_ui, void* raid_state) = nullptr;
     bool (*is_battle_active)() = nullptr;
     bool (*poll_resolve_state)(Root& out_resolve_ui, int& out_battle_status, bool& out_advanced_to_encounter) = nullptr;
-    bool (*poll_raid_encounter)(Root& io_coord_enc,
-                                Root& io_raid_pokemon,
+    bool (*poll_raid_encounter)(Root& out_coord_enc,
+                                Root& out_raid_pokemon,
                                 bool& out_is_shiny,
-                                int& out_default_ball) = nullptr;
+                                int& out_default_ball,
+                                uint64_t& out_id) = nullptr;
     Root (*submit_raid_throw)(void* coord_enc, void* raid_pokemon, int ball_id) = nullptr;
     int (*poll_catch_promise)(void* promise, uint64_t tid, int& out_catch_status) = nullptr;
     void (*close_encounter_summary)() = nullptr;
@@ -453,6 +467,8 @@ struct RuntimeAdapter {
     // Taps a Team GO Rocket dialogue screen (IncidentInvasionDialogGui) open over the raid screens once;
     // true when it tapped. Optional: a null entry does nothing.
     bool (*press_invasion_dialogue)() = nullptr;
+    // True while the matching join-refusal notice (error 36) is open or closing.
+    bool (*settle_join_refusal)(bool allow_capture) = nullptr;
 };
 
 RuntimeAdapter* g_test_adapter = nullptr;
@@ -464,7 +480,7 @@ void* resolve_raid_class(const char* name) {
     return nullptr;
 }
 
-Root find_live_unity_object(void* klass) {
+Root find_live_unity_object(void* klass, bool (*matches)(void*) = nullptr) {
     if (!klass) return {};
     require(fn<bool(*)(void*,void*)>(boot.meta.class_is_assignable_from)(resolve_class("UnityEngine","Object"),klass),
             "FindObjectsOfType requires a UnityEngine.Object subclass");
@@ -481,7 +497,7 @@ Root find_live_unity_object(void* klass) {
     for (size_t i = 0; i < n; ++i) {
         void** elems = reinterpret_cast<void**>(static_cast<char*>(arr.get()) + 32);
         Root candidate(elems[i]);
-        if (candidate && unity_obj_alive(candidate.get())) {
+        if (candidate && unity_obj_alive(candidate.get()) && (!matches || matches(candidate.get()))) {
             return candidate;
         }
     }
@@ -546,10 +562,28 @@ RuntimeAdapter kRealAdapter = {
     real_poll_berry_promise,
     real_clear_raid_berry,
     real_press_invasion_dialogue,
+    real_settle_join_refusal,
 };
 
 RuntimeAdapter& adapter() {
     return g_test_adapter ? *g_test_adapter : kRealAdapter;
+}
+
+bool poll_owned_raid_encounter(bool& shiny, int& ball) {
+    Root state, pokemon;
+    uint64_t id = 0;
+    if (!adapter().poll_raid_encounter(state, pokemon, shiny, ball, id)) return false;
+    require(id != 0 && (!session.encounter_id || id == session.encounter_id),
+            "Raid encounter changed during catch");
+    if (state.get() != session.coord_encounter.get() || pokemon.get() != session.raid_map_pokemon.get()) {
+        session.berry_interaction.reset();
+        session.berry_prepared = false;
+        session.berry_wait_started_ms = 0;
+    }
+    session.encounter_id = id;
+    session.coord_encounter = std::move(state);
+    session.raid_map_pokemon = std::move(pokemon);
+    return true;
 }
 
 // ============================================================================
@@ -620,7 +654,10 @@ void step_leave(const TransportPermission& perm, int64_t now_ms) {
         return;
     }
     session.last_step_ms = now_ms;
-    if (perm.item_access && adapter().map_ready()) {
+    const bool notice_open = session.recovering_refused_join && adapter().settle_join_refusal
+        && adapter().settle_join_refusal(false);
+    if (!notice_open && perm.item_access && adapter().map_ready()) {
+        session.recovering_refused_join = false;
         const std::string message = session.leave_message;
         session.release_roots();
         session.target = pgr_auto_raid::RaidCandidate{};
@@ -633,10 +670,12 @@ void step_leave(const TransportPermission& perm, int64_t now_ms) {
         return;
     }
     if (now_ms - session.stage_started_ms >= kLeaveTimeoutMs) {
-        finish_session("error", "Left the raid, but the game did not return to the map; check the game");
+        finish_session("error", session.recovering_refused_join
+            ? "Raid group rejected the join (36); could not return to the map"
+            : "Left the raid, but the game did not return to the map; check the game");
         return;
     }
-    adapter().exit_raid_or_gym(session.approach_ui.get(), session.raid_state.get(), session.gym_root_state.get());
+    if (!notice_open) adapter().exit_raid_or_gym(session.approach_ui.get(), session.raid_state.get(), session.gym_root_state.get());
     maybe_emit_heartbeat(now_ms);
 }
 
@@ -655,6 +694,14 @@ void quarantine_and_rescan(const std::string& reason, int64_t now_ms,
                            int64_t retry_ms = pgr_auto_raid::SessionTracker::kDefaultQuarantineMs) {
     tracker.quarantine_raid(session.target_key, now_ms, retry_ms);
     begin_leave(reason, now_ms);
+}
+
+bool recover_refused_join(int64_t now_ms) {
+    if (!session.join_invoked || !adapter().settle_join_refusal || !adapter().settle_join_refusal(true)) return false;
+    session.recovering_refused_join = true;
+    session.outcome = "none";
+    quarantine_and_rescan("Couldn't join the raid group (36); skipping this raid", now_ms, kTransientRetryMs);
+    return true;
 }
 
 constexpr double kAnchorReturnM = 300.0;
@@ -805,7 +852,7 @@ void step_travel(const TransportPermission& perm, int64_t now_ms) {
         }
         return;
     }
-    if (!perm.item_access) {
+    if (!perm.item_access || !adapter().map_ready()) {
         maybe_emit_heartbeat(now_ms);
         return;
     }
@@ -945,6 +992,12 @@ void step_verify_pass(int64_t now_ms) {
 }
 
 void step_confirm_modal_pass(int64_t now_ms) {
+    if (!session.stop_requested && session.last_step_ms != 0 && now_ms - session.last_step_ms < kActionStepMs) {
+        maybe_emit_heartbeat(now_ms);
+        return;
+    }
+    session.last_step_ms = now_ms;
+    if (recover_refused_join(now_ms)) return;
     if (session.stop_requested) {
         adapter().dismiss_modal_ticket(session.ticket_modal.get());
         adapter().exit_raid_or_gym(session.approach_ui.get(), session.raid_state.get(), session.gym_root_state.get());
@@ -957,11 +1010,6 @@ void step_confirm_modal_pass(int64_t now_ms) {
         finish_session("error", "Raid entry did not reach a confirmed lobby; check the game before restarting");
         return;
     }
-    if (session.last_step_ms != 0 && now_ms - session.last_step_ms < kActionStepMs) {
-        maybe_emit_heartbeat(now_ms);
-        return;
-    }
-    session.last_step_ms = now_ms;
 
     // Check if free entry bypassed the ticket modal and went straight to lobby.
     bool battle_started = false;
@@ -1023,6 +1071,7 @@ void step_lobby(int64_t now_ms) {
         transition_stage(RaidStage::Battle, now_ms, "battle", "Raid battle in progress");
         return;
     }
+    if (recover_refused_join(now_ms)) return;
 
     bool battle_started = false;
     int current_players = 0;
@@ -1134,7 +1183,7 @@ void step_battle(int64_t now_ms) {
 
     bool shiny = false;
     int default_ball = 5;
-    if (adapter().poll_raid_encounter(session.coord_encounter, session.raid_map_pokemon, shiny, default_ball)) {
+    if (poll_owned_raid_encounter(shiny, default_ball)) {
         session.boss_shiny = shiny;
         transition_stage(RaidStage::Encounter, now_ms, "catching", "Entered raid bonus catch encounter");
         return;
@@ -1175,7 +1224,7 @@ void step_resolve(int64_t now_ms) {
 
     bool shiny = false;
     int default_ball = 5;
-    if (adapter().poll_raid_encounter(session.coord_encounter, session.raid_map_pokemon, shiny, default_ball)) {
+    if (poll_owned_raid_encounter(shiny, default_ball)) {
         session.boss_shiny = shiny;
         transition_stage(RaidStage::Encounter, now_ms, "catching",
                          shiny ? "Shiny raid boss encountered!" : "Catching raid boss");
@@ -1220,7 +1269,40 @@ void step_catch_summary(const TransportPermission& perm,int64_t now_ms){
     maybe_emit_heartbeat(now_ms);
 }
 
-void step_encounter(uint64_t tid, int64_t now_ms) {
+void wait_for_raid_encounter(const TransportPermission& perm, int64_t now_ms) {
+    if (!session.encounter_missing_ms) {
+        session.encounter_missing_ms = now_ms;
+        emit_status(session.command.token, "catching", "Waiting for raid encounter controls", tracker.completed_raids);
+    }
+
+    // After a confirmed nonterminal throw, the same gym can offer the bonus encounter again
+    // without re-entering a lobby. Wait for settled map readiness before tapping once.
+    const bool can_reopen = session.encounter_id && session.throws_made && !session.encounter_reopen_attempted &&
+                            session.target_gym && adapter().is_gym_alive(session.target_gym.get());
+    const int64_t timeout = can_reopen ? kApproachTimeoutMs : kEncounterRecoveryMs;
+    if (now_ms - session.encounter_missing_ms >= timeout) {
+        finish_session("error", session.encounter_reopen_attempted
+            ? "Raid bonus encounter did not reopen. Check the same gym manually."
+            : "Raid bonus encounter unavailable. Check the same gym manually.");
+        return;
+    }
+    if (can_reopen && perm.item_access && adapter().map_ready()) {
+        if (!session.encounter_map_ready_ms) session.encounter_map_ready_ms = now_ms;
+        if (now_ms - session.encounter_map_ready_ms >= kMapSettleMs) {
+            session.encounter_reopen_attempted = true;
+            session.encounter_missing_ms = now_ms;
+            adapter().click_gym_poi(session.target_gym.get());
+            emit_status(session.command.token, "catching", "Reopening the raid bonus encounter at the same gym",
+                        tracker.completed_raids);
+            return;
+        }
+    } else {
+        session.encounter_map_ready_ms = 0;
+    }
+    maybe_emit_heartbeat(now_ms);
+}
+
+void step_encounter(uint64_t tid, const TransportPermission& perm, int64_t now_ms) {
     if (session.berry_promise) {
         int result = BerryRefused;
         const int rc = adapter().poll_berry_promise(session.berry_promise.get(), tid, result);
@@ -1300,11 +1382,6 @@ void step_encounter(uint64_t tid, int64_t now_ms) {
         finish_session("error", "Timed out in raid bonus encounter; check the game before restarting");
         return;
     }
-    // Only re-poll readiness. An unanswered throw/berry stays on the promise paths above.
-    if (session.encounter_missing_ms && now_ms - session.encounter_missing_ms >= kEncounterRecoveryMs) {
-        finish_session("error", "Raid bonus encounter unavailable for 10 seconds. Check the encounter manually.");
-        return;
-    }
     if (session.last_step_ms != 0 && now_ms - session.last_step_ms < kThrowCadenceMs) {
         maybe_emit_heartbeat(now_ms);
         return;
@@ -1313,15 +1390,13 @@ void step_encounter(uint64_t tid, int64_t now_ms) {
 
     bool shiny = false;
     int default_ball = 5;
-    if (!adapter().poll_raid_encounter(session.coord_encounter, session.raid_map_pokemon, shiny, default_ball)) {
+    if (!poll_owned_raid_encounter(shiny, default_ball)) {
         session.last_step_ms = now_ms;
-        if (!session.encounter_missing_ms) {
-            session.encounter_missing_ms = now_ms;
-            emit_status(session.command.token, "catching", "Waiting for raid encounter controls", tracker.completed_raids);
-        } else maybe_emit_heartbeat(now_ms);
+        wait_for_raid_encounter(perm, now_ms);
         return;
     }
     session.encounter_missing_ms = 0;
+    session.encounter_map_ready_ms = 0;
     if (shiny) session.boss_shiny = true;
 
     if (session.command.berry_mode && !session.berry_prepared) {
@@ -1455,7 +1530,7 @@ bool step_controller(uint64_t tid) {
             step_resolve(now_ms);
             break;
         case RaidStage::Encounter:
-            step_encounter(tid, now_ms);
+            step_encounter(tid, perm, now_ms);
             break;
         case RaidStage::CatchSummary:
             step_catch_summary(perm,now_ms);

@@ -289,13 +289,14 @@ bool fake_poll_resolve_state(Root& out_resolve_ui, int& out_battle_status, bool&
     return true;
 }
 
-bool fake_poll_raid_encounter(Root& io_coord, Root& io_pk, bool& out_shiny, int& out_ball) {
+bool fake_poll_raid_encounter(Root& out_coord, Root& out_pk, bool& out_shiny, int& out_ball, uint64_t& out_id) {
     ++world.encounter_polls;
     if (!world.encounter_open) return false;
-    io_coord = Root(&dummy_coord_enc_obj);
-    io_pk = Root(&dummy_raid_pokemon_obj);
+    out_coord = Root(&dummy_coord_enc_obj);
+    out_pk = Root(&dummy_raid_pokemon_obj);
     out_shiny = world.encounter_shiny;
     out_ball = world.encounter_ball;
+    out_id = 123456789ULL;
     return true;
 }
 
@@ -364,6 +365,7 @@ RuntimeAdapter g_fake_adapter = {
     fake_poll_berry,
     fake_clear_berry,
     fake_press_dialogue,
+    nullptr,
 };
 
 pgr_auto_raid::RaidCandidate make_active_raid(const std::string& fort_id,

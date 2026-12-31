@@ -104,9 +104,8 @@ Root resolve_live_encounter_state() {
     return {};
 }
 
-// io_state is the session's EncounterState root; no global managed root survives stop.
-bool real_poll_raid_encounter(Root& io_state, Root& io_pokemon, bool& shiny, int& ball) {
-    shiny=false; ball=0;
+bool real_poll_raid_encounter(Root& out_state, Root& out_pokemon, bool& shiny, int& ball, uint64_t& out_id) {
+    shiny=false; ball=0; out_id=0;
     Root state=resolve_live_encounter_state();
     if(!state || !unbox_val<bool>(call_obj(state.get(),"get_IsRaidOrIncidentEncounter",0)) ||
        !unbox_val<bool>(call_obj(state.get(),"get_EncounterStrategyReady",0))) return false;
@@ -119,11 +118,11 @@ bool real_poll_raid_encounter(Root& io_state, Root& io_pokemon, bool& shiny, int
             "Bonus encounter belongs to another gym; Auto-Raid stopped");
     const auto id=read_field_val<int64_t>(proto.get(),find_field_by_name_checked(obj_klass(proto.get()),"EncounterId","System.Int64"));
     require(id!=0 && static_cast<uint64_t>(id)==unbox_val<uint64_t>(call_obj(pokemon.get(),"get_EncounterId",0)),"Raid encounter identity mismatch");
-    if(io_pokemon) require(io_pokemon.get()==pokemon.get(),"Raid encounter changed during catch");
     shiny=unbox_val<bool>(call_obj(state.get(),"get_IsEncounteredPokemonShiny",0));
     ball=unbox_val<int32_t>(call_obj(state.get(),"get_EncounterDefaultBall",0));
     require(ball>0 && (ball==g_premier_ball || ball==g_beast_ball),"Unsupported raid ball; no inventory ball used");
-    io_state=std::move(state);io_pokemon=std::move(pokemon);
+    out_id=static_cast<uint64_t>(id);
+    out_state=std::move(state);out_pokemon=std::move(pokemon);
     return true;
 }
 
