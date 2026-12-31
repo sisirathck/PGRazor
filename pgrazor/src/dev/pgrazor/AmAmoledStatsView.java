@@ -623,7 +623,7 @@ final class AmAmoledStatsView extends FrameLayout {
         if (status == null) {
             rotation.summarize("Idle");
             if (!rotation.open) return;
-            profileDetails.setVisibility(GONE);
+            profileDetails.setVisibility(AutomationManagerMultiAccount.availableAccounts().isEmpty() ? GONE : VISIBLE);
             setText(rotCycle, "Idle");
             setText(rotTimer, UNKNOWN);
             setText(rotPrev, UNKNOWN);
@@ -637,8 +637,8 @@ final class AmAmoledStatsView extends FrameLayout {
         boolean returning = AutomationManagerMultiAccount.PHASE_RETURNING.equals(data.phase);
         boolean conceal = Control.concealUsername();
         String visitLabel = conceal && !AutomationManagerMultiAccount.PHASE_RUNNING.equals(data.phase)
-                ? (returning ? "Returning to first profile" : "Waiting for profile") : status[1];
-        String nextName = returning ? "Returning to first profile"
+                ? (returning ? "Returning to starting profile" : "Waiting for profile") : status[1];
+        String nextName = returning ? "Returning to starting profile"
                 : next >= 0 ? profileName(data.ids.get(next), next) : "End of rotation";
         rotation.summarize(visitLabel + (next >= 0 && !returning ? "  •  Next " + nextName : ""));
         if (!rotation.open) return;
@@ -670,15 +670,16 @@ final class AmAmoledStatsView extends FrameLayout {
     }
 
     private void showProfileDetails() {
-        AutomationManagerMultiAccount.DashboardQueue data = AutomationManagerMultiAccount.dashboardQueue();
-        if (data == null || !(getContext() instanceof Activity)) return;
+        if (!(getContext() instanceof Activity)) return;
+        List<AccountProfileStore.Profile> accounts = AutomationManagerMultiAccount.availableAccounts();
+        if (accounts.isEmpty()) return;
         Activity host = (Activity) getContext();
-        String[] profiles = new String[data.ids.size()];
-        for (int i = 0; i < profiles.length; i++) profiles[i] = profileName(data.ids.get(i), i);
+        String[] profiles = new String[accounts.size()];
+        for (int i = 0; i < profiles.length; i++) profiles[i] = profileName(accounts.get(i).id, i);
         AlertDialog dialog = new AlertDialog.Builder(host, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle("Latest Manager runs")
                 .setItems(profiles, (d, index) -> {
-                    AmAodHandoff run = SessionStats.latestManagerRun(data.ids.get(index), SystemClock.elapsedRealtime());
+                    AmAodHandoff run = SessionStats.latestManagerRun(accounts.get(index).id, SystemClock.elapsedRealtime());
                     AmAmoledSession.Totals gains = run.totals;
                     String info = gains == null ? "No sampled Manager run" : "Time  " + duration(run.elapsedMs)
                             + "\nCaught  " + format(gains.caught) + "\nPokéStop spins  " + format(gains.stops)
