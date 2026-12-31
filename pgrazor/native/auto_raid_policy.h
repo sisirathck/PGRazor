@@ -273,8 +273,8 @@ inline bool parse_command(const char* data, size_t size, Command& out) {
     uint64_t cooldown = 0;
     if (!detail::parse_uint64_segment(seg_starts[12], seg_ends[12], 7200000, cooldown)) return false;
     uint64_t berry = 0;
-    if (expected >= 14 && (!detail::parse_uint64_segment(seg_starts[13], seg_ends[13], 706, berry) ||
-        (berry != 0 && berry != 701 && berry != 706))) return false;
+    if (expected >= 14 && (!detail::parse_uint64_segment(seg_starts[13], seg_ends[13], 708, berry) ||
+        (berry != 0 && berry != 701 && berry != 705 && berry != 706 && berry != 708))) return false;
     uint64_t radius = 0;
     if (expected >= 15 && (!detail::parse_uint64_segment(seg_starts[14], seg_ends[14], 100000, radius) ||
         (radius != 0 && radius < 100))) return false;
@@ -301,9 +301,11 @@ inline bool parse_command(const char* data, size_t size, Command& out) {
     return true;
 }
 
-// Inventory counts must be known before selecting a consumable. Golden always
-// permits regular Razz as fallback, independently of the regular checkbox.
-inline int select_raid_berry(int mode, int razz, int golden) {
+// Inventory counts must be known before selecting a consumable.
+// Golden Razz (706) falls back to regular Razz (701); Silver Pinap (708) falls back to regular Pinap (705).
+inline int select_raid_berry(int mode, int razz, int golden, int pinap = 0, int silver_pinap = 0) {
+    if (mode == 708 && silver_pinap > 0) return 708;
+    if ((mode == 705 || mode == 708) && pinap > 0) return 705;
     if (mode == 706 && golden > 0) return 706;
     if ((mode == 701 || mode == 706) && razz > 0) return 701;
     return 0;

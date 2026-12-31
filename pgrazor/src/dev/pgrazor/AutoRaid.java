@@ -9,15 +9,21 @@ import org.json.JSONObject;
 /** Explicit raid sessions. A restart/account change never resumes spending passes. */
 public final class AutoRaid {
     private AutoRaid() {}
+    /** Raid auto quick attack (battle option bit 0). Enabled temporarily while Auto-Raid runs. */
+    public static final int BATTLE_OPTIONS = 1;
     private static final Object LOCK=new Object();
     private static final Handler MAIN=new Handler(Looper.getMainLooper());
     private static AutoRaidPreferences preferences=new AutoRaidPreferences(), session;
     private static long token=System.currentTimeMillis(), lastEvent, route, travelSerial, abandonedSerial, motionGeneration;
     private static boolean running,stopping;
+    private static boolean hasStart;
+    private static double startLat, startLon;
+    private static String lastPhase="";
     // Only a terminal event for this session can release account rotation. A watchdog
     // timeout, missing outcome or controller reset never implies a finished encounter.
     private static boolean rotationSafe;
     static boolean rotationSafe(){synchronized(LOCK){return session!=null&&!running&&!stopping&&rotationSafe;}}
+    static boolean isScanningNoTarget(){synchronized(LOCK){return running&&"scanning".equals(lastPhase);}}
     private static String message="Not running";
     private static int completed;
     public static AutoRaidPreferences preferences(){synchronized(LOCK){return preferences.copy();}}
@@ -34,22 +40,28 @@ public final class AutoRaid {
     static void validateStart(AutoRaidPreferences value){
         if(!Control.desiredEnabled())throw new IllegalStateException(Control.NEEDS_SPOOFING);
         if(!Control.automationReady())throw new IllegalStateException("Wait for the game and location to be ready.");
-        if((Control.battleOptions()&1)==0)throw new IllegalStateException("Enable Raid auto quick attack in battle settings first.");
         if(MultiAccount.blocks(MultiAccount.Kind.RAID)||EzDailies.running()||AutoRocket.running()||AutoMax.running()||AutoGym.running()||StampRally.running()||OneShotAutomation.enabled()||GiftBatchSettings.running()||Friends.running()||Trade.running()||BatchEvolutionSettings.enabled()||ShundoSniper.active()||GymAutomationSettings.running())
             throw new IllegalStateException("Stop the current automation before starting Auto-Raid.");
         if(Control.engine.walking||Control.gameRoutesRunning()||Control.automationPlanning())throw new IllegalStateException("Stop the current walk or Route first.");
         value.validate();
     }
-    /** save=false: a multi-account run uses its own settings without writing them into this account's. */
+    /** save=false: a multi-account or Automation Manager run uses its own settings without writing them into this account's. */
     static void start(AutoRaidPreferences value,boolean save){
         AutoRaidPreferences copy=value.copy();validateStart(copy);
         if(save)configure(copy);
-        synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Already running.");session=copy.copy();token++;completed=0;travelSerial=abandonedSerial=route=0;motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=false;rotationSafe=false;message="Checking raid support";}
+        synchronized(LOCK){
+            if(running||stopping)throw new IllegalStateException("Already running.");
+            session=copy.copy();token++;completed=0;travelSerial=abandonedSerial=route=0;
+            startLat=Control.engine.latitude;startLon=Control.engine.longitude;
+            hasStart=Double.isFinite(startLat)&&Double.isFinite(startLon)&&Math.abs(startLat)<=90&&Math.abs(startLon)<=180;
+            lastPhase="";
+            motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=false;rotationSafe=false;message="Checking raid support";
+        }
         Control.event("auto-raid-session","Started; Premium passes "+(value.premiumPass?"allowed":"disabled"));
     }
     public static void stop(){synchronized(LOCK){if(!running&&!stopping)return;running=false;stopping=true;message="Stopping; waiting for the current raid action";stopMovement();}}
     private static void stopMovement(){if(route!=0){Control.engine.stopRoute(route);route=0;}}
-    public static void reset(){synchronized(LOCK){stopMovement();running=stopping=false;token++;session=null;travelSerial=abandonedSerial=0;message="Not running";}}
+    public static void reset(){synchronized(LOCK){stopMovement();running=stopping=false;token++;session=null;travelSerial=abandonedSerial=0;hasStart=false;lastPhase="";message="Not running";}}
     /** Called by the main movement loop. Manual movement revokes this session's travel. */
     public static void tick(boolean manual){synchronized(LOCK){
         if(!running&&!stopping)return;
@@ -81,11 +93,16 @@ public final class AutoRaid {
                         throw new IllegalArgumentException("Invalid raid travel");
                 }
                 lastEvent=SystemClock.elapsedRealtime();
+                lastPhase=phase;
                 message=event.optString("message",message);completed=Math.min(session.maxRaids,Math.max(completed,event.optInt("completed",completed)));
                 if("done".equals(phase)||"stopped".equals(phase)||"error".equals(phase)){
                     String outcome=event.optString("outcome","");
                     rotationSafe="none".equals(outcome)||"lost".equals(outcome)||"caught".equals(outcome)||"fled".equals(outcome);
-                    stopMovement();running=stopping=false;return;
+                    boolean doReturn=!"error".equals(phase)&&session.returnToStart&&hasStart;
+                    double retLat=startLat,retLon=startLon;boolean retWalk=session.walk;
+                    stopMovement();running=stopping=false;
+                    if(doReturn)MAIN.post(()->Control.autoRaidReturn(received,retLat,retLon,retWalk));
+                    return;
                 }
                 // The raid was given up: stop walking to it, or the walk goes on while the next one is chosen.
                 if("leaving".equals(phase)){
@@ -110,5 +127,14 @@ public final class AutoRaid {
             else {Control.teleport(lat,lon);route=0;}
             motionGeneration=Control.engine.routeGeneration();
         }catch(IllegalArgumentException unavailable){stop();message="Stopping: "+unavailable.getMessage();}
+    }}
+    static void returnToStart(long received,double lat,double lon,boolean walk){synchronized(LOCK){
+        if(received!=token||running||stopping)return;
+        if(!Control.automationReady())return;
+        try{
+            if(walk)Control.walkRoute(new double[][]{{lat,lon}});
+            else Control.teleport(lat,lon);
+            Control.event("auto-raid-return","Returning to session start point");
+        }catch(IllegalArgumentException ignored){}
     }}
 }

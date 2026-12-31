@@ -31,7 +31,8 @@ final class AmAmoledStatsView extends FrameLayout {
     private final Runnable exit;
     private final NumberFormat numbers = NumberFormat.getIntegerInstance();
     private final TextView account, xp, dust, caught, elapsed, stops, km, walkStatus, defending, defenderCoins;
-    private final LinearLayout rotationBox, defenderRows, tableBox, tableRows;
+    private final LinearLayout rotationBox, defenderRows, battleBox, battleLogRows, tableBox, tableRows;
+    private final TextView battleTitle, battleElapsed, battleMessage;
     private org.json.JSONObject speciesNames;
     private boolean speciesLoaded;
     private final TextView rotCycle, rotTimer, rotPrev, rotNext;
@@ -130,6 +131,36 @@ final class AmAmoledStatsView extends FrameLayout {
         walkStatus = addMetric(content, "Activity status");
         walkStatus.setTextSize(12);
         walkStatus.setMaxLines(2);
+
+        // Live battle details (Gym / Raid / Max / Rocket), shown only while a battle is active.
+        battleBox = new LinearLayout(context);
+        battleBox.setOrientation(LinearLayout.VERTICAL);
+        battleBox.setPadding(0, dp(8), 0, dp(4));
+        battleBox.setVisibility(View.GONE);
+        LinearLayout battleHeader = new LinearLayout(context);
+        battleHeader.setGravity(Gravity.CENTER_VERTICAL);
+        battleTitle = new TextView(context);
+        battleTitle.setTextColor(INK);
+        battleTitle.setTextSize(12);
+        battleTitle.setTypeface(Theme.medium());
+        battleHeader.addView(battleTitle, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+        battleElapsed = new TextView(context);
+        battleElapsed.setTextColor(MUTED);
+        battleElapsed.setTextSize(12);
+        battleElapsed.setTypeface(Theme.mono());
+        battleHeader.addView(battleElapsed);
+        battleBox.addView(battleHeader, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        battleMessage = new TextView(context);
+        battleMessage.setTextColor(MUTED);
+        battleMessage.setTextSize(11.5f);
+        battleMessage.setMaxLines(2);
+        battleMessage.setEllipsize(TextUtils.TruncateAt.END);
+        battleMessage.setPadding(0, dp(2), 0, dp(2));
+        battleBox.addView(battleMessage, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        battleLogRows = new LinearLayout(context);
+        battleLogRows.setOrientation(LinearLayout.VERTICAL);
+        battleBox.addView(battleLogRows, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        content.addView(battleBox, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 
         // ── Feature 5: Per-profile cumulative totals across switches ──
         tableBox = new LinearLayout(context);
@@ -348,6 +379,7 @@ final class AmAmoledStatsView extends FrameLayout {
                 statusText = "Idle";
             }
             setText(walkStatus, statusText);
+            refreshBattle();
             refreshDefenders();
 
             // Feature 5: refresh per-profile totals table every 3 seconds
@@ -358,6 +390,35 @@ final class AmAmoledStatsView extends FrameLayout {
             }
         }
         postDelayed(tick, 1000L - elapsedMs % 1000L);
+    }
+
+    private void refreshBattle() {
+        BattleFeed.Frame frame = BattleFeed.current();
+        if (frame == null) {
+            battleBox.setVisibility(View.GONE);
+            return;
+        }
+        battleBox.setVisibility(View.VISIBLE);
+        setText(battleTitle, frame.title);
+        setText(battleElapsed, frame.elapsed);
+        boolean hasMessage = frame.message != null && !frame.message.isEmpty();
+        battleMessage.setVisibility(hasMessage ? View.VISIBLE : View.GONE);
+        if (hasMessage) setText(battleMessage, frame.message);
+        int count = frame.log == null ? 0 : frame.log.length;
+        while (battleLogRows.getChildCount() > count) battleLogRows.removeViewAt(count);
+        for (int i = 0; i < count; i++) {
+            if (i == battleLogRows.getChildCount()) {
+                TextView line = new TextView(getContext());
+                line.setTextColor(DIM);
+                line.setTextSize(11);
+                line.setTypeface(Theme.mono());
+                line.setSingleLine(true);
+                line.setEllipsize(TextUtils.TruncateAt.END);
+                line.setPadding(dp(4), dp(1), 0, dp(1));
+                battleLogRows.addView(line, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+            }
+            setText((TextView) battleLogRows.getChildAt(i), frame.log[i]);
+        }
     }
 
     private void refreshDefenders() {

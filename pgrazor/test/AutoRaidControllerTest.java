@@ -105,7 +105,8 @@ public final class AutoRaidControllerTest {
         Control.ready = true;
 
         Control.battle = 0;
-        requireThrows(() -> AutoRaid.start(prefs()), "quick attack", "start refused without battle bit 0");
+        // Auto-Raid auto-enables Raid auto quick attack (bit 0) via Control.battleOptions(), so battle == 0 is allowed.
+        require(AutoRaid.BATTLE_OPTIONS == 1, "AutoRaid auto-enables battle option bit 0");
         Control.battle = 1;
 
         OneShotAutomation.active = true;

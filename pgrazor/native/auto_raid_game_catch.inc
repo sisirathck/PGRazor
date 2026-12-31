@@ -172,14 +172,16 @@ bool real_inspect_raid_berry(void* state,void* pokemon,RaidBerrySnapshot& out) {
     require(bool(bag),"Raid berry inventory unavailable");
     int32_t item=701;void* args[]={&item};
     out.razz=unbox_val<int32_t>(call_obj(bag.get(),"GetItemCount",1,args));
+    item=705;out.pinap=unbox_val<int32_t>(call_obj(bag.get(),"GetItemCount",1,args));
     item=706;out.golden=unbox_val<int32_t>(call_obj(bag.get(),"GetItemCount",1,args));
-    require(out.razz>=0 && out.golden>=0,"Raid berry inventory count invalid");
+    item=708;out.silver_pinap=unbox_val<int32_t>(call_obj(bag.get(),"GetItemCount",1,args));
+    require(out.razz>=0 && out.pinap>=0 && out.golden>=0 && out.silver_pinap>=0,"Raid berry inventory count invalid");
     return true;
 }
 
 Root real_submit_raid_berry(void* state,void* pokemon,int item) {
     PGR_SCOPE("raid_berry");
-    require(item==701 || item==706,"Unauthorized raid berry");
+    require(item==701 || item==705 || item==706 || item==708,"Unauthorized raid berry");
     Root interaction=owned_berry_interaction(state,pokemon);
     require(interaction && interaction.get()==session.berry_interaction.get(),"Raid berry interaction changed");
     Root bag=resolve_di_service("Niantic.Holoholo","IItemBag");

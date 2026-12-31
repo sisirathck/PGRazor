@@ -126,6 +126,16 @@ public final class Control {
         if(!hostLive()||!canEnable())throw new IllegalArgumentException("Location adapter is not ready");
         gameRoutes.start(count); saveState();
     }
+    static String startGameRoutesForManager(AutoRoutePreferences p) {
+        if(!hostLive()||!canEnable())return "Location adapter is not ready.";
+        if(!gameRoutes.ready())return "Route support is not ready.";
+        p.validate();
+        gameRoutes.start(p.maxRoutes, p.forwardOnly, p.pickMode == AutoRoutePreferences.PICK_NEAREST_START,
+            p.maxStartKm * 1000.0, p.avoidRepeatInSession);
+        saveState();
+        return gameRoutes.running() ? null : gameRoutes.status();
+    }
+    static void clearRouteSessionVisited() { gameRoutes.clearSessionVisited(); }
     public static void stopGameRoutes() { gameRoutes.stop("Stopped"); saveState(); }
     public static void tickGameRoutes() {
         gameRoutes.tick(hostLive()&&canEnable());
@@ -363,6 +373,11 @@ public final class Control {
         boolean stopDailies = AutomationManager.takeOwnedDailies();
         boolean stopGifts = AutomationManager.takeOwnedGifts();
         boolean stopGym = AutomationManager.takeOwnedGym();
+        boolean stopRaid = AutomationManager.takeOwnedRaid();
+        boolean stopRocket = AutomationManager.takeOwnedRocket();
+        boolean stopMax = AutomationManager.takeOwnedMax();
+        boolean stopSniper = AutomationManager.takeOwnedSniper();
+        boolean stopRoutes = AutomationManager.takeOwnedRoutes();
         boolean hadWalk = AutomationManager.hasWalkStep();
         AutomationManager.setActive(false);
         AutoWalkDynamic.stopManaged();
@@ -373,6 +388,12 @@ public final class Control {
         if(stopDailies) EzDailies.stop();
         if(stopGifts) GiftBatchSettings.stop();
         if(stopGym) AutoGym.stop();
+        if(stopRaid) AutoRaid.stop();
+        if(stopRocket) AutoRocket.stop();
+        if(stopMax) AutoMax.stop();
+        if(stopSniper) ShundoSniper.stopFromManager();
+        if(stopRoutes) stopGameRoutes();
+        clearRouteSessionVisited();
     }
     static void pauseAutomationManager(){
         if(!AutomationManager.active()||AutomationManager.paused())return;
@@ -508,7 +529,7 @@ public final class Control {
     private static volatile boolean encounterBerryEnabled;
     private static volatile boolean berryReady;
     /** Effective choice the native feeder reads: 0 (no feeding) whenever the overlay master is off. */
-    public static int autoBerry(){return encounterBerryEnabled?autoBerrySelected():0;}
+    public static int autoBerry(){int r=AutoRocket.berryOverride();if(r!=0)return r;int m=AutoMax.berryOverride();if(m!=0)return m;return encounterBerryEnabled?autoBerrySelected():0;}
     /** Raw user selection shown in the overlay; retained while the master is off so it can be re-enabled. */
     public static int autoBerrySelected(){int[] ids=BerryPriority.parse(berryPriority);for(int id:ids)if(berryCount(id)>0)return id;return ids.length==0?0:ids[0];}
     public static String berryPriority(){return berryPriority;}
@@ -531,7 +552,7 @@ public final class Control {
     private static volatile boolean battlesReady;
     private static volatile String battleStatus="Waiting for battle support";
     /** What the game uses: the Dynamax auto attacks are on while Auto Max runs, else the user's choice. */
-    public static int battleOptions(){return battleOptions|(AutoMax.running()?AutoMax.BATTLE_OPTIONS:0)|(AutoGym.running()?AutoGym.BATTLE_OPTIONS:0);}
+    public static int battleOptions(){return battleOptions|(AutoRaid.running()?AutoRaid.BATTLE_OPTIONS:0)|(AutoMax.running()?AutoMax.BATTLE_OPTIONS:0)|(AutoGym.running()?AutoGym.BATTLE_OPTIONS:0);}
     /** The user's own battle choices, for the settings screen. */
     public static int battleOptionsSetting(){return battleOptions;}
     public static String battleStatus(){return battleStatus;}
@@ -1185,11 +1206,11 @@ public final class Control {
         if(!setup.isEmpty())return "K5|"+base+"|"+signIn+"|"+setup;
         if(signIn>0||automationPrompts(battle))return "K6|"+base+"|"+signIn+"|1";
         return "K3|"+base;}
-    private static volatile boolean routeGiftExchange;
+    private static volatile boolean routeGiftExchange = true;
     public static boolean routeGiftExchange(){return routeGiftExchange;}
     public static void setRouteGiftExchange(boolean on){routeGiftExchange=on;saveSettings();event("route-gift-setting",on?"ON":"OFF");}
-    /** True when Mateo gift exchange is active (explicit setting or EZ Button Dailies Daily Route). */
-    static boolean mateoEnabled(){return routeGiftExchange||EzDailies.routeRunning();}
+    /** True when Mateo gift exchange is active (per-step AM override, explicit setting, or EZ Button Dailies Daily Route). */
+    static boolean mateoEnabled(){return AutomationManager.routeGiftOverride(routeGiftExchange||EzDailies.routeRunning());}
     /** Raw setting for transport string slot 24 (native route_gift). */
     // The pin flag follows Send & Open Gifts' "Pin postcards for Vivillon medal" choice.
     public static String routeGiftConfig(){return "M1|"+(mateoEnabled()?1:0)+"|"+(GiftBatchSettings.pinPostcardsDefault()?1:0);}
@@ -1653,6 +1674,19 @@ public final class Control {
     static void autoRaidTravel(long session,long travel,double latitude,double longitude) {
         synchronized(stateLock) { AutoRaid.travel(session,travel,latitude,longitude); }
     }
+    static void autoRaidReturn(long session,double latitude,double longitude,boolean walk) {
+        synchronized(stateLock) { AutoRaid.returnToStart(session,latitude,longitude,walk); }
+    }
+    static void shundoReturn(double latitude,double longitude,boolean walk) {
+        synchronized(stateLock) {
+            if(!automationReady())return;
+            try{
+                if(walk)walkRoute(new double[][]{{latitude,longitude}});
+                else teleport(latitude,longitude);
+                event("shundo-sniper-return","Returning to session start point");
+            }catch(IllegalArgumentException ignored){}
+        }
+    }
     static void autoRocketTravel(long session,long travel,double latitude,double longitude) {
         synchronized(stateLock) { AutoRocket.travel(session,travel,latitude,longitude); }
     }
@@ -2070,7 +2104,7 @@ public final class Control {
                 bulkTransferSpecials=Boolean.parseBoolean(p.getProperty("bulkTransferSpecials","false"));
                 String savedConceal=p.getProperty("concealUsernameText",CONCEAL_USERNAME_DEFAULT);
                 concealUsernameText=validConcealUsernameText(savedConceal)?savedConceal:CONCEAL_USERNAME_DEFAULT;
-                routeGiftExchange=Boolean.parseBoolean(p.getProperty("routeGiftExchange","false"));
+                routeGiftExchange=Boolean.parseBoolean(p.getProperty("routeGiftExchange","true"));
                 batteryLowRes=Boolean.parseBoolean(p.getProperty("batteryLowRes","false"));
                 batteryFps20=Boolean.parseBoolean(p.getProperty("batteryFps20","false"));
                 batteryLowQuality=Boolean.parseBoolean(p.getProperty("batteryLowQuality","false"));
@@ -2340,7 +2374,7 @@ public final class Control {
             }catch(Exception ignored){}
             return;
         }
-        if("catch-record".equals(kind)){Cooldown.noteCatch(detail);LiveShare.recordCatchJson(detail);return;}  // not logged: one per catch, sent on only when sharing; Cooldown history shows the Pokémon
+        if("catch-record".equals(kind)){Cooldown.noteCatch(detail);LiveShare.recordCatchJson(detail);AutoRocket.observeCatch(detail);ShundoSniper.observeCatch(detail);return;}  // not logged: one per catch, sent on only when sharing; Cooldown history shows the Pokémon
         if("encounter-record".equals(kind)){LiveShare.recordEncounterJson(detail);return;}  // not logged: wild/scanned encounters, sent only when sharing
         if("raid-lobby".equals(kind)){LiveShare.recordRaidLobby(detail);return;}  // not logged: Auto-Raid lobby size, sent only when sharing
         if("nearby".equals(kind)){nearby.accept(detail);return;}  // not logged: a snapshot every 1.5 s while Nearby is open
@@ -2367,7 +2401,12 @@ public final class Control {
         if("auto-raid".equals(kind))AutoRaid.publish(detail);
         if("auto-rocket".equals(kind))AutoRocket.publish(detail);
         if("auto-max".equals(kind))AutoMax.publish(detail);
+        if("auto-max-mp".equals(kind))AutoMax.observeMpTotals(detail);
         if("auto-gym".equals(kind))AutoGym.publish(detail);
+        if("auto-raid".equals(kind)||"auto-rocket".equals(kind)||"auto-max".equals(kind)||"auto-gym".equals(kind)
+            ||"battle-scope".equals(kind)||"battle-ended".equals(kind)||"battle-dodge-cue".equals(kind)
+            ||"battle-action".equals(kind)||"rocket-scope".equals(kind)||"rocket-action".equals(kind))
+            BattleFeed.publish(kind,detail);
         if("trainer-level".equals(kind))try{AccountProfiles.level(Integer.parseInt(detail.trim()));}catch(RuntimeException ignored){}
         if("trainer-team".equals(kind))TrainerTeam.publish(detail);
         if("ez-dailies".equals(kind))EzDailies.publish(detail);
@@ -2421,6 +2460,7 @@ public final class Control {
         if("shiny-scan".equals(kind)&&detail.startsWith("{"))ShinyScanner.publish(detail);
         if("catch-chance".equals(kind))CatchChance.publish(detail);
         if("smart-battle".equals(kind)&&detail.startsWith("{")){
+            BattleFeed.publish(kind,detail);
             try{org.json.JSONObject o=new org.json.JSONObject(detail);String phase=o.optString("phase");
                 if("error".equals(phase)||"no-lineup".equals(phase))smartBattleStatus=o.optString("message","");
                 else if("ready".equals(phase))smartBattleStatus="";

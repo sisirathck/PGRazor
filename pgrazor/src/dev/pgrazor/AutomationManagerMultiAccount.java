@@ -361,12 +361,20 @@ public final class AutomationManagerMultiAccount {
             if (PHASE_RUNNING.equals(phase)) {
                 long played = currentActivePlayMsLocked(now);
                 boolean timeEnabled = switchTriggerRun == TRIGGER_TIME || switchTriggerRun == TRIGGER_BOTH;
-                if (timeEnabled) {
+                String waitTag = " · waiting for ";
+                int waitPos = lastMessage.indexOf(waitTag);
+                if (lastMessage.startsWith("Waiting to resume")) {
+                    currentTimer = formatClock(played) + " played · resuming";
+                } else if (waitPos >= 0) {
+                    currentTimer = formatClock(played) + " played · wait " + lastMessage.substring(waitPos + waitTag.length());
+                } else if (timeEnabled && playTimeReached && switchTriggerRun == TRIGGER_BOTH) {
+                    currentTimer = formatClock(played) + " played · finishing";
+                } else if (timeEnabled) {
                     long budget = playMinutesRun * 60_000L;
                     long left = Math.max(0L, budget - played);
                     currentTimer = formatClock(played) + " played · " + formatClock(left) + " left";
                 } else {
-                    currentTimer = formatClock(played) + " played";
+                    currentTimer = formatClock(played) + " played · until done";
                 }
             } else {
                 currentTimer = lastMessage.isEmpty() ? phase : lastMessage;

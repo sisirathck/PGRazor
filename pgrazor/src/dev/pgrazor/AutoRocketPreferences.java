@@ -17,6 +17,12 @@ public final class AutoRocketPreferences {
     public static final int GRUNTS_ALL = (1 << 19) - 1;
     /** At most this many species to catch (the native command caps the list). */
     public static final int MAX_SPECIES = 30;
+    /** Optional bonus berry override for shadow catches (0 = follow global catch berry setting). */
+    public static final int BERRY_GLOBAL = 0, BERRY_RAZZ = 701, BERRY_PINAP = 705, BERRY_GOLDEN_RAZZ = 706, BERRY_SILVER_PINAP = 708;
+    public static final int[] BERRY_CHOICES = {BERRY_GLOBAL, BERRY_RAZZ, BERRY_PINAP, BERRY_GOLDEN_RAZZ, BERRY_SILVER_PINAP};
+    public static final String[] BERRY_LABELS = {"Global setting", "Razz Berry", "Pinap Berry", "Golden Razz Berry", "Silver Pinap Berry"};
+    public static final int IDLE_SKIP_DEFAULT = 0, IDLE_SKIP_MIN = 0, IDLE_SKIP_MAX = 600;
+    public static final int[] IDLE_SKIP_CHOICES = {0, 30, 60, 120, 180, 300};
 
     /** Which Rocket battles to take on: {@link #TARGETS_GRUNTS} or {@link #TARGETS_GRUNTS_AND_LEADERS}. */
     public int targets = TARGETS_GRUNTS;
@@ -35,6 +41,21 @@ public final class AutoRocketPreferences {
      * shadow reward) is not listed is left as soon as the battle opens and the next stop is tried.
      */
     public String species = "";
+    /** Bonus berry override for shadow catches (0 = use global encounter berry setting). */
+    public int berryMode = BERRY_GLOBAL;
+    /** Stop session after catching a shiny shadow Pokémon. */
+    public boolean stopOnShiny = false;
+    /** In Automation Manager plans, skip to the next step if no Rocket stop is found for this many seconds (0 = wait). */
+    public int idleSkipSeconds = IDLE_SKIP_DEFAULT;
+
+    public static boolean validBerry(int id) {
+        for (int choice : BERRY_CHOICES) if (choice == id) return true;
+        return false;
+    }
+    public static String berrySummary(int id) {
+        for (int i = 0; i < BERRY_CHOICES.length; i++) if (BERRY_CHOICES[i] == id) return BERRY_LABELS[i];
+        return BERRY_LABELS[0];
+    }
 
     /** The canonical species list; throws {@link IllegalArgumentException} for bad IDs or too many. */
     public static String normalizeSpecies(String value) {
@@ -74,6 +95,9 @@ public final class AutoRocketPreferences {
         c.useTransferRules = useTransferRules;
         c.gruntTypes = gruntTypes;
         c.species = species;
+        c.berryMode = berryMode;
+        c.stopOnShiny = stopOnShiny;
+        c.idleSkipSeconds = idleSkipSeconds;
         return c;
     }
 
@@ -88,6 +112,9 @@ public final class AutoRocketPreferences {
         if (gruntTypes <= 0 || gruntTypes > GRUNTS_ALL)
             throw new IllegalArgumentException("Choose at least one grunt type.");
         if (!normalizeSpecies(species).equals(species)) throw new IllegalArgumentException("Choose the Pokémon to catch again.");
+        if (!validBerry(berryMode)) throw new IllegalArgumentException("Choose a supported bonus berry.");
+        if (idleSkipSeconds < IDLE_SKIP_MIN || idleSkipSeconds > IDLE_SKIP_MAX)
+            throw new IllegalArgumentException("No-target skip timeout must be 0-" + IDLE_SKIP_MAX + " seconds.");
     }
 
     private static int number(Properties p, String key, int fallback, int min, int max) {
@@ -110,6 +137,10 @@ public final class AutoRocketPreferences {
         if ((gruntTypes & ~1) == 0) gruntTypes = GRUNTS_ALL;  // no type chosen means every grunt
         try { species = normalizeSpecies(p.getProperty("autoRocketSpecies", "")); }
         catch (IllegalArgumentException e) { species = ""; }
+        berryMode = number(p, "BerryMode", BERRY_GLOBAL, 0, BERRY_SILVER_PINAP);
+        if (!validBerry(berryMode)) berryMode = BERRY_GLOBAL;
+        stopOnShiny = flag(p, "StopOnShiny", false);
+        idleSkipSeconds = number(p, "IdleSkipSeconds", IDLE_SKIP_DEFAULT, IDLE_SKIP_MIN, IDLE_SKIP_MAX);
     }
 
     public synchronized void write(Properties p) {
@@ -120,5 +151,8 @@ public final class AutoRocketPreferences {
         p.setProperty("autoRocketTransferRules", String.valueOf(useTransferRules));
         p.setProperty("autoRocketGruntTypes", String.valueOf(gruntTypes));
         p.setProperty("autoRocketSpecies", species);
+        p.setProperty("autoRocketBerryMode", String.valueOf(berryMode));
+        p.setProperty("autoRocketStopOnShiny", String.valueOf(stopOnShiny));
+        p.setProperty("autoRocketIdleSkipSeconds", String.valueOf(idleSkipSeconds));
     }
 }

@@ -27,6 +27,8 @@ bool real_ensure_berry_ready() {
     find_field_by_name_checked(response,"ActiveItem","Holoholo.Rpc.Item");
     find_field_by_name_checked(response,"CaptureProbability","Holoholo.Rpc.CaptureProbabilityProto");
     require(item_literal_opt("RazzBerry")==701 && item_literal_opt("GoldenRazzBerry")==706,"Raid berry item metadata mismatch");
+    int32_t pinap_id=item_literal_opt("PinapBerry"), silver_pinap_id=item_literal_opt("SilverPinapBerry");
+    require((pinap_id==0 || pinap_id==705) && (silver_pinap_id==0 || silver_pinap_id==708),"Raid pinap berry item metadata mismatch");
     require(fn<bool(*)(void*,void*)>(boot.meta.class_is_assignable_from)(
         resolve_class("Niantic.Holoholo.Map","IItemEncounterContext"),
         resolve_class("Niantic.Holoholo.Map","RaidMapPokemon")),"Raid berry context unsupported");

@@ -80,6 +80,11 @@ final class GameRoutesController {
     private final BooleanSupplier waitForMateo;
     private final Deque<String> pending = new ArrayDeque<>();
     private final Set<String> visited = new HashSet<>();
+    private final Set<String> sessionVisited = new HashSet<>();
+    private boolean forwardOnly;
+    private boolean nearestStartOnly;
+    private double maxStartMeters = MAX_START_M;
+    private boolean keepVisitedAcrossSteps;
 
     private volatile boolean ready;
     private boolean planning;
@@ -276,14 +281,25 @@ final class GameRoutesController {
         }
     }
 
+    void clearSessionVisited() { synchronized (lock) { sessionVisited.clear(); } }
+
     /** Begin automation; refuses if support is not ready or a game Route is already active. */
     void start(int max) {
+        start(max, false, false, MAX_START_M, false);
+    }
+
+    /** Begin automation with optional per-step selection controls (used by Automation Manager). */
+    void start(int max, boolean forwardOnly, boolean nearestStartOnly, double maxStartMeters, boolean keepVisitedAcrossSteps) {
         synchronized (lock) {
             if (running) return;
             if (!ready) { status = "Route support is not ready yet."; return; }
             if(!fresh(currentAt)||!fresh(listAt)) { status="Waiting for a fresh Route list."; return; }
             if(engine.walking) { status="Stop the current walk first."; return; }
             if(engine.speedKmh<=0) { status="Choose a walking speed first."; return; }
+            this.forwardOnly = forwardOnly;
+            this.nearestStartOnly = nearestStartOnly;
+            this.maxStartMeters = maxStartMeters > 0 ? maxStartMeters : MAX_START_M;
+            this.keepVisitedAcrossSteps = keepVisitedAcrossSteps;
             if (hasCurrent && !current.acquiredReward) {
                 // Explicit Start can recover a completed walk that still needs its end/reward.
                 if(current.started && current.completedWalk && !current.paused && !current.isCompleting) {
@@ -353,23 +369,26 @@ final class GameRoutesController {
             return;
         }
         long now = wallClock.getAsLong();
+        double limitM = maxStartMeters > 0 ? maxStartMeters : MAX_START_M;
         RouteInfo best = null; boolean bestReversed = false, tooFar = false; double bestDistance = Double.MAX_VALUE, bestWalk = 0, nearest = Double.MAX_VALUE;
         for (RouteInfo r : routes) {
-            if (visited.contains(r.id)) continue;
+            if (visited.contains(r.id) || (keepVisitedAcrossSteps && sessionVisited.contains(r.id))) continue;
             if (r.cooldownFinishMs > now) continue; // still cooling down
             double routeLength=Math.max(0,r.distanceMeters);
             double walk = distance(r.points[0]);
+            double score = nearestStartOnly ? walk : (walk + routeLength);
             nearest = Math.min(nearest, walk);
-            if (walk > MAX_START_M) tooFar = true;
-            else if (walk + routeLength < bestDistance) { best = r; bestReversed = false; bestDistance = walk + routeLength; bestWalk = walk; }
-            if (r.reversible) {
+            if (walk > limitM) tooFar = true;
+            else if (score < bestDistance) { best = r; bestReversed = false; bestDistance = score; bestWalk = walk; }
+            if (r.reversible && !forwardOnly) {
                 walk = distance(r.points[r.points.length - 1]);
+                score = nearestStartOnly ? walk : (walk + routeLength);
                 nearest = Math.min(nearest, walk);
-                if (walk > MAX_START_M) tooFar = true;
-                else if (walk + routeLength < bestDistance) { best = r; bestReversed = true; bestDistance = walk + routeLength; bestWalk = walk; }
+                if (walk > limitM) tooFar = true;
+                else if (score < bestDistance) { best = r; bestReversed = true; bestDistance = score; bestWalk = walk; }
             }
         }
-        if (best == null) { finish(tooFar ? String.format(java.util.Locale.US, "No Route within %d km (nearest %.0f km).", Math.round(MAX_START_M / 1000), nearest / 1000) : "No eligible routes available."); return; }
+        if (best == null) { finish(tooFar ? String.format(java.util.Locale.US, "No Route within %d km (nearest %.0f km).", Math.round(limitM / 1000), nearest / 1000) : "No eligible routes available."); return; }
         resetMateoState();
         selectedId = best.id; selectedReversed = bestReversed;
         selectedPoints = bestReversed ? reversed(best.points) : copy(best.points);
@@ -491,6 +510,7 @@ final class GameRoutesController {
         pending.clear();
         outstandingSeq=-1;
         completions++; visited.add(selectedId);
+        if (keepVisitedAcrossSteps) sessionVisited.add(selectedId);
         RouteInfo rewardedRoute = routeById(selectedId);
         lastReward = rewardedRoute == null ? "Route" : label(rewardedRoute);
         pendingReward = "Route rewards received: " + lastReward;
