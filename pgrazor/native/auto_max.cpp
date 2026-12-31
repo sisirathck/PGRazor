@@ -375,6 +375,14 @@ bool encounter_open(){
  Root gui=live(cls("Niantic.Holoholo.Encounter","EncounterGuiController"));
  return gui&&unbox<bool>(call(gui.get(),"get_IsOpen"));
 }
+bool max_encounter_open(){
+ try{
+  Root gui=live(cls("Niantic.Holoholo.Encounter","EncounterGuiController"));
+  if(!gui||!unbox<bool>(call(gui.get(),"get_IsOpen")))return false;
+  Root state(call(gui.get(),"bvpx"));
+  return state&&unbox<bool>(call(state.get(),"get_IsFullBreadEncounter"));
+ }catch(const Failure&){return false;}
+}
 Root station_screen(){return screen(cls("Niantic.Holoholo.Station","StationInteractionGuiController"));}
 Root lobby_screen(){return screen(cls("Niantic.Holoholo.Bread","BreadLobbyGuiController"),true);}
 Root battle_screen(){return screen(cls("Niantic.Holoholo.Bread","BreadBattleGuiController"),true);}
@@ -461,12 +469,15 @@ bool press_defeat_ok(void *gui){
  }
  return false;
 }
-void record_loss(int64_t now){
+void note_loss(){
  if(session.lost)return;
- session.lost=true;record_battle_result();++session.losses_in_row;quarantine[session.target.key]=now+kLossSkipMs;
- status("lost",session.losses_in_row>=kMaxLossesInRow?"Lost again":"Lost; skipping this Power Spot");
+ session.lost=true;
+ status("lost","Closing the Power Spot battle results");
 }
 void finish_loss(int64_t now){
+ record_battle_result();
+ ++session.losses_in_row;
+ quarantine[session.target.key]=now+kLossSkipMs;
  if(session.losses_in_row>=kMaxLossesInRow){finish("stopped","Stopped after "+std::to_string(kMaxLossesInRow)+" lost Max Battles in a row");return;}
  next(now,"Lost; trying another");
 }
@@ -479,10 +490,14 @@ Root open_top_gui(){
  }
  return Root();
 }
+bool awaiting_battle_result(){
+ const Stage stage=session.stage;
+ return !session.target.key.empty()&&!session.collecting&&
+     (stage==Stage::Battle||stage==Stage::Resolve||stage==Stage::Defeat||
+      ((stage==Stage::Lobby||stage==Stage::Leave)&&session.readied));
+}
 bool observe_defeat(int64_t now){
- const Stage s=session.stage;
- if(session.target.key.empty()||session.collecting||session.won
-    ||!(s==Stage::Battle||s==Stage::Resolve||((s==Stage::Lobby||s==Stage::Leave)&&session.readied)))return false;
+ if(session.won||session.stage==Stage::Defeat)return false;
  if(session.last_defeat_check&&now-session.last_defeat_check<kActionMs)return false;
  session.last_defeat_check=now;
  try{
@@ -492,7 +507,7 @@ bool observe_defeat(int64_t now){
   session.defeat_gui=std::move(top);
   session.defeat_acknowledged=false;session.map_back_ms=0;
   enter(Stage::Defeat,now);
-  record_loss(now);
+  note_loss();
   diag("result","Power Spot defeat notice");
   return true;
  }catch(const Failure&){return false;}
@@ -521,7 +536,7 @@ void step_defeat(const Permission &p,int64_t now){
  }
  if(!p.map_ready||battle_screen()||lobby_screen()||resolve_screen()){session.map_back_ms=0;return;}
  if(!session.map_back_ms)session.map_back_ms=now;
- if(now-session.map_back_ms>=kSettleMs)finish_loss(now);
+ if(now-session.map_back_ms>=kNoEncounterMs)finish_loss(now);
 }
 // The game's generic or warning modal dialog (ModalDialog / WarningModalDialog), when one is open.
 Root open_modal(std::string *title){
@@ -850,7 +865,6 @@ void step_leave(const Permission &p,int64_t now){
 }
 void step_battle(int64_t now){
  if(resolve_screen()){enter(Stage::Resolve,now);return;}
- if(encounter_open()){session.won=true;session.losses_in_row=0;status("catching","Catching the Max Battle Pokémon");enter(Stage::Encounter,now);return;}
  if(now-session.stage_ms>kBattleTimeoutMs){finish("error","Stopped: the Max Battle did not finish");return;}
 }
 void request_station_confirmation(void *gui,StationConfirmation pending,int64_t now){
@@ -862,7 +876,6 @@ void request_station_confirmation(void *gui,StationConfirmation pending,int64_t 
  session.last_tap=session.station_answer_ms=now;
 }
 void step_resolve(const Permission &p,int64_t now){
- if(encounter_open()){session.won=true;session.losses_in_row=0;status("catching","Catching the Max Battle Pokémon");enter(Stage::Encounter,now);return;}
  if(now-session.stage_ms>=kResolveTimeoutMs){finish("error","Stopped: the Max Battle results did not close");return;}
  Root gui=resolve_screen();
  if(!gui||gui.get()!=session.station_confirmation_owner.get()||now-session.station_answer_ms>=kAfterStationMs)
@@ -885,10 +898,10 @@ void step_resolve(const Permission &p,int64_t now){
  }
  if(!gui){
   if(Root s=station_screen()){if(now-session.last_tap>=kTapRetryMs){call(s.get(),"ReturnToMap");session.last_tap=now;}return;}
-  if(!p.map_ready)return;
-  if(session.lost){finish_loss(now);return;}
+  if(!p.map_ready){session.map_back_ms=0;return;}
   if(!session.map_back_ms)session.map_back_ms=now;
   if(now-session.map_back_ms<kNoEncounterMs)return;  // between the results and the encounter
+  if(session.lost){finish_loss(now);return;}
   if(session.won){
    record_battle_result();quarantine[session.target.key]=now+kBeatenSkipMs;
    next(now,"Max Battle "+std::to_string(session.battles)+" done (no catch)");return;
@@ -908,13 +921,13 @@ void step_resolve(const Permission &p,int64_t now){
  if(now-session.last_tap<kActionMs)return;
  if(result!=victory){
   if(!session.lost){
-   record_loss(now);
+   note_loss();
    diag("result","battle status "+std::to_string(result));
   }
   if(now-session.resolve_open_ms>=kDefeatCloseMs&&session.presses<3){call(gui.get(),"Close");++session.presses;session.last_tap=now;}
   return;
  }
- if(!session.won){session.won=true;session.losses_in_row=0;status("won","Won the "+target_text());}
+ if(!session.won){session.won=true;session.lost=false;session.losses_in_row=0;status("won","Won the "+target_text());}
  // 1. The Power Spot asks for a Pokémon to station there.
  static void *pickers_f=nullptr,*parent_f=nullptr,*summary_f=nullptr,*challenge_f=nullptr,*clicked_f=nullptr;
  if(!pickers_f){
@@ -1025,7 +1038,14 @@ void step_settle(const Permission &p,int64_t now){
 
 void step(const Permission &p,int64_t now){
  if(now-session.last_step<kStepMs)return;session.last_step=now;
- if(observe_defeat(now))return;
+ if(awaiting_battle_result()){
+  if(max_encounter_open()){
+   // A defeat notice can be visible during the transition to a real Max bonus encounter.
+   session.defeat_gui=Root();session.won=true;session.lost=false;session.losses_in_row=0;
+   status("catching","Catching the Max Battle Pokémon");enter(Stage::Encounter,now);return;
+  }
+  if(observe_defeat(now))return;
+ }
  switch(session.stage){
   case Stage::Scan:step_scan(p,now);break;
   case Stage::Travel:step_travel(p,now);break;
