@@ -82,13 +82,15 @@ final class AmAodView extends FrameLayout {
 
     // A tap or a system overlay can reveal bars without changing window focus.
     // Run after Android dispatches the event, never during an insets traversal.
-    private final Runnable restoreImmersive = () -> {
+    private final Runnable restoreImmersive = this::restoreBars;
+
+    private void restoreBars() {
         if (isAttachedToWindow() && isShown() && hasWindowFocus()
                 && getContext() instanceof android.app.Activity) {
             Pad.protectAodBars(this);
             Pad.hideSystemBars(coverWindow);
         }
-    };
+    }
 
     private void scheduleImmersive() {
         removeCallbacks(restoreImmersive);
