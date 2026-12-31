@@ -150,6 +150,7 @@ final class RaidLineup {
     static Fetched get(String address, String etag) throws Exception {
         HttpURLConnection http = (HttpURLConnection) new URL(address).openConnection();
         try {
+            http.setUseCaches(false);
             http.setConnectTimeout(8000); http.setReadTimeout(8000);
             http.setRequestProperty("User-Agent", "PGRazor");
             if (etag != null && !etag.isEmpty()) http.setRequestProperty("If-None-Match", etag);
@@ -190,6 +191,10 @@ final class RaidLineup {
             if (tier != 0 && dex > 0) out.add(new Boss(dex, tier, name, 0, r.optBoolean("canBeShiny", false),
                 cp(r, "normal"), cp(r, "boosted")));
         }
+        // Dated events can rotate before the undated raid snapshot refreshes.
+        List<Boss> snapshot = out;
+        out = new ArrayList<>();
+        java.util.Set<String> expired = new java.util.HashSet<>();
         JSONArray events = new JSONArray(eventsJson);
         SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US);
         format.setTimeZone(zone);
@@ -201,10 +206,12 @@ final class RaidLineup {
                 start = format.parse(e.optString("start", "").substring(0, 19)).getTime();
                 end = format.parse(e.optString("end", "").substring(0, 19)).getTime();
             } catch (Exception bad) { continue; }
-            if (end <= now || start > now + HORIZON_MS) continue;
+            if (end <= start || start > now + HORIZON_MS) continue;
             JSONObject extra = e.optJSONObject("extraData");
             JSONObject battles = extra == null ? null : extra.optJSONObject("raidbattles");
             JSONArray list = battles == null ? null : battles.optJSONArray("bosses");
+            boolean shinyFallback = battles != null && (list == null || list.length() == 0);
+            if (shinyFallback) list = battles.optJSONArray("shinies");
             if (list == null) continue;
             String title = e.optString("name", "");
             for (int j = 0; j < list.length(); j++) {
@@ -213,12 +220,36 @@ final class RaidLineup {
                 String name = b.optString("name", "");
                 int tier = tier(title, name);
                 int dex = dex(name, b.optString("image", ""), dexByName);
+                if (end <= now) {
+                    expired.add(tier + "/" + dex);
+                    continue;
+                }
                 if (tier != 0 && dex > 0) out.add(new Boss(dex, tier, title.toLowerCase(Locale.US).contains("shadow")
                     && !name.startsWith("Shadow ") ? "Shadow " + name : name, start <= now ? 0 : start,
-                    b.optBoolean("canBeShiny", false), cp(b, "normal"), cp(b, "boosted")));
+                    shinyFallback || b.optBoolean("canBeShiny", false), cp(b, "normal"), cp(b, "boosted")));
             }
         }
+        for (Boss b : snapshot) {
+            if (!expired.contains(b.tierMask + "/" + b.dex)) out.add(b);
+        }
         return out;
+    }
+
+    static Result nearbyMax(String raw, JSONObject names) {
+        List<Boss> bosses = new ArrayList<>();
+        try {
+            JSONArray points = new JSONObject(raw).getJSONArray("points");
+            for (int i = 0; i < points.length(); i++) {
+                JSONObject point = points.optJSONObject(i);
+                if (point == null || !"station".equals(point.optString("kind"))) continue;
+                int dex = point.optInt("boss", 0), level = point.optInt("level", 0);
+                if (dex <= 0 || level < 0 || level > 7) continue;
+                int mask = level == 0 ? 64 : 1 << (level - 1);
+                String name = names == null ? "" : names.optString(String.valueOf(dex), "");
+                bosses.add(new Boss(dex, mask, name, 0, false, null, null));
+            }
+        } catch (Exception unavailable) { return null; }
+        return new Result(bosses, System.currentTimeMillis(), true);
     }
 
     /** ScrapedDuck catch-CP range for one weather state, or null when the source does not list it. */

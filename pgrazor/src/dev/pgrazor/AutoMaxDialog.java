@@ -132,8 +132,8 @@ public final class AutoMaxDialog {
         };
 
         tiers.setOnClickListener(v -> tierPicker(activity, draft, saveRef[0], stepMode));
-        bosses.setOnClickListener(v -> PokemonSpeciesDialog.showRaid(activity, "Max Battle bosses", "bosses",
-            AutoRaidPreferences.MAX_BOSSES, () -> draft.bosses, value -> {
+        bosses.setOnClickListener(v -> PokemonSpeciesDialog.showMaxLineup(activity, "Max Battle bosses", "bosses",
+            AutoRaidPreferences.MAX_BOSSES, draft.tierMask, () -> draft.bosses, value -> {
                 draft.bosses = AutoRaidPreferences.normalizeBosses(value);
                 draft.bossLimits = AutoRaidPreferences.normalizeBossLimits(draft.bossLimits, draft.bosses);
                 saveRef[0].run();

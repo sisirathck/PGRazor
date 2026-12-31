@@ -91,6 +91,7 @@ static std::unordered_map<int, std::string> g_rocket_keys;
 #include "catch_chance.h"
 #include "incense_guard.h"
 #include "menu_visibility.h"
+#include "automation_map.h"
 #include "vgp_incense.h"
 #include "pvp_keep.h"
 #include "buddy_emotion.h"
@@ -1250,7 +1251,8 @@ static void tick_vgp_controller(uint64_t tid, uint64_t now_ms, uint64_t lease_ms
             (g_opts.vgp_spin_allowed ? 2u : 0u);
 
   uint32_t flags = (static_cast<uint32_t>(g_vgp_batch_radius) << PGR_VGP_BATCH_RADIUS_SHIFT) | g_vgp_spin_flags;
-  if (g_opts.vgp_map_visible) flags |= PGR_VGC_TF_MAP_VISIBLE;
+  if (g_vgp_batch_radius ? pgr_automation_map_ready(g_opts.vgp_allowed, g_opts.vgp_map_visible)
+                         : g_opts.vgp_map_visible) flags |= PGR_VGC_TF_MAP_VISIBLE;
   if ((g_active_caps & PGR_EH_CAP_TRANSFER) && g_opts.auto_transfer_allowed) {
     flags |= PGR_VGC_TF_TRANSFER_ENABLED;
   }
@@ -2942,7 +2944,7 @@ static int api_tick(uint64_t proven_tid) {
   // A walking automation's travel between stops leaves map taps to the player, as it does VGP+.
   const bool travel_window=(rocket_block||max_block)&&!rocket_vgp_block;
   const int batch_radius = rem_lease && g_opts.vgp_allowed && g_opts.vgp_enabled &&
-      g_opts.vgp_catch_allowed && g_opts.vgp_map_visible ? g_vgp_batch_radius : 0;
+      g_opts.vgp_catch_allowed && pgr_automation_map_ready(true, g_opts.vgp_map_visible) ? g_vgp_batch_radius : 0;
   pgr_map_auto_throw_tick(os_tid,&g_md,(!map_block&&raid_block)||bird_block||rocket_vgp_block,travel_window,batch_radius);
   PGR_LAP(lap,"map_auto_throw");
   pgr_radius_spin_tick(os_tid,&g_md);

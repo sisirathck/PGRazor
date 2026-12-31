@@ -466,15 +466,17 @@ final class AutomationManagerDialog {
         for (final AutomationStepRegistry.AutomationStepAdapter adapter : AutomationStepRegistry.all()) {
             LinearLayout item = column(ui);
             item.setBackground(AutomationDesign.tier2Background(ui));
-            item.setPadding(pad, pad, pad, pad);
+            item.setPadding(pad, AutomationDesign.dp(ui, 10), pad, AutomationDesign.dp(ui, 10));
+            item.setMinimumHeight(AutomationDesign.dp(ui, 56));
             TextView label = new TextView(ui);
-            label.setText(adapter.label());
+            label.setText(adapter.label() + "  ›");
             label.setTextSize(14f);
             label.setTypeface(Theme.medium());
             label.setTextColor(AutomationDesign.textPrimary());
             item.addView(label);
             TextView sub = SettingsUi.caption(ui, adapter.subtitle());
             sub.setTextColor(AutomationDesign.textMuted());
+            sub.setPadding(0, AutomationDesign.dp(ui, 3), 0, 0);
             item.addView(sub);
             item.setOnClickListener(v -> {
                 AutomationManagerPlan.Kind kind = AutomationManagerPlan.Kind.fromId(adapter.id());
@@ -520,9 +522,13 @@ final class AutomationManagerDialog {
             lp.topMargin = AutomationDesign.dp(ui, 6);
             body.addView(item, lp);
         }
+        ScrollView choices = new ScrollView(ui);
+        choices.setVerticalScrollBarEnabled(true);
+        choices.setScrollbarFadingEnabled(false);
+        choices.addView(body);
         AlertDialog dialog = Theme.builder(ui)
             .setTitle("Add activity")
-            .setView(body)
+            .setView(choices)
             .setNegativeButton("Cancel", null)
             .create();
         holder[0] = dialog;
