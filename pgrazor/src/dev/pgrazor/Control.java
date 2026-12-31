@@ -341,7 +341,7 @@ public final class Control {
         if(!locationKnown())return false;
         guardVgpCooldown();
         boolean catching=AutomationManager.active()
-            ? !AutomationManager.paused()&&!AutomationManagerMultiAccount.watchdogPending()&&(vgpOptions()&3)!=0&&!ShinyScanner.enabled()&&(!vgpStopOnCooldown||Cooldown.remaining()<=0)
+            ? AutomationManager.allowsCatching()&&!AutomationManagerMultiAccount.watchdogPending()&&(vgpOptions()&3)!=0&&!ShinyScanner.enabled()&&(!vgpStopOnCooldown||Cooldown.remaining()<=0)
             : vgpEnabled&&!vgpTriggerHoldsAll();
         return catching&&vgpReady&&itemAccessAllowed()&&!ShundoSniper.active()&&!AutoRaid.running()
             &&!AutoRocket.pausesVgp()&&!AutoMax.pausesVgp()&&!AutoGym.pausesVgp()&&!StampRally.pausesVgp();
@@ -360,9 +360,11 @@ public final class Control {
     }
     private static String startAutomationManagerSingle(boolean resume){
         if(!automationReady()||!vgpReady)return "Wait for the game and Autopilot support to be ready.";
+        if(!AutomationManager.hasActivity())return "Add an activity first.";
         boolean walk = AutomationManager.hasWalkStep();
-        if(walk&&!desiredEnabled)return NEEDS_SPOOFING;
-        if(walk&&!motionAllowed())return "Wait for the location adapter to be ready.";
+        boolean needsLocation = walk || AutomationManager.hasLocationStep();
+        if(needsLocation&&!desiredEnabled)return NEEDS_SPOOFING;
+        if(needsLocation&&!motionAllowed())return "Wait for the location adapter to be ready.";
         vgp.setEnabled(false);
         if(!walk) AutoWalkDynamic.stopManaged();
         if(resume) AutomationManager.resumeActive();
@@ -1937,7 +1939,7 @@ public final class Control {
         MultiAccount.tick();
         PtcImport.tick();
         LiveShare.tick();
-        engine.setIdleWalkingAllowed(hostLive()&&desiredEnabled&&!joystickHeld&&!OneShotAutomation.idleBlocked()&&!MultiAccount.running(MultiAccount.Kind.RAID)&&!AutoRaid.running()&&!AutoRocket.running()&&!AutoMax.running()&&!AutoGym.running()&&!StampRally.running()
+        engine.setIdleWalkingAllowed(hostLive()&&desiredEnabled&&!joystickHeld&&!OneShotAutomation.idleBlocked()&&!AutomationManager.blocksIdleWalk()&&!MultiAccount.running(MultiAccount.Kind.RAID)&&!AutoRaid.running()&&!AutoRocket.running()&&!AutoMax.running()&&!AutoGym.running()&&!StampRally.running()
             &&!autoWalkPlanning&&!gameRoutesPlanning&&!gameRoutes.running()&&!EzDailies.passActive()
             &&!cameraSamplePending()&&!interactionDiagnosticRunning());
     }

@@ -158,8 +158,8 @@ public final class AutomationManagerTest {
         AutomationManager.spinResult(true);
         tickWithPois(points, 500);
         check(AutoWalkDynamic.managedStatus().equals("Finished · 2/2 POIs")
-            && Math.abs(Control.engine.longitude - 20.00012) < 1e-9 && Control.vgpAllowed(),
-            "Walking completes at the requested count and Catching remains active");
+            && Math.abs(Control.engine.longitude - 20.00012) < 1e-9 && !Control.vgpAllowed(),
+            "Walking completes at the requested count and stops catching when no activity remains");
         Control.stopAutomationManager();
 
         check(Control.startAutomationManager() == null, "Restart a managed walk");
@@ -270,6 +270,59 @@ public final class AutomationManagerTest {
         AutoRaid.safe = true;
     }
 
+    private static void emptyAndSkippedActivities() {
+        AutomationManager.load(new Properties());
+        AutomationManager.setActivities(java.util.Collections.emptyList());
+        String refused = Control.startAutomationManager();
+        check(refused != null && refused.toLowerCase().contains("add an activity")
+            && !AutomationManager.active() && !Control.vgpAllowed(),
+            "Starting AM with no activities prompts to add one and does not run catching");
+
+        AutomationManager.setActive(true);
+        AutomationManager.tickPlan(false);
+        check(AutomationManager.currentActivityStatus().toLowerCase().contains("add an activity")
+            && !Control.vgpAllowed() && AutomationManager.blocksIdleWalk(),
+            "Empty active AM reports missing activities and blocks catching and idle walking");
+        AutomationManager.setActive(false);
+
+        AutomationManager.setActivities(java.util.Arrays.asList(
+            AutomationManagerPlan.Step.create(AutomationManagerPlan.Kind.RAID),
+            AutomationManagerPlan.Step.create(AutomationManagerPlan.Kind.RAID),
+            AutomationManagerPlan.Step.create(AutomationManagerPlan.Kind.RAID)));
+        AutoRaid.refuseStart = true;
+        AutomationManager.setActive(true);
+        AutomationManager.tickPlan(false);
+        check(!AutomationManager.allowsCatching() && AutomationManager.blocksIdleWalk() && !Control.vgpAllowed(),
+            "Pre-start RAID readiness wait blocks catching and idle walking");
+        AutomationManager.setActive(false);
+        AutoRaid.refuseStart = false;
+
+        boolean prevEnabled = Control.engine.enabled;
+        Control.engine.enabled = false;
+        String spoofRefused = Control.startAutomationManager();
+        check(spoofRefused != null && !AutomationManager.active(),
+            "AM with only RAID steps refuses to start while location spoofing is off");
+        Control.engine.enabled = prevEnabled;
+
+        AutomationManager.setActive(true);
+        AutomationManager.setActivities(java.util.Arrays.asList(
+            AutomationManagerPlan.Step.create(AutomationManagerPlan.Kind.RAID),
+            AutomationManagerPlan.Step.create(AutomationManagerPlan.Kind.RAID),
+            AutomationManagerPlan.Step.create(AutomationManagerPlan.Kind.RAID)));
+        // Force non-transient skips (e.g. spoofing turned off or busy automation) after start.
+        AutoRaid.refuseMessage = Control.NEEDS_SPOOFING;
+        for (int i = 0; i < 4; i++) AutomationManager.tickPlan(false);
+        AutoRaid.refuseMessage = null;
+        AutomationManager.DashboardActivity done = AutomationManager.dashboardActivity();
+        check(done.allSkipped() && done.skippedCount == 3 && done.completedCount == 0,
+            "Three skipped raids are recorded as skipped rather than completed");
+        check(done.status.startsWith("No activities ran (3 skipped") && !done.status.contains("completed"),
+            "Skipped raids never report All 3 activities completed: " + done.status);
+        check(!Control.vgpAllowed() && AutomationManager.blocksIdleWalk(),
+            "Skipped plan stops catching and idle walking");
+        Control.stopAutomationManager();
+    }
+
     public static void main(String[] args) throws Exception {
         catching();
         pokestops();
@@ -278,5 +331,6 @@ public final class AutomationManagerTest {
         stopOnlyOwnedMovement();
         pauseAndAutoTag();
         reviewRaid();
+        emptyAndSkippedActivities();
     }
 }

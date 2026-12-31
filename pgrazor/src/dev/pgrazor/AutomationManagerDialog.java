@@ -125,9 +125,13 @@ final class AutomationManagerDialog {
             }
             String multi = multiRunning ? AutomationManagerMultiAccount.statusText() : "";
             String activityStatus = AutomationManager.active() ? AutomationManager.currentActivityStatus() : "";
-            String status = !active ? "Ready to run Catching, Auto-tag and your stacked activities."
+            boolean hasActivities = !AutomationManager.activities().isEmpty();
+            String status = !active
+                ? (hasActivities ? "Ready to run your stacked activities." : "Add an activity to start Automation Manager.")
                 : (raidReview ? activityStatus : paused ? "Paused — tap Resume to continue."
-                    : (!multi.isEmpty() ? multi : (activityStatus.isEmpty() ? "Catching active." : activityStatus)));
+                    : (!multi.isEmpty() ? multi
+                        : (!activityStatus.isEmpty() ? activityStatus
+                            : (hasActivities ? "Starting activity…" : "Add an activity first."))));
             if (!status.contentEquals(walkStatus.getText())) walkStatus.setText(status);
             if (autoTagRefresh[0] != null) autoTagRefresh[0].run();
             if (multiRefresh[0] != null) multiRefresh[0].run();

@@ -470,7 +470,8 @@ final class AmAmoledStatsView extends FrameLayout {
         }
 
         String title = step.step != null ? step.step.title()
-                : step.completed ? "Activities complete" : active ? "Catching"
+                : step.completed ? (step.allSkipped() ? "Activities skipped" : "Activities complete")
+                : active ? (step.count == 0 ? "No activities" : "Automation Manager")
                 : AutoGym.running() ? "Auto Gym" : rotating ? "Profile rotation" : "Automation Manager";
         String headline = paused ? "Paused" : state.attention() ? state.label : active ? "Live"
                 : rotating ? "Switching profile" : AutoGym.running() ? "Live" : "Idle";
@@ -478,10 +479,12 @@ final class AmAmoledStatsView extends FrameLayout {
         setText(activityState, headline + (step.position > 0 ? "  /  " + step.position + " of " + step.count : ""));
         setText(activityTitle, title);
         diagnostics.activity(wall, step.position > 0 ? "Activity " + step.position + " · " + title
-                : step.completed ? "Activities complete" : "");
+                : step.completed ? (step.allSkipped() ? "Activities skipped" : "Activities complete") : "");
         String detail = step.status;
         if (detail.isEmpty()) {
-            detail = AutoGym.running() ? AutoGym.status() : active ? "Catching active"
+            detail = AutoGym.running() ? AutoGym.status()
+                    : step.step != null ? "Starting " + step.step.title()
+                    : active ? (step.count == 0 ? "Add an activity first" : "Starting activity…")
                     : rotating ? "Waiting for profile readiness" : "Manager idle";
         }
         if (paused) detail = "Paused  ·  " + detail;

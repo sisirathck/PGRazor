@@ -48,6 +48,9 @@ final class AutomationManager {
     private static long rocketIdleSinceMs;
     private static long maxIdleSinceMs;
     private static String stepStatus = "";
+    private static int stepCompletedCount;
+    private static int stepSkippedCount;
+    private static String lastSkipReason = "";
     private static String raidStepProfile;
     private static volatile RaidReview raidReview;
 
@@ -72,6 +75,9 @@ final class AutomationManager {
             spunStops = 0;
             stepCursor = activities.isEmpty() ? -1 : 0;
             stepStarted = false;
+            stepCompletedCount = 0;
+            stepSkippedCount = 0;
+            lastSkipReason = "";
             stepStatus = "";
             Control.clearRouteSessionVisited();
         }
@@ -81,6 +87,9 @@ final class AutomationManager {
             prefs.resetPrioritizeCatchState();
             stepCursor = -1;
             stepStarted = false;
+            stepCompletedCount = 0;
+            stepSkippedCount = 0;
+            lastSkipReason = "";
             ownedDailies = false;
             ownedGifts = false;
             ownedGym = false;
@@ -148,7 +157,7 @@ final class AutomationManager {
         raidReview = null;
         raidStepProfile = null;
         stepStatus = "Raid reviewed; continuing with the next activity.";
-        advanceStep();
+        skipStep("raid skipped after review");
         return null;
     }
 
@@ -201,11 +210,43 @@ final class AutomationManager {
         prefs.set(AUTO_WALK, 0);
     }
 
+    static synchronized boolean hasActivity() {
+        return !activities.isEmpty();
+    }
+
     static synchronized boolean hasWalkStep() {
         for (AutomationManagerPlan.Step step : activities) {
             if (step.kind == AutomationManagerPlan.Kind.WALK) return true;
         }
         return false;
+    }
+
+    static synchronized boolean hasLocationStep() {
+        for (AutomationManagerPlan.Step step : activities) {
+            switch (step.kind) {
+                case WALK:
+                case ROUTE:
+                case GYM:
+                case RAID:
+                case ROCKET:
+                case MAX:
+                case SNIPER:
+                    return true;
+                default:
+                    break;
+            }
+        }
+        return false;
+    }
+
+    static synchronized boolean allowsCatching() {
+        return active && !paused && !activities.isEmpty()
+            && stepCursor >= 0 && stepCursor < activities.size()
+            && raidStartRetryUntilMs == 0;
+    }
+
+    static synchronized boolean blocksIdleWalk() {
+        return active && (activities.isEmpty() || stepCursor >= activities.size() || raidStartRetryUntilMs > 0);
     }
 
     static synchronized String currentActivityStatus() {
@@ -223,14 +264,21 @@ final class AutomationManager {
         final int position, count;
         final String status;
         final boolean completed;
+        final int completedCount, skippedCount;
 
         DashboardActivity(AutomationManagerPlan.Step step, int position, int count, String status,
-                          boolean completed) {
+                          boolean completed, int completedCount, int skippedCount) {
             this.step = step;
             this.position = position;
             this.count = count;
             this.status = status;
             this.completed = completed;
+            this.completedCount = completedCount;
+            this.skippedCount = skippedCount;
+        }
+
+        boolean allSkipped() {
+            return completed && completedCount == 0 && skippedCount > 0;
         }
     }
 
@@ -239,7 +287,7 @@ final class AutomationManager {
         boolean current = active && stepCursor >= 0 && stepCursor < size;
         return new DashboardActivity(current ? activities.get(stepCursor) : null,
                 current ? stepCursor + 1 : 0, size, active ? stepStatus : "",
-                active && size > 0 && stepCursor >= size);
+                active && size > 0 && stepCursor >= size, stepCompletedCount, stepSkippedCount);
     }
 
     static synchronized boolean planCompleted() {
@@ -386,12 +434,12 @@ final class AutomationManager {
             total = activities.size();
             if (total == 0) {
                 stepCursor = -1;
-                stepStatus = "Catching active.";
+                stepStatus = "No activities added — add an activity first.";
                 return;
             }
             if (stepCursor < 0) stepCursor = 0;
             if (stepCursor >= total) {
-                stepStatus = "All " + total + " activities completed.";
+                stepStatus = completionSummaryLocked(total);
                 return;
             }
             index = stepCursor;
@@ -429,7 +477,7 @@ final class AutomationManager {
                             AutoWalkDynamic.extendManagedLimit(Math.max(20, step.count));
                         } else {
                             synchronized (AutomationManager.class) { clearStepBoostsLocked(); }
-                            advanceStep();
+                            completeStep();
                         }
                     }
                 }
@@ -470,7 +518,7 @@ final class AutomationManager {
                                     clearStepBoostsLocked();
                                     stepStatus = prefix + " — skipped (" + refused + ")";
                                 }
-                                advanceStep();
+                                skipStep(refused);
                             } else {
                                 synchronized (AutomationManager.class) {
                                     ownedRoutes = true;
@@ -487,7 +535,7 @@ final class AutomationManager {
                                 clearStepBoostsLocked();
                                 stepStatus = prefix + " — skipped (" + busy.getMessage() + ")";
                             }
-                            advanceStep();
+                            skipStep(busy.getMessage());
                         }
                     } else {
                         synchronized (AutomationManager.class) {
@@ -519,7 +567,7 @@ final class AutomationManager {
                                 try { Control.startManagerReturnWalk(retLat, retLon); }
                                 catch (IllegalArgumentException ignored) {}
                             }
-                            advanceStep();
+                            completeStep();
                         } else if (AutoWalkDynamic.managedFinished()) {
                             AutoWalkDynamic.extendManagedLimit(20);
                         } else {
@@ -569,7 +617,7 @@ final class AutomationManager {
                             try { Control.startManagerReturnWalk(retLat, retLon); }
                             catch (IllegalArgumentException ignored) {}
                         }
-                        advanceStep();
+                        completeStep();
                     } else {
                         synchronized (AutomationManager.class) {
                             String suffix = holding && activeStepBoosts != null
@@ -588,7 +636,7 @@ final class AutomationManager {
                             synchronized (AutomationManager.class) {
                                 stepStatus = prefix + " — skipped (Daily 50-coin cap reached)";
                             }
-                            advanceStep();
+                            skipStep("Daily 50-coin cap reached");
                             break;
                         }
                         AutoWalkDynamic.stopManaged();
@@ -611,7 +659,7 @@ final class AutomationManager {
                             synchronized (AutomationManager.class) {
                                 stepStatus = prefix + " — skipped (" + busy.getMessage() + ")";
                             }
-                            advanceStep();
+                            skipStep(busy.getMessage());
                         }
                     } else {
                         synchronized (AutomationManager.class) {
@@ -625,7 +673,7 @@ final class AutomationManager {
                         ownedGym = false;
                         stepStatus = prefix + (finalGym.isEmpty() ? " — done" : " — " + finalGym);
                     }
-                    advanceStep();
+                    completeStep();
                 } else {
                     synchronized (AutomationManager.class) {
                         stepStatus = prefix + " — " + AutoGym.status();
@@ -640,7 +688,7 @@ final class AutomationManager {
                         if (raidStartRetryUntilMs > 0) {
                             if (now >= raidStartRetryUntilMs) {
                                 Control.event("auto-raid-skip", "Game readiness timed out before starting the raid");
-                                advanceStep();
+                                skipStep("Game readiness timed out");
                                 break;
                             }
                             if (!Control.clearAutomationMap()) break;
@@ -679,7 +727,7 @@ final class AutomationManager {
                             synchronized (AutomationManager.class) {
                                 stepStatus = prefix + " — skipped (" + busy.getMessage() + ")";
                             }
-                            advanceStep();
+                            skipStep(busy.getMessage());
                         }
                     } else {
                         synchronized (AutomationManager.class) {
@@ -702,7 +750,7 @@ final class AutomationManager {
                         raidIdleSinceMs = 0;
                         stepStatus = prefix + (finalRaid.isEmpty() ? " — done" : " — " + finalRaid);
                     }
-                    advanceStep();
+                    completeStep();
                 } else {
                     AutoRaidPreferences stepPrefs = AutoRaid.preferences();
                     if (!step.config.isEmpty()) stepPrefs.read(step.configProperties());
@@ -755,7 +803,7 @@ final class AutomationManager {
                             synchronized (AutomationManager.class) {
                                 stepStatus = prefix + " — skipped (" + busy.getMessage() + ")";
                             }
-                            advanceStep();
+                            skipStep(busy.getMessage());
                         }
                     } else {
                         synchronized (AutomationManager.class) {
@@ -771,7 +819,7 @@ final class AutomationManager {
                         rocketIdleSinceMs = 0;
                         stepStatus = prefix + (finalRocket.isEmpty() ? " — done" : " — " + finalRocket);
                     }
-                    advanceStep();
+                    completeStep();
                 } else {
                     AutoRocketPreferences stepPrefs = AutoRocket.preferences();
                     if (!step.config.isEmpty()) stepPrefs.read(step.configProperties());
@@ -828,7 +876,7 @@ final class AutomationManager {
                             synchronized (AutomationManager.class) {
                                 stepStatus = prefix + " — skipped (" + busy.getMessage() + ")";
                             }
-                            advanceStep();
+                            skipStep(busy.getMessage());
                         }
                     } else {
                         synchronized (AutomationManager.class) {
@@ -844,7 +892,7 @@ final class AutomationManager {
                         maxIdleSinceMs = 0;
                         stepStatus = prefix + (finalMax.isEmpty() ? " — done" : " — " + finalMax);
                     }
-                    advanceStep();
+                    completeStep();
                 } else {
                     AutoMaxPreferences stepPrefs = AutoMax.preferences();
                     if (!step.config.isEmpty()) stepPrefs.read(step.configProperties());
@@ -891,7 +939,7 @@ final class AutomationManager {
                                 synchronized (AutomationManager.class) {
                                     stepStatus = prefix + " — skipped (" + refused + ")";
                                 }
-                                advanceStep();
+                                skipStep(refused);
                             } else {
                                 synchronized (AutomationManager.class) {
                                     ownedSniper = true;
@@ -904,7 +952,7 @@ final class AutomationManager {
                             synchronized (AutomationManager.class) {
                                 stepStatus = prefix + " — skipped (" + busy.getMessage() + ")";
                             }
-                            advanceStep();
+                            skipStep(busy.getMessage());
                         }
                     } else {
                         synchronized (AutomationManager.class) {
@@ -918,7 +966,7 @@ final class AutomationManager {
                         ownedSniper = false;
                         stepStatus = prefix + (finalSniper.isEmpty() ? " — done" : " — " + finalSniper);
                     }
-                    advanceStep();
+                    completeStep();
                 } else {
                     synchronized (AutomationManager.class) {
                         stepStatus = prefix + " — " + ShundoSniper.statusText();
@@ -928,12 +976,14 @@ final class AutomationManager {
             }
             case RESEARCH: {
                 // Research runs automatically from ResearchSettings checkboxes once enabled by the user.
+                boolean automating = ResearchSettings.automating();
                 synchronized (AutomationManager.class) {
-                    stepStatus = ResearchSettings.automating()
+                    stepStatus = automating
                         ? prefix + " — active"
                         : prefix + " — open Research to tick boxes";
                 }
-                advanceStep();
+                if (automating) completeStep();
+                else skipStep("open Research to tick boxes");
                 break;
             }
             case GIFTS: {
@@ -943,7 +993,7 @@ final class AutomationManager {
                             synchronized (AutomationManager.class) {
                                 stepStatus = prefix + " — skipped (gifts unavailable)";
                             }
-                            advanceStep();
+                            skipStep("gifts unavailable");
                             break;
                         }
                         try {
@@ -958,7 +1008,7 @@ final class AutomationManager {
                             synchronized (AutomationManager.class) {
                                 stepStatus = prefix + " — skipped (" + busy.getMessage() + ")";
                             }
-                            advanceStep();
+                            skipStep(busy.getMessage());
                         }
                     } else {
                         synchronized (AutomationManager.class) {
@@ -970,7 +1020,7 @@ final class AutomationManager {
                     synchronized (AutomationManager.class) {
                         ownedGifts = false;
                     }
-                    advanceStep();
+                    completeStep();
                 } else {
                     synchronized (AutomationManager.class) {
                         stepStatus = prefix + " — running";
@@ -993,7 +1043,7 @@ final class AutomationManager {
                             synchronized (AutomationManager.class) {
                                 stepStatus = prefix + " — skipped (" + busy.getMessage() + ")";
                             }
-                            advanceStep();
+                            skipStep(busy.getMessage());
                         }
                     } else {
                         synchronized (AutomationManager.class) {
@@ -1005,7 +1055,7 @@ final class AutomationManager {
                     synchronized (AutomationManager.class) {
                         ownedDailies = false;
                     }
-                    advanceStep();
+                    completeStep();
                 } else {
                     synchronized (AutomationManager.class) {
                         stepStatus = prefix + " — " + EzDailies.status();
@@ -1014,6 +1064,27 @@ final class AutomationManager {
                 break;
             }
         }
+    }
+
+    private static synchronized void completeStep() {
+        stepCompletedCount++;
+        advanceStep();
+    }
+
+    private static synchronized void skipStep(String reason) {
+        stepSkippedCount++;
+        if (reason != null && !reason.isEmpty()) lastSkipReason = reason;
+        advanceStep();
+    }
+
+    private static String completionSummaryLocked(int total) {
+        if (stepSkippedCount == 0) return "All " + total + " activities completed.";
+        if (stepCompletedCount == 0) {
+            return "No activities ran (" + stepSkippedCount + " skipped"
+                + (lastSkipReason.isEmpty() ? "" : ": " + lastSkipReason) + ").";
+        }
+        return stepCompletedCount + " completed, " + stepSkippedCount + " skipped"
+            + (lastSkipReason.isEmpty() ? "" : " (" + lastSkipReason + ")") + ".";
     }
 
     private static synchronized void advanceStep() {

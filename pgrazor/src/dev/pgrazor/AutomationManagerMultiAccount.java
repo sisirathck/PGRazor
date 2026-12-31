@@ -588,8 +588,8 @@ public final class AutomationManagerMultiAccount {
         int trigger = switchTrigger();
         boolean hasActivities = !AutomationManager.activities().isEmpty()
             || AutomationManager.get(AutomationManagerPreferences.Setting.AUTO_WALK) != 0;
-        if ((trigger == TRIGGER_COMPLETION || trigger == TRIGGER_BOTH) && !hasActivities) {
-            return "Add an activity before using completion-based switching.";
+        if (!hasActivities) {
+            return "Add an activity first.";
         }
 
         // Freeze AM settings so every account runs the same configuration.

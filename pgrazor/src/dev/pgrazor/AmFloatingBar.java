@@ -255,14 +255,15 @@ final class AmFloatingBar extends LinearLayout {
 
         String state = !active ? "Idle" : (paused ? "Paused" : "Running");
         String multi = AutomationManagerMultiAccount.running() ? AutomationManagerMultiAccount.statusText() : "";
-        String walk = AutomationManager.active() ? AutoWalkDynamic.managedStatus() : "";
+        String activity = AutomationManager.active() ? AutomationManager.currentActivityStatus() : "";
+        String emptyFallback = AutomationManager.activities().isEmpty() ? "Add an activity first" : "Starting activity…";
         String compact = !multi.isEmpty() ? (paused ? "Paused" : multi)
-            : (walk.isEmpty() ? state : (paused ? "Paused" : walk));
+            : (activity.isEmpty() ? (active && !paused ? emptyFallback : state) : (paused ? "Paused" : activity));
         if (!compact.contentEquals(compactText.getText())) compactText.setText(compact);
 
         String detail = !active ? "Tap Play to start"
             : (paused ? "Paused · tap Play to resume"
-                : (!multi.isEmpty() ? multi : (walk.isEmpty() ? "Catching active" : walk)));
+                : (!multi.isEmpty() ? multi : (activity.isEmpty() ? emptyFallback : activity)));
         if (!detail.contentEquals(statusDetail.getText())) statusDetail.setText(detail);
     }
 
