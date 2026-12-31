@@ -993,14 +993,17 @@ public final class Pad {
                 window.setAttributes(lp);
             }
         }
-        window.clearFlags(WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN);
-        window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        int fullscreenFlags = WindowManager.LayoutParams.FLAG_FULLSCREEN
+                | WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN;
+        if ((lp.flags & fullscreenFlags) != WindowManager.LayoutParams.FLAG_FULLSCREEN)
+            window.setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN, fullscreenFlags);
         View decor = window.getDecorView();
         if (Build.VERSION.SDK_INT >= 30 && decor.isAttachedToWindow()) {
             WindowInsetsController controller = window.getInsetsController();
             if (controller != null) {
-                controller.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
                 controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                controller.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                return; // Legacy visibility flags can override the insets controller.
             }
         }
         decor.setSystemUiVisibility(

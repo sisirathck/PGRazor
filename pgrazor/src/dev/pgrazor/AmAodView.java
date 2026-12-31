@@ -10,6 +10,8 @@ import android.graphics.drawable.RippleDrawable;
 import android.text.format.DateFormat;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.WindowInsets;
 import android.view.View;
 import android.widget.Button;
 import android.widget.FrameLayout;
@@ -71,6 +73,47 @@ final class AmAodView extends FrameLayout {
         if (event.getKeyCode() != KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(event);
         if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) returnToStats.run();
         return true;
+    }
+
+    // A tap or a system overlay can reveal bars without changing window focus.
+    // Run after Android dispatches the event, never during an insets traversal.
+    private final Runnable restoreImmersive = () -> {
+        if (isAttachedToWindow() && isShown() && hasWindowFocus()
+                && getContext() instanceof android.app.Activity) {
+            Pad.hideSystemBars(((android.app.Activity) getContext()).getWindow());
+        }
+    };
+
+    private void scheduleImmersive() {
+        removeCallbacks(restoreImmersive);
+        if (isAttachedToWindow() && hasWindowFocus()) postOnAnimation(restoreImmersive);
+    }
+
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        boolean handled = super.dispatchTouchEvent(event);
+        if (event.getActionMasked() == MotionEvent.ACTION_UP) scheduleImmersive();
+        return handled;
+    }
+
+    @Override public WindowInsets onApplyWindowInsets(WindowInsets insets) {
+        if (android.os.Build.VERSION.SDK_INT >= 30
+                && (insets.isVisible(WindowInsets.Type.statusBars())
+                    || insets.isVisible(WindowInsets.Type.navigationBars()))) {
+            scheduleImmersive();
+        }
+        return super.onApplyWindowInsets(insets);
+    }
+
+    @Override public void onWindowSystemUiVisibilityChanged(int visible) {
+        super.onWindowSystemUiVisibilityChanged(visible);
+        int hidden = SYSTEM_UI_FLAG_FULLSCREEN | SYSTEM_UI_FLAG_HIDE_NAVIGATION;
+        if (android.os.Build.VERSION.SDK_INT < 30 && (visible & hidden) != hidden)
+            scheduleImmersive();
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        removeCallbacks(restoreImmersive);
+        super.onDetachedFromWindow();
     }
 
     private static String pattern(String skeleton) {
