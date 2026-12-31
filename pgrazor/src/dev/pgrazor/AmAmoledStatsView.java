@@ -296,6 +296,13 @@ final class AmAmoledStatsView extends FrameLayout {
         }
     }
 
+    private static void showImmersive(AlertDialog dialog) {
+        android.view.Window window = dialog.getWindow();
+        if (window != null) Pad.protectAodBars(window.getDecorView());
+        dialog.show();
+        Pad.hideSystemBars(window);
+    }
+
     private void showDisplayOptions() {
         Context context = getContext();
         if (!(context instanceof Activity)) return;
@@ -315,7 +322,7 @@ final class AmAmoledStatsView extends FrameLayout {
                 .setNegativeButton("Close", null)
                 .create();
         DialogLifecycle.bind((Activity) context, dialog, null);
-        dialog.show();
+        showImmersive(dialog);
     }
 
     private void confirmReset() {
@@ -330,7 +337,7 @@ final class AmAmoledStatsView extends FrameLayout {
                     refreshTable();
                 }).create();
         DialogLifecycle.bind((Activity) context, dialog, null);
-        dialog.show();
+        showImmersive(dialog);
     }
 
     private void togglePause() {
@@ -342,6 +349,7 @@ final class AmAmoledStatsView extends FrameLayout {
     void show() {
         setVisibility(VISIBLE);
         requestFocus();
+        scheduleImmersive();
         refresh();
     }
 
@@ -354,6 +362,7 @@ final class AmAmoledStatsView extends FrameLayout {
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         requestFocus();
+        scheduleImmersive();
         refresh();
     }
 
@@ -365,7 +374,7 @@ final class AmAmoledStatsView extends FrameLayout {
 
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
-        if (focused) hideBars();
+        if (focused) scheduleImmersive();
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
@@ -397,8 +406,10 @@ final class AmAmoledStatsView extends FrameLayout {
     }
 
     private void hideBars() {
-        if (isShown() && hasWindowFocus() && getContext() instanceof Activity)
+        if (isShown() && hasWindowFocus() && getContext() instanceof Activity) {
+            Pad.protectAodBars(this);
             Pad.hideSystemBars(((Activity) getContext()).getWindow());
+        }
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
@@ -694,10 +705,10 @@ final class AmAmoledStatsView extends FrameLayout {
                     AlertDialog details = new AlertDialog.Builder(host, android.R.style.Theme_Material_Dialog_Alert)
                             .setTitle(profiles[index]).setMessage(info).setPositiveButton("Close", null).create();
                     DialogLifecycle.bind(host, details, null);
-                    details.show();
+                    showImmersive(details);
                 }).setNegativeButton("Close", null).create();
         DialogLifecycle.bind(host, dialog, null);
-        dialog.show();
+        showImmersive(dialog);
     }
 
     private void updateResources(long now) {

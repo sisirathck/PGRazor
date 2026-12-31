@@ -900,6 +900,7 @@ public final class Pad {
                     () -> AutomationManagerDialog.show(activity), this::openSettings,
                     this::returnToGameFromAod, this::closeAmoledStats);
             syncAmoledVisibility();
+            protectAodBars(amoledStats);
             parent.addView(amoledStats, new FrameLayout.LayoutParams(-1, -1));
         }else{
             amoledStats.show();
@@ -936,6 +937,7 @@ public final class Pad {
         if(closed||amoledStats==null||aod!=null)return;
         aod = new AmAodView(activity, this::returnToAmoledStats, this::minimizeAod, this::updateAodBattery);
         amoledStats.setVisibility(View.GONE);
+        protectAodBars(aod);
         parent.addView(aod, new FrameLayout.LayoutParams(-1, -1));
     }
 
@@ -992,10 +994,21 @@ public final class Pad {
                     controller.setSystemBarsBehavior(systemBarsBehaviorBeforeAmoled);
                     int showMask = (statusBarVisibleBeforeAmoled ? WindowInsets.Type.statusBars() : 0)
                             | (navBarVisibleBeforeAmoled ? WindowInsets.Type.navigationBars() : 0);
+                    int hideMask = (WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars()) & ~showMask;
+                    if (hideMask != 0) controller.hide(hideMask);
                     if (showMask != 0) controller.show(showMask);
                 }
             }
         }
+    }
+
+    // Unity owns the decor and can reset its flags. Android aggregates visible
+    // child requests, so this vote disappears automatically on GONE/detach.
+    static void protectAodBars(View cover) {
+        cover.setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
     }
 
     static void hideSystemBars(Window window) {

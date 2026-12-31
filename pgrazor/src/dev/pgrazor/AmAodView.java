@@ -61,11 +61,13 @@ final class AmAodView extends FrameLayout {
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         requestFocus();
+        scheduleImmersive();
         batteryChanged.run();
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
+        if (focused) scheduleImmersive();
         batteryChanged.run();
     }
 
@@ -80,6 +82,7 @@ final class AmAodView extends FrameLayout {
     private final Runnable restoreImmersive = () -> {
         if (isAttachedToWindow() && isShown() && hasWindowFocus()
                 && getContext() instanceof android.app.Activity) {
+            Pad.protectAodBars(this);
             Pad.hideSystemBars(((android.app.Activity) getContext()).getWindow());
         }
     };
