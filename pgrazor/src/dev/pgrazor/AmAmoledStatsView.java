@@ -68,9 +68,12 @@ final class AmAmoledStatsView extends FrameLayout {
     private long lastTableTick = -1;
     private String tableFingerprint = "";
 
-    AmAmoledStatsView(Context context, AmAmoledSession session, Runnable openAod, Runnable minimize,
+    private final android.view.Window coverWindow;
+
+    AmAmoledStatsView(Context context, android.view.Window coverWindow, AmAmoledSession session, Runnable openAod, Runnable minimize,
                       Runnable manager, Runnable settings, Runnable returnToGame, Runnable exit) {
         super(context);
+        this.coverWindow = coverWindow;
         this.session = session;
         this.openExtreme = openAod;
         this.minimize = minimize;
@@ -408,7 +411,7 @@ final class AmAmoledStatsView extends FrameLayout {
     private void hideBars() {
         if (isShown() && hasWindowFocus() && getContext() instanceof Activity) {
             Pad.protectAodBars(this);
-            Pad.hideSystemBars(((Activity) getContext()).getWindow());
+            Pad.hideSystemBars(coverWindow);
         }
     }
 

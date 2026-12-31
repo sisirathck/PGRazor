@@ -23,8 +23,11 @@ import java.util.Locale;
 final class AmAodView extends FrameLayout {
     private final Runnable returnToStats, batteryChanged;
 
-    AmAodView(Context context, Runnable returnToStats, Runnable minimize, Runnable batteryChanged) {
+    private final android.view.Window coverWindow;
+
+    AmAodView(Context context, android.view.Window coverWindow, Runnable returnToStats, Runnable minimize, Runnable batteryChanged) {
         super(context);
+        this.coverWindow = coverWindow;
         this.returnToStats = returnToStats;
         this.batteryChanged = batteryChanged;
         setBackgroundColor(Color.BLACK);
@@ -83,7 +86,7 @@ final class AmAodView extends FrameLayout {
         if (isAttachedToWindow() && isShown() && hasWindowFocus()
                 && getContext() instanceof android.app.Activity) {
             Pad.protectAodBars(this);
-            Pad.hideSystemBars(((android.app.Activity) getContext()).getWindow());
+            Pad.hideSystemBars(coverWindow);
         }
     };
 

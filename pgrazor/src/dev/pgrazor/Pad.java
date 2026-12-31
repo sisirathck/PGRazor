@@ -39,13 +39,8 @@ public final class Pad {
     private final AodPill pill;
     private View focusBeforeAmoled;
     private int gameAccessibilityBeforeAmoled;
-    private boolean amoledFullscreenApplied;
-    private int systemUiBeforeAmoled;
-    private int cutoutModeBeforeAmoled;
-    private int windowFlagsBeforeAmoled;
-    private boolean statusBarVisibleBeforeAmoled;
-    private boolean navBarVisibleBeforeAmoled;
-    private int systemBarsBehaviorBeforeAmoled;
+    private Dialog amoledWindow;
+    private FrameLayout amoledRoot;
     private boolean launcherMoved;
     private VgpToggle vgpToggle;
     private int appliedUiScale,appliedJoystickRadius;
@@ -896,12 +891,23 @@ public final class Pad {
         focusBeforeAmoled = parent.findFocus();
         if(amoledStats==null){
             AmAmoledSession session = SessionStats.openAmoled(SystemClock.elapsedRealtimeNanos(), checkpoint);
-            amoledStats = new AmAmoledStatsView(activity, session, this::openAod, this::minimizeAod,
+            // Give both covers one window independent of Unity's system UI requests.
+            amoledWindow = new Dialog(activity, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+            amoledWindow.setCanceledOnTouchOutside(false);
+            amoledWindow.setCancelable(false);
+            amoledRoot = new FrameLayout(activity);
+            amoledWindow.setContentView(amoledRoot, new FrameLayout.LayoutParams(-1, -1));
+            Window window = amoledWindow.getWindow();
+            window.setWindowAnimations(0);
+            window.setLayout(-1, -1);
+            if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false);
+            hideSystemBars(window);
+            amoledStats = new AmAmoledStatsView(activity, window, session, this::openAod, this::minimizeAod,
                     () -> AutomationManagerDialog.show(activity), this::openSettings,
                     this::returnToGameFromAod, this::closeAmoledStats);
-            syncAmoledVisibility();
             protectAodBars(amoledStats);
-            parent.addView(amoledStats, new FrameLayout.LayoutParams(-1, -1));
+            amoledRoot.addView(amoledStats, new FrameLayout.LayoutParams(-1, -1));
+            syncAmoledVisibility();
         }else{
             amoledStats.show();
             syncAmoledVisibility();
@@ -922,7 +928,12 @@ public final class Pad {
             }
         }
         Control.setAmoledStatsVisible(covered);
-        syncAmoledFullscreen(covered);
+        if (covered) {
+            amoledWindow.show();
+            hideSystemBars(amoledWindow.getWindow());
+        } else if (amoledWindow != null) {
+            amoledWindow.dismiss();
+        }
         updateAodBattery();
         applyLayerVisibility();
         if(covered&&localTime!=null)localTime.refresh(false);
@@ -935,10 +946,10 @@ public final class Pad {
 
     private void openAod() {
         if(closed||amoledStats==null||aod!=null)return;
-        aod = new AmAodView(activity, this::returnToAmoledStats, this::minimizeAod, this::updateAodBattery);
+        aod = new AmAodView(activity, amoledWindow.getWindow(), this::returnToAmoledStats, this::minimizeAod, this::updateAodBattery);
         amoledStats.setVisibility(View.GONE);
         protectAodBars(aod);
-        parent.addView(aod, new FrameLayout.LayoutParams(-1, -1));
+        amoledRoot.addView(aod, new FrameLayout.LayoutParams(-1, -1));
     }
 
     private void minimizeAod() {
@@ -953,57 +964,9 @@ public final class Pad {
     private void updateAodBattery() {
         boolean extremeFocused = aod!=null&&aod.hasWindowFocus()&&!pill.active();
         Control.setAodExtremeBattery(extremeFocused);
-        if(extremeFocused)hideSystemBars(activity.getWindow());
+        if(extremeFocused)hideSystemBars(amoledWindow.getWindow());
     }
 
-    private void syncAmoledFullscreen(boolean covered) {
-        Window window = activity.getWindow();
-        if (window == null) return;
-        View decor = window.getDecorView();
-        if (covered) {
-            if (!amoledFullscreenApplied) {
-                amoledFullscreenApplied = true;
-                systemUiBeforeAmoled = decor.getSystemUiVisibility();
-                WindowManager.LayoutParams lp = window.getAttributes();
-                windowFlagsBeforeAmoled = lp.flags;
-                if (Build.VERSION.SDK_INT >= 28) cutoutModeBeforeAmoled = lp.layoutInDisplayCutoutMode;
-                if (Build.VERSION.SDK_INT >= 30) {
-                    WindowInsets insets = decor.getRootWindowInsets();
-                    statusBarVisibleBeforeAmoled = insets == null || insets.isVisible(WindowInsets.Type.statusBars());
-                    navBarVisibleBeforeAmoled = insets == null || insets.isVisible(WindowInsets.Type.navigationBars());
-                    WindowInsetsController controller = decor.isAttachedToWindow() ? window.getInsetsController() : null;
-                    if (controller != null) systemBarsBehaviorBeforeAmoled = controller.getSystemBarsBehavior();
-                }
-            }
-            hideSystemBars(window);
-        } else if (amoledFullscreenApplied) {
-            amoledFullscreenApplied = false;
-            WindowManager.LayoutParams lp = window.getAttributes();
-            if (Build.VERSION.SDK_INT >= 28 && lp.layoutInDisplayCutoutMode != cutoutModeBeforeAmoled) {
-                lp.layoutInDisplayCutoutMode = cutoutModeBeforeAmoled;
-                window.setAttributes(lp);
-            }
-            int managedFlags = WindowManager.LayoutParams.FLAG_FULLSCREEN
-                    | WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN;
-            window.clearFlags(managedFlags & ~windowFlagsBeforeAmoled);
-            window.addFlags(managedFlags & windowFlagsBeforeAmoled);
-            decor.setSystemUiVisibility(systemUiBeforeAmoled);
-            if (Build.VERSION.SDK_INT >= 30 && decor.isAttachedToWindow()) {
-                WindowInsetsController controller = window.getInsetsController();
-                if (controller != null) {
-                    controller.setSystemBarsBehavior(systemBarsBehaviorBeforeAmoled);
-                    int showMask = (statusBarVisibleBeforeAmoled ? WindowInsets.Type.statusBars() : 0)
-                            | (navBarVisibleBeforeAmoled ? WindowInsets.Type.navigationBars() : 0);
-                    int hideMask = (WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars()) & ~showMask;
-                    if (hideMask != 0) controller.hide(hideMask);
-                    if (showMask != 0) controller.show(showMask);
-                }
-            }
-        }
-    }
-
-    // Unity owns the decor and can reset its flags. Android aggregates visible
-    // child requests, so this vote disappears automatically on GONE/detach.
     static void protectAodBars(View cover) {
         cover.setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                 | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
@@ -1050,7 +1013,7 @@ public final class Pad {
         AmAodView closing = aod;
         aod = null;
         updateAodBattery();
-        parent.removeView(closing);
+        amoledRoot.removeView(closing);
     }
 
     private void returnToAmoledStats() {
@@ -1073,8 +1036,10 @@ public final class Pad {
         AmAmoledStatsView closing = amoledStats;
         amoledStats = null;
         closing.close();
-        parent.removeView(closing);
+        amoledRoot.removeView(closing);
         syncAmoledVisibility();
+        amoledWindow = null;
+        amoledRoot = null;
     }
     /** Shared quick teleport for the Favorites and Teleport modals; validates readiness. */
     private boolean quickTeleport(double latitude, double longitude) {
