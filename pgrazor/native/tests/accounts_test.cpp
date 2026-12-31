@@ -735,3 +735,6 @@ int main() {
   if (!run_isolated("bounded_queue_overflow_fails_closed", &test_bounded_queue_overflow_fails_closed)) ++failed;
   return failed == 0 ? 0 : 1;
 }
+
+// Isolated fixture runs without the optional live service.
+extern "C" const void *pgrazor_runtime_transport_api(uint32_t){return nullptr;}

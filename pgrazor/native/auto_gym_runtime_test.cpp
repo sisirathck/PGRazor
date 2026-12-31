@@ -119,3 +119,6 @@ int main(){
 
  std::puts("PASS Auto Gym: P1/P2 outcomes, max-20, empty-bag, lockout skip, no-match isolation, post-battle deployment, coin cap tick, and return to start");
 }
+
+// Isolated fixture runs without the optional live service.
+extern "C" const void *pgrazor_vgp_controller_api(uint32_t){return nullptr;}

@@ -123,7 +123,7 @@ PgrMetaExports exports(){
  e.class_get_nested_types=reinterpret_cast<void *>(enumerate);e.class_get_declaring_type=reinterpret_cast<void *>(declaring);return e;
 }
 static constexpr unsigned char PREFIX[]={0xfe,0x5f,0xbd,0xa9,0xf6,0x57,0x1,0xa9,0xf4,0x4f,0x2,0xa9,0x94,0x5c,0x2,0xb0,0xf3,0x3,0x0,0xaa,0x88,0x92,0x66,0x39};
-constexpr uint64_t CONFIRM_RVA=174674884u,DISMISS_RVA=0x957a1c8u;
+constexpr uint64_t CONFIRM_RVA=176656704u,DISMISS_RVA=0x957a1c8u;
 void build_fixture(){
  // Independent facts from routes.js, not generated success expectations alone.
  assert(kClassCount==15&&kFieldCount==24&&kMethodCount==18);

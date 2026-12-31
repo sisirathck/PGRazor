@@ -6,6 +6,7 @@ must build/review the native core separately before running a harness against it
 import argparse
 import datetime
 import json
+import os
 import platform
 import re
 import subprocess
@@ -38,7 +39,7 @@ def main(argv=None):
     triple = 'aarch64-linux-android' if args.abi == 'arm64-v8a' else 'x86_64-linux-android'
     compiler = ndk / 'toolchains/llvm/prebuilt' / host / 'bin' / (
         triple + str(native_build.API_LEVEL) + '-clang++' + ('.cmd' if platform.system() == 'Windows' else ''))
-    stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d-%H%M%S-%f') + '-' + args.abi
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%d-%H%M%S-%f') + f'-{os.getpid()}-' + args.abi
     output = root / 'build/native/harness' / stamp
     output.mkdir(parents=True)
     receipt = {'abi': args.abi, 'ndk': revision, 'serial': args.serial, 'tests': [], 'success': False}
@@ -208,6 +209,12 @@ def main(argv=None):
                                                      for name in dependencies}
                 host_name = {'shared_host_flow_test':'shared_host.cpp','camera_host_test':'camera_host.cpp','interaction_host_test':'interaction_host.cpp','encounter_host_test':'encounter_host.cpp'}[source.stem]
                 entry['included_host_sha256'] = native_build.sha256(root/'native'/host_name)
+            if source.stem == 'smart_catch_discovery_test':
+                dependency = root / 'native' / 'vgp_discovery.cpp'
+                extra_flags.extend([dependency, '-llog'])
+                entry['linked_sources_sha256'] = {dependency.name: native_build.sha256(dependency)}
+            if source.stem == 'runtime_host_diag_test':
+                extra_flags.append('-llog')
             entry['compile_output'] = run([compiler, '-O2', '-std=c++17', '-static-libstdc++', source, *extra_flags, '-ldl', '-o', executable])
             entry['executable_sha256'] = native_build.sha256(executable)
             if adb:

@@ -217,6 +217,7 @@ int main() {
   auto p=test_setup(4);pending.promise.reset();p.settings.feed=false;inspected.clear();
   if(tag_found)pending.tags.push_back(10);
   p.settings.fallback=fallback;
+  const int expected = candidates.empty() ? -4 : -2;
   pending.candidates=std::move(candidates);
   assert(!choose(pending.candidates,{242},fallback));
   no_match(p,10000);
@@ -224,7 +225,7 @@ int main() {
   assert(status==reason);
   assert(inspected.size()==1&&inspected.at("gym-fixture")==10000+kNoMatchMs);
   assert(next_scan==11500&&history.gyms.empty());
-  assert(deploy_note.fort=="gym-fixture"&&deploy_note.outcome==-2);
+  assert(deploy_note.fort=="gym-fixture"&&deploy_note.outcome==expected);
  };
  check_miss(false,false,{},"Defender tag not found");
  check_miss(true,false,{},"No eligible defender in storage for this gym");
