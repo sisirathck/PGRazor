@@ -98,6 +98,10 @@ public final class EzDailies {
     public static boolean incenseActive() {
         synchronized (LOCK) { return (running && current == Step.INCENSE.ordinal()) || OneShotAutomation.incenseRunning(); }
     }
+    static long dashboardIncenseLeft(long now) {
+        synchronized (LOCK) { return Math.max(0, incenseUntil - now); }
+    }
+
     static boolean passActive() { synchronized (LOCK) { return current(Step.RAID) && runPassMeters > 0; } }
     /** True while the Team Leader training step runs. */
     public static boolean trainingRunning() { synchronized (LOCK) { return running && current == Step.LEADER.ordinal(); } }

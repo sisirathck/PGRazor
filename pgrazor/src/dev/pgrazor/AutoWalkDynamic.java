@@ -126,6 +126,7 @@ final class AutoWalkDynamic {
     static boolean running() { synchronized (LOCK) { return running; } }
     static int done() { synchronized (LOCK) { return done; } }
     static boolean waiting() { synchronized (LOCK) { return running && waiting; } }
+    static int dashboardGoal() { synchronized (LOCK) { return managed ? limit : 0; } }
     static boolean managedFinished() { synchronized (LOCK) { return managed && !running && !finishReason.isEmpty(); } }
     static String managedFinishReason() { synchronized (LOCK) { return managed ? finishReason : ""; } }
 

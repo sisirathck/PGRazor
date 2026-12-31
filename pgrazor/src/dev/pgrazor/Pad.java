@@ -567,9 +567,10 @@ public final class Pad {
             if(!routeReward.isEmpty()&&!layer.hidden())Toast.makeText(activity,routeReward,Toast.LENGTH_LONG).show();
         }
         if(amoledStats==null&&!closed&&layer.shown()&&!PipMode.active(activity)&&!settings.isVisible()
-            &&AutomationManagerMultiAccount.running()&&AccountProfiles.verified()&&Control.mapShown()
-            &&AutomationManagerMultiAccount.consumeReopenAmoled()){
-            openAmoledStats();
+            &&AutomationManagerMultiAccount.pendingReopenAmoled()
+            &&AccountProfiles.verified()&&Control.mapShown()){
+            String checkpoint = AutomationManagerMultiAccount.consumeReopenAmoled();
+            if (checkpoint != null) openAmoledStats(checkpoint);
         }
         if(amoledCoverVisible()){
             if(settings.isVisible())settings.refresh();
@@ -666,6 +667,7 @@ public final class Pad {
             refreshJoystickVisibility();
             stick.applyMotion(now);
             Control.tickAutomations(stick.isHeld());
+            updateAodRun(now);
             Control.tickGameRoutes();
             motion.uiUpdated();
             refresh();
@@ -872,11 +874,28 @@ public final class Pad {
         refresh();
     }
 
-    private void openAmoledStats() {
+    private long aodRunSequence;
+    private boolean aodRunPaused;
+    private long aodRunCheckedAt;
+
+    private void updateAodRun(long now) {
+        long sequence = AutomationManager.dashboardRunSequence();
+        boolean paused = AutomationManager.paused();
+        if (sequence == aodRunSequence && paused == aodRunPaused
+                && (sequence == 0 || now - aodRunCheckedAt < 1000L)) return;
+        aodRunSequence = sequence;
+        aodRunPaused = paused;
+        aodRunCheckedAt = now;
+        SessionStats.observeManager(sequence, paused, SystemClock.elapsedRealtimeNanos());
+    }
+
+    private void openAmoledStats() { openAmoledStats(""); }
+
+    private void openAmoledStats(String checkpoint) {
         if(closed||amoledCoverVisible()||!layer.shown()||PipMode.active(activity)||settings.isVisible())return;
         focusBeforeAmoled = parent.findFocus();
         if(amoledStats==null){
-            AmAmoledSession session = SessionStats.openAmoled(SystemClock.elapsedRealtimeNanos());
+            AmAmoledSession session = SessionStats.openAmoled(SystemClock.elapsedRealtimeNanos(), checkpoint);
             amoledStats = new AmAmoledStatsView(activity, session, this::openAod, this::minimizeAod,
                     () -> AutomationManagerDialog.show(activity), this::openSettings,
                     this::returnToGameFromAod, this::closeAmoledStats);
@@ -915,7 +934,6 @@ public final class Pad {
 
     private void openAod() {
         if(closed||amoledStats==null||aod!=null)return;
-        amoledStats.hideNavigation();
         aod = new AmAodView(activity, this::returnToAmoledStats, this::minimizeAod, this::updateAodBattery);
         amoledStats.setVisibility(View.GONE);
         parent.addView(aod, new FrameLayout.LayoutParams(-1, -1));
@@ -923,7 +941,6 @@ public final class Pad {
 
     private void minimizeAod() {
         if(closed||!amoledCoverVisible())return;
-        amoledStats.hideNavigation();
         pill.minimize(this::updateAodBattery);
     }
 
@@ -1080,6 +1097,7 @@ public final class Pad {
         closeAmoledStats();
         closed = true;if(stopRouteDialog!=null)stopRouteDialog.dismiss(); stick.release(false); Control.suspendForBackground();  // leaving the game ends any walk, as before
         handler.removeCallbacks(tick);
+        if (aodRunSequence != 0) SessionStats.observeManager(0, false, SystemClock.elapsedRealtimeNanos());
         if (Build.VERSION.SDK_INT >= 31) {
             try {
                 activity.getWindowManager().removeCrossWindowBlurEnabledListener(blurListener);

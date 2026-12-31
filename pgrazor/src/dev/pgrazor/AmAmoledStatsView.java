@@ -1,288 +1,348 @@
 package dev.pgrazor;
 
+import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
+import android.content.res.ColorStateList;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.Typeface;
+import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.os.SystemClock;
 import android.text.TextUtils;
-import android.text.format.DateUtils;
 import android.text.format.DateFormat;
-import android.widget.TextClock;
+import android.text.format.DateUtils;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.TextClock;
 import android.widget.TextView;
 import java.text.NumberFormat;
 import java.util.List;
 import java.util.Locale;
 
-/** An opaque, non-animated cover in the game's own window, with one paced display update. */
+/** The compact and expanded Automation Manager AOD. UI updates are paced at one per second. */
 final class AmAmoledStatsView extends FrameLayout {
-    private static final int INK = 0xffaaaaaa;
-    private static final int MUTED = 0xff888888;
-    private static final int DIM = 0xff666666;
+    private static final int INK = 0xffedf3f1, MUTED = 0xffa2afad, DIM = 0xff889792;
+    private static final int MINT = 0xff91e7cc, RULE = 0xff222926, WARNING = 0xffffb38e;
     private static final String UNKNOWN = "—";
 
     private final AmAmoledSession session;
-    private final Runnable exit;
+    private final AmAodPreferences display;
+    private final Runnable exit, minimize, manager, openExtreme;
+    private final Runnable tick = this::refresh;
+    private final Runnable immersive = this::hideBars;
     private final NumberFormat numbers = NumberFormat.getIntegerInstance();
-    private final TextView account, xp, dust, caught, elapsed, stops, km, walkStatus, defending, defenderCoins;
-    private final LinearLayout rotationBox, defenderRows, battleBox, battleLogRows, tableBox, tableRows;
-    private final TextView battleTitle, battleElapsed, battleMessage;
+    private final LocalTimeClock gameClock = new LocalTimeClock();
+    private final AmAodDiagnostics diagnostics = new AmAodDiagnostics();
+    private final RuntimeHealth runtime = new RuntimeHealth();
+    private final LinearLayout layout;
+    private final ScrollView scroll;
+    private final LinearLayout clockGroup;
+    private final TextClock deviceTime, date;
+    private final TextView gameTime, account, level, activityTitle, activityState, activityDetail;
+    private final TextView issueTitle, impact, recovery, lastSuccess, checks, historyLog, rotationLog, scheduler;
+    private final TextView rotCycle, rotTimer, rotPrev, rotNext, rotRule, queue;
+    private final TextView defending, defenderCoins, battleTitle, battleElapsed, battleMessage;
+    private final TextView bag, balls, particles, boosts, dailyIncense, cooldown, gameState, adapter;
+    private final TextView[] sessionValues = new TextView[6], runValues = new TextView[6];
+    private final TextView runProfile;
+    private final LinearLayout battleBox, battleLogRows, defenderRows, tableBox, tableRows;
+    private final Section activity, rotation, outcomes, resources, health, history, profileTotals;
+    private final Button pause, preset, profileDetails;
+    private final FrameLayout progressFrame;
+    private final ProgressRing progress;
+    private final TextView progressLabel;
     private org.json.JSONObject speciesNames;
     private boolean speciesLoaded;
-    private final TextView rotCycle, rotTimer, rotPrev, rotNext;
-    private final TextView gameTime, level;
-    private final LocalTimeClock gameClock = new LocalTimeClock();
-    private final LinearLayout actions;
-    private final Runnable hideActions = () -> hideNavigation();
-    private boolean requested;
-    private AmAmoledSession.Totals displayed;
-    private long displayedSeconds = -1;
-    private int lastTableTick = -1;
-    private final Runnable tick = this::refresh;
+    private boolean requested, expanded;
+    private long lastTableTick = -1;
+    private String tableFingerprint = "";
 
     AmAmoledStatsView(Context context, AmAmoledSession session, Runnable openAod, Runnable minimize,
                       Runnable manager, Runnable settings, Runnable returnToGame, Runnable exit) {
         super(context);
         this.session = session;
+        this.openExtreme = openAod;
+        this.minimize = minimize;
+        this.manager = manager;
         this.exit = exit;
+        display = new AmAodPreferences(context);
         requested = SessionStats.requestAmoledBaseline(session);
         setBackgroundColor(Color.BLACK);
         setKeepScreenOn(true);
         setFocusableInTouchMode(true);
         setClickable(true);
-        if (Build.VERSION.SDK_INT >= 28) setAccessibilityPaneTitle("AMOLED stats");
+        if (Build.VERSION.SDK_INT >= 28) setAccessibilityPaneTitle("Automation Manager AOD");
 
-        ScrollView scroll = new ScrollView(context);
+        layout = column();
+        layout.setPadding(dp(16), dp(8), dp(16), dp(10));
+        addView(layout, new LayoutParams(-1, -1));
+        LinearLayout tools = row();
+        TextView brand = text("PGRazor", 16, MINT);
+        brand.setTypeface(Theme.medium());
+        tools.addView(brand, new LinearLayout.LayoutParams(0, -2, 1f));
+        tools.addView(button("Extreme", openAod, false));
+        tools.addView(button("Razor", settings, false));
+        tools.addView(button("Manager", manager, false));
+        tools.addView(button("Display", this::showDisplayOptions, false));
+        layout.addView(tools, new LinearLayout.LayoutParams(-1, -2));
+
+        scroll = new ScrollView(context);
         scroll.setFillViewport(true);
-        setFitsSystemWindows(true);
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setOverScrollMode(OVER_SCROLL_NEVER);
-        LayoutParams body = new LayoutParams(-1, -1);
-        body.topMargin = dp(76);
-        addView(scroll, body);
-        addView(AmAodView.toolbar(context, openAod, manager, settings, minimize));
+        layout.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        LinearLayout content = column();
+        scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
 
-        LinearLayout content = new LinearLayout(context);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(20), dp(16), dp(20), dp(16));
-        content.setGravity(Gravity.CENTER);
-        scroll.addView(content);
-        content.setOnClickListener(v -> revealNavigation());
-        content.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        setContentDescription("Show Return to game and Exit AMOLED");
-        setOnClickListener(v -> revealNavigation());
+        clockGroup = column();
+        date = clock("EEE, MMM d", "EEE, MMM d", 13, MINT);
+        deviceTime = clock("hm", "Hm", 60, INK);
+        deviceTime.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        gameTime = text("", 13, MUTED);
+        deviceTime.setAccessibilityTraversalAfter(date.getId());
+        clockGroup.addView(date);
+        clockGroup.addView(deviceTime);
+        clockGroup.addView(gameTime);
+        content.addView(clockGroup, new LinearLayout.LayoutParams(-1, -2));
 
-        LinearLayout profile = new LinearLayout(context);
-        profile.setGravity(Gravity.CENTER);
+        LinearLayout profile = row();
+        profile.setPadding(0, dp(5), 0, dp(8));
+        account = text("", 16, INK);
+        account.setTypeface(Theme.medium());
+        profile.addView(account, new LinearLayout.LayoutParams(0, -2, 1f));
+        level = text("", 12, MUTED);
+        profile.addView(level);
         content.addView(profile, new LinearLayout.LayoutParams(-1, -2));
 
-        account = new TextView(context);
-        account.setTextColor(INK);
-        account.setTextSize(16);
-        account.setTypeface(Theme.medium());
-        account.setGravity(Gravity.START);
-        account.setMaxLines(2);
-        account.setEllipsize(TextUtils.TruncateAt.END);
-        if (Build.VERSION.SDK_INT >= 28) account.setAccessibilityHeading(true);
-        profile.addView(account, new LinearLayout.LayoutParams(-2, -2, 1f));
-        level = new TextView(context);
-        level.setTextSize(14);
-        level.setTextColor(INK);
-        level.setPadding(dp(10), 0, 0, 0);
-        profile.addView(level);
+        activityState = text("", 12, MINT);
+        activityState.setLetterSpacing(.08f);
+        activityTitle = text("", 26, INK);
+        activityTitle.setTypeface(Theme.medium());
+        if (Build.VERSION.SDK_INT >= 28) activityTitle.setAccessibilityHeading(true);
+        content.addView(activityState);
+        content.addView(activityTitle);
+        progressFrame = new FrameLayout(context);
+        progress = new ProgressRing(context);
+        progressLabel = text("", 16, INK);
+        progressLabel.setGravity(Gravity.CENTER);
+        progressFrame.addView(progress, new LayoutParams(-1, -1));
+        progressFrame.addView(progressLabel, new LayoutParams(-1, -1));
+        content.addView(progressFrame);
+        preset = button("Expand dashboard", this::toggleMode, true);
+        LinearLayout.LayoutParams presetParams = new LinearLayout.LayoutParams(-1, -2);
+        presetParams.setMargins(0, dp(8), 0, dp(8));
+        content.addView(preset, presetParams);
 
-        LinearLayout clocks = new LinearLayout(context);
-        clocks.setPadding(0, dp(18), 0, dp(18));
-        content.addView(clocks, new LinearLayout.LayoutParams(-1, -2));
-        addClock(clocks, "Device time", new TextClock(context), Gravity.START);
-        gameTime = new TextView(context);
-        addClock(clocks, "Game time", gameTime, Gravity.END);
-
-        // ── Feature 4: Rotation timers (current / prev / next) ──
-        rotationBox = new LinearLayout(context);
-        rotationBox.setOrientation(LinearLayout.VERTICAL);
-        rotationBox.setPadding(0, dp(4), 0, dp(8));
-        rotationBox.setVisibility(View.GONE);
-        rotCycle = addMetric(rotationBox, "Rotation");
-        rotTimer = addMetric(rotationBox, "Current timer");
-        rotPrev = addMetric(rotationBox, "Previous account");
-        rotNext = addMetric(rotationBox, "Next account");
-        content.addView(rotationBox, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-
-        xp = addMetric(content, "XP gained");
-        dust = addMetric(content, "Stardust gained");
-        caught = addMetric(content, "Pokémon caught");
-        elapsed = addMetric(content, "Elapsed time");
-        stops = addMetric(content, "PokéStops spun");
-        km = addMetric(content, "Distance walked");
-        defending = addMetric(content, "Defending");
-        defenderCoins = addMetric(content, "Coins today");
-        defenderRows = new LinearLayout(context);
-        defenderRows.setOrientation(LinearLayout.VERTICAL);
-        defenderRows.setPadding(0, 0, 0, dp(4));
-        defenderRows.setVisibility(View.GONE);
-        content.addView(defenderRows, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-        walkStatus = addMetric(content, "Activity status");
-        walkStatus.setTextSize(12);
-        walkStatus.setMaxLines(2);
-
-        // Live battle details (Gym / Raid / Max / Rocket), shown only while a battle is active.
-        battleBox = new LinearLayout(context);
-        battleBox.setOrientation(LinearLayout.VERTICAL);
-        battleBox.setPadding(0, dp(8), 0, dp(4));
-        battleBox.setVisibility(View.GONE);
-        LinearLayout battleHeader = new LinearLayout(context);
-        battleHeader.setGravity(Gravity.CENTER_VERTICAL);
-        battleTitle = new TextView(context);
-        battleTitle.setTextColor(INK);
-        battleTitle.setTextSize(12);
-        battleTitle.setTypeface(Theme.medium());
-        battleHeader.addView(battleTitle, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
-        battleElapsed = new TextView(context);
-        battleElapsed.setTextColor(MUTED);
-        battleElapsed.setTextSize(12);
-        battleElapsed.setTypeface(Theme.mono());
-        battleHeader.addView(battleElapsed);
-        battleBox.addView(battleHeader, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-        battleMessage = new TextView(context);
-        battleMessage.setTextColor(MUTED);
-        battleMessage.setTextSize(11.5f);
-        battleMessage.setMaxLines(2);
-        battleMessage.setEllipsize(TextUtils.TruncateAt.END);
-        battleMessage.setPadding(0, dp(2), 0, dp(2));
-        battleBox.addView(battleMessage, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-        battleLogRows = new LinearLayout(context);
-        battleLogRows.setOrientation(LinearLayout.VERTICAL);
-        battleBox.addView(battleLogRows, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-        content.addView(battleBox, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-
-        // ── Feature 5: Per-profile cumulative totals across switches ──
-        tableBox = new LinearLayout(context);
-        tableBox.setOrientation(LinearLayout.VERTICAL);
-        tableBox.setPadding(0, dp(12), 0, dp(4));
-        tableBox.setVisibility(View.GONE);
-
-        LinearLayout tableHeaderRow = new LinearLayout(context);
-        tableHeaderRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView tableTitle = new TextView(context);
-        tableTitle.setText("CURRENT SESSION (BY PROFILE)");
-        tableTitle.setTextColor(DIM);
-        tableTitle.setTextSize(11);
-        tableTitle.setTypeface(Theme.medium());
-        tableHeaderRow.addView(tableTitle, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView resetBtn = new TextView(context);
-        resetBtn.setText("Reset");
-        resetBtn.setTextColor(DIM);
-        resetBtn.setTextSize(11);
-        resetBtn.setPadding(dp(8), dp(2), dp(0), dp(2));
-        resetBtn.setOnClickListener(v -> {
-            AmProfileStatsStore.resetAll();
-            lastTableTick = -1;
-            refreshTable();
+        health = new Section(content, "Health & diagnostics");
+        issueTitle = addText(health.body, 16, WARNING);
+        gameState = metric(health.body, "Game state");
+        adapter = metric(health.body, "Adapter");
+        scheduler = metric(health.body, "Game scheduler");
+        impact = addText(health.body, 13, INK);
+        lastSuccess = metric(health.body, "Last sampled gains");
+        recovery = addText(health.body, 13, MUTED);
+        checks = addText(health.body, 12, DIM);
+        LinearLayout recoveryActions = row();
+        addAction(recoveryActions, "Check game state", () -> {
+            updateDashboard(SystemClock.elapsedRealtime());
+            diagnostics.check(System.currentTimeMillis());
+            updateHistory();
         });
-        tableHeaderRow.addView(resetBtn);
-        tableBox.addView(tableHeaderRow);
+        addAction(recoveryActions, "Manager settings", manager);
+        health.body.addView(recoveryActions);
 
-        tableRows = new LinearLayout(context);
-        tableRows.setOrientation(LinearLayout.VERTICAL);
-        tableRows.setPadding(0, dp(4), 0, 0);
+        activity = new Section(content, "Live activity");
+        activityDetail = addText(activity.body, 14, INK);
+        battleBox = column();
+        LinearLayout battleHeader = row();
+        battleTitle = text("", 15, MINT);
+        battleHeader.addView(battleTitle, new LinearLayout.LayoutParams(0, -2, 1f));
+        battleElapsed = text("", 13, MUTED);
+        battleHeader.addView(battleElapsed);
+        battleBox.addView(battleHeader);
+        battleMessage = addText(battleBox, 13, INK);
+        battleLogRows = column();
+        battleBox.addView(battleLogRows);
+        activity.body.addView(battleBox);
+
+        rotation = new Section(content, "Profiles & rotation");
+        rotCycle = metric(rotation.body, "Rotation");
+        rotTimer = metric(rotation.body, "Visit");
+        rotPrev = metric(rotation.body, "Previous slot");
+        rotNext = metric(rotation.body, "Next profile");
+        rotRule = metric(rotation.body, "Switch rule");
+        queue = addText(rotation.body, 13, INK);
+        profileDetails = button("View profile run stats", this::showProfileDetails, false);
+        rotation.body.addView(profileDetails, new LinearLayout.LayoutParams(-1, -2));
+        rotation.body.addView(button("Manage profiles & rotation", manager, false));
+
+        outcomes = new Section(content, "Outcomes");
+        addOutcomeRow("", "AOD session", "Manager run", -1);
+        String[] metrics = {"Time", "Caught", "PokéStop spins", "XP", "Stardust", "Distance"};
+        for (int i = 0; i < metrics.length; i++) addOutcomeRow(metrics[i], UNKNOWN, UNKNOWN, i);
+        runProfile = addText(outcomes.body, 12, MUTED);
+
+        resources = new Section(content, "Bonuses & resources");
+        boosts = metric(resources.body, "Active boosts");
+        dailyIncense = metric(resources.body, "Daily Incense");
+        cooldown = metric(resources.body, "Cooldown");
+        bag = metric(resources.body, "Item bag");
+        balls = metric(resources.body, "Poké / Great / Ultra");
+        particles = addText(resources.body, 13, MUTED);
+        defending = metric(resources.body, "Defending");
+        defenderCoins = metric(resources.body, "Coins today");
+        defenderRows = column();
+        resources.body.addView(defenderRows);
+
+        history = new Section(content, "History");
+        historyLog = addText(history.body, 12, INK);
+        addText(history.body, "Rotation events", 12, MINT);
+        rotationLog = addText(history.body, 12, INK);
+
+        profileTotals = new Section(content, "AMOLED totals by profile");
+        tableBox = column();
+        tableRows = column();
         tableBox.addView(tableRows);
-        content.addView(tableBox, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        tableBox.addView(button("Reset profile totals", this::confirmReset, false));
+        profileTotals.body.addView(tableBox);
 
-        // Reserve space so a reveal cannot move a control under the next tap.
-        actions = new LinearLayout(context);
-        actions.setVisibility(INVISIBLE);
-        addAction("Return to game", returnToGame);
-        addAction("Exit AMOLED", exit);
-        LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-1, -2);
-        layout.topMargin = dp(16);
-        content.addView(actions, layout);
+        LinearLayout footer = row();
+        pause = addAction(footer, "Pause", this::togglePause);
+        addAction(footer, "Return to game", returnToGame);
+        addAction(footer, "Exit AMOLED", exit);
+        layout.addView(footer, new LinearLayout.LayoutParams(-1, -2));
+        applyMode();
     }
 
-    private void addClock(LinearLayout row, String label, TextView clock, int gravity) {
-        LinearLayout column = new LinearLayout(getContext());
-        column.setOrientation(LinearLayout.VERTICAL);
-        column.setGravity(gravity);
-        TextView title = new TextView(getContext());
-        title.setText(label);
-        title.setTextSize(13);
-        title.setTextColor(MUTED);
-        column.addView(title);
-        clock.setTextSize(19);
-        clock.setTextColor(INK);
-        clock.setId(generateViewId());
-        title.setLabelFor(clock.getId());
-        clock.setGravity(gravity);
-        column.addView(clock);
-        row.addView(column, new LinearLayout.LayoutParams(0, -2, 1f));
-    }
+    private final class Section {
+        final Button header;
+        final LinearLayout body;
+        final String title;
+        boolean open;
+        String summary = "";
 
-    private void addAction(String title, Runnable action) {
-        Button button = new Button(getContext());
-        button.setText(title);
-        button.setAllCaps(false);
-        button.setTextSize(13);
-        button.setTextColor(INK);
-        button.setMinHeight(dp(48));
-        button.setBackground(SettingsUi.rounded(getContext(), 0xff171717, 12));
-        button.setOnClickListener(v -> { hideNavigation(); action.run(); });
-        LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(0, -2, 1f);
-        layout.setMargins(dp(4), 0, dp(4), 0);
-        actions.addView(button, layout);
-    }
-
-    private void revealNavigation() {
-        actions.setVisibility(VISIBLE);
-        actions.requestRectangleOnScreen(new android.graphics.Rect(0, 0, actions.getWidth(), actions.getHeight()));
-        removeCallbacks(hideActions);
-        int timeout = 6000;
-        if (Build.VERSION.SDK_INT >= 29) {
-            android.view.accessibility.AccessibilityManager accessibility =
-                    getContext().getSystemService(android.view.accessibility.AccessibilityManager.class);
-            timeout = accessibility.getRecommendedTimeoutMillis(timeout,
-                    android.view.accessibility.AccessibilityManager.FLAG_CONTENT_CONTROLS);
+        Section(LinearLayout parent, String title) {
+            this.title = title;
+            View divider = new View(getContext());
+            divider.setBackgroundColor(RULE);
+            parent.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
+            header = button(title, () -> {
+                setExpanded(!open);
+                updateDashboard(SystemClock.elapsedRealtime());
+            }, false);
+            header.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            if (Build.VERSION.SDK_INT >= 28) header.setAccessibilityHeading(true);
+            parent.addView(header, new LinearLayout.LayoutParams(-1, -2));
+            body = column();
+            body.setPadding(dp(6), 0, dp(6), dp(10));
+            parent.addView(body, new LinearLayout.LayoutParams(-1, -2));
+            setExpanded(false);
         }
-        postDelayed(hideActions, timeout);
+
+        void setExpanded(boolean value) {
+            open = value;
+            body.setVisibility(value ? VISIBLE : GONE);
+            updateHeader();
+        }
+
+        void summarize(String value) {
+            summary = value;
+            updateHeader();
+        }
+
+        void updateHeader() {
+            setText(header, (open ? "⌃  " : "⌄  ") + title
+                    + (summary.isEmpty() || open ? "" : "  ·  " + summary));
+            if (Build.VERSION.SDK_INT >= 30) header.setStateDescription(open ? "Expanded" : "Collapsed");
+        }
     }
 
-    void hideNavigation() {
-        removeCallbacks(hideActions);
-        actions.setVisibility(INVISIBLE);
+    private void toggleMode() {
+        display.setExpanded(!expanded);
+        applyMode();
+        updateDashboard(SystemClock.elapsedRealtime());
+        scroll.smoothScrollTo(0, 0);
     }
 
-    private TextView addMetric(LinearLayout content, String label) {
+    private void applyMode() {
+        expanded = display.expanded();
+        int alignment = expanded ? Gravity.START : Gravity.CENTER_HORIZONTAL;
+        clockGroup.setGravity(alignment);
+        date.setGravity(alignment);
+        deviceTime.setGravity(alignment);
+        gameTime.setGravity(alignment);
+        clockGroup.setPadding(0, dp(expanded ? 4 : 12), 0, dp(expanded ? 8 : 14));
+        deviceTime.setTextSize(expanded ? 30 : 60);
+        setText(preset, expanded ? "Compact view  ⌃" : "Expand dashboard  ⌄");
+        activity.setExpanded(expanded);
+        rotation.setExpanded(expanded);
+        outcomes.setExpanded(expanded);
+    }
+
+    private void showDisplayOptions() {
         Context context = getContext();
-        LinearLayout row = new LinearLayout(context);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(3), 0, dp(3));
+        if (!(context instanceof Activity)) return;
+        AlertDialog dialog = new AlertDialog.Builder(context, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("AOD display")
+                .setItems(new String[]{expanded ? "Compact view" : "Expanded view", "Extreme clock",
+                        "Game clock · " + (display.gameClock() ? "On" : "Off"),
+                        "Bonus timers · " + (display.bonuses() ? "On" : "Off"), "Minimize"}, (d, index) -> {
+                    switch (index) {
+                        case 0: toggleMode(); break;
+                        case 1: openExtreme.run(); break;
+                        case 2: display.setGameClock(!display.gameClock()); updateDashboard(SystemClock.elapsedRealtime()); break;
+                        case 3: display.setBonuses(!display.bonuses()); updateDashboard(SystemClock.elapsedRealtime()); break;
+                        case 4: minimize.run(); break;
+                    }
+                })
+                .setNegativeButton("Close", null)
+                .create();
+        DialogLifecycle.bind((Activity) context, dialog, null);
+        dialog.show();
+    }
 
-        TextView name = new TextView(context);
-        name.setText(label);
-        name.setTextColor(MUTED);
-        name.setTextSize(13);
-        name.setPadding(0, 0, dp(12), 0);
-        row.addView(name, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+    private void confirmReset() {
+        Context context = getContext();
+        if (!(context instanceof Activity)) return;
+        AlertDialog dialog = new AlertDialog.Builder(context, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Reset AMOLED totals?")
+                .setMessage("Clear the cumulative AMOLED totals for all profiles.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Reset", (d, button) -> {
+                    AmProfileStatsStore.resetAll();
+                    refreshTable();
+                }).create();
+        DialogLifecycle.bind((Activity) context, dialog, null);
+        dialog.show();
+    }
 
-        TextView value = new TextView(context);
-        value.setText(UNKNOWN);
-        value.setTextColor(INK);
-        value.setTextSize(14);
-        value.setTypeface(Theme.mono());
-        value.setGravity(Gravity.END);
-        value.setMaxLines(1);
-        value.setEllipsize(TextUtils.TruncateAt.END);
-        value.setId(generateViewId());
-        name.setLabelFor(value.getId());
-        row.addView(value);
-        content.addView(row, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
-        return value;
+    private void togglePause() {
+        if (AutomationManager.paused()) Control.resumeAutomationManager();
+        else Control.pauseAutomationManager();
+        updateDashboard(SystemClock.elapsedRealtime());
+    }
+
+    void show() {
+        setVisibility(VISIBLE);
+        requestFocus();
+        refresh();
+    }
+
+    void close() {
+        removeCallbacks(tick);
+        removeCallbacks(immersive);
+        SessionStats.closeAmoled(session);
     }
 
     @Override protected void onAttachedToWindow() {
@@ -291,24 +351,48 @@ final class AmAmoledStatsView extends FrameLayout {
         refresh();
     }
 
-    @Override public void onWindowFocusChanged(boolean focused) {
-        super.onWindowFocusChanged(focused);
-        if (focused && isShown() && getContext() instanceof android.app.Activity) {
-            Pad.hideSystemBars(((android.app.Activity) getContext()).getWindow());
-        }
-    }
-
     @Override protected void onDetachedFromWindow() {
-        hideNavigation();
         removeCallbacks(tick);
+        removeCallbacks(immersive);
         super.onDetachedFromWindow();
     }
 
-    void show() {
-        setVisibility(VISIBLE);
-        requestFocus();
-        removeCallbacks(tick);
-        refresh();
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused) hideBars();
+    }
+
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        boolean handled = super.dispatchTouchEvent(event);
+        if (event.getActionMasked() == MotionEvent.ACTION_UP) scheduleImmersive();
+        return handled;
+    }
+
+    @Override public WindowInsets onApplyWindowInsets(WindowInsets insets) {
+        if (Build.VERSION.SDK_INT >= 28 && layout != null) {
+            android.view.DisplayCutout cutout = insets.getDisplayCutout();
+            int left = dp(16) + (cutout == null ? 0 : cutout.getSafeInsetLeft());
+            int top = dp(8) + (cutout == null ? 0 : cutout.getSafeInsetTop());
+            int right = dp(16) + (cutout == null ? 0 : cutout.getSafeInsetRight());
+            int bottom = dp(10) + (cutout == null ? 0 : cutout.getSafeInsetBottom());
+            if (layout.getPaddingTop() != top || layout.getPaddingLeft() != left
+                    || layout.getPaddingRight() != right || layout.getPaddingBottom() != bottom)
+                layout.setPadding(left, top, right, bottom);
+        }
+        if (Build.VERSION.SDK_INT >= 30 && (insets.isVisible(WindowInsets.Type.statusBars())
+                || insets.isVisible(WindowInsets.Type.navigationBars()))) scheduleImmersive();
+        return super.onApplyWindowInsets(insets);
+    }
+
+    private void scheduleImmersive() {
+        if (!isShown() || !hasWindowFocus()) return;
+        removeCallbacks(immersive);
+        postOnAnimation(immersive);
+    }
+
+    private void hideBars() {
+        if (isShown() && hasWindowFocus() && getContext() instanceof Activity)
+            Pad.hideSystemBars(((Activity) getContext()).getWindow());
     }
 
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
@@ -317,83 +401,493 @@ final class AmAmoledStatsView extends FrameLayout {
         return true;
     }
 
-    void close() {
-        removeCallbacks(tick);
-        SessionStats.closeAmoled(session);
-    }
-
     private void refresh() {
+        removeCallbacks(tick);
         if (!SessionStats.amoledActive(session)) {
             post(() -> { if (isAttachedToWindow()) exit.run(); });
             return;
         }
         if (!requested) requested = SessionStats.requestAmoledBaseline(session);
-        long nowMs = SystemClock.elapsedRealtime();
-        long elapsedMs = session.elapsedMs(nowMs);
-        session.recordElapsedTick(nowMs);
-        if (isShown() && getWindowVisibility() == VISIBLE && !Control.pocketBlackout()) {
-            AutoGym.requestToday();
-            setText(account, accountName());
-            int value = AccountProfiles.verifiedTrainerLevel();
-            setText(level, "Trainer level " + (value > 0 ? numbers.format(value) : UNKNOWN));
-            setText(gameTime, gameClock.label(Control.engine.latitude, Control.engine.longitude,
-                    System.currentTimeMillis(), DateFormat.is24HourFormat(getContext()), Locale.getDefault()));
-            AmAmoledSession.Totals totals = session.totals();
-            if (totals != displayed) {
-                setNumber(xp, totals.xp, displayed == null ? -1 : displayed.xp);
-                setNumber(dust, totals.dust, displayed == null ? -1 : displayed.dust);
-                setNumber(caught, totals.caught, displayed == null ? -1 : displayed.caught);
-                setNumber(stops, totals.stops, displayed == null ? -1 : displayed.stops);
-                if (displayed == null || totals.km != displayed.km) {
-                    km.setText(String.format(Locale.US, "%.2f km", totals.km));
-                }
-                displayed = totals;
-            }
-            long seconds = elapsedMs / 1000L;
-            if (seconds != displayedSeconds) {
-                elapsed.setText(DateUtils.formatElapsedTime(seconds));
-                displayedSeconds = seconds;
-            }
-            // Feature 4: rotation timers
-            String[] rot = AutomationManagerMultiAccount.aodRotationSummary();
-            if (rot != null) {
-                rotationBox.setVisibility(View.VISIBLE);
-                setText(rotCycle, rot[0]);
-                setText(rotTimer, rot[1]);
-                setText(rotPrev, rot[2]);
-                setText(rotNext, rot[3]);
-            } else {
-                rotationBox.setVisibility(View.GONE);
-            }
-            // Feature 4: activity status (AM plan / Auto Gym / Auto-walk / catch-only)
-            String statusText;
-            if (AutomationManager.paused()) {
-                statusText = "Paused";
-            } else if (AutomationManager.active()) {
-                String plan = AutomationManager.currentActivityStatus();
-                boolean catchOnly = AutomationManager.prioritizeCatchHoldingSpin();
-                statusText = !plan.isEmpty() ? plan : (catchOnly ? "Catch-only (bag full)" : "Catching active");
-            } else if (AutoGym.running()) {
-                statusText = "Auto Gym — " + AutoGym.status();
-            } else {
-                statusText = "Idle";
-            }
-            setText(walkStatus, statusText);
-            refreshBattle();
-            refreshDefenders();
-
-            // Feature 5: refresh per-profile totals table every 3 seconds
-            int tableTick = (int) (seconds / 3L);
-            if (tableTick != lastTableTick) {
-                lastTableTick = tableTick;
-                refreshTable();
-            }
-        }
-        postDelayed(tick, 1000L - elapsedMs % 1000L);
+        long now = SystemClock.elapsedRealtime();
+        session.recordElapsedTick(now);
+        if (isShown() && getWindowVisibility() == VISIBLE && !Control.pocketBlackout())
+            updateDashboard(now);
+        postDelayed(tick, 1000L - session.elapsedMs(now) % 1000L);
     }
 
-    private void refreshBattle() {
-        BattleFeed.Frame frame = BattleFeed.current();
+    private void updateDashboard(long now) {
+        AutoGym.requestToday();
+        long wall = System.currentTimeMillis();
+        boolean active = AutomationManager.active();
+        boolean paused = AutomationManager.paused();
+        boolean rotating = AutomationManagerMultiAccount.running();
+        boolean mapReady = Control.automationMapReady();
+        boolean encounter = Control.catchScreenVisible();
+        BattleFeed.Frame battle = BattleFeed.current();
+        AutomationManager.DashboardActivity step = AutomationManager.dashboardActivity();
+        boolean walking = step.step != null && step.step.kind == AutomationManagerPlan.Kind.WALK;
+        boolean catchOnly = active && AutomationManager.prioritizeCatchHoldingSpin();
+        boolean connected = Control.connected();
+        String schedulerState = schedulerState(now);
+        boolean stalled = "faulted".equals(schedulerState) || "no-pulse-progress".equals(schedulerState)
+                || "stopped".equals(schedulerState);
+        AmAodDiagnostics.State state = diagnostics.observe(now, wall, active, paused, rotating, connected,
+                Control.automationReady() && Control.vgpReady(), mapReady, Control.mapShown(),
+                encounter || battle != null, catchOnly, walking && AutoWalkDynamic.waiting(), stalled);
+
+        String trainer = accountName();
+        setText(account, trainer);
+        int value = AccountProfiles.verifiedTrainerLevel();
+        setText(level, value > 0 ? "Lv. " + numbers.format(value) : "");
+        gameTime.setVisibility(display.gameClock() ? VISIBLE : GONE);
+        if (display.gameClock()) {
+            String clock = gameClock.label(Control.engine.latitude, Control.engine.longitude, wall,
+                    DateFormat.is24HourFormat(getContext()), Locale.getDefault());
+            setText(gameTime, "Game time  ·  " + clock);
+        }
+
+        String title = step.step != null ? step.step.title()
+                : step.completed ? "Activities complete" : active ? "Catching"
+                : AutoGym.running() ? "Auto Gym" : rotating ? "Profile rotation" : "Automation Manager";
+        String headline = paused ? "Paused" : state.attention() ? state.label : active ? "Live"
+                : rotating ? "Switching profile" : AutoGym.running() ? "Live" : "Idle";
+        activityState.setTextColor(state.attention() ? WARNING : MINT);
+        setText(activityState, headline + (step.position > 0 ? "  /  " + step.position + " of " + step.count : ""));
+        setText(activityTitle, title);
+        diagnostics.activity(wall, step.position > 0 ? "Activity " + step.position + " · " + title
+                : step.completed ? "Activities complete" : "");
+        String detail = step.status;
+        if (detail.isEmpty()) {
+            detail = AutoGym.running() ? AutoGym.status() : active ? "Catching active"
+                    : rotating ? "Waiting for profile readiness" : "Manager idle";
+        }
+        if (paused) detail = "Paused  ·  " + detail;
+        setText(activityDetail, detail);
+        activity.summarize(battle == null ? (walking ? "Auto-walk" : headline) : battle.title);
+        if (activity.open) refreshBattle(battle);
+        updateProgress(walking);
+        pause.setEnabled(active);
+        pause.setTextColor(active ? INK : DIM);
+        setText(pause, paused ? "Resume" : "Pause");
+
+        AmAmoledSession.Totals totals = session.dashboardTotals();
+        if (totals != null) diagnostics.outcome(wall, totals.caught, totals.stops);
+        String game = encounter ? "Encounter" : battle != null ? battle.title
+                : mapReady ? "Map ready" : Control.mapShown() ? "Map readiness unavailable" : "Waiting for map";
+        health.summarize(state.attention() ? state.label : game);
+        health.header.setTextColor(state.attention() ? WARNING : INK);
+        if (health.open) updateHealth(state, now, game, connected, schedulerState, active, step.position);
+        if (health.open || history.open) updateHistory();
+
+        updateRotation(now);
+
+        outcomes.summarize(totals == null ? "Waiting for counters" : numbers.format(totals.caught) + " caught");
+        if (outcomes.open) {
+            String id = AccountProfiles.verified() ? AccountProfiles.currentId() : "";
+            AmAodHandoff run = SessionStats.latestManagerRun(id, now);
+            setOutcomeValues(sessionValues, totals, session.elapsedMs(now));
+            setOutcomeValues(runValues, run.totals, run.totals != null || run.elapsedMs > 0 ? run.elapsedMs : -1);
+            setText(runProfile, "Latest Manager visit  ·  " + trainer);
+        }
+        if (resources.open) updateResources(now);
+        profileTotals.summarize("Cumulative");
+        long tableTick = now / 3000L;
+        if (profileTotals.open && tableTick != lastTableTick) {
+            lastTableTick = tableTick;
+            refreshTable();
+        }
+    }
+
+    private void updateProgress(boolean walking) {
+        int goal = walking ? AutoWalkDynamic.dashboardGoal() : 0;
+        progressFrame.setVisibility(goal > 0 ? VISIBLE : GONE);
+        if (goal <= 0) return;
+        int completed = AutomationManager.spunStops();
+        progress.setProgress(completed, goal, !expanded);
+        int height = dp(expanded ? 26 : 112);
+        if (progressFrame.getLayoutParams() == null || progressFrame.getLayoutParams().height != height)
+            progressFrame.setLayoutParams(new LinearLayout.LayoutParams(-1, height));
+        setText(progressLabel, numbers.format(completed) + " / " + numbers.format(goal) + (expanded ? " spins" : "\nspins"));
+    }
+
+    private String schedulerState(long now) {
+        if (!NativeCore.touchBound) return "";
+        try {
+            runtime.sample(now, hasWindowFocus(), NativeCore.runtimeHealth());
+            return runtime.state();
+        } catch (LinkageError unavailable) {
+            return "";
+        }
+    }
+
+    private void updateHealth(AmAodDiagnostics.State state, long now, String game, boolean connected,
+                              String schedulerState, boolean active, int position) {
+        setText(issueTitle, state.label + (state.attention() ? "  ·  " + duration(diagnostics.elapsed(now)) : ""));
+        setText(gameState, game);
+        setText(adapter, connected ? Control.vgpReady() ? "Autopilot ready" : "Waiting for Autopilot" : "Disconnected");
+        setText(scheduler, schedulerLabel(schedulerState));
+        String step = position > 0 ? " at activity " + position : "";
+        String effect;
+        String advice;
+        switch (state) {
+            case CONNECTION:
+                effect = "Live game updates are interrupted.";
+                advice = "Return to the game to restore the connection. Check game state once the map is visible.";
+                break;
+            case SCHEDULER:
+                effect = "The game scheduler is unavailable or its pulse counter stopped advancing.";
+                advice = "Return to the game, wait for gameplay to respond and check again.";
+                break;
+            case SUPPORT:
+                effect = "The game or required automation support is still loading.";
+                advice = "Return to the game and wait for the map and Autopilot to be ready.";
+                break;
+            case MAP_WAIT:
+            case LOADING:
+                effect = "The dashboard cannot confirm a ready map" + step + ".";
+                advice = "Return to the game, close any open game view, then check game state when the map appears.";
+                break;
+            case CATCH_ONLY:
+                effect = "Manager holds spin requests while it prioritizes catching.";
+                advice = "Review the ball reserve and Catch-only thresholds in Manager settings.";
+                break;
+            case WALK_WAIT:
+                effect = "Auto-walk is waiting for a nearby PokéStop.";
+                advice = "Check nearby PokéStops on the game map.";
+                break;
+            case PAUSED:
+                effect = "Manager paused" + step + ".";
+                advice = "Use Resume to continue.";
+                break;
+            case ROTATING:
+                effect = "Waiting for the profile handoff to finish.";
+                advice = "Open Profiles & rotation for the current slot and switch rule.";
+                break;
+            case OTHER_SCREEN:
+                effect = "The map is currently unconfirmed.";
+                advice = "Use Check game state after returning to the map.";
+                break;
+            default:
+                effect = active ? "Manager running" + step + "." : "No Manager activity is running.";
+                advice = active ? "" : "Open Manager settings to start a run.";
+        }
+        setText(impact, effect);
+        setText(recovery, advice);
+        AmAodDiagnostics.Entry last = diagnostics.lastSuccess();
+        setText(lastSuccess, last == null ? UNKNOWN : timestamp(last) + "  ·  " + last.detail);
+    }
+
+    private static String schedulerLabel(String state) {
+        switch (state) {
+            case "progressing": return "Pulses advancing";
+            case "no-pulse-progress": return "No recent pulse";
+            case "faulted": return "Fault reported";
+            case "stopped": return "Stopped";
+            case "observing": return "Waiting for pulse";
+            case "background": return "Dashboard window out of focus";
+            default: return UNKNOWN;
+        }
+    }
+
+    private void updateHistory() {
+        List<AmAodDiagnostics.Entry> entries = diagnostics.history();
+        if (health.open) {
+            checks.setVisibility(entries.isEmpty() ? GONE : VISIBLE);
+            setText(checks, eventLines(entries, 4));
+        }
+        if (history.open) {
+            setText(historyLog, entries.isEmpty() ? "No observations yet" : eventLines(entries, 24));
+            setText(rotationLog, Control.concealUsername() ? "Hidden by Conceal username"
+                    : AutomationManagerMultiAccount.recentEventsText(12));
+        }
+    }
+
+    private String eventLines(List<AmAodDiagnostics.Entry> events, int limit) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < Math.min(events.size(), limit); i++) {
+            if (i > 0) out.append('\n');
+            AmAodDiagnostics.Entry event = events.get(i);
+            out.append(timestamp(event)).append("  ").append(event.detail);
+        }
+        return out.toString();
+    }
+
+    private String timestamp(AmAodDiagnostics.Entry event) {
+        return DateFormat.format(DateFormat.is24HourFormat(getContext()) ? "HH:mm:ss" : "h:mm:ss a",
+                event.time).toString();
+    }
+
+    private void updateRotation(long now) {
+        AutomationManagerMultiAccount.DashboardQueue data = AutomationManagerMultiAccount.dashboardQueue();
+        String[] status = data == null ? null : AutomationManagerMultiAccount.aodRotationSummary();
+        if (status == null) {
+            rotation.summarize("Idle");
+            if (!rotation.open) return;
+            profileDetails.setVisibility(GONE);
+            setText(rotCycle, "Idle");
+            setText(rotTimer, UNKNOWN);
+            setText(rotPrev, UNKNOWN);
+            setText(rotNext, UNKNOWN);
+            setText(rotRule, UNKNOWN);
+            setText(queue, "No active profile queue");
+            return;
+        }
+        int size = data.ids.size();
+        int next = data.slot + 1 < size ? data.slot + 1 : data.hasNextCycle ? 0 : -1;
+        boolean returning = AutomationManagerMultiAccount.PHASE_RETURNING.equals(data.phase);
+        boolean conceal = Control.concealUsername();
+        String visitLabel = conceal && !AutomationManagerMultiAccount.PHASE_RUNNING.equals(data.phase)
+                ? (returning ? "Returning to first profile" : "Waiting for profile") : status[1];
+        String nextName = returning ? "Returning to first profile"
+                : next >= 0 ? profileName(data.ids.get(next), next) : "End of rotation";
+        rotation.summarize(visitLabel + (next >= 0 && !returning ? "  •  Next " + nextName : ""));
+        if (!rotation.open) return;
+        profileDetails.setVisibility(VISIBLE);
+        setText(rotCycle, status[0]);
+        setText(rotTimer, visitLabel);
+        setText(rotPrev, conceal ? "Profile " + (Math.floorMod(data.slot - 1, size) + 1) : status[2]);
+        setText(rotNext, nextName);
+        setText(rotRule, data.rule);
+        String current = AccountProfiles.verified() ? AccountProfiles.currentId() : "";
+        StringBuilder order = new StringBuilder();
+        for (int i = 0; i < size; i++) {
+            if (i > 0) order.append('\n');
+            String id = data.ids.get(i);
+            order.append(i + 1).append(".  ").append(profileName(id, i));
+            if (current.equals(id)) order.append("  ·  Signed in");
+            if (i == data.slot && !returning) order.append("  ·  Current slot");
+            else if (i == next && !returning) order.append("  ·  Next");
+            AmAodHandoff visit = SessionStats.latestManagerRun(id, now);
+            if (visit.totals != null) {
+                order.append("\n      ").append(duration(visit.elapsedMs)).append("  ·  ")
+                        .append(numbers.format(visit.totals.caught)).append(" caught  ·  ")
+                        .append(numbers.format(visit.totals.stops)).append(" spins");
+            } else if (!current.equals(id)) {
+                order.append("\n      No sampled run");
+            }
+        }
+        setText(queue, order.toString());
+    }
+
+    private void showProfileDetails() {
+        AutomationManagerMultiAccount.DashboardQueue data = AutomationManagerMultiAccount.dashboardQueue();
+        if (data == null || !(getContext() instanceof Activity)) return;
+        Activity host = (Activity) getContext();
+        String[] profiles = new String[data.ids.size()];
+        for (int i = 0; i < profiles.length; i++) profiles[i] = profileName(data.ids.get(i), i);
+        AlertDialog dialog = new AlertDialog.Builder(host, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Latest Manager runs")
+                .setItems(profiles, (d, index) -> {
+                    AmAodHandoff run = SessionStats.latestManagerRun(data.ids.get(index), SystemClock.elapsedRealtime());
+                    AmAmoledSession.Totals gains = run.totals;
+                    String info = gains == null ? "No sampled Manager run" : "Time  " + duration(run.elapsedMs)
+                            + "\nCaught  " + format(gains.caught) + "\nPokéStop spins  " + format(gains.stops)
+                            + "\nXP  " + format(gains.xp) + "\nStardust  " + format(gains.dust)
+                            + "\nDistance  " + String.format(Locale.getDefault(), "%.2f km", gains.km);
+                    AlertDialog details = new AlertDialog.Builder(host, android.R.style.Theme_Material_Dialog_Alert)
+                            .setTitle(profiles[index]).setMessage(info).setPositiveButton("Close", null).create();
+                    DialogLifecycle.bind(host, details, null);
+                    details.show();
+                }).setNegativeButton("Close", null).create();
+        DialogLifecycle.bind(host, dialog, null);
+        dialog.show();
+    }
+
+    private void updateResources(long now) {
+        boolean showBonuses = display.bonuses();
+        boosts.setVisibility(showBonuses ? VISIBLE : GONE);
+        dailyIncense.setVisibility(showBonuses ? VISIBLE : GONE);
+        if (showBonuses) {
+            String boost = Control.activeBoostHoldReason();
+            setText(boosts, boost.isEmpty() ? "None reported" : boost);
+            long dailyLeft = EzDailies.dashboardIncenseLeft(now);
+            setText(dailyIncense, dailyLeft > 0 ? duration(dailyLeft) + " left"
+                    : OneShotAutomation.incenseRunning() ? OneShotAutomation.incenseStatus() : "Inactive");
+        }
+        long wait = Cooldown.remaining();
+        setText(cooldown, !Control.locationKnown() ? UNKNOWN : wait > 0 ? duration(wait) + " left" : "Clear");
+        Control.BagStock stock = Control.bagStock();
+        setText(bag, stock.sampledAt == 0 ? UNKNOWN : numbers.format(stock.total) + " / "
+                + numbers.format(stock.capacity) + sampleAge(stock.ageSeconds()));
+        setText(balls, stock.ballsSampledAt == 0 ? UNKNOWN : format(stock.poke) + " / "
+                + format(stock.great) + " / " + format(stock.ultra) + sampleAge(stock.ballsAgeSeconds()));
+        setText(particles, AutoMax.mpSummary());
+        refreshDefenders();
+    }
+
+    private static String sampleAge(long age) {
+        return age > 15 ? " · " + duration(age * 1000L) + " ago" : "";
+    }
+
+    private void setOutcomeValues(TextView[] fields, AmAmoledSession.Totals totals, long elapsed) {
+        setText(fields[0], elapsed < 0 ? UNKNOWN : duration(elapsed));
+        setText(fields[1], totals == null ? UNKNOWN : format(totals.caught));
+        setText(fields[2], totals == null ? UNKNOWN : format(totals.stops));
+        setText(fields[3], totals == null ? UNKNOWN : format(totals.xp));
+        setText(fields[4], totals == null ? UNKNOWN : format(totals.dust));
+        setText(fields[5], totals == null ? UNKNOWN : String.format(Locale.getDefault(), "%.2f km", totals.km));
+    }
+
+    private String format(long value) { return value < 0 ? UNKNOWN : numbers.format(value); }
+
+    private static String duration(long milliseconds) {
+        return DateUtils.formatElapsedTime(milliseconds / 1000L);
+    }
+
+    private String profileName(String id, int index) {
+        if (Control.concealUsername()) return "Profile " + (index + 1);
+        AccountProfileStore.Profile profile = AccountSwitcher.profile(id);
+        return profile == null ? "Profile " + (index + 1) : profile.trainer.isEmpty() ? profile.label : profile.trainer;
+    }
+
+    private String accountName() {
+        if (Control.concealUsername()) return Control.concealUsernameText();
+        if (!AccountProfiles.verified()) return "Account unavailable";
+        AccountProfileStore store = AccountProfiles.store();
+        AccountProfileStore.Profile profile = store == null ? null : store.get(AccountProfiles.currentId());
+        if (profile == null) return "Account unavailable";
+        return profile.trainer.isEmpty() ? profile.label : profile.trainer;
+    }
+
+    private void addOutcomeRow(String label, String aod, String run, int index) {
+        LinearLayout row = row();
+        row.setPadding(0, dp(4), 0, dp(4));
+        row.addView(text(label, 13, MUTED), new LinearLayout.LayoutParams(0, -2, 1.05f));
+        TextView aodValue = text(aod, 13, INK);
+        TextView runValue = text(run, 13, MINT);
+        aodValue.setGravity(Gravity.END);
+        runValue.setGravity(Gravity.END);
+        row.addView(aodValue, new LinearLayout.LayoutParams(0, -2, 1f));
+        row.addView(runValue, new LinearLayout.LayoutParams(0, -2, 1f));
+        if (index >= 0) {
+            sessionValues[index] = aodValue;
+            runValues[index] = runValue;
+        }
+        outcomes.body.addView(row);
+    }
+
+    private TextView metric(LinearLayout parent, String title) {
+        LinearLayout row = row();
+        row.setPadding(0, dp(3), 0, dp(3));
+        TextView label = text(title, 13, MUTED);
+        TextView value = text(UNKNOWN, 13, INK);
+        value.setGravity(Gravity.END);
+        value.setId(generateViewId());
+        label.setLabelFor(value.getId());
+        row.addView(label, new LinearLayout.LayoutParams(0, -2, .85f));
+        row.addView(value, new LinearLayout.LayoutParams(0, -2, 1.15f));
+        parent.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        return value;
+    }
+
+    private LinearLayout column() {
+        LinearLayout value = new LinearLayout(getContext());
+        value.setOrientation(LinearLayout.VERTICAL);
+        return value;
+    }
+
+    private LinearLayout row() {
+        LinearLayout value = new LinearLayout(getContext());
+        value.setGravity(Gravity.CENTER_VERTICAL);
+        return value;
+    }
+
+    private TextView text(String title, float size, int color) {
+        TextView value = new TextView(getContext());
+        value.setText(title);
+        value.setTextSize(size);
+        value.setTextColor(color);
+        return value;
+    }
+
+    private TextView addText(LinearLayout parent, int size, int color) {
+        return addText(parent, "", size, color);
+    }
+
+    private TextView addText(LinearLayout parent, String label, int size, int color) {
+        TextView value = text(label, size, color);
+        value.setPadding(0, dp(4), 0, dp(4));
+        parent.addView(value, new LinearLayout.LayoutParams(-1, -2));
+        return value;
+    }
+
+    private TextClock clock(String skeleton12, String skeleton24, int size, int color) {
+        TextClock value = new TextClock(getContext());
+        value.setId(generateViewId());
+        value.setFormat12Hour(DateFormat.getBestDateTimePattern(Locale.getDefault(), skeleton12));
+        value.setFormat24Hour(DateFormat.getBestDateTimePattern(Locale.getDefault(), skeleton24));
+        value.setTextSize(size);
+        value.setTextColor(color);
+        value.setIncludeFontPadding(false);
+        return value;
+    }
+
+    private Button button(String label, Runnable action, boolean primary) {
+        Button view = new Button(getContext());
+        view.setAllCaps(false);
+        view.setText(label);
+        view.setTextSize(12);
+        view.setTextColor(primary ? 0xff061e16 : INK);
+        view.setMinHeight(dp(48));
+        view.setMinimumHeight(dp(48));
+        view.setMinWidth(dp(48));
+        view.setMinimumWidth(dp(48));
+        view.setPadding(dp(6), dp(4), dp(6), dp(4));
+        view.setStateListAnimator(null);
+        view.setBackground(new RippleDrawable(ColorStateList.valueOf(0x30ffffff),
+                SettingsUi.rounded(getContext(), primary ? MINT : 0xff0e1311, 10), null));
+        view.setOnClickListener(v -> action.run());
+        return view;
+    }
+
+    private Button addAction(LinearLayout parent, String label, Runnable action) {
+        Button value = button(label, action, false);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, "Return to game".equals(label) ? 1.35f : 1f);
+        params.setMargins(dp(2), dp(6), dp(2), 0);
+        parent.addView(value, params);
+        return value;
+    }
+
+    private int dp(int value) { return Theme.dp(getContext(), value); }
+
+    private final class ProgressRing extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF arc = new RectF();
+        private float fraction;
+        private boolean circular = true;
+
+        ProgressRing(Context context) { super(context); }
+
+        void setProgress(int completed, int goal, boolean circular) {
+            float next = Math.min(1f, Math.max(0f, (float) completed / goal));
+            if (fraction == next && this.circular == circular) return;
+            fraction = next;
+            this.circular = circular;
+            invalidate();
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            paint.setColor(RULE);
+            if (!circular) {
+                paint.setStyle(Paint.Style.FILL);
+                canvas.drawRoundRect(0, getHeight() - dp(3), getWidth(), getHeight(), dp(2), dp(2), paint);
+                paint.setColor(MINT);
+                canvas.drawRoundRect(0, getHeight() - dp(3), getWidth() * fraction, getHeight(), dp(2), dp(2), paint);
+                return;
+            }
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(dp(3));
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            float radius = Math.min(getWidth(), getHeight()) / 2f - dp(5);
+            float x = getWidth() / 2f, y = getHeight() / 2f;
+            if (radius <= 0) return;
+            arc.set(x - radius, y - radius, x + radius, y + radius);
+            canvas.drawOval(arc, paint);
+            paint.setColor(MINT);
+            if (fraction > 0f) canvas.drawArc(arc, -90, 360 * fraction, false, paint);
+        }
+    }
+    private void refreshBattle(BattleFeed.Frame frame) {
         if (frame == null) {
             battleBox.setVisibility(View.GONE);
             return;
@@ -483,12 +977,21 @@ final class AmAmoledStatsView extends FrameLayout {
         List<AmProfileStatsStore.Row> rows = AmProfileStatsStore.snapshot();
         if (rows.isEmpty()) {
             tableBox.setVisibility(View.GONE);
+            tableFingerprint = "";
             return;
         }
         tableBox.setVisibility(View.VISIBLE);
-        tableRows.removeAllViews();
         boolean conceal = Control.concealUsername();
         String curId = AccountProfiles.currentId();
+        StringBuilder fingerprint = new StringBuilder(curId).append(conceal);
+        for (AmProfileStatsStore.Row r : rows) {
+            fingerprint.append('|').append(r.id).append('|').append(r.label).append('|')
+                    .append(r.runs).append('|').append(r.xp).append('|').append(r.dust).append('|')
+                    .append(r.caught).append('|').append(r.stops).append('|').append(r.km);
+        }
+        if (fingerprint.toString().equals(tableFingerprint)) return;
+        tableFingerprint = fingerprint.toString();
+        tableRows.removeAllViews();
         addTableRow("Account", "#", "XP", "Dust", "Cat", "Stp", "km", DIM);
         long totRuns = 0, totXp = 0, totDust = 0, totCaught = 0, totStops = 0;
         double totKm = 0;
@@ -556,21 +1059,4 @@ final class AmAmoledStatsView extends FrameLayout {
         if (!TextUtils.equals(view.getText(), value)) view.setText(value);
     }
 
-    private String accountName() {
-        boolean verified = AccountProfiles.verified();
-        if (Control.concealUsername()) return Control.concealUsernameText();
-        if (!verified) return "Account unavailable";
-        AccountProfileStore store = AccountProfiles.store();
-        AccountProfileStore.Profile profile = store == null ? null : store.get(AccountProfiles.currentId());
-        if (profile == null) return "Account unavailable";
-        return profile.trainer.isEmpty() ? profile.label : profile.trainer;
-    }
-
-    private void setNumber(TextView view, long value, long before) {
-        if (value != before) view.setText(value < 0 ? UNKNOWN : numbers.format(value));
-    }
-
-    private int dp(int value) {
-        return Theme.dp(getContext(), value);
-    }
 }

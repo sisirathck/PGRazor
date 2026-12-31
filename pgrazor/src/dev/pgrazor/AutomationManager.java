@@ -19,6 +19,7 @@ final class AutomationManager {
     private static final List<AutomationManagerPlan.Step> activities = new ArrayList<>();
     private static volatile boolean active;
     private static volatile boolean paused;
+    private static volatile long dashboardRunSequence;
     private static long nextWalkRoll;
     private static int rolledSpeed = -1;
     private static int spunStops;
@@ -54,6 +55,7 @@ final class AutomationManager {
 
     static synchronized void setActive(boolean enabled) {
         if (enabled && !active) {
+            dashboardRunSequence++;
             spunStops = 0;
             stepCursor = activities.isEmpty() ? -1 : 0;
             stepStarted = false;
@@ -89,6 +91,7 @@ final class AutomationManager {
 
     /** Resume the same visit without clearing its confirmed spin count. */
     static synchronized void resumeActive() {
+        if (dashboardRunSequence == 0) dashboardRunSequence++;
         active = true;
         paused = false;
         if (stepCursor < 0 && !activities.isEmpty()) stepCursor = 0;
@@ -161,6 +164,34 @@ final class AutomationManager {
         if (!active) return "";
         if (stepStatus != null && !stepStatus.isEmpty()) return stepStatus;
         return AutoWalkDynamic.managedStatus();
+    }
+
+    static long dashboardRunSequence() {
+        return active ? dashboardRunSequence : 0;
+    }
+
+    static final class DashboardActivity {
+        final AutomationManagerPlan.Step step;
+        final int position, count;
+        final String status;
+        final boolean completed;
+
+        DashboardActivity(AutomationManagerPlan.Step step, int position, int count, String status,
+                          boolean completed) {
+            this.step = step;
+            this.position = position;
+            this.count = count;
+            this.status = status;
+            this.completed = completed;
+        }
+    }
+
+    static synchronized DashboardActivity dashboardActivity() {
+        int size = activities.size();
+        boolean current = active && stepCursor >= 0 && stepCursor < size;
+        return new DashboardActivity(current ? activities.get(stepCursor) : null,
+                current ? stepCursor + 1 : 0, size, active ? stepStatus : "",
+                active && size > 0 && stepCursor >= size);
     }
 
     static synchronized boolean planCompleted() {

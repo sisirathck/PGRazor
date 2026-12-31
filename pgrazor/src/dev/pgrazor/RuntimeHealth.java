@@ -6,6 +6,8 @@ final class RuntimeHealth {
     private boolean wasForeground, observedProgress;
     private String lastState="";
 
+    String state() { return lastState; }
+
     // Native snapshot: installed, stopping, fault, pulses, generation, ownerTid, readyMask.
     String sample(long nowMs, boolean foreground, long[] nativeState) {
         if(nativeState==null||nativeState.length!=7)return null;

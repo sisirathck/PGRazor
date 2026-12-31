@@ -64,6 +64,7 @@ public final class AutomationManagerMultiAccount {
     static final String EXTRA_HANDOFF = "dev.pgrazor.AM_ROTATION_HANDOFF";
     private static final String KEY_HANDOFF = "accountHandoff";
     private static final String KEY_REOPEN_AMOLED = "reopenAmoled";
+    private static final String KEY_AMOLED_CHECKPOINT = "amoledCheckpoint";
 
     // Phases
     static final String PHASE_IDLE = "idle";
@@ -332,15 +333,40 @@ public final class AutomationManagerMultiAccount {
         return busyFlag && pendingAmoledFlag;
     }
 
-    /** Returns true once after a rotation switch if AMOLED stats was open on the outgoing account. */
-    static boolean consumeReopenAmoled() {
+    /** Returns the one-use AMOLED checkpoint after a verified rotation handoff. */
+    static String consumeReopenAmoled() {
         synchronized (LOCK) {
-            if (!running || !pendingAmoledFlag) return false;
+            if (!running || !pendingAmoledFlag) return null;
             pendingAmoledFlag = false;
             SharedPreferences p = prefs();
-            if (p == null || !p.getBoolean(KEY_REOPEN_AMOLED, false)) return false;
-            p.edit().remove(KEY_REOPEN_AMOLED).commit();
-            return true;
+            if (p == null || !p.getBoolean(KEY_REOPEN_AMOLED, false)) return null;
+            String checkpoint = p.getString(KEY_AMOLED_CHECKPOINT, "");
+            p.edit().remove(KEY_REOPEN_AMOLED).remove(KEY_AMOLED_CHECKPOINT).commit();
+            return checkpoint;
+        }
+    }
+
+    static final class DashboardQueue {
+        final List<String> ids;
+        final int slot;
+        final String phase, rule;
+        final boolean hasNextCycle;
+
+        DashboardQueue(List<String> ids, int slot, String phase, String rule, boolean hasNextCycle) {
+            this.ids = ids;
+            this.slot = slot;
+            this.phase = phase;
+            this.rule = rule;
+            this.hasNextCycle = hasNextCycle;
+        }
+    }
+
+    static DashboardQueue dashboardQueue() {
+        synchronized (LOCK) {
+            load();
+            if (!running || order.isEmpty()) return null;
+            return new DashboardQueue(new ArrayList<>(order), index, phase, triggerLabel(switchTriggerRun),
+                    rotationCyclesTarget == 0 || rotationCycle < rotationCyclesTarget);
         }
     }
 
@@ -495,7 +521,7 @@ public final class AutomationManagerMultiAccount {
             boolean savedOpen = p.getBoolean(KEY_REOPEN_AMOLED, false);
             if (!running) {
                 pendingAmoledFlag = false;
-                if (savedOpen) p.edit().remove(KEY_REOPEN_AMOLED).commit();
+                if (savedOpen) p.edit().remove(KEY_REOPEN_AMOLED).remove(KEY_AMOLED_CHECKPOINT).commit();
                 return;
             }
             String current = AccountSwitcher.current();
@@ -510,7 +536,7 @@ public final class AutomationManagerMultiAccount {
             pendingAmoledFlag = false;
             phase = PHASE_IDLE;
             lastMessage = "Stopped · app reopened";
-            if (savedOpen) p.edit().remove(KEY_REOPEN_AMOLED).commit();
+            if (savedOpen) p.edit().remove(KEY_REOPEN_AMOLED).remove(KEY_AMOLED_CHECKPOINT).commit();
             recordEvent(EV_STOP, index, order.size(), "App reopened · waiting for Start");
             save();
         }
@@ -631,7 +657,7 @@ public final class AutomationManagerMultiAccount {
                 AccountSwitcher.cancel(OWNER);
                 pendingAmoledFlag = false;
                 SharedPreferences p = prefs();
-                if (p != null) p.edit().remove(KEY_HANDOFF).remove(KEY_REOPEN_AMOLED).commit();
+                if (p != null) p.edit().remove(KEY_HANDOFF).remove(KEY_REOPEN_AMOLED).remove(KEY_AMOLED_CHECKPOINT).commit();
                 recordEvent(EV_STOP, index, order.size(), "Stopped by user");
                 save();
             }
@@ -1017,7 +1043,13 @@ public final class AutomationManagerMultiAccount {
             boolean reopenAmoled = Control.amoledStatsVisible() && SessionStats.amoledOpen();
             pendingAmoledFlag = reopenAmoled;
             SharedPreferences p = prefs();
-            if (p != null) p.edit().putBoolean(KEY_REOPEN_AMOLED, reopenAmoled).commit();
+            if (p != null) {
+                SharedPreferences.Editor editor = p.edit().putBoolean(KEY_REOPEN_AMOLED, reopenAmoled);
+                if (reopenAmoled) editor.putString(KEY_AMOLED_CHECKPOINT,
+                        SessionStats.amoledCheckpoint(SystemClock.elapsedRealtime()));
+                else editor.remove(KEY_AMOLED_CHECKPOINT);
+                editor.commit();
+            }
             recordEvent(EV_SAVE_DRAIN, index, order.size(), "drained state" + (reopenAmoled ? " · amoled" : ""));
             recordEvent(EV_SWITCH_ATTEMPT, index, order.size(), "target=" + profileLabel(targetId));
             lastMessage = "Switching to " + profileLabel(targetId);

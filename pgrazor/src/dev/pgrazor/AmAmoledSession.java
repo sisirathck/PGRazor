@@ -16,6 +16,8 @@ final class AmAmoledSession {
     }
 
     final long request;
+    private final boolean recordProfileTotals;
+    private final Totals carried;
     private final long startedAtMs;
     private long baseXp, baseCaught, baseStops, lastDust = -1, pendingCatchDust;
     private double baseKm;
@@ -23,8 +25,14 @@ final class AmAmoledSession {
     private volatile Totals totals;
 
     AmAmoledSession(long startedAtNanos) {
+        this(startedAtNanos, true, 0, null);
+    }
+
+    AmAmoledSession(long startedAtNanos, boolean recordProfileTotals, long carriedMs, Totals carried) {
         request = startedAtNanos;
-        startedAtMs = startedAtNanos / 1_000_000L;
+        startedAtMs = startedAtNanos / 1_000_000L - Math.max(0, carriedMs);
+        this.recordProfileTotals = recordProfileTotals;
+        this.carried = carried;
     }
 
     long elapsedMs(long nowMs) {
@@ -33,6 +41,19 @@ final class AmAmoledSession {
 
     Totals totals() {
         return totals;
+    }
+
+    Totals dashboardTotals() {
+        return add(carried, totals);
+    }
+
+    static Totals add(Totals first, Totals second) {
+        if (first == null) return second;
+        if (second == null) return first;
+        long dust = first.dust < 0 && second.dust < 0 ? -1
+                : Math.max(0, first.dust) + Math.max(0, second.dust);
+        return new Totals(first.xp + second.xp, dust, first.caught + second.caught,
+                first.stops + second.stops, first.km + second.km);
     }
 
     void recordCatchDust(int amount) {
@@ -104,6 +125,7 @@ final class AmAmoledSession {
     }
 
     private void recordProfileDelta(long dxp, long ddust, long dcaught, long dstops, double dkm, long delapsedMs) {
+        if (!recordProfileTotals) return;
         try {
             String id = AccountProfiles.currentId();
             if (id == null || id.isEmpty()) return;

@@ -2,6 +2,7 @@ package dev.pgrazor;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.SystemClock;
 import org.json.JSONObject;
 
 /**
@@ -21,6 +22,9 @@ public final class SessionStats {
     private static long version;
     private static boolean dirty;
     private static volatile AmAmoledSession amoled;
+    private static final AmManagerRunStats manager = new AmManagerRunStats();
+    private static long nativeBaseline;
+    private static long lastRequest;
 
     private static String key() {
         String id = AccountProfiles.currentId();
@@ -40,6 +44,7 @@ public final class SessionStats {
     private static void follow(long now) {
         String current = key();
         if (current.equals(account)) return;
+        manager.observe("", 0, false, SystemClock.elapsedRealtimeNanos());
         closeAmoled(amoled);
         if (store != null && !account.isEmpty() && dirty) store.edit().putString(account, history.save()).apply();
         account = current;
@@ -67,12 +72,23 @@ public final class SessionStats {
         synchronized (LOCK) {
             follow(now);
             if (baselineRequest != 0) {
-                if (amoled != null && SessionStatsHistory.validReading(values)) recordAmoled(baselineRequest, values);
+                if (!SessionStatsHistory.validReading(values)) return;
+                if (amoled != null) recordCounters(amoled, baselineRequest, values);
+                AmAmoledSession segment = manager.segment();
+                if (segment != null && segment.request == baselineRequest) {
+                    recordCounters(segment, baselineRequest, values);
+                    manager.save(SystemClock.elapsedRealtime());
+                }
+                syncNativeRequest();
                 return;
             }
             if (!history.record(now, values)) return;
-            if (amoled != null) {
-                recordAmoled(0, values);
+            if (amoled != null) recordCounters(amoled, 0, values);
+            AmAmoledSession segment = manager.segment();
+            if (segment != null) {
+                AmAmoledSession.Totals previous = segment.totals();
+                recordCounters(segment, 0, values);
+                if (previous != segment.totals()) manager.save(SystemClock.elapsedRealtime());
             }
             version++;
             dirty = true;
@@ -80,8 +96,8 @@ public final class SessionStats {
         }
     }
 
-    private static void recordAmoled(long baselineRequest, double[] values) {
-        amoled.record(baselineRequest, (long) values[SessionStatsHistory.XP],
+    private static void recordCounters(AmAmoledSession target, long baselineRequest, double[] values) {
+        target.record(baselineRequest, (long) values[SessionStatsHistory.XP],
                 (long) values[SessionStatsHistory.READ_BALANCE], (long) values[SessionStatsHistory.CAUGHT],
                 (long) values[SessionStatsHistory.STOPS], values[SessionStatsHistory.KM]);
     }
@@ -91,27 +107,69 @@ public final class SessionStats {
         if (dust <= 0) return;
         synchronized (LOCK) {
             if (amoled != null) amoled.recordCatchDust(dust);
+            AmAmoledSession segment = manager.segment();
+            if (segment != null) segment.recordCatchDust(dust);
         }
     }
 
-    static AmAmoledSession openAmoled(long startedAtNanos) {
+    static AmAmoledSession openAmoled(long startedAtNanos, String checkpoint) {
         synchronized (LOCK) {
             follow(System.currentTimeMillis());
-            return amoled = new AmAmoledSession(startedAtNanos);
+            AmAodHandoff saved = AmAodHandoff.decode(checkpoint);
+            return amoled = new AmAmoledSession(nextRequest(startedAtNanos), true, saved.elapsedMs, saved.totals);
         }
+    }
+
+    static String amoledCheckpoint(long nowMs) {
+        synchronized (LOCK) {
+            return amoled == null ? "" : AmAodHandoff.encode(amoled.elapsedMs(nowMs), amoled.dashboardTotals());
+        }
+    }
+
+    static void observeManager(long run, boolean paused, long nowNanos) {
+        synchronized (LOCK) {
+            follow(System.currentTimeMillis());
+            String id = AccountProfiles.verified() ? AccountProfiles.currentId() : "";
+            if (manager.observe(id, run, paused, nextRequest(nowNanos)) || nativeBaseline == 0) {
+                syncNativeRequest();
+            }
+        }
+    }
+
+    static AmAodHandoff latestManagerRun(String id, long nowMs) {
+        if (id == null || id.isEmpty()) return AmAodHandoff.decode("");
+        synchronized (LOCK) { return manager.latest(id, nowMs); }
+    }
+
+    private static long nextRequest(long nowNanos) {
+        lastRequest = Math.max(nowNanos, lastRequest + 1);
+        return lastRequest;
     }
 
     static boolean requestAmoledBaseline(AmAmoledSession session) {
-        synchronized (LOCK) {
-            return amoled == session && setNativeAmoledRequest(session.request);
-        }
+        synchronized (LOCK) { return amoled == session && syncNativeRequest(); }
+    }
+
+    // Both consumers share the existing single-request wire. Finish or cancel the current
+    // baseline before taking the next one so its native follow-up cannot be misattributed.
+    private static boolean syncNativeRequest() {
+        AmAmoledSession run = manager.segment();
+        long aodPending = amoled != null && amoled.totals() == null ? amoled.request : 0;
+        long runPending = run != null && run.totals() == null ? run.request : 0;
+        if (nativeBaseline != 0 && (nativeBaseline == aodPending || nativeBaseline == runPending)) return true;
+        long next = aodPending != 0 ? aodPending : runPending;
+        if (next == 0 && (amoled != null || run != null)) return true;
+        if (next == nativeBaseline) return true;
+        if (!setNativeAmoledRequest(next)) return false;
+        nativeBaseline = next;
+        return true;
     }
 
     static void closeAmoled(AmAmoledSession session) {
         synchronized (LOCK) {
             if (session == null || amoled != session) return;
             amoled = null;
-            setNativeAmoledRequest(0);
+            syncNativeRequest();
         }
     }
 
