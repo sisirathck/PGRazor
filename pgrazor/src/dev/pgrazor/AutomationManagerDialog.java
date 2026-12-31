@@ -11,6 +11,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
@@ -483,24 +484,38 @@ final class AutomationManagerDialog {
             return;
         }
         LinearLayout body = column(ui);
-        int pad = AutomationDesign.dp(ui, 12);
-        body.setPadding(pad, AutomationDesign.dp(ui, 4), pad, pad);
+        int horizontalPad = AutomationDesign.dp(ui, 16);
+        body.setPadding(AutomationDesign.dp(ui, 12), 0, AutomationDesign.dp(ui, 12),
+            AutomationDesign.dp(ui, 8));
         final AlertDialog[] holder = new AlertDialog[1];
         for (final AutomationStepRegistry.AutomationStepAdapter adapter : AutomationStepRegistry.all()) {
-            LinearLayout item = column(ui);
-            item.setBackground(AutomationDesign.tier2Background(ui));
-            item.setPadding(pad, AutomationDesign.dp(ui, 10), pad, AutomationDesign.dp(ui, 10));
-            item.setMinimumHeight(AutomationDesign.dp(ui, 56));
+            LinearLayout item = row(ui);
+            item.setGravity(Gravity.CENTER_VERTICAL);
+            item.setBackground(SettingsUi.pressable(ui));
+            item.setPadding(horizontalPad, AutomationDesign.dp(ui, 9), horizontalPad,
+                AutomationDesign.dp(ui, 9));
+            item.setMinimumHeight(AutomationDesign.dp(ui, 64));
+            item.setContentDescription(adapter.label() + ". " + adapter.subtitle());
+            LinearLayout text = column(ui);
             TextView label = new TextView(ui);
-            label.setText(adapter.label() + "  ›");
+            label.setText(adapter.label());
             label.setTextSize(14f);
             label.setTypeface(Theme.medium());
             label.setTextColor(AutomationDesign.textPrimary());
-            item.addView(label);
+            text.addView(label);
             TextView sub = SettingsUi.caption(ui, adapter.subtitle());
             sub.setTextColor(AutomationDesign.textMuted());
+            sub.setSingleLine(true);
+            sub.setEllipsize(TextUtils.TruncateAt.END);
             sub.setPadding(0, AutomationDesign.dp(ui, 3), 0, 0);
-            item.addView(sub);
+            text.addView(sub);
+            item.addView(text, new LinearLayout.LayoutParams(0, -2, 1f));
+            TextView arrow = new TextView(ui);
+            arrow.setText("›");
+            arrow.setTextSize(22f);
+            arrow.setTextColor(AutomationDesign.textMuted());
+            arrow.setPadding(AutomationDesign.dp(ui, 12), 0, 0, 0);
+            item.addView(arrow);
             item.setOnClickListener(v -> {
                 AutomationManagerPlan.Kind kind = AutomationManagerPlan.Kind.fromId(adapter.id());
                 if (holder[0] != null) holder[0].dismiss();
@@ -541,9 +556,8 @@ final class AutomationManagerDialog {
                 AutomationManager.setActivities(next);
                 if (refresh[0] != null) refresh[0].run();
             });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-            lp.topMargin = AutomationDesign.dp(ui, 6);
-            body.addView(item, lp);
+            if (body.getChildCount() > 0) body.addView(AutomationDesign.divider(ui));
+            body.addView(item, new LinearLayout.LayoutParams(-1, -2));
         }
         ScrollView choices = new ScrollView(ui);
         choices.setVerticalScrollBarEnabled(true);
@@ -556,10 +570,7 @@ final class AutomationManagerDialog {
             .create();
         holder[0] = dialog;
         DialogLifecycle.bind(activity, dialog, null);
-        dialog.setOnShowListener(ignored -> {
-            Theme.style(body);
-            Theme.chrome(dialog);
-        });
+        dialog.setOnShowListener(ignored -> Theme.chrome(dialog));
         dialog.show();
     }
 
