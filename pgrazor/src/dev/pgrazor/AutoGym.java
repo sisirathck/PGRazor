@@ -21,7 +21,7 @@ public final class AutoGym {
     private static final Handler MAIN=new Handler(Looper.getMainLooper());
     private static AutoGymPreferences preferences=new AutoGymPreferences(), session;
     private static long token=System.currentTimeMillis(), lastEvent, route, travelSerial, motionGeneration;
-    private static boolean running,stopping;
+    private static boolean running,stopping,controllerTimedOut;
     private static String message="Not running";
     private static int defeated,deployed;
     private static final DefenderGoal goal = new DefenderGoal();
@@ -69,6 +69,7 @@ public final class AutoGym {
     public static void read(Properties p){goal.clear();synchronized(LOCK){preferences=new AutoGymPreferences();preferences.read(p);running=stopping=false;session=null;token++;route=travelSerial=0;message="Not running";}}
     public static void write(Properties p){synchronized(LOCK){preferences.write(p);}}
     public static boolean running(){synchronized(LOCK){return running||stopping;}}
+    static boolean rotationNeedsReview(){synchronized(LOCK){return session!=null&&controllerTimedOut;}}
     /** Placing defenders for the session; Gym automation's own switches still apply otherwise. */
     public static boolean deploys(){synchronized(LOCK){return (running||stopping)&&session!=null&&session.deploy;}}
     public static boolean feeds(){synchronized(LOCK){return running&&session!=null&&session.feed;}}
@@ -93,7 +94,7 @@ public final class AutoGym {
     static void start(AutoGymPreferences value,boolean save){
         AutoGymPreferences copy=value.copy();validateStart(copy);
         if(save)configure(copy);
-        synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Already running.");session=copy.copy();token++;defeated=deployed=0;travelSerial=route=0;motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=false;message="Looking for gyms";}
+        synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Already running.");session=copy.copy();token++;defeated=deployed=0;travelSerial=route=0;motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=controllerTimedOut=false;message="Looking for gyms";}
         Control.event("auto-gym-session","Started; within "+AutoGymPreferences.radiusSummary(value.radiusM)+(value.walk?"; walking":"; teleporting")
             +(value.deploy?"; placing defenders":"")+(value.preferGymTag?" (#Gym -> Lowest CP)":"")
             +"; target "+value.targetDefenders+" defenders; budget "+value.maxRunMinutes+"m");
@@ -105,7 +106,7 @@ public final class AutoGym {
     public static void tick(boolean manual){synchronized(LOCK){
         if(!running&&!stopping)return;
         if(running&&(manual||Control.engine.routeGeneration()!=motionGeneration)){stopMovement();running=false;stopping=true;message="Stopping: movement changed";}
-        if(SystemClock.elapsedRealtime()-lastEvent>45000){stopMovement();running=stopping=false;token++;message="Stopped: Auto Gym stopped responding; check the game before restarting.";}
+        if(SystemClock.elapsedRealtime()-lastEvent>45000){stopMovement();running=stopping=false;controllerTimedOut=true;token++;message="Stopped: Auto Gym stopped responding; check the game before restarting.";}
     }}
     /** The slot-12 command while a session runs, else null. */
     public static String config(){

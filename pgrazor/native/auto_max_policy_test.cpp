@@ -23,6 +23,21 @@ int main() {
                          "X2|42|1|7|20|1|1|0|1|0|0|2001", "X2|42|1|7|20|1|1|0|1|0|0|1,,2", "X2|42|1|7|20|1|1|0|1|0|0|1|2",
                          "X2|42|1|7|20|1|1|0|1||0|"};
     for (const char* s : bad) assert(!parse(s, c));
+    assert(parse("X3|42|1|7|20|1|1|0|1|0|2000|6,25|15|6:2,25:3", c));
+    assert(c.wait_seconds == 15 && c.boss_limits.size() == 2 && c.boss_limits.at(25) == 3);
+    assert(parse("X3|42|1|7|20|1|1|0|1|0|2000||120|", c) && c.boss_limits.empty());
+    assert(parse("X2|42|1|7|20|1|1|0|1|0|2000|6", c) && c.wait_seconds == 0);
+    const std::string prefix = "X3|42|1|7|20|1|1|0|1|0|2000|6|";
+    for (const char* tail : {"14|6:1", "121|", "15", "15|25:1", "15|6:0", "15|6:301", "15|6:1,6:2", "15|6:2,", "15|6:2|"})
+        assert(!parse((prefix + tail).c_str(), c));
+    std::string bosses, limits;
+    for (int dex = 1801; dex <= 2000; ++dex) {
+        if (!bosses.empty()) { bosses += ','; limits += ','; }
+        bosses += std::to_string(dex);
+        limits += std::to_string(dex) + ":300";
+    }
+    std::string full = "X3|42|1|7|20|1|1|0|1|0|2000|" + bosses + "|60|" + limits;
+    assert(full.size() > 1280 && parse(full.c_str(), c) && c.boss_limits.size() == 200);
 
     Levels l;
     for (int i = 0; i < 6; ++i) l.star[i] = i + 1;
@@ -43,6 +58,16 @@ int main() {
     assert(select_target(v, 1.0, 1.0, cmd, q, 1000, 0, false, 0, 0) == 1);
     q["near"] = 5000;
     assert(select_target(v, 1.0, 1.0, cmd, q, 1000, 0, false, 0, 0) == 0);
+    assert(parse("X3|1|1|3|10|1|1|0|1|0|0|6,25|60|6:1,25:2", cmd));
+    BossCounts counts{{6,1}, {25,1}};
+    assert(select_target(v, 1.0, 1.0, cmd, q, 1000, 0, false, 0, 0, counts) == 0);
+    assert(!all_boss_limits_reached(cmd, counts));
+    ++counts[25];
+    assert(all_boss_limits_reached(cmd, counts));
+    assert(select_target(v, 1.0, 1.0, cmd, q, 1000, 0, false, 0, 0, counts) == -1);
+    cmd.boss_limits.erase(25);
+    assert(!all_boss_limits_reached(cmd, counts));
+    assert(select_target(v, 1.0, 1.0, cmd, q, 1000, 0, false, 0, 0, counts) == 0);
     assert(select_target(v, 1.0, 1.0, cmd, q, 6000, 0, false, 0, 0) == 1);  // quarantine expired
     q.clear();
     // A boss list only takes those species.
@@ -65,6 +90,24 @@ int main() {
     assert(lobby_action(4, 4, false, 60000, 59000) == LobbyAction::Ready);
     assert(lobby_action(1, 4, true, 60000, 59000) == LobbyAction::Wait);  // already ready: the game decides
     assert(lobby_action(1, 4, false, 0, 59000) == LobbyAction::Wait);     // no join deadline known yet
+    assert(lobby_action(2, 4, false, 0, 0, 15, 14999) == LobbyAction::Wait);
+    assert(lobby_action(2, 4, false, 0, 0, 15, 15000) == LobbyAction::Leave);
+    assert(lobby_action(4, 4, false, 0, 0, 15, 15000) == LobbyAction::Ready);
+    assert(lobby_action(2, 4, true, 0, 0, 15, 15000) == LobbyAction::Wait);
+
+    const char* skip = "do you want to skip placing a pokémon at this power spot?";
+    const char* place = "do you want to place a pokémon at the power spot?";
+    assert(station_confirmation_matches(StationConfirmation::Skip, skip));
+    assert(station_confirmation_matches(StationConfirmation::Place, place));
+    assert(!station_confirmation_matches(StationConfirmation::None, skip));
+    assert(!station_confirmation_matches(StationConfirmation::Place, skip));
+    assert(!station_confirmation_matches(StationConfirmation::Skip, place));
+    assert(!station_confirmation_matches(StationConfirmation::Skip, "skip this offer?"));
+    assert(!station_confirmation_matches(StationConfirmation::Place, "you have already placed a pokémon at this power spot"));
+    assert(settle_action(kSettleMs - 1, true) == SettleAction::Wait);
+    assert(settle_action(kSettleMs, true) == SettleAction::Scan);
+    assert(settle_action(kSettleTimeoutMs - 1, false) == SettleAction::Wait);
+    assert(settle_action(kSettleTimeoutMs, false) == SettleAction::Stop);
 
     // The collect flag: 0 and 1 only.
     assert(parse("X2|5|1|7|10|1|1|0|0|0|0|", c) && !c.collect);

@@ -182,7 +182,8 @@ final class AmFloatingBar extends LinearLayout {
             String error = Control.startAutomationManager();
             if (error != null) Toast.makeText(activity, error, Toast.LENGTH_SHORT).show();
         } else if (AutomationManager.active() && AutomationManager.paused()) {
-            Control.resumeAutomationManager();
+            String error = Control.resumeAutomationManager();
+            if (error != null) Toast.makeText(activity, error, Toast.LENGTH_LONG).show();
         } else if (AutomationManager.active()) {
             Control.pauseAutomationManager();
         }

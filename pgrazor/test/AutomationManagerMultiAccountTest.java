@@ -228,6 +228,11 @@ public final class AutomationManagerMultiAccountTest {
     }
 
     private static void testWatchdogAdvances() {
+        assertEq("Auto-Raid", AutomationManagerMultiAccount.watchdogHoldReason("Auto-Raid", true), "active battle holds even with map evidence");
+        assertEq("open encounter", AutomationManagerMultiAccount.watchdogHoldReason("open encounter", true), "catch holds even with map evidence");
+        assertEq("raid review", AutomationManagerMultiAccount.watchdogHoldReason("raid review", true), "unresolved raid requires review");
+        assertEq("a clear game map", AutomationManagerMultiAccount.watchdogHoldReason("", false), "no terminal handoff without fresh map evidence");
+        assertEq("", AutomationManagerMultiAccount.watchdogHoldReason("", true), "cleared handoff");
         List<String> order = Arrays.asList("a1", "a2");
         long t = 0L;
         var sm = new AutomationManagerMultiAccount.LifecycleStateMachine(

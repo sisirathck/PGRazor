@@ -20,10 +20,11 @@ public class Control {
     public static String lastEvent = "";
 
     public static boolean automationReady() { return ready; }
-    static boolean encounter, map = true;
-    static boolean mapShown() { return map; }
+    static boolean encounter, map = true, loseReadinessAfterMapCheck;
+    static boolean mapShown() { if (loseReadinessAfterMapCheck) ready = false; return map; }
     static boolean vgpMapVisible() { return map; }
     static boolean automationMapReady() { return map; }
+    static boolean clearAutomationMap() { return ready && map && !encounter; }
     static boolean catchScreenVisible() { return encounter; }
     static Object accountActivity() { return null; }
     static java.io.File currentLog() { return new java.io.File("test.txt").getAbsoluteFile(); }

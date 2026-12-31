@@ -204,11 +204,60 @@ public final class AutomationManagerTest {
         AutomationManager.setActive(false);
     }
 
+    private static void reviewRaid() throws Exception {
+        AutomationManager.load(new Properties());
+        AutomationManager.setActivities(java.util.Arrays.asList(
+            AutomationManagerPlan.Step.create(AutomationManagerPlan.Kind.RAID),
+            AutomationManagerPlan.Step.walk(2)));
+        AutoRaid.safe = false;
+        int starts = AutoRaid.starts;
+        AutoRaid.refuseStart = true;
+        AutomationManager.setActive(true);
+        AutomationManager.tickPlan(false);
+        check(AutoRaid.starts == starts && AutomationManager.dashboardActivity().step.kind == AutomationManagerPlan.Kind.RAID,
+            "Transient readiness refusal keeps the managed raid queued");
+        AutoRaid.refuseStart = false;
+        SystemClock.now += 2000;
+        Control.renewLease();
+        Control.event("joystick-menu", SystemClock.now + "|1");
+        SystemClock.now += 700;
+        Control.event("joystick-menu", SystemClock.now + "|1");
+        AutomationManager.tickPlan(false);
+        AutomationManager.tickPlan(false);
+        AutomationManager.RaidReview review = AutomationManager.pendingRaidReview();
+        check(review != null && AutomationManager.paused(), "Unresolved raid pauses its activity");
+        check(AutoRaid.starts == starts + 1 && Control.resumeAutomationManager() != null,
+            "Ordinary Resume cannot retry the raid");
+        AutomationManager.suspendActive();
+        check(AutomationManager.pendingRaidReview() == review, "Transient suspension preserves the review");
+        AccountProfiles.verifiedProfile = "second";
+        check(AutomationManager.acknowledgeRaidReview(review) != null, "Wrong account cannot acknowledge");
+        AccountProfiles.verifiedProfile = "first";
+        long now = SystemClock.now + 2000;
+        SystemClock.now = now;
+        Control.renewLease();
+        Control.event("joystick-menu", now + "|1");
+        check(AutomationManager.acknowledgeRaidReview(review) != null, "One map sample cannot acknowledge");
+        SystemClock.now += 700;
+        Control.event("joystick-menu", SystemClock.now + "|1");
+        Control.setEncounterBerry(true, false);
+        check(AutomationManager.acknowledgeRaidReview(review) != null, "Open encounter cannot acknowledge");
+        Control.setEncounterBerry(false, false);
+        check(AutomationManager.acknowledgeRaidReview(review) == null, "Same verified account and settled map can acknowledge");
+        check(Control.resumeAutomationManager() == null && !AutomationManager.paused(), "Confirmed review resumes the manager");
+        check(AutomationManager.dashboardActivity().step.kind == AutomationManagerPlan.Kind.WALK
+            && AutoRaid.starts == starts + 1, "Resume continues at the next activity without replaying the raid");
+        check(AutomationManager.acknowledgeRaidReview(review) != null, "Duplicate acknowledgement cannot advance again");
+        Control.stopAutomationManager();
+        AutoRaid.safe = true;
+    }
+
     public static void main(String[] args) throws Exception {
         catching();
         pokestops();
         walking();
         activity();
         pauseAndAutoTag();
+        reviewRaid();
     }
 }

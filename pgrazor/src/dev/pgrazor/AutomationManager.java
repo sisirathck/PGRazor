@@ -44,9 +44,22 @@ final class AutomationManager {
     private static boolean stepBoostWantEgg, stepBoostWantStar, stepBoostWantIncense, stepBoostWantDaily;
     private static long stepBoostStartedMs;
     private static long raidIdleSinceMs;
+    private static long raidStartRetryUntilMs;
     private static long rocketIdleSinceMs;
     private static long maxIdleSinceMs;
     private static String stepStatus = "";
+    private static String raidStepProfile;
+    private static volatile RaidReview raidReview;
+
+    static final class RaidReview {
+        final String profile;
+        final long raidToken;
+
+        RaidReview(String profile, long raidToken) {
+            this.profile = profile;
+            this.raidToken = raidToken;
+        }
+    }
 
     private AutomationManager() {}
 
@@ -63,7 +76,7 @@ final class AutomationManager {
             Control.clearRouteSessionVisited();
         }
         active = enabled;
-        paused = false;
+        paused = enabled && raidReview != null;
         if (!enabled) {
             prefs.resetPrioritizeCatchState();
             stepCursor = -1;
@@ -82,6 +95,9 @@ final class AutomationManager {
             routeBoostFallbackWalking = false;
             clearStepBoostsLocked();
             raidIdleSinceMs = 0;
+            raidStartRetryUntilMs = 0;
+            raidStepProfile = null;
+            raidReview = null;
             rocketIdleSinceMs = 0;
             maxIdleSinceMs = 0;
             stepStatus = "";
@@ -93,15 +109,47 @@ final class AutomationManager {
     static synchronized void resumeActive() {
         if (dashboardRunSequence == 0) dashboardRunSequence++;
         active = true;
-        paused = false;
+        paused = raidReview != null;
         if (stepCursor < 0 && !activities.isEmpty()) stepCursor = 0;
         resetWalkRoll();
     }
 
     static synchronized void setPaused(boolean value) {
         if (!active) { paused = false; return; }
-        paused = value;
+        paused = value || raidReview != null;
         if (paused) resetWalkRoll();
+    }
+
+    static RaidReview pendingRaidReview() { return raidReview; }
+
+    static synchronized void suspendActive() {
+        if (raidReview != null) return;
+        if (active && stepStarted && stepCursor >= 0 && stepCursor < activities.size()
+                && activities.get(stepCursor).kind == AutomationManagerPlan.Kind.RAID) {
+            if (!AutoRaid.rotationSafe()) pauseForRaidReview("Paused (check raid): " + AutoRaid.status());
+            return;
+        }
+        setActive(false);
+    }
+
+    private static synchronized void pauseForRaidReview(String status) {
+        ownedRaid = false;
+        raidIdleSinceMs = 0;
+        raidReview = new RaidReview(raidStepProfile, AutoRaid.reviewToken());
+        paused = true;
+        stepStatus = status;
+    }
+
+    static synchronized String acknowledgeRaidReview(RaidReview expected) {
+        if (!active || expected == null || raidReview != expected) return "This raid review has changed.";
+        if (!AccountProfiles.matchesAutomationIdentity(expected.profile)) return "Return to the raid's verified account.";
+        if (!Control.clearAutomationMap()) return "Finish the encounter and return to the game map first.";
+        if (!AutoRaid.acknowledgeReview(expected.raidToken)) return "The raid session has changed. Stop Automation Manager to continue manually.";
+        raidReview = null;
+        raidStepProfile = null;
+        stepStatus = "Raid reviewed; continuing with the next activity.";
+        advanceStep();
+        return null;
     }
 
     static synchronized void load(Properties properties) {
@@ -234,6 +282,13 @@ final class AutomationManager {
         return owned;
     }
 
+    static synchronized void stopOwnedBattlesForHandoff() {
+        if (ownedRaid) AutoRaid.stop();
+        if (ownedRocket) AutoRocket.stop();
+        if (ownedMax) AutoMax.stop();
+        if (ownedGym) AutoGym.stop();
+    }
+
     static synchronized boolean takeOwnedSniper() {
         boolean owned = ownedSniper;
         ownedSniper = false;
@@ -327,7 +382,7 @@ final class AutomationManager {
         int total;
         boolean started;
         synchronized (AutomationManager.class) {
-            if (!active || paused) return;
+            if (!active || paused || (!stepStarted && AutomationManagerMultiAccount.watchdogPending())) return;
             total = activities.size();
             if (total == 0) {
                 stepCursor = -1;
@@ -581,6 +636,15 @@ final class AutomationManager {
             case RAID: {
                 if (!started) {
                     if (!AutoRaid.running()) {
+                        long now = android.os.SystemClock.elapsedRealtime();
+                        if (raidStartRetryUntilMs > 0) {
+                            if (now >= raidStartRetryUntilMs) {
+                                Control.event("auto-raid-skip", "Game readiness timed out before starting the raid");
+                                advanceStep();
+                                break;
+                            }
+                            if (!Control.clearAutomationMap()) break;
+                        }
                         AutoWalkDynamic.stopManaged();
                         if (Control.engine.walking && !Control.gameRoutesRunning() && !Control.automationPlanning()) {
                             Control.engine.stop();
@@ -597,11 +661,20 @@ final class AutomationManager {
                             AutoRaid.start(settings, false);
                             synchronized (AutomationManager.class) {
                                 ownedRaid = true;
+                                raidStartRetryUntilMs = 0;
+                                raidStepProfile = AccountSwitcher.current();
                                 raidIdleSinceMs = 0;
                                 stepStarted = true;
                                 stepStatus = prefix + " — starting";
                             }
                         } catch (IllegalArgumentException | IllegalStateException busy) {
+                            if (AutoRaid.WAIT_FOR_GAME.equals(busy.getMessage())) {
+                                synchronized (AutomationManager.class) {
+                                    if (raidStartRetryUntilMs == 0) raidStartRetryUntilMs = now + AutomationManagerMultiAccount.READY_MS;
+                                    stepStatus = prefix + " — waiting for the game to be ready";
+                                }
+                                break;
+                            }
                             Control.event("auto-raid-skip", busy.getMessage());
                             synchronized (AutomationManager.class) {
                                 stepStatus = prefix + " — skipped (" + busy.getMessage() + ")";
@@ -611,22 +684,19 @@ final class AutomationManager {
                     } else {
                         synchronized (AutomationManager.class) {
                             stepStarted = true;
+                            raidStepProfile = AccountSwitcher.current();
                             raidIdleSinceMs = 0;
                             stepStatus = prefix + " — waiting";
                         }
                     }
                 } else if (!AutoRaid.running()) {
                     String finalRaid = AutoRaid.status();
-                    if (!AutoRaid.rotationSafe() || Control.catchScreenVisible()) {
+                    if (!AutoRaid.rotationSafe()) {
                         Control.event("auto-raid-hold", "Unresolved raid outcome; pausing AM: " + finalRaid);
-                        synchronized (AutomationManager.class) {
-                            ownedRaid = false;
-                            raidIdleSinceMs = 0;
-                            paused = true;
-                            stepStatus = prefix + " — paused (check raid): " + finalRaid;
-                        }
+                        pauseForRaidReview(prefix + " — paused (check raid): " + finalRaid);
                         break;
                     }
+                    if (Control.catchScreenVisible()) break;
                     synchronized (AutomationManager.class) {
                         ownedRaid = false;
                         raidIdleSinceMs = 0;
@@ -949,6 +1019,7 @@ final class AutomationManager {
     private static synchronized void advanceStep() {
         stepCursor++;
         stepStarted = false;
+        raidStartRetryUntilMs = 0;
     }
 
     static boolean autoTagEnabled() { return autoTag.enabled(); }

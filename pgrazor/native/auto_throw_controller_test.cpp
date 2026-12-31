@@ -26,7 +26,7 @@ struct Root {
 int gui,interaction,state,pokemon,ball,bag,promise,response,probability;
 union Box {bool b;int i;} boxed;
 bool fresh=true,foreground=true,coherent=true,ownership=true,ready=true,in_play=false,photo=false,full_bread=false;
-bool premium_setting=false, expect_excellent=false, berries_allowed=true;
+bool premium_setting=false, expect_excellent=false, berries_allowed=true, berry_control=true;
 int species=150;
 int selected=1,stock=10,active_berry=0,attempts=0,polls=0,completions=0,last_completion=0,rearm=0,result=2,poll_rc=PGR_VR_PENDING;
 int64_t now=10000;
@@ -70,7 +70,7 @@ void* call_obj(void* o,const char* method,int=0,void** args=nullptr){
  if(n=="get_MapPokemon")return &pokemon;
  if(n=="get_Pokeball")return &ball;
  if(n=="get_BallType"){boxed.i=selected;return &boxed.i;}
- if(n=="get_CanUseBerry"){boxed.b=active_berry==0;return &boxed.b;}
+ if(n=="get_CanUseBerry"){boxed.b=berry_control&&active_berry==0;return &boxed.b;}
  if(n=="get_EncounterStrategyReady"){boxed.b=ready;return &boxed.b;}
  if(n=="get_IsInPhotoMode"){boxed.b=photo;return &boxed.b;}
  if(n=="get_PokeballInPlay"){boxed.b=in_play;return &boxed.b;}
@@ -115,7 +115,7 @@ void reset(){
  fresh=foreground=coherent=ownership=ready=true;in_play=photo=false;selected=1;stock=10;active_berry=0;
  attempts=polls=completions=rearm=0;poll_rc=PGR_VR_PENDING;result=2;now=10000;account="account";
  settings="C3|1|1|75|0|0|1|0";
- premium_setting=expect_excellent=false;berries_allowed=true;species=150;
+ premium_setting=expect_excellent=false;berries_allowed=berry_control=true;species=150;
 }
 void tick(bool raid=false){now+=1300;try{step_manual_throw(1,raid);}catch(const Failure& f){throw_block(f.where);}}
 }
@@ -168,6 +168,11 @@ int main(){
  reset();tick();poll_rc=PGR_VR_DONE;result=1;tick();tick();assert(transfers==1&&!rocket_transfer_response);  // a wild catch
  reset();selected=5;pokemon_class="RaidMapPokemon";tick();poll_rc=PGR_VR_DONE;result=1;tick();tick();assert(transfers==1);  // a raid catch
  reset();full_bread=true;selected=5;pokemon_class="RaidMapPokemon";tick();poll_rc=PGR_VR_DONE;result=1;tick();tick();assert(transfers==1&&!rocket_transfer_response);  // a Max Battle catch
+ reset();full_bread=true;selected=5;pokemon_class="RaidMapPokemon";premium_setting=true;berry_control=false;
+ settings="C3|1|1|75|705|0|1|0";tick();assert(!berry_sent&&attempts==1);
+ poll_rc=PGR_VR_DONE;result=1;tick();assert(completions==1);
+ reset();selected=5;pokemon_class="RaidMapPokemon";berry_control=false;
+ settings="C3|1|1|75|705|0|1|0";tick();assert(!berry_sent&&!attempts);
  reset();rocket_keeps=1;selected=5;pokemon_class="IncidentMapPokemon";tick();poll_rc=PGR_VR_DONE;result=1;tick();tick();assert(completions==1&&transfers==0);  // Auto Rocket keeping everything
  reset();selected=5;pokemon_class="RaidMapPokemon";tick();poll_rc=PGR_VR_DONE;result=3;tick();tick();assert(transfers==0);  // fled: nothing to hand off
  reset();tick();poll_rc=PGR_VR_DONE;result=2;tick();tick();assert(transfers==0);  // broke free: nothing to hand off

@@ -322,6 +322,10 @@ public final class Control {
         if(!batteryNoWorld)return vgpMapVisible();
         return hostLive()&&!catchScreenVisible()&&joystickMapState.controlsSettled(SystemClock.elapsedRealtime());
     }
+    static boolean clearAutomationMap(){
+        return automationReady()&&!catchScreenVisible()&&!mapCatching()
+            &&joystickMapState.controlsSettled(SystemClock.elapsedRealtime());
+    }
     // The same icon marks a Pokemon being caught by a map tap, which works with VGP+ off as well.
     public static boolean vgpTargetVisible(){return vgp.targetVisible(vgpAllowed()||mapCatching(),vgpMapVisible());}
     private static boolean mapCatching(){return autoThrow&&autoThrowOnMap&&hostLive()&&mapCatchStatus.catching(SystemClock.elapsedRealtime());}
@@ -337,7 +341,7 @@ public final class Control {
         if(!locationKnown())return false;
         guardVgpCooldown();
         boolean catching=AutomationManager.active()
-            ? !AutomationManager.paused()&&(vgpOptions()&3)!=0&&!ShinyScanner.enabled()&&(!vgpStopOnCooldown||Cooldown.remaining()<=0)
+            ? !AutomationManager.paused()&&!AutomationManagerMultiAccount.watchdogPending()&&(vgpOptions()&3)!=0&&!ShinyScanner.enabled()&&(!vgpStopOnCooldown||Cooldown.remaining()<=0)
             : vgpEnabled&&!vgpTriggerHoldsAll();
         return catching&&vgpReady&&itemAccessAllowed()&&!ShundoSniper.active()&&!AutoRaid.running()
             &&!AutoRocket.pausesVgp()&&!AutoMax.pausesVgp()&&!AutoGym.pausesVgp()&&!StampRally.pausesVgp();
@@ -402,12 +406,14 @@ public final class Control {
         AutomationManagerMultiAccount.onPauseChanged(true);
         event("automation-manager","PAUSED");
     }
-    static void resumeAutomationManager(){
-        if(!AutomationManager.active()||!AutomationManager.paused())return;
+    static String resumeAutomationManager(){
+        if(!AutomationManager.active()||!AutomationManager.paused())return null;
+        if(AutomationManager.pendingRaidReview()!=null)return "Open Automation Manager and choose Review raid.";
         AutomationManager.setPaused(false);
         AutoWalkDynamic.resumeManaged();
         AutomationManagerMultiAccount.onPauseChanged(false);
         event("automation-manager","RESUMED");
+        return null;
     }
     public static void vgpResult(String action,boolean success){
         if ("spin".equals(action)) AutomationManager.spinResult(success);
@@ -1157,6 +1163,7 @@ public final class Control {
         long cooldownMs=StampRally.catchesRewards()?0:Math.max(0,Cooldown.remaining());
         // Keep global Auto Throw from taking over during a multi-account raid or manual review.
         boolean manualThrow = autoThrow && !StampRally.runsFromRewards() && !MultiAccount.running(MultiAccount.Kind.RAID)
+            && AutomationManager.pendingRaidReview()==null
             && !OneShotAutomation.birdPausesWalk();
         return "C9|"+(catchChanceShown&&!overlaysHidden?1:0)+"|"+(autoBall?1:0)+"|"+autoBallTarget+"|"+autoBerry()+"|"+(safari?1:0)+"|"+(manualThrow||PtcImport.settingUp()||AutoRocket.running()||AutoMax.running()||StampRally.catchesRewards()?1:0)+"|"+cooldownMs+"|"+(autoThrowOnMap?1:0)+"|"+(catchPreview&&!overlaysHidden?1:0)+"|"+(blockNonShiny?1:0)+"|"+areaCatch+"|"+(radiusSpin?RADIUS_SPIN_M:0)+"|"+(showRewards?1:0);
     }
@@ -1189,7 +1196,7 @@ public final class Control {
     // Account switches can open a prompt before the next task starts or the map becomes usable.
     // Keep this independent of map readiness and the user's general cutscene preference.
     private static boolean automationPrompts(boolean battle) {
-        if (MultiAccount.raidPaused()) return false;
+        if (MultiAccount.raidPaused() || AutomationManager.pendingRaidReview()!=null) return false;
         return battle || TrainerTeam.pending()!=null || MultiAccount.running() || EzDailies.running() || AutoGym.running()
             || StampRally.running() || OneShotAutomation.enabled() || GiftBatchSettings.running()
             || Friends.running() || Trade.running() || BatchEvolutionSettings.enabled()
@@ -1571,7 +1578,7 @@ public final class Control {
         }
     }
     public static void checkLease() {
-        if(!connected() && !leaseExpired) { leaseExpired=true; AutoWalkDynamic.suspendManaged(); AutomationManager.setActive(false); cameraSampleRequest.set(false); invalidateQuickBallOutcome(); invalidateCameraHeading("Connection lost"); engine.pause(); saveState(); connection="Adapter heartbeat late - suspended"; event("heartbeat-expired","Runtime suspended; saved enabled preference unchanged"); }
+        if(!connected() && !leaseExpired) { leaseExpired=true; AutoWalkDynamic.suspendManaged(); AutoRaid.suspend(); AutomationManager.suspendActive(); cameraSampleRequest.set(false); invalidateQuickBallOutcome(); invalidateCameraHeading("Connection lost"); engine.pause(); saveState(); connection="Adapter heartbeat late - suspended"; event("heartbeat-expired","Runtime suspended; saved enabled preference unchanged"); }
     }
     public static boolean connected() { return !instrumented || android.os.SystemClock.elapsedRealtime() <= leaseDeadline; }
     /** Shared host gate: foreground, with a ready backend whose connection lease is still live. */
@@ -1665,7 +1672,8 @@ public final class Control {
     }
     public static void disconnect() {
         AutoWalkDynamic.suspendManaged();
-        AutomationManager.setActive(false);
+        AutoRaid.suspend();
+        AutomationManager.suspendActive();
         engine.pause(); backendReady = false;
         setQuickSummaryReady(false,"Catch summary support disconnected");
         setQuickBallReady(false,"Ball animation support disconnected");
@@ -1759,7 +1767,7 @@ public final class Control {
         gameRoutesPlanning=false;gameRoutes.setPlanning(false);
         requestInteractionStop();
         OneShotAutomation.reset();
-        AutoRaid.reset();
+        AutoRaid.suspend();
         AutoRocket.reset();
         AutoMax.reset();
         AutoGym.reset();
@@ -1770,7 +1778,7 @@ public final class Control {
         foreground = false; autoWalkPlanning=false;mapPoiOpen=false;mapPoiLeaseAt=0;mapPoiSnapshot="";mapPoiAt=0; mapTapEpoch++; invalidateQuickBallOutcome(); cameraSampleRequest.set(false); invalidateCameraHeading("App backgrounded");
         // Preserve managed progress for a transient multi-account resume.
         AutoWalkDynamic.suspendManaged();
-        AutomationManager.setActive(false);
+        AutomationManager.suspendActive();
         vgp.suspend();
         engine.pause(); saveState();
         // Best effort: give any queued settings a bounded window to reach disk before a possible kill.

@@ -22,7 +22,7 @@ public final class AutoMax {
     private static final Handler MAIN=new Handler(Looper.getMainLooper());
     private static AutoMaxPreferences preferences=new AutoMaxPreferences(), session;
     private static long token=System.currentTimeMillis(), lastEvent, route, travelSerial, motionGeneration;
-    private static boolean running,stopping;
+    private static boolean running,stopping,controllerTimedOut;
     private static String lastPhase="";
     private static int mpTotal = -1, mpCapacity = -1, mpToday = -1, mpLimit = -1;
     private static String message="Not running";
@@ -36,6 +36,7 @@ public final class AutoMax {
     public static void read(Properties p){synchronized(LOCK){preferences=new AutoMaxPreferences();preferences.read(p);running=stopping=false;session=null;token++;route=travelSerial=0;message="Not running";}}
     public static void write(Properties p){synchronized(LOCK){preferences.write(p);}}
     public static boolean running(){synchronized(LOCK){return running||stopping;}}
+    static boolean rotationNeedsReview(){synchronized(LOCK){return session!=null&&controllerTimedOut;}}
     /** VGP+ stays off for a teleporting session or when specific bosses are selected; a walking unrestricted session lets it run between Power Spots. */
     public static boolean pausesVgp(){synchronized(LOCK){return (running||stopping)&&(session==null||!session.walk||!session.bosses.isEmpty());}}
     static boolean isScanningNoTarget(){synchronized(LOCK){return running&&("scanning".equals(lastPhase)||"waiting".equals(lastPhase));}}
@@ -86,7 +87,7 @@ public final class AutoMax {
         if(Control.engine.walking||Control.gameRoutesRunning()||Control.automationPlanning())throw new IllegalStateException("Stop the current walk or Route first.");
         AutoMaxPreferences copy=value.copy();copy.validate();
         if(save)configure(copy);
-        synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Already running.");session=copy.copy();token++;completed=0;travelSerial=route=0;lastPhase="";motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=false;message="Looking for Max Battles";}
+        synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Already running.");session=copy.copy();token++;completed=0;travelSerial=route=0;lastPhase="";motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=controllerTimedOut=false;message="Looking for Max Battles";}
         Control.event("auto-max-session","Started; "+AutoMaxPreferences.tierSummary(value.tierMask)+"; bosses "+(value.bosses.isEmpty()?"any":value.bosses)
             +"; min trainers "+value.minPlayers+(value.station?"; stationing":"")+(value.collect?"; collecting Max Particles":""));
     }
@@ -97,7 +98,7 @@ public final class AutoMax {
     public static void tick(boolean manual){synchronized(LOCK){
         if(!running&&!stopping)return;
         if(running&&(manual||Control.engine.routeGeneration()!=motionGeneration)){stopMovement();running=false;stopping=true;message="Stopping: movement changed";}
-        if(SystemClock.elapsedRealtime()-lastEvent>45000){stopMovement();running=stopping=false;token++;message="Stopped: Auto Max stopped responding; check the game before restarting.";}
+        if(SystemClock.elapsedRealtime()-lastEvent>45000){stopMovement();running=stopping=false;controllerTimedOut=true;token++;message="Stopped: Auto Max stopped responding; check the game before restarting.";}
     }}
     /** The slot-12 command while a session runs, else null. */
     public static String config(){
@@ -107,7 +108,7 @@ public final class AutoMax {
         synchronized(LOCK){
             if((!running&&!stopping)||session==null)return null;
             AutoMaxPreferences p=session;
-            return "X2|"+token+"|"+(running?1:0)+"|"+p.tierMask+"|"+p.maxBattles+"|"+p.minPlayers+"|"+(p.walk?1:0)+"|"+(p.station?1:0)+"|"+(p.collect?1:0)+"|"+cooldown+"|"+p.maxDistanceKm*1000+"|"+p.bosses;
+            return "X3|"+token+"|"+(running?1:0)+"|"+p.tierMask+"|"+p.maxBattles+"|"+p.minPlayers+"|"+(p.walk?1:0)+"|"+(p.station?1:0)+"|"+(p.collect?1:0)+"|"+cooldown+"|"+p.maxDistanceKm*1000+"|"+p.bosses+"|"+p.waitSeconds+"|"+p.bossLimits;
         }
     }
     public static void publish(String detail){

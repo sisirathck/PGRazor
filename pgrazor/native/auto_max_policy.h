@@ -8,6 +8,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace pgr_auto_max {
@@ -21,7 +22,8 @@ enum Tier {
 };
 constexpr int kTierMaskAll = (1 << TIER_COUNT) - 1;
 
-// "X2|token|running|tierMask|maxBattles|minPlayers|walk|station|collect|cooldownMs|radiusM|bosses"
+// "X3|token|running|tierMask|maxBattles|minPlayers|walk|station|collect|cooldownMs|radiusM|bosses|waitSeconds|bossLimits"
+// Legacy X2 ends at bosses and waits up to the game's lobby countdown.
 //  station: 1 offers a Pokémon to the Power Spot after a win when the game asks, 0 skips that.
 //  collect: 1 also visits nearby Power Spots that show Max Particles, to collect them.
 //  bosses: comma-separated National Dex numbers, empty for any boss.
@@ -37,7 +39,10 @@ struct Command {
     int64_t cooldown_ms = 0;
     int64_t radius_m = 0;
     std::set<int> bosses;
+    int wait_seconds = 0;
+    std::map<int, int> boss_limits;
 };
+constexpr size_t kMaxCommandBytes = 4096;
 
 inline bool parse_u64(const char* s, size_t n, uint64_t limit, uint64_t& out) {
     if (n == 0 || n > 19) return false;
@@ -66,8 +71,28 @@ inline bool parse_bosses(const char* s, size_t n, std::set<int>& out) {
     return true;
 }
 
+inline bool parse_boss_limits(std::string_view text, Command& cmd) {
+    if (text.empty()) return true;
+    size_t start = 0;
+    do {
+        size_t end = text.find(',', start);
+        if (end == text.npos) end = text.size();
+        const auto entry = text.substr(start, end - start);
+        const size_t colon = entry.find(':');
+        uint64_t dex = 0, limit = 0;
+        if (colon == entry.npos || !parse_u64(entry.data(), colon, 2000, dex) ||
+            !parse_u64(entry.data() + colon + 1, entry.size() - colon - 1, 300, limit) ||
+            !limit || !cmd.bosses.count(static_cast<int>(dex)) ||
+            !cmd.boss_limits.emplace(static_cast<int>(dex), static_cast<int>(limit)).second) return false;
+        start = end + 1;
+    } while (start <= text.size());
+    return true;
+}
+
 inline bool parse_command(const char* data, size_t size, Command& out) {
-    if (!data || size < 24 || size > 1200 || data[0] != 'X' || data[1] != '2' || data[2] != '|') return false;
+    if (!data || size < 24 || size > kMaxCommandBytes || data[0] != 'X' || data[2] != '|') return false;
+    const bool extended = data[1] == '3';
+    if (!extended && (data[1] != '2' || size > 1200)) return false;
     static const uint64_t limits[10] = {
         static_cast<uint64_t>(INT64_MAX), 1, static_cast<uint64_t>(kTierMaskAll), 999, 40, 1, 1, 1, 7200000, 50000};
     uint64_t v[10]{};
@@ -80,7 +105,19 @@ inline bool parse_command(const char* data, size_t size, Command& out) {
     }
     if (field != 10 || v[0] == 0 || v[2] == 0 || v[3] == 0 || v[4] == 0) return false;
     Command c;
-    if (!parse_bosses(data + start, size - start, c.bosses)) return false;
+    const std::string_view tail(data + start, size - start);
+    if (!extended) {
+        if (!parse_bosses(tail.data(), tail.size(), c.bosses)) return false;
+    } else {
+        const size_t boss_end = tail.find('|');
+        if (boss_end == tail.npos) return false;
+        const size_t wait_end = tail.find('|', boss_end + 1);
+        uint64_t seconds = 0;
+        if (wait_end == tail.npos || !parse_bosses(tail.data(), boss_end, c.bosses) ||
+            !parse_u64(tail.data() + boss_end + 1, wait_end - boss_end - 1, 120, seconds) || seconds < 15 ||
+            !parse_boss_limits(tail.substr(wait_end + 1), c)) return false;
+        c.wait_seconds = static_cast<int>(seconds);
+    }
     c.token = v[0];
     c.running = v[1] == 1;
     c.tier_mask = static_cast<int>(v[2]);
@@ -148,16 +185,30 @@ inline bool wanted(const Candidate& c, const Command& cmd) {
     return cmd.bosses.empty() || cmd.bosses.count(c.species) > 0;
 }
 
+using BossCounts = std::map<int, int>;
+
+inline bool boss_limit_reached(int species, const Command& cmd, const BossCounts& completed) {
+    const auto limit = cmd.boss_limits.find(species);
+    const auto count = completed.find(species);
+    return limit != cmd.boss_limits.end() && count != completed.end() && count->second >= limit->second;
+}
+
+inline bool all_boss_limits_reached(const Command& cmd, const BossCounts& completed) {
+    if (cmd.bosses.empty() || cmd.bosses.size() != cmd.boss_limits.size()) return false;
+    for (int species : cmd.bosses) if (!boss_limit_reached(species, cmd, completed)) return false;
+    return true;
+}
+
 // Nearest wanted, not-quarantined Max Battle that can still be reached and fought before it ends; -1
 // when none. With a radius, only Power Spots within it of the anchor (where the session started) count.
 inline int select_target(const std::vector<Candidate>& candidates, double lat, double lon, const Command& cmd,
                          const std::map<std::string, int64_t>& quarantine, int64_t now_ms, int64_t wall_ms,
-                         bool has_anchor, double anchor_lat, double anchor_lon) {
+                         bool has_anchor, double anchor_lat, double anchor_lon, const BossCounts& completed = {}) {
     int best = -1;
     double best_d = 0.0;
     for (size_t i = 0; i < candidates.size(); ++i) {
         const Candidate& c = candidates[i];
-        if (!wanted(c, cmd) || !valid_coordinates(c.lat, c.lon)) continue;
+        if (!wanted(c, cmd) || boss_limit_reached(c.species, cmd, completed) || !valid_coordinates(c.lat, c.lon)) continue;
         auto q = quarantine.find(c.key);
         if (q != quarantine.end() && q->second > now_ms) continue;
         if (cmd.radius_m > 0 && has_anchor && distance_m(anchor_lat, anchor_lon, c.lat, c.lon) > double(cmd.radius_m))
@@ -178,11 +229,39 @@ inline int select_target(const std::vector<Candidate>& candidates, double lat, d
 // ready starts at once.
 enum class LobbyAction { Wait, Ready, Leave };
 constexpr int64_t kLeaveBeforeJoinEndMs = 4000;
-inline LobbyAction lobby_action(int players, int min_players, bool ready, int64_t join_end_ms, int64_t wall_ms) {
+inline LobbyAction lobby_action(int players, int min_players, bool ready, int64_t join_end_ms, int64_t wall_ms,
+                                int wait_seconds = 0, int64_t elapsed_ms = 0) {
     if (ready) return LobbyAction::Wait;
     if (players >= min_players) return LobbyAction::Ready;
+    if (wait_seconds > 0 && elapsed_ms >= 1000LL * wait_seconds) return LobbyAction::Leave;
     if (join_end_ms > 0 && wall_ms > 0 && join_end_ms - wall_ms <= kLeaveBeforeJoinEndMs) return LobbyAction::Leave;
     return LobbyAction::Wait;
+}
+
+enum class StationConfirmation { None, Skip, Place };
+
+inline bool station_confirmation_matches(StationConfirmation pending, std::string_view label) {
+    if (pending == StationConfirmation::Skip) {
+        return label == "do you want to skip placing a pokémon at this power spot?" ||
+               label == "do you want to skip placing a pokémon at the power spot?" ||
+               label == "continue without placing a pokémon at this power spot?";
+    }
+    if (pending == StationConfirmation::Place) {
+        return label == "do you want to place a pokémon at the power spot?" ||
+               label == "do you want to place a pokémon at this power spot?" ||
+               label == "are you sure you want to place this pokémon at the power spot?" ||
+               label == "are you sure you want to place this pokémon at this power spot?";
+    }
+    return false;
+}
+
+constexpr int64_t kSettleMs = 2500, kSettleTimeoutMs = 30000;
+enum class SettleAction { Wait, Scan, Stop };
+
+inline SettleAction settle_action(int64_t elapsed_ms, bool map_ready) {
+    if (map_ready && elapsed_ms >= kSettleMs) return SettleAction::Scan;
+    if (elapsed_ms >= kSettleTimeoutMs) return SettleAction::Stop;
+    return SettleAction::Wait;
 }
 
 // A Power Spot showing Max Particles to collect.

@@ -26,6 +26,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextClock;
 import android.widget.TextView;
+import android.widget.Toast;
 import java.text.NumberFormat;
 import java.util.List;
 import java.util.Locale;
@@ -344,8 +345,10 @@ final class AmAmoledStatsView extends FrameLayout {
     }
 
     private void togglePause() {
-        if (AutomationManager.paused()) Control.resumeAutomationManager();
-        else Control.pauseAutomationManager();
+        if (AutomationManager.paused()) {
+            String error = Control.resumeAutomationManager();
+            if (error != null) Toast.makeText(getContext(), error, Toast.LENGTH_LONG).show();
+        } else Control.pauseAutomationManager();
         updateDashboard(SystemClock.elapsedRealtime());
     }
 

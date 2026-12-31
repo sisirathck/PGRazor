@@ -1,4 +1,7 @@
 import dev.pgrazor.SettingsBackupRules;
+import dev.pgrazor.AutoGymPreferences;
+import dev.pgrazor.AutoMaxPreferences;
+import dev.pgrazor.AutoRaidPreferences;
 import dev.pgrazor.AutoRocketPreferences;
 import dev.pgrazor.BerryPriority;
 import dev.pgrazor.MapTapSequence;
@@ -41,6 +44,46 @@ public class SettingsBackupRulesTest {
             backup.getJSONObject("settings").put("autoRocketSpecies",invalid);
             rejects(backup);
         }
+    }
+    private static void battlePreferences()throws Exception{
+        AutoRaidPreferences raid=new AutoRaidPreferences();
+        raid.pinapBerry=raid.silverPinapBerry=raid.returnToStart=true;raid.idleSkipSeconds=300;
+        AutoMaxPreferences max=new AutoMaxPreferences();
+        max.bosses="6,25";max.bossLimits="6:2,25:1";max.waitSeconds=90;
+        max.berryMode=AutoRaidPreferences.BERRY_PINAP;max.stopWhenOutOfMp=true;max.idleSkipSeconds=180;
+        AutoRocketPreferences rocket=new AutoRocketPreferences();
+        rocket.berryMode=AutoRocketPreferences.BERRY_SILVER_PINAP;rocket.stopOnShiny=true;rocket.idleSkipSeconds=120;
+        AutoGymPreferences gym=new AutoGymPreferences();
+        gym.targetDefenders=8;gym.maxRunMinutes=23;gym.preferGymTag=false;
+        Properties saved=new Properties();raid.write(saved);max.write(saved);rocket.write(saved);gym.write(saved);
+
+        JSONObject backup=valid(), settings=backup.getJSONObject("settings");
+        for(String key:SettingsBackupRules.SETTINGS)if(saved.containsKey(key))settings.put(key,saved.getProperty(key));
+        if(!SettingsBackupRules.removeInvalid(backup).isEmpty())throw new AssertionError("Dropped a valid battle preference");
+        JSONObject parsed=new JSONObject(backup.toString());
+        SettingsBackupRules.validate(parsed);
+        Properties imported=new Properties();JSONObject data=parsed.getJSONObject("settings");
+        for(String key:saved.stringPropertyNames())imported.setProperty(key,data.getString(key));
+        raid.read(imported);max.read(imported);rocket.read(imported);gym.read(imported);
+        Properties restored=new Properties();raid.write(restored);max.write(restored);rocket.write(restored);gym.write(restored);
+        if(!saved.equals(restored))throw new AssertionError("Battle preferences changed during round trip");
+
+        String[][] invalid={
+            {"autoRaidPinapBerry","1"},{"autoRaidSilverPinapBerry","yes"},{"autoRaidReturnToStart","TRUE"},{"autoRaidIdleSkipSeconds","601"},
+            {"autoMaxBossLimits","6:301"},{"autoMaxBossLimits","6:1,"},{"autoMaxWaitSeconds","14"},{"autoMaxBerryMode","703"},
+            {"autoMaxStopWhenOutOfMp","yes"},{"autoMaxIdleSkipSeconds","-1"},
+            {"autoRocketBerryMode","707"},{"autoRocketStopOnShiny","1"},{"autoRocketIdleSkipSeconds","601"},
+            {"autoGymTargetDefenders","21"},{"autoGymMaxRunMinutes","0"},{"autoGymPreferGymTag","no"}
+        };
+        for(String[] entry:invalid){
+            JSONObject bad=valid();bad.getJSONObject("settings").put(entry[0],entry[1]);rejects(bad);
+        }
+        JSONObject old=valid();old.getJSONObject("settings").put("autoMaxBosses","6,25").put("autoMaxMinPlayers","4");
+        SettingsBackupRules.validate(old);
+        old.getJSONObject("settings").put("autoMaxBossLimits","7:1");
+        rejects(old);
+        if(!SettingsBackupRules.removeInvalid(old).equals(Collections.singletonList("autoMaxBossLimits")))
+            throw new AssertionError("Invalid limits should be left out of the export");
     }
     private static JSONObject withRoutes(Object routes)throws Exception{return valid().put("gpxRoutes",routes);}
     private static JSONObject route(Object name,Object points)throws Exception{return new JSONObject().put("name",name).put("points",points);}
@@ -206,6 +249,7 @@ public class SettingsBackupRulesTest {
         trigger.getJSONObject("settings").put("vgpTriggerStopsDayOff","200").put("vgpTriggerStopsDayOn","100001");rejects(trigger);
         JSONObject rocket=valid();rocket.getJSONObject("settings").put("autoRocketMaxBattles","999");SettingsBackupRules.validate(rocket);
         rocketCatchFilter();
+        battlePreferences();
         rocket.getJSONObject("settings").put("autoRocketMaxBattles","1000");rejects(rocket);
         rocket.getJSONObject("settings").put("autoRocketMaxBattles","0");rejects(rocket);
         JSONObject max=valid();max.getJSONObject("settings").put("autoMaxTierMask","7").put("autoMaxBosses","6,849").put("autoMaxMaxBattles","999")

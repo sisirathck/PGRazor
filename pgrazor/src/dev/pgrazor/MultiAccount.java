@@ -70,7 +70,7 @@ public final class MultiAccount {
         if (kind == Kind.RAID && raidLog != null) raidLog.append(index, detail);
     }
     // Not saved.
-    private static long lastTick, endedAt, readyAt;
+    private static long lastTick, endedAt, readyAt, startRetryDeadline;
     /** This process started the current account's automation (a restart loses it with the automation). */
     private static boolean startedHere;
     private static volatile boolean busyFlag;
@@ -271,6 +271,7 @@ public final class MultiAccount {
 
     private static void enter(String next, String text) {
         phase = next; message = text; phaseWall = System.currentTimeMillis(); startedHere = false; readyAt = 0; restarts = 0;
+        startRetryDeadline = 0;
     }
 
     /** The account at {@link #index} is finished: note how it went and go on to the next, or home. */
@@ -389,6 +390,27 @@ public final class MultiAccount {
                     startKind = kind; startPrefs = read(settings); startWho = check.trainer;
                     break;
                 }
+                case "retry_start": {
+                    if (startRetryDeadline == 0 || !cur.equals(ids.get(index))) {
+                        end("Stopped: team-verified start was interrupted"); return;
+                    }
+                    if (now >= startRetryDeadline) { advance("not started: game readiness timed out"); return; }
+                    String name = AccountSwitcher.trainer(cur);
+                    if (!AccountSwitcher.ready() || !Control.automationReady() || !Control.clearAutomationMap()
+                            || otherRunning(null) || Control.engine.walking || Control.gameRoutesRunning()
+                            || Control.automationPlanning()) {
+                        message = name + ": waiting for the game to be ready";
+                        return;
+                    }
+                    long cooldown = Cooldown.remaining();
+                    if (cooldown > 0) {
+                        if (cooldownMode == COOLDOWN_SKIP) advance("skipped (cooldown " + clock(cooldown) + ")");
+                        else message = name + ": cooldown " + clock(cooldown);
+                        return;
+                    }
+                    startKind = kind; startPrefs = read(settings); startWho = name;
+                    break;
+                }
                 case "active": {
                     if (automationRunning(kind)) return;
                     // A stopped walk can still have an open bird encounter. Don't restart the game over it.
@@ -432,8 +454,13 @@ public final class MultiAccount {
             orphan = !running || kind != startKind;
             if (!orphan) {
                 if (refused != null) {
-                    if (System.currentTimeMillis() - phaseWall <= READY_MS
-                            && refused.startsWith("Wait for the game")) {
+                    if (refused.startsWith("Wait for the game") && "team".equals(phase)) {
+                        // The team check was released. Retry on this account with the same settings.
+                        enter("retry_start", startWho + ": " + refused);
+                        startRetryDeadline = now + READY_MS;
+                        save();
+                    } else if (refused.startsWith("Wait for the game") && ("retry_start".equals(phase)
+                            ? now < startRetryDeadline : System.currentTimeMillis() - phaseWall <= READY_MS)) {
                         message = startWho + ": " + refused;
                     } else {
                         advance("not started: " + refused);

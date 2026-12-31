@@ -98,6 +98,7 @@ final class AutomationManagerDialog {
         Runnable updateRun = () -> {
             boolean multiRunning = AutomationManagerMultiAccount.running();
             boolean active = AutomationManager.active() || multiRunning;
+            boolean raidReview = AutomationManager.pendingRaidReview() != null;
             boolean paused = AutomationManager.paused();
             if (!active) {
                 AutomationDesign.stylePill(ui, statePill, AutomationDesign.textMuted(),
@@ -110,7 +111,7 @@ final class AutomationManagerDialog {
                 AutomationDesign.stylePill(ui, statePill, AutomationDesign.amber(),
                     AutomationDesign.amberSoft(), AutomationDesign.amberStroke());
                 statePill.setText("Paused");
-                primaryBtn.setText("Resume");
+                primaryBtn.setText(raidReview ? "Review raid" : "Resume");
                 primaryBtn.setBackground(SettingsUi.ripple(AutomationDesign.primaryButtonBackground(ui, false)));
                 stopBtn.setVisibility(View.VISIBLE);
             } else {
@@ -125,7 +126,7 @@ final class AutomationManagerDialog {
             String multi = multiRunning ? AutomationManagerMultiAccount.statusText() : "";
             String activityStatus = AutomationManager.active() ? AutomationManager.currentActivityStatus() : "";
             String status = !active ? "Ready to run Catching, Auto-tag and your stacked activities."
-                : (paused ? "Paused — tap Resume to continue."
+                : (raidReview ? activityStatus : paused ? "Paused — tap Resume to continue."
                     : (!multi.isEmpty() ? multi : (activityStatus.isEmpty() ? "Catching active." : activityStatus)));
             if (!status.contentEquals(walkStatus.getText())) walkStatus.setText(status);
             if (autoTagRefresh[0] != null) autoTagRefresh[0].run();
@@ -138,7 +139,25 @@ final class AutomationManagerDialog {
                 String error = Control.startAutomationManager();
                 if (error != null) Toast.makeText(ui, error, Toast.LENGTH_SHORT).show();
             } else if (AutomationManager.active() && AutomationManager.paused()) {
-                Control.resumeAutomationManager();
+                AutomationManager.RaidReview review = AutomationManager.pendingRaidReview();
+                if (review == null) {
+                    Control.resumeAutomationManager();
+                } else {
+                    AlertDialog confirm = Theme.builder(ui).setTitle("Continue after this raid?")
+                        .setMessage("Return to the map on the same account after checking the raid and any bonus encounter. Continuing skips this Auto-Raid activity.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Skip and resume", (d, button) -> {
+                            String error = AutomationManager.acknowledgeRaidReview(review);
+                            if (error == null) {
+                                Control.event("auto-raid-review", "Raid reviewed; skipping the activity");
+                                Control.resumeAutomationManager();
+                            } else {
+                                Toast.makeText(ui, error, Toast.LENGTH_LONG).show();
+                            }
+                            updateRun.run();
+                        }).show();
+                    Theme.chrome(confirm);
+                }
             } else if (AutomationManager.active()) {
                 Control.pauseAutomationManager();
             }

@@ -120,6 +120,11 @@ void finish_manual_throw(bool caught) {
     call_obj(state.get(),"EncounterStateComplete",1,args);
 }
 
+bool max_battle_encounter() {
+    try{return unbox_val<bool>(call_obj(manual_throw.state.get(),"get_IsFullBreadEncounter"));}
+    catch(const Failure&){return false;}
+}
+
 void poll_manual_throw(uint64_t tid,int64_t now) {
     const uint64_t generation=manual_throw_generation;
     Root response;int result=0;int rc=PGR_VR_PENDING;
@@ -160,7 +165,7 @@ void poll_manual_throw(uint64_t tid,int64_t now) {
         manual_throw.berry_prepared=!fallback;manual_throw.next_ms=now+500;return;
     }
     throw_event("catch-result","Confirmed capture response",result);
-    if(result==1)live_catch_record(response.get(),manual_throw.pokemon.get(),"encounter");
+    if(result==1)live_catch_record(response.get(),manual_throw.pokemon.get(),max_battle_encounter()?"max":"encounter");
     // Completing the encounter directly skips the catch summary, which is where Quick catch hands a
     // catch to the transfer rules, so every Auto Throw catch is handed off here (Auto transfer, Keep All
     // and the protections still decide). An Auto Rocket session set to keep every catch keeps them.
@@ -252,7 +257,8 @@ void step_manual_throw(uint64_t tid,bool raid_owns_game) {
     const int stock=supplied?unbox_val<int32_t>(call_obj(manual_throw.state.get(),"get_RaidBallCount")):count(item);
     if(stock<=0){throw_wait("No selected balls remain");return;}
     const auto owner_generation=manual_throw_generation;
-    const bool premium=permission.premium && supplied && !bird &&
+    const bool max_encounter=supplied&&max_battle_encounter();
+    const bool premium=permission.premium && supplied && !bird && !max_encounter &&
         premium_raid_boss(manual_throw.state.get(),manual_throw.pokemon.get());
     if(owner_generation!=manual_throw_generation)return;
     // Premium raids and incense birds use Golden Razz, then Razz, independently
@@ -269,17 +275,22 @@ void step_manual_throw(uint64_t tid,bool raid_owns_game) {
             berry=permission.config.berry;
         }
         if(berry){
-            if(!unbox_val<bool>(call_obj(manual_throw.interaction.get(),"get_CanUseBerry"))){throw_wait("Waiting for berry controls");return;}
-            real_ensure_berry_ready();
-            void* use=require_map_method(obj_klass(bag.get()),"UseItemForEncounter",2,
-                "Niantic.Promises.IPromise<Holoholo.Rpc.UseItemEncounterOutProto>","Holoholo.Rpc.Item","Niantic.Holoholo.Map.IItemEncounterContext");
-            manual_throw.premium_berry=premium;
-            manual_throw.berry_item=berry;manual_throw.uncertain=true;manual_throw.promise_ms=now;
-            void* args[]={&berry,manual_throw.pokemon.get()};manual_throw.promise=Root(invoke_method(use,bag.get(),args));
-            require(bool(manual_throw.promise),"Berry request returned no promise; not retried");
-            const char* message=premium ? (berry==PGR_SMART_BERRY_GOLDEN_RAZZ?"Applying raid Golden Razz":"Applying raid Razz")
-                                        : "Applying selected berry";
-            throw_event("berry",message,berry);return;
+            const bool can_use_berry=unbox_val<bool>(call_obj(manual_throw.interaction.get(),"get_CanUseBerry"));
+            if(!can_use_berry&&!max_encounter){throw_wait("Waiting for berry controls");return;}
+            // Some Max encounters offer a ball while their berry control is disabled.
+            // Berries are optional there, so a saved preference must not stall the catch.
+            if(can_use_berry){
+                real_ensure_berry_ready();
+                void* use=require_map_method(obj_klass(bag.get()),"UseItemForEncounter",2,
+                    "Niantic.Promises.IPromise<Holoholo.Rpc.UseItemEncounterOutProto>","Holoholo.Rpc.Item","Niantic.Holoholo.Map.IItemEncounterContext");
+                manual_throw.premium_berry=premium;
+                manual_throw.berry_item=berry;manual_throw.uncertain=true;manual_throw.promise_ms=now;
+                void* args[]={&berry,manual_throw.pokemon.get()};manual_throw.promise=Root(invoke_method(use,bag.get(),args));
+                require(bool(manual_throw.promise),"Berry request returned no promise; not retried");
+                const char* message=premium ? (berry==PGR_SMART_BERRY_GOLDEN_RAZZ?"Applying raid Golden Razz":"Applying raid Razz")
+                                            : "Applying selected berry";
+                throw_event("berry",message,berry);return;
+            }
         }
     }
     PgrThrowValue value{};

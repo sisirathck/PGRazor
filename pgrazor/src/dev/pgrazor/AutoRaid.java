@@ -11,6 +11,7 @@ public final class AutoRaid {
     private AutoRaid() {}
     /** Raid auto quick attack (battle option bit 0). Enabled temporarily while Auto-Raid runs. */
     public static final int BATTLE_OPTIONS = 1;
+    static final String WAIT_FOR_GAME = "Wait for the game and location to be ready.";
     private static final Object LOCK=new Object();
     private static final Handler MAIN=new Handler(Looper.getMainLooper());
     private static AutoRaidPreferences preferences=new AutoRaidPreferences(), session;
@@ -19,10 +20,17 @@ public final class AutoRaid {
     private static boolean hasStart;
     private static double startLat, startLon;
     private static String lastPhase="";
-    // Only a terminal event for this session can release account rotation. A watchdog
-    // timeout, missing outcome or controller reset never implies a finished encounter.
+    // Native completion and explicit user review are separate. A missing outcome remains unconfirmed.
     private static boolean rotationSafe;
+    private static boolean manuallyReviewed;
     static boolean rotationSafe(){synchronized(LOCK){return session!=null&&!running&&!stopping&&rotationSafe;}}
+    static boolean rotationNeedsReview(){synchronized(LOCK){return session!=null&&!running&&!stopping&&!rotationSafe&&!manuallyReviewed;}}
+    static long reviewToken(){synchronized(LOCK){return token;}}
+    static boolean acknowledgeReview(long expected){synchronized(LOCK){
+        if(token!=expected||running||stopping)return false;
+        manuallyReviewed=true;
+        return true;
+    }}
     static boolean isScanningNoTarget(){synchronized(LOCK){return running&&"scanning".equals(lastPhase);}}
     private static String message="Not running";
     private static int completed;
@@ -39,7 +47,7 @@ public final class AutoRaid {
     public static void start(AutoRaidPreferences value){start(value,true);}
     static void validateStart(AutoRaidPreferences value){
         if(!Control.desiredEnabled())throw new IllegalStateException(Control.NEEDS_SPOOFING);
-        if(!Control.automationReady())throw new IllegalStateException("Wait for the game and location to be ready.");
+        if(!Control.automationReady())throw new IllegalStateException(WAIT_FOR_GAME);
         if(MultiAccount.blocks(MultiAccount.Kind.RAID)||EzDailies.running()||AutoRocket.running()||AutoMax.running()||AutoGym.running()||StampRally.running()||OneShotAutomation.enabled()||GiftBatchSettings.running()||Friends.running()||Trade.running()||BatchEvolutionSettings.enabled()||ShundoSniper.active()||GymAutomationSettings.running())
             throw new IllegalStateException("Stop the current automation before starting Auto-Raid.");
         if(Control.engine.walking||Control.gameRoutesRunning()||Control.automationPlanning())throw new IllegalStateException("Stop the current walk or Route first.");
@@ -55,13 +63,18 @@ public final class AutoRaid {
             startLat=Control.engine.latitude;startLon=Control.engine.longitude;
             hasStart=Double.isFinite(startLat)&&Double.isFinite(startLon)&&Math.abs(startLat)<=90&&Math.abs(startLon)<=180;
             lastPhase="";
-            motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=false;rotationSafe=false;message="Checking raid support";
+            motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=false;rotationSafe=manuallyReviewed=false;message="Checking raid support";
         }
         Control.event("auto-raid-session","Started; Premium passes "+(value.premiumPass?"allowed":"disabled"));
     }
     public static void stop(){synchronized(LOCK){if(!running&&!stopping)return;running=false;stopping=true;message="Stopping; waiting for the current raid action";stopMovement();}}
     private static void stopMovement(){if(route!=0){Control.engine.stopRoute(route);route=0;}}
     public static void reset(){synchronized(LOCK){stopMovement();running=stopping=false;token++;session=null;travelSerial=abandonedSerial=0;hasStart=false;lastPhase="";message="Not running";}}
+    static void suspend(){synchronized(LOCK){
+        if(!running&&!stopping)return;
+        stopMovement();running=stopping=false;token++;
+        message="Stopped: the raid was interrupted; check the game before restarting.";
+    }}
     /** Called by the main movement loop. Manual movement revokes this session's travel. */
     public static void tick(boolean manual){synchronized(LOCK){
         if(!running&&!stopping)return;
@@ -98,7 +111,7 @@ public final class AutoRaid {
                 if("done".equals(phase)||"stopped".equals(phase)||"error".equals(phase)){
                     String outcome=event.optString("outcome","");
                     rotationSafe="none".equals(outcome)||"lost".equals(outcome)||"caught".equals(outcome)||"fled".equals(outcome);
-                    boolean doReturn=!"error".equals(phase)&&session.returnToStart&&hasStart;
+                    boolean doReturn=rotationSafe&&!"error".equals(phase)&&session.returnToStart&&hasStart;
                     double retLat=startLat,retLon=startLon;boolean retWalk=session.walk;
                     stopMovement();running=stopping=false;
                     if(doReturn)MAIN.post(()->Control.autoRaidReturn(received,retLat,retLon,retWalk));

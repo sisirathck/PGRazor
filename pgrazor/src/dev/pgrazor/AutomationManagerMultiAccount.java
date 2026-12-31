@@ -101,6 +101,9 @@ public final class AutomationManagerMultiAccount {
     private static final Object LOCK = new Object();
     private static final long TICK_MS = 1000L;
     private static final long PLAY_CHECKPOINT_MS = 5_000L;
+    private static volatile boolean watchdogPending;
+
+    static boolean watchdogPending() { return watchdogPending; }
 
     // Persisted run state (device-wide).
     private static boolean loaded;
@@ -645,6 +648,7 @@ public final class AutomationManagerMultiAccount {
             wasActive = PHASE_RUNNING.equals(phase);
             if (wasRunning) {
                 running = false;
+                watchdogPending = false;
                 phase = PHASE_IDLE;
                 lastMessage = "Stopped";
                 startedHere = false;
@@ -817,9 +821,18 @@ public final class AutomationManagerMultiAccount {
                         failVisitLocked("interrupted", wall, now);
                         return;
                     }
-                    // Watchdog checks wall/phase elapsed time per account (if enabled).
-                    if (maxMinutesPerAccountRun > 0 && inPhase > maxMinutesPerAccountRun * 60_000L) {
-                        recordEvent(EV_WATCHDOG, index, order.size(), maxMinutesPerAccountRun + "m reached");
+                    if (watchdogPending || maxMinutesPerAccountRun > 0 && inPhase > maxMinutesPerAccountRun * 60_000L) {
+                        if (!watchdogPending) {
+                            watchdogPending = true;
+                            recordEvent(EV_WATCHDOG, index, order.size(), maxMinutesPerAccountRun + "m reached");
+                            AutomationManager.stopOwnedBattlesForHandoff();
+                        }
+                        String hold = watchdogHoldReason(switchHoldReason(),
+                                AccountProfiles.matchesAutomationIdentity(order.get(index)) && Control.clearAutomationMap());
+                        if (!hold.isEmpty()) {
+                            lastMessage = profileLabel(cur) + " · waiting for " + hold;
+                            return;
+                        }
                         results.add(profileLabel(order.get(index)) + ": watchdog");
                         stopRun = true;
                         advanceLocked(cur);
@@ -1123,6 +1136,7 @@ public final class AutomationManagerMultiAccount {
 
     private static void finishStoppedLocked(String message, String eventStage) {
         running = false;
+        watchdogPending = false;
         phase = PHASE_IDLE;
         lastMessage = message;
         startedHere = false;
@@ -1141,6 +1155,7 @@ public final class AutomationManagerMultiAccount {
 
     private static void enter(String next, String message) {
         phase = next;
+        watchdogPending = false;
         lastMessage = message;
         phaseWall = System.currentTimeMillis();
         phaseElapsed = SystemClock.elapsedRealtime();
@@ -1195,8 +1210,16 @@ public final class AutomationManagerMultiAccount {
         if (AutoRocket.running()) return "Auto Rocket";
         if (AutoGym.running()) return "Auto Gym";
         if (Control.catchScreenVisible()) return "open encounter";
+        if (AutomationManager.pendingRaidReview() != null || AutoRaid.rotationNeedsReview()) return "raid review";
+        if (watchdogPending && (AutoMax.rotationNeedsReview() || AutoRocket.rotationNeedsReview()
+                || AutoGym.rotationNeedsReview())) return "battle review (stop rotation to continue manually)";
         String boost = Control.activeBoostHoldReason();
         return boost == null ? "" : boost;
+    }
+
+    static String watchdogHoldReason(String hold, boolean clearMap) {
+        if (!hold.isEmpty()) return hold;
+        return clearMap ? "" : "a clear game map";
     }
 
     private static String formatClock(long ms) {

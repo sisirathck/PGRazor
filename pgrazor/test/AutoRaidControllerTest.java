@@ -50,6 +50,7 @@ public final class AutoRaidControllerTest {
         AutoRaid.reset();
         Control.engine = new MotionEngine();
         Control.ready = true;
+        Control.loseReadinessAfterMapCheck = false;
         Control.battle = 1;
         Control.gameRoute = false;
         Control.planning = false;
@@ -535,6 +536,53 @@ public final class AutoRaidControllerTest {
         }
     }
 
+    private static void testTeamVerifiedStartRetry() {
+        MultiAccount.Kind raid = MultiAccount.Kind.RAID;
+        MultiAccount.setSelected(raid, java.util.Arrays.asList("first", "second"));
+        MultiAccount.setSwitchedOn(raid, true);
+        for (boolean recover : new boolean[]{true, false}) {
+            setup();
+            AccountSwitcher.account = "first";
+            AccountSwitcher.switches = 0;
+            AutoRaidPreferences selection = prefs();
+            selection.bosses = "25";
+            java.util.Properties saved = new java.util.Properties();
+            selection.write(saved);
+            MultiAccount.start(raid, saved);
+            pollRun();
+            TrainerTeam.publish(TrainerTeam.pending().token + "|RED");
+            Control.loseReadinessAfterMapCheck = true;
+            pollRun();
+            require(TrainerTeam.pending() == null && !AutoRaid.running(), "readiness refused after team release");
+            pollRun();
+            require(MultiAccount.running() && AccountSwitcher.switches == 0, "retry stays on the checked account");
+            if (recover) {
+                Control.loseReadinessAfterMapCheck = false;
+                Control.ready = true;
+                pollRun();
+                require(AutoRaid.running() && "25".equals(config()[11]) && TrainerTeam.pending() == null,
+                    "retry starts the saved selection without repeating the team check");
+            } else {
+                SystemClock.now += MultiAccount.READY_MS;
+                pollRun();pollRun();
+                require(!AutoRaid.running() && AccountSwitcher.switches == 1, "retry advances after the deadline");
+            }
+            MultiAccount.stop(raid);
+        }
+    }
+
+    private static void testRaidReviewToken() {
+        setup();
+        AutoRaid.start(prefs());
+        long previous = token();
+        require(!AutoRaid.acknowledgeReview(previous), "cannot acknowledge a live raid");
+        AutoRaid.suspend();
+        long interrupted = AutoRaid.reviewToken();
+        require(AutoRaid.rotationNeedsReview() && !AutoRaid.acknowledgeReview(previous), "stale token cannot release an interrupted raid");
+        require(AutoRaid.acknowledgeReview(interrupted) && !AutoRaid.rotationNeedsReview(), "explicit review releases the AM hold");
+        require(!AutoRaid.rotationSafe(), "manual review does not fabricate a controller outcome");
+    }
+
     private static void testBirdRotation() {
         setup();
         MultiAccount.Kind daily=MultiAccount.Kind.DAILIES;
@@ -584,6 +632,8 @@ public final class AutoRaidControllerTest {
         testCooldownAndManualTeleport();
         testInvalidTravelDoesNotConsumeSerial();
         testTrainerTeams();
+        testTeamVerifiedStartRetry();
+        testRaidReviewToken();
         testAccountRotation();
         testBirdRotation();
         System.out.println("PASS AutoRaid: " + checks + " checks");
