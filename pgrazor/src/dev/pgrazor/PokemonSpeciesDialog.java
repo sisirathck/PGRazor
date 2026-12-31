@@ -70,6 +70,16 @@ final class PokemonSpeciesDialog {
         picker.open();
     }
 
+    static void showMaxLineup(Activity activity, String title, String noun, int max, int tierMask, Supplier<String> load,
+                               Consumer<String> save, Runnable onSaved, String emptyLabel) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        Picker picker = new Picker(activity, title, noun, max, load, (opened, saved) -> save.accept(saved), onSaved, emptyLabel, true, null);
+        picker.lineupMask = tierMask; picker.category = LINEUP;
+        picker.maxLineup = true;
+        picker.lineupNote = "Loading nearby Power Spots…";
+        picker.open();
+    }
+
     /** View-only category for the raid lineup; kept apart from {@link PokemonCategories} indexes. */
     private static final int LINEUP = -1;
 
@@ -142,6 +152,7 @@ final class PokemonSpeciesDialog {
         private android.widget.Button categoryButton;
         private TextView categoryHelp;
         private int category = PokemonCategories.ALL;   // view-only filter; never persisted
+        private boolean maxLineup;
         private int lineupMask = -1;                    // tiers for the raid lineup; -1 = no lineup
         private volatile java.util.Map<Integer, RaidLineup.Boss> lineup;   // dex -> boss, in lineup order
         private String lineupNote = "Loading raid lineup…";
@@ -277,20 +288,24 @@ final class PokemonSpeciesDialog {
             if (lineupMask >= 0) { refreshShown(); loadLineup(); }
         }
 
-        private String label(int index) { return index == LINEUP ? "Raid lineup" : PokemonCategories.LABELS[index]; }
+        private String label(int index) { return index == LINEUP ? (maxLineup ? "Nearby Max bosses" : "Raid lineup") : PokemonCategories.LABELS[index]; }
         private String help(int index) { return index == LINEUP ? lineupNote : categoryHelp(index, raid); }
 
         /** Fetches the raid lineup off the main thread; the Raid lineup view fills in when it arrives. */
         private void loadLineup() {
             new Thread(() -> {
                 JSONObject table = readNames(activity);
-                RaidLineup.Result result = RaidLineup.load(activity.getCacheDir(), RaidLineup.nameLookup(table));
+                RaidLineup.Result result = maxLineup ? RaidLineup.nearbyMax(Control.mapPoiSnapshot(), table)
+                    : RaidLineup.load(activity.getCacheDir(), RaidLineup.nameLookup(table));
                 activity.runOnUiThread(() -> {
                     if (closed || activity.isFinishing() || activity.isDestroyed()) return;
                     java.util.LinkedHashMap<Integer, RaidLineup.Boss> map = new java.util.LinkedHashMap<>();
                     if (result != null) for (RaidLineup.Boss b : result.forTiers(lineupMask)) map.put(b.dex, b);
                     lineup = map;
-                    lineupNote = result == null ? "Couldn't load the raid lineup."
+                    lineupNote = maxLineup ? (map.isEmpty()
+                        ? "No matching Power Spots loaded. Choose All to search every species."
+                        : "Nearby Power Spots matching your battle tiers.")
+                        : result == null ? "Couldn't load the raid lineup."
                         : map.isEmpty() ? "No bosses for these tiers."
                         : result.live ? "Raids now and in the next 3 days."
                         : "Offline: lineup from " + day(result.fetchedMs) + ".";

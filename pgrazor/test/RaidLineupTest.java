@@ -73,6 +73,17 @@ public final class RaidLineupTest {
         eq(0, RaidLineup.tier("Max Battles", "Gigantamax Pikachu"));
         eq(6, RaidLineup.dex("Mega Charizard X", "", n -> n.equals("charizard") ? 6 : null));
         eq(0, RaidLineup.dex("Nobody", "https://x/none.png", n -> null));
+        String old = "[{\"name\":\"Lugia\",\"tier\":\"5-Star Raids\",\"image\":\"pm249.icon.png\"}]";
+        String rotation = ev("raid-battles", "5-star raids", "2026-12-02T06:00:00", "2026-12-09T22:00:00",
+            "{\"name\":\"Tornadus\",\"image\":\"pokemon_icon_641_12.png\"}").replace("\"bosses\":", "\"bosses\":[],\"shinies\":");
+        List<RaidLineup.Boss> current = RaidLineup.parse(old, events.substring(0, events.length()-1) + "," + rotation + "]", now, utc, names::get);
+        eq(false, current.stream().anyMatch(b -> b.dex == 249));
+        eq(true, current.stream().anyMatch(b -> b.dex == 641 && b.from == 0));
+        String spot = "{\"kind\":\"station\",\"level\":3,\"boss\":25}";
+        RaidLineup.Result nearby = RaidLineup.nearbyMax("{\"points\":[" + spot + "," + spot + ",{\"kind\":\"gym\",\"level\":3,\"boss\":1}]}", null);
+        eq(1, nearby.forTiers(4).size());
+        eq(25, nearby.forTiers(4).get(0).dex);
+        eq(0, nearby.forTiers(2).size());
         System.out.println("RaidLineup: " + checks + " checks passed");
     }
 
