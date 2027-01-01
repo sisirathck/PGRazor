@@ -853,6 +853,21 @@ public final class AutomationManagerMultiAccount {
                         failVisitLocked("interrupted", wall, now);
                         return;
                     }
+                    if (AutomationManager.raidJoinRefusedForRotation()) {
+                        if (AutomationManager.paused()) return;
+                        String hold = watchdogHoldReason(switchHoldReason(),
+                                AccountProfiles.matchesAutomationIdentity(order.get(index)) && Control.clearAutomationMap());
+                        if (!hold.isEmpty()) {
+                            lastMessage = profileLabel(cur) + " · waiting for " + hold;
+                            return;
+                        }
+                        String reason = "Couldn't join the raid group (36)";
+                        recordEvent(EV_SKIP, index, order.size(), reason);
+                        results.add(profileLabel(order.get(index)) + ": skipped (" + reason + ")");
+                        stopRun = true;
+                        advanceLocked(cur);
+                        break;
+                    }
                     if (watchdogPending || maxMinutesPerAccountRun > 0 && inPhase > maxMinutesPerAccountRun * 60_000L) {
                         if (!watchdogPending) {
                             watchdogPending = true;

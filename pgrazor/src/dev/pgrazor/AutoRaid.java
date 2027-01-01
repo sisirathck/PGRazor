@@ -18,6 +18,7 @@ public final class AutoRaid {
     private static long token=System.currentTimeMillis(), lastEvent, route, travelSerial, abandonedSerial, motionGeneration;
     private static boolean running,stopping;
     private static boolean managedSession,returnPending;
+    private static boolean endVisitOnJoinRefusal;
     private static long returnRoute;
     private static boolean hasStart;
     private static double startLat, startLon;
@@ -26,6 +27,9 @@ public final class AutoRaid {
     private static boolean rotationSafe;
     private static boolean manuallyReviewed;
     static boolean rotationSafe(){synchronized(LOCK){return session!=null&&!running&&!stopping&&rotationSafe;}}
+    static boolean joinRefusedForRotation(){synchronized(LOCK){
+        return rotationSafe() && endVisitOnJoinRefusal && "join-refused".equals(lastPhase);
+    }}
     static boolean rotationNeedsReview(){synchronized(LOCK){return session!=null&&!running&&!stopping&&!rotationSafe&&!manuallyReviewed;}}
     static long reviewToken(){synchronized(LOCK){return token;}}
     static boolean acknowledgeReview(long expected){synchronized(LOCK){
@@ -61,16 +65,17 @@ public final class AutoRaid {
     }
     /** save=false: a multi-account or Automation Manager run uses its own settings without writing them into this account's. */
     static void start(AutoRaidPreferences value,boolean save){
-        start(value,save,false);
+        start(value,save,false,false);
     }
-    static void startManaged(AutoRaidPreferences value){start(value,false,true);}
-    private static void start(AutoRaidPreferences value,boolean save,boolean managed){
+    static void startManaged(AutoRaidPreferences value,boolean rotating){start(value,false,true,rotating);}
+    private static void start(AutoRaidPreferences value,boolean save,boolean managed,boolean rotating){
         AutoRaidPreferences copy=value.copy();validateStart(copy);
         if(save)configure(copy);
         synchronized(LOCK){
             if(running||stopping)throw new IllegalStateException("Already running.");
             cancelReturn();
             managedSession=managed;
+            endVisitOnJoinRefusal=rotating;
             session=copy.copy();token++;completed=0;travelSerial=abandonedSerial=route=0;
             startLat=Control.engine.latitude;startLon=Control.engine.longitude;
             hasStart=Double.isFinite(startLat)&&Double.isFinite(startLon)&&Math.abs(startLat)<=90&&Math.abs(startLon)<=180;
@@ -103,7 +108,7 @@ public final class AutoRaid {
         synchronized(LOCK){
         if((!running&&!stopping)||session==null)return null;
         AutoRaidPreferences p=session;
-        return "R4|"+token+"|"+(running?1:0)+"|"+p.tierMask+"|"+p.maxRaids+"|"+p.minPlayers+"|"+p.waitSeconds+"|"+(p.walk?1:0)+"|"+(p.freePass?1:0)+"|"+(p.premiumPass?1:0)+"|"+(p.stopOnShiny?1:0)+"|"+p.bosses+"|"+cooldown+"|"+p.berryMode()+"|"+p.maxDistanceKm*1000+"|"+p.bossLimits;
+            return (endVisitOnJoinRefusal?"R5|":"R4|")+token+"|"+(running?1:0)+"|"+p.tierMask+"|"+p.maxRaids+"|"+p.minPlayers+"|"+p.waitSeconds+"|"+(p.walk?1:0)+"|"+(p.freePass?1:0)+"|"+(p.premiumPass?1:0)+"|"+(p.stopOnShiny?1:0)+"|"+p.bosses+"|"+cooldown+"|"+p.berryMode()+"|"+p.maxDistanceKm*1000+"|"+p.bossLimits+(endVisitOnJoinRefusal?"|1":"");
     }}
     public static void publish(String detail){
         try{
@@ -123,10 +128,11 @@ public final class AutoRaid {
                 lastEvent=SystemClock.elapsedRealtime();
                 lastPhase=phase;
                 message=event.optString("message",message);completed=Math.min(session.maxRaids,Math.max(completed,event.optInt("completed",completed)));
-                if("done".equals(phase)||"stopped".equals(phase)||"error".equals(phase)){
+                boolean joinRefused="join-refused".equals(phase);
+                if("done".equals(phase)||"stopped".equals(phase)||"error".equals(phase)||joinRefused){
                     String outcome=event.optString("outcome","");
                     rotationSafe="none".equals(outcome)||"lost".equals(outcome)||"caught".equals(outcome)||"fled".equals(outcome);
-                    returnPending=!stopping&&rotationSafe&&!"error".equals(phase)&&session.returnToStart&&hasStart;
+                    returnPending=!joinRefused&&!stopping&&rotationSafe&&!"error".equals(phase)&&session.returnToStart&&hasStart;
                     double retLat=startLat,retLon=startLon;boolean retWalk=session.walk;
                     stopMovement();running=stopping=false;
                     if(returnPending)MAIN.post(()->Control.autoRaidReturn(received,retLat,retLon,retWalk));

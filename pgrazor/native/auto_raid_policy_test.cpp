@@ -1014,7 +1014,11 @@ static void test_parse_boss_limits() {
     CHECK(!parse(r4("380", "380:1") + "|0", c));                   // 17 segments
     CHECK(!parse("R4|7|1|4|10|1|60|0|1|0|0|380|0|706|0", c));     // R4 without limits segment
     CHECK(!parse("R3|7|1|4|10|1|60|0|1|0|0|380|0|706|0|380:1", c)); // R3 with an extra segment
-    CHECK(!parse("R5|7|1|4|10|1|60|0|1|0|0|380|0|706|0|380:1", c)); // unknown version
+    CHECK(!parse("R5|7|1|4|10|1|60|0|1|0|0|380|0|706|0|380:1", c)); // missing rotation flag
+    CHECK(!parse("R5|7|1|4|10|1|60|0|1|0|0|380|0|706|0|380:1|2", c));
+    CHECK(parse("R5|7|1|4|10|1|60|0|1|0|0|380|0|706|0|380:1|1", c));
+    CHECK(c.end_visit_on_join_refusal && c.boss_limit(380) == 1);
+    CHECK(parse(r4("380", "380:1"), c) && !c.end_visit_on_join_refusal);
 
     // R3 still parses with no limits; a stale R4 result never leaks into a later R3 parse.
     CHECK(parse(r4("380", "380:2"), c) && c.boss_limits.size() == 1);

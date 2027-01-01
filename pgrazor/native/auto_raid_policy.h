@@ -3,7 +3,7 @@
 
 // Pure, host-independent policy and state rules for the native Auto-Raid module.
 // Contains only deterministic logic that can be unit-tested without an IL2CPP runtime:
-// - R1..R4 slot-12 command parsing and parameter bounds validation
+// - R1..R5 slot-12 command parsing and parameter bounds validation
 // - Raid tier bitmask classification and boss National Dex filtering
 // - Active raid eligibility (no egg/expired/completed/hidden raids) and nearest Haversine selection
 // - Raid pass cost classification and selection (Free pass first, optional Premium pass, never Remote/Shop)
@@ -117,6 +117,7 @@ struct Command {
     int radius_m = 0;          // 0=no limit, else raids must be within this distance of the session's start point.
     // R4: (dex, max raids) sorted by dex; every dex is in boss_ids, max 1..300. Empty = no per-boss limits.
     std::vector<std::pair<int, int>> boss_limits;
+    bool end_visit_on_join_refusal = false;
 
     // Per-boss raid limit for `dex`; 0 = none.
     int boss_limit(int dex) const {
@@ -215,15 +216,16 @@ inline bool parse_boss_limits(const char* begin, const char* end, const std::vec
 // R3 adds a final |radiusM (0=no limit, else 100..100000 metres from the session's start point).
 // R4 adds a final |bossLimits: "dex:max" entries joined by ',', dex ascending and unique, each dex in the
 // bosses list (so limits need a boss list), max 1..300; empty = no per-boss limits. R1..R3 have none.
-// Size cap: 1200 bytes for R1..R3, 4096 bytes for R4.
+// R5 adds |endVisitOnJoinRefusal, a boolean for AM profile rotation.
+// Size cap: 1200 bytes for R1..R3, 4096 bytes for R4 and R5.
 inline bool parse_command(const char* data, size_t size, Command& out) {
     if (!data || size < 26 || size > kMaxCommandBytes) return false;
-    if (data[0] != 'R' || (data[1] < '1' || data[1] > '4') || data[2] != '|') return false;
-    if (data[1] != '4' && size > kMaxLegacyCommandBytes) return false;
+    if (data[0] != 'R' || (data[1] < '1' || data[1] > '5') || data[2] != '|') return false;
+    if (data[1] < '4' && size > kMaxLegacyCommandBytes) return false;
     const size_t expected = 13 + static_cast<size_t>(data[1] - '1');
 
-    const char* seg_starts[16]{};
-    const char* seg_ends[16]{};
+    const char* seg_starts[17]{};
+    const char* seg_ends[17]{};
     size_t seg_count = 0;
     const char* cur = data;
     const char* const end = data + size;
@@ -279,7 +281,10 @@ inline bool parse_command(const char* data, size_t size, Command& out) {
     if (expected >= 15 && (!detail::parse_uint64_segment(seg_starts[14], seg_ends[14], 100000, radius) ||
         (radius != 0 && radius < 100))) return false;
     std::vector<std::pair<int, int>> limits;
-    if (expected == 16 && !detail::parse_boss_limits(seg_starts[15], seg_ends[15], bosses, limits)) return false;
+    if (expected >= 16 && !detail::parse_boss_limits(seg_starts[15], seg_ends[15], bosses, limits)) return false;
+    uint64_t end_visit = 0;
+    if (expected == 17 && (!detail::parse_uint64_segment(seg_starts[16], seg_ends[16], 9, end_visit)
+        || end_visit > 1)) return false;
 
     Command parsed;
     parsed.token = token;
@@ -297,6 +302,7 @@ inline bool parse_command(const char* data, size_t size, Command& out) {
     parsed.berry_mode = static_cast<int>(berry);
     parsed.radius_m = static_cast<int>(radius);
     parsed.boss_limits = std::move(limits);
+    parsed.end_visit_on_join_refusal = end_visit == 1;
     out = std::move(parsed);
     return true;
 }

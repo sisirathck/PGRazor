@@ -769,10 +769,16 @@ bool is_raid_group_join_refusal(std::string text) {
         }
     }
     if (!normalized.empty() && normalized.back() == '.') normalized.pop_back();
-    return normalized == "couldn't join the raid group (36)"
-        || normalized == "couldn't join the raid group. (36)"
-        || normalized == "could not join the raid group (36)"
-        || normalized == "could not join the raid group. (36)";
+    constexpr char code[] = " (36)";
+    if (normalized.size() <= sizeof(code) - 1
+        || normalized.compare(normalized.size() - (sizeof(code) - 1), sizeof(code) - 1, code) != 0) return false;
+    normalized.resize(normalized.size() - (sizeof(code) - 1));
+    if (normalized.back() == '.') normalized.pop_back();
+    for (const char* prefix : {"couldn't join ", "could not join ", "can't join ", "cannot join "}) {
+        if (normalized == std::string(prefix) + "raid group"
+            || normalized == std::string(prefix) + "the raid group") return true;
+    }
+    return false;
 }
 
 std::string raid_dialog_text(void* label) {

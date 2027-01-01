@@ -248,12 +248,16 @@ final class AutomationManager {
     static synchronized boolean allowsCatching() {
         return active && !paused && !activities.isEmpty()
             && stepCursor >= 0 && stepCursor < activities.size()
-            && raidStartRetryUntilMs == 0 && gymStartRetryUntilMs == 0;
+            && raidStartRetryUntilMs == 0 && gymStartRetryUntilMs == 0 && !raidJoinRefusedForRotation();
     }
 
     static synchronized boolean blocksIdleWalk() {
         return active && (activities.isEmpty() || stepCursor >= activities.size()
-            || raidStartRetryUntilMs > 0 || gymStartRetryUntilMs > 0);
+            || raidStartRetryUntilMs > 0 || gymStartRetryUntilMs > 0 || raidJoinRefusedForRotation());
+    }
+
+    static synchronized boolean raidJoinRefusedForRotation() {
+        return active && ownedRaid && AutoRaid.joinRefusedForRotation();
     }
 
     static synchronized String currentActivityStatus() {
@@ -729,7 +733,7 @@ final class AutomationManager {
                             Control.event("auto-raid-step", "source=" + (fromStep ? "step" : "global")
                                 + " bosses=" + (settings.bosses.isEmpty() ? "any" : settings.bosses)
                                 + " max=" + settings.maxRaids);
-                            AutoRaid.startManaged(settings);
+                            AutoRaid.startManaged(settings, AutomationManagerMultiAccount.running());
                             synchronized (AutomationManager.class) {
                                 ownedRaid = true;
                                 raidStartRetryUntilMs = 0;
@@ -762,6 +766,10 @@ final class AutomationManager {
                     }
                 } else if (!AutoRaid.running()) {
                     String finalRaid = AutoRaid.status();
+                    if (raidJoinRefusedForRotation()) {
+                        synchronized (AutomationManager.class) { stepStatus = prefix + " — " + finalRaid; }
+                        break;
+                    }
                     if (!AutoRaid.rotationSafe()) {
                         Control.event("auto-raid-hold", "Unresolved raid outcome; pausing AM: " + finalRaid);
                         pauseForRaidReview(prefix + " — paused (check raid): " + finalRaid);

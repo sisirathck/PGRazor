@@ -120,7 +120,7 @@ struct TransportPermission {
     bool snapshot_coherent = false; // sample A and Z both fresh, non-faulted, equal seq
     bool retry_snapshot = false; // Fresh host update overlapped the read; do no game work this tick.
     bool empty_command = false;     // coherent snapshot with empty slot-12 command (revoked)
-    bool valid = false;             // coherent snapshot + valid R1..R4 command
+    bool valid = false;             // coherent snapshot + valid R1..R5 command
     bool foreground = false;        // bool 3: app active in foreground
     bool item_access = false;       // bool 16: map itemAccessReady
     bool has_coords = false;        // valid player coordinates in doubles 0, 1
@@ -641,7 +641,10 @@ void handle_raid_completion(bool caught_shiny, const std::string& summary_msg, i
 // is a server request). The Leave stage keeps the target and its roots, asks the game
 // to close whatever raid screen is still open, and only rescans once the map is back.
 void begin_leave(const std::string& reason, int64_t now_ms) {
-    if (session.stage == RaidStage::Lobby) session.outcome = "none"; // Left before battle.
+    if (session.stage == RaidStage::Lobby &&
+        !(session.recovering_refused_join && session.command.end_visit_on_join_refusal)) {
+        session.outcome = "none"; // Left before battle.
+    }
     session.join_invoked = false;
     session.resolve_confirmed = false;
     session.uncertain_action = false;
@@ -658,7 +661,9 @@ void step_leave(const TransportPermission& perm, int64_t now_ms) {
     session.last_step_ms = now_ms;
     const bool notice_open = session.recovering_refused_join && adapter().settle_join_refusal
         && adapter().settle_join_refusal(nullptr);
+    const bool end_visit = session.recovering_refused_join && session.command.end_visit_on_join_refusal;
     if (!notice_open && perm.item_access && adapter().map_ready()) {
+        if (end_visit) session.outcome = "none";
         session.recovering_refused_join = false;
         const std::string message = session.leave_message;
         session.release_roots();
@@ -666,6 +671,10 @@ void step_leave(const TransportPermission& perm, int64_t now_ms) {
         session.target_key.clear();
         if (session.stop_requested) {
             finish_session("stopped", "Auto-Raid stopped by user");
+            return;
+        }
+        if (end_visit) {
+            finish_session("join-refused", "Couldn't join the raid group (36); skipping this profile");
             return;
         }
         transition_stage(RaidStage::Scan, now_ms, "scanning", message);
@@ -703,8 +712,10 @@ bool handle_raid_join_error(int64_t now_ms) {
     std::string other_error;
     if (adapter().settle_join_refusal(&other_error)) {
         session.recovering_refused_join = true;
-        session.outcome = "none";
-        quarantine_and_rescan("Couldn't join the raid group (36); skipping this raid", now_ms, kTransientRetryMs);
+        session.outcome = session.command.end_visit_on_join_refusal ? "unresolved" : "none";
+        quarantine_and_rescan(session.command.end_visit_on_join_refusal
+            ? "Couldn't join the raid group (36); returning to the map before switching profiles"
+            : "Couldn't join the raid group (36); skipping this raid", now_ms, kTransientRetryMs);
         return true;
     }
     if (other_error.empty()) return false;

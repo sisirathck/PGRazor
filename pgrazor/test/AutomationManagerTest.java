@@ -378,6 +378,27 @@ public final class AutomationManagerTest {
         AutoGym.reset();
     }
 
+    private static void raidRefusalHandoff() {
+        AutomationManager.load(new Properties());
+        AutomationManager.setActivities(java.util.Arrays.asList(
+            AutomationManagerPlan.Step.create(AutomationManagerPlan.Kind.RAID), AutomationManagerPlan.Step.walk(2)));
+        int before = AutoRaid.starts;
+        AutomationManager.setActive(true);
+        AutomationManager.tickPlan(false);
+        check(AutoRaid.starts == before + 1, "AM starts its owned raid");
+        AutoRaid.joinRefused = true;
+        AutomationManager.tickPlan(false);
+        AutomationManager.tickPlan(false);
+        check(AutomationManager.raidJoinRefusedForRotation() && !AutomationManager.planCompleted(),
+            "A refused raid leaves the visit available for rotation handoff without counting a completion");
+        check(AutomationManager.dashboardActivity().step.kind == AutomationManagerPlan.Kind.RAID
+            && !AutomationManager.allowsCatching() && AutomationManager.blocksIdleWalk(),
+            "The outgoing profile does not begin another activity or idle movement while awaiting handoff");
+        Control.stopAutomationManager();
+        check(!AutomationManager.raidJoinRefusedForRotation(), "Stopping the visit clears the handoff");
+        AutoRaid.joinRefused = false;
+    }
+
     public static void main(String[] args) throws Exception {
         catching();
         pokestops();
@@ -388,5 +409,6 @@ public final class AutomationManagerTest {
         reviewRaid();
         emptyAndSkippedActivities();
         gymActivityHandoff();
+        raidRefusalHandoff();
     }
 }

@@ -588,7 +588,7 @@ public final class AutoRaidControllerTest {
         AutoRaidPreferences goBack = prefs();
         goBack.returnToStart = true;
         goBack.walk = true;
-        AutoRaid.startManaged(goBack);
+        AutoRaid.startManaged(goBack, false);
         long original = token();
         AutoRaid.stop();
         AutoRaid.publish("{\"token\":" + original + ",\"phase\":\"stopped\",\"outcome\":\"none\"}");
@@ -597,7 +597,7 @@ public final class AutoRaidControllerTest {
 
         for (boolean safeToStart : new boolean[]{false, true}) {
             setup();
-            AutoRaid.startManaged(goBack);
+            AutoRaid.startManaged(goBack, false);
             long completed = token();
             Control.engine.position(38, -123);
             AutoRaid.publish("{\"token\":" + completed + ",\"phase\":\"done\",\"outcome\":\"caught\"}");
@@ -612,6 +612,25 @@ public final class AutoRaidControllerTest {
                 require(AutoRaid.running() && !Control.engine.walking, "a new standalone raid replaces its previous return walk");
             }
         }
+    }
+
+    private static void testJoinRefusalEndsRotatingRaid() {
+        setup();
+        AutoRaidPreferences settings = prefs();
+        settings.returnToStart = true;
+        settings.walk = true;
+        AutoRaid.startManaged(settings, true);
+        require("R5".equals(config()[0]) && "1".equals(config()[16]), "rotation requests termination after refusal");
+        long sessionToken = token();
+        Control.engine.position(38, -123);
+        AutoRaid.publish("{\"token\":" + (sessionToken - 1) + ",\"phase\":\"join-refused\",\"outcome\":\"none\"}");
+        require(AutoRaid.running() && !AutoRaid.joinRefusedForRotation(), "another token cannot end the visit");
+        AutoRaid.publish("{\"token\":" + sessionToken + ",\"phase\":\"join-refused\",\"outcome\":\"none\"}");
+        Handler.drain();
+        require(AutoRaid.joinRefusedForRotation() && !AutoRaid.running(), "settled refusal is safe for rotation");
+        require(Control.walks == 0, "a skipped visit does not start a return walk");
+        AutoRaid.start(prefs());
+        require("R4".equals(config()[0]) && !AutoRaid.joinRefusedForRotation(), "standalone keeps the old command and clears refusal");
     }
 
     private static void testBirdRotation() {
@@ -666,6 +685,7 @@ public final class AutoRaidControllerTest {
         testTeamVerifiedStartRetry();
         testRaidReviewToken();
         testReturnMovementOwnership();
+        testJoinRefusalEndsRotatingRaid();
         testAccountRotation();
         testBirdRotation();
         System.out.println("PASS AutoRaid: " + checks + " checks");

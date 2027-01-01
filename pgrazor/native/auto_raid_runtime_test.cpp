@@ -706,21 +706,24 @@ int main() {
 
     // ------------------------------------------------------------------------
     // 4. A confirmed free-pass press is not proof of lobby entry.
-    for (int scenario = 0; scenario < 3; ++scenario) {
+    assert(is_raid_group_join_refusal("Can't join raid group (36)"));
+    assert(is_raid_group_join_refusal("Cannot join raid group. (36)"));
+    assert(!is_raid_group_join_refusal("Cannot join raid group. (37)"));
+    for (int scenario = 0; scenario < 5; ++scenario) {
         reset_fixture();
         g_test_adapter = &g_fake_adapter;
         world.gyms = {make_active_raid("rejected", 558, t_lat, t_lon)};
         world.entry_costs = {free_opt};
         world.modal_cost = free_opt;
         world.lobby_on_confirm = false;
-        t_command = "R1|303|1|0|1|1|45|0|1|0|0||0";
+        t_command = scenario >= 3 ? "R5|303|1|0|1|1|45|0|1|0|0||0|0|0||1" : "R1|303|1|0|1|1|45|0|1|0|0||0";
         for (int tick = 0; tick < 5; ++tick) {
             test_clock_override_ms += 600;
             assert(pgr_auto_raid_tick(tid, &metadata));
         }
         assert(session.stage == RaidStage::Lobby && !world.lobby_open);
         assert(world.join_presses == 1 && world.modal_confirms == 1);
-        if (scenario == 0) world.explicit_join_refusal = true;
+        if (scenario == 0 || scenario >= 3) world.explicit_join_refusal = true;
         if (scenario == 1) world.join_error = "Game reported a network error";
         test_clock_override_ms += scenario == 2 ? kApproachTimeoutMs : kActionStepMs;
         if (scenario == 0) {
@@ -729,6 +732,16 @@ int main() {
             assert(tracker.is_raid_excluded(session.target_key, test_clock_override_ms));
             assert(session.outcome == std::string("none"));
             pgr_auto_raid_stop(tid);
+        } else if (scenario >= 3) {
+            world.map_ready = false;
+            assert(pgr_auto_raid_tick(tid, &metadata) && session.stage == RaidStage::Leave);
+            test_clock_override_ms += kLeaveStepMs;
+            assert(pgr_auto_raid_tick(tid, &metadata) && session.stage == RaidStage::Leave);
+            world.map_ready = scenario == 3;
+            test_clock_override_ms += scenario == 3 ? kLeaveStepMs : kLeaveTimeoutMs;
+            assert(!pgr_auto_raid_tick(tid, &metadata));
+            assert(t_events.back().find(scenario == 3 ? "\"phase\":\"join-refused\"" : "\"outcome\":\"unresolved\"") != std::string::npos);
+            assert(!pgr_auto_raid_tick(tid, &metadata));
         } else {
             assert(!pgr_auto_raid_tick(tid, &metadata));
             assert(t_events.back().find(scenario == 1 ? "Game reported a network error" : "entry outcome is unknown") != std::string::npos);
