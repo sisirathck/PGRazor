@@ -30,9 +30,12 @@ import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 import static dev.pgrazor.AutomationManagerPreferences.Setting.*;
 
@@ -428,12 +431,12 @@ final class AutomationManagerDialog {
         }
     }
 
-    private static final class ActivityDrag {
-        final ActivityRows rows;
+    private static final class RowDrag {
+        final Object list;
         final String id;
 
-        ActivityDrag(ActivityRows rows, String id) {
-            this.rows = rows;
+        RowDrag(Object list, String id) {
+            this.list = list;
             this.id = id;
         }
     }
@@ -523,13 +526,20 @@ final class AutomationManagerDialog {
                                            View item, View handle, Runnable[] refresh, boolean running) {
         handle.setAlpha(running ? 0.35f : 1f);
         if (running) return;
-        handle.setOnLongClickListener(view -> !planLocked() && item.startDragAndDrop(
-            ClipData.newPlainText("Activity", step.title()), new View.DragShadowBuilder(item),
-            new ActivityDrag(rows, step.id), 0));
+        enableRowDrag(rows, step.id, step.title(), item, handle, from -> {
+            rows.move(from, step.id);
+            item.post(refresh[0]);
+        }, () -> !planLocked());
+    }
+
+    private static void enableRowDrag(Object list, String id, String label, View item, View handle,
+                                      Consumer<String> drop, java.util.function.BooleanSupplier enabled) {
+        handle.setOnLongClickListener(view -> enabled.getAsBoolean() && item.startDragAndDrop(
+            ClipData.newPlainText("Reorder", label), new View.DragShadowBuilder(item), new RowDrag(list, id), 0));
         item.setOnDragListener((view, event) -> {
-            if (!(event.getLocalState() instanceof ActivityDrag)) return false;
-            ActivityDrag drag = (ActivityDrag) event.getLocalState();
-            if (drag.rows != rows) return false;
+            if (!(event.getLocalState() instanceof RowDrag)) return false;
+            RowDrag drag = (RowDrag) event.getLocalState();
+            if (drag.list != list) return false;
             switch (event.getAction()) {
                 case DragEvent.ACTION_DRAG_ENTERED:
                     view.setAlpha(0.65f);
@@ -540,9 +550,8 @@ final class AutomationManagerDialog {
                     break;
                 case DragEvent.ACTION_DROP:
                     view.setAlpha(1f);
-                    rows.move(drag.id, step.id);
-                    // Rebuild after Android dispatches drag-ended to the original views.
-                    view.post(refresh[0]);
+                    if (!enabled.getAsBoolean()) return false;
+                    if (!id.equals(drag.id)) drop.accept(drag.id);
                     break;
                 default:
                     break;
@@ -1706,13 +1715,13 @@ final class AutomationManagerDialog {
     }
 
     private static void editMultiAccountsOrder(Activity activity, Context ui, Runnable onSave) {
-        java.util.List<AccountProfileStore.Profile> available = AutomationManagerMultiAccount.availableAccounts();
+        List<AccountProfileStore.Profile> available = AutomationManagerMultiAccount.availableAccounts();
         if (available.isEmpty()) {
             Toast.makeText(ui, "Sign in to at least two accounts in Accounts first.", Toast.LENGTH_SHORT).show();
             return;
         }
-        java.util.List<String> working = new java.util.ArrayList<>(AutomationManagerMultiAccount.selectedIds());
-        java.util.Map<String, String> labels = new java.util.HashMap<>();
+        List<String> working = new ArrayList<>(AutomationManagerMultiAccount.selectedIds());
+        Map<String, String> labels = new HashMap<>();
         for (AccountProfileStore.Profile p : available) {
             labels.put(p.id, (p.trainer != null && !p.trainer.isEmpty()) ? p.trainer : p.label);
         }
@@ -1720,6 +1729,20 @@ final class AutomationManagerDialog {
         LinearLayout container = column(ui);
         int pad = AutomationDesign.dp(ui, 12);
         container.setPadding(pad, 0, pad, pad);
+        String current = AccountSwitcher.current();
+        String currentLabel = labels.get(current);
+        if (currentLabel != null && AccountProfiles.matchesAutomationIdentity(current)) {
+            TextView signedIn = SettingsUi.caption(ui, currentLabel + " (current)");
+            signedIn.setTypeface(Theme.medium());
+            signedIn.setTextSize(14f);
+            signedIn.setTextColor(AutomationDesign.teal());
+            signedIn.setPadding(pad, pad / 2, pad, pad / 2);
+            signedIn.setBackground(AutomationDesign.tealSoftBackground(ui, 8f));
+            container.addView(signedIn);
+        }
+        TextView hint = SettingsUi.caption(ui, "Hold a handle to drag accounts into rotation order.");
+        hint.setPadding(0, pad, 0, pad / 2);
+        container.addView(hint);
         ScrollView scroll = new ScrollView(ui);
         LinearLayout listView = column(ui);
         scroll.addView(listView);
@@ -1728,15 +1751,14 @@ final class AutomationManagerDialog {
         final Runnable[] rebuild = new Runnable[1];
         rebuild[0] = () -> {
             listView.removeAllViews();
-            // Selected accounts first, in rotation order with Up / Down controls.
             for (int i = 0; i < working.size(); i++) {
-                final int pos = i;
                 final String id = working.get(i);
+                String label = labels.getOrDefault(id, id);
                 LinearLayout row = row(ui);
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 CheckBox cb = new CheckBox(ui);
                 cb.setChecked(true);
-                cb.setText((i + 1) + ". " + labels.getOrDefault(id, id));
+                cb.setText((i + 1) + ". " + label);
                 cb.setTextColor(AutomationDesign.textPrimary());
                 cb.setOnCheckedChangeListener((b, checked) -> {
                     if (!checked) {
@@ -1746,29 +1768,24 @@ final class AutomationManagerDialog {
                 });
                 row.addView(cb, new LinearLayout.LayoutParams(0, -2, 1f));
 
-                if (i > 0) {
-                    Button up = new Button(ui);
-                    up.setText("↑");
-                    up.setMinWidth(0);
-                    up.setMinimumWidth(0);
-                    up.setOnClickListener(v -> {
-                        working.remove(pos);
-                        working.add(pos - 1, id);
-                        rebuild[0].run();
-                    });
-                    row.addView(up);
-                }
-                if (i + 1 < working.size()) {
-                    Button down = new Button(ui);
-                    down.setText("↓");
-                    down.setMinWidth(0);
-                    down.setMinimumWidth(0);
-                    down.setOnClickListener(v -> {
-                        working.remove(pos);
-                        working.add(pos + 1, id);
-                        rebuild[0].run();
-                    });
-                    row.addView(down);
+                if (working.size() > 1) {
+                    TextView handle = new TextView(ui);
+                    handle.setText("≡");
+                    handle.setTextSize(20f);
+                    handle.setGravity(Gravity.CENTER);
+                    handle.setTextColor(AutomationDesign.teal());
+                    handle.setContentDescription("Reorder " + label + ". Hold to drag or tap to choose a position.");
+                    int size = AutomationDesign.dp(ui, 44);
+                    row.addView(handle, new LinearLayout.LayoutParams(size, size));
+                    enableRowDrag(listView, id, label, row, handle, from -> {
+                        int source = working.indexOf(from);
+                        int target = working.indexOf(id);
+                        if (source < 0 || target < 0) return;
+                        working.add(target, working.remove(source));
+                        // Keep the existing views attached until Android finishes dispatching the drop.
+                        row.post(rebuild[0]);
+                    }, () -> true);
+                    handle.setOnClickListener(view -> chooseAccountPosition(ui, working, id, label, rebuild[0]));
                 }
                 listView.addView(row);
             }
@@ -1793,7 +1810,6 @@ final class AutomationManagerDialog {
 
         AlertDialog dialog = Theme.builder(ui)
             .setTitle("Accounts & rotation order")
-            .setMessage("Accounts rotate cyclically in this order.")
             .setView(container)
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Save", (d, w) -> {
@@ -1802,6 +1818,19 @@ final class AutomationManagerDialog {
             }).create();
         DialogLifecycle.bind(activity, dialog, null);
         dialog.show();
+        Theme.chrome(dialog);
+    }
+
+    private static void chooseAccountPosition(Context ui, List<String> working, String id,
+                                              String label, Runnable refresh) {
+        String[] positions = new String[working.size()];
+        for (int i = 0; i < positions.length; i++) positions[i] = "Position " + (i + 1);
+        AlertDialog dialog = Theme.builder(ui).setTitle("Move " + label)
+            .setSingleChoiceItems(positions, working.indexOf(id), (choice, target) -> {
+                if (working.remove(id)) working.add(target, id);
+                refresh.run();
+                choice.dismiss();
+            }).setNegativeButton("Cancel", null).show();
         Theme.chrome(dialog);
     }
 
