@@ -17,11 +17,13 @@ public final class AutoGym {
     private AutoGym() {}
     /** Gym auto quick and charged attack and auto dodge (battle option bits 2, 3 and 8). */
     public static final int BATTLE_OPTIONS = 4 | 8 | 256;
+    static final String WAIT_FOR_GAME = "Wait for the game and location to be ready.";
     private static final Object LOCK=new Object();
     private static final Handler MAIN=new Handler(Looper.getMainLooper());
     private static AutoGymPreferences preferences=new AutoGymPreferences(), session;
     private static long token=System.currentTimeMillis(), lastEvent, route, travelSerial, motionGeneration;
     private static boolean running,stopping,controllerTimedOut;
+    private static boolean completed;
     private static String message="Not running";
     private static int defeated,deployed;
     private static final DefenderGoal goal = new DefenderGoal();
@@ -70,6 +72,7 @@ public final class AutoGym {
     public static void write(Properties p){synchronized(LOCK){preferences.write(p);}}
     public static boolean running(){synchronized(LOCK){return running||stopping;}}
     static boolean rotationNeedsReview(){synchronized(LOCK){return session!=null&&controllerTimedOut;}}
+    static boolean completed(){synchronized(LOCK){return session!=null&&completed;}}
     /** Placing defenders for the session; Gym automation's own switches still apply otherwise. */
     public static boolean deploys(){synchronized(LOCK){return (running||stopping)&&session!=null&&session.deploy;}}
     public static boolean feeds(){synchronized(LOCK){return running&&session!=null&&session.feed;}}
@@ -84,7 +87,7 @@ public final class AutoGym {
     public static void start(AutoGymPreferences value){start(value,true);}
     static void validateStart(AutoGymPreferences value){
         if(!Control.desiredEnabled())throw new IllegalStateException(Control.NEEDS_SPOOFING);
-        if(!Control.automationReady())throw new IllegalStateException("Wait for the game and location to be ready.");
+        if(!Control.automationReady())throw new IllegalStateException(WAIT_FOR_GAME);
         if(MultiAccount.blocks(MultiAccount.Kind.GYM)||EzDailies.running()||AutoRaid.running()||AutoRocket.running()||AutoMax.running()||StampRally.running()||OneShotAutomation.enabled()||GiftBatchSettings.running()||Friends.running()||Trade.running()||BatchEvolutionSettings.enabled()||ShundoSniper.active())
             throw new IllegalStateException("Stop the current automation before starting Auto Gym.");
         if(Control.engine.walking||Control.gameRoutesRunning()||Control.automationPlanning())throw new IllegalStateException("Stop the current walk or Route first.");
@@ -94,7 +97,7 @@ public final class AutoGym {
     static void start(AutoGymPreferences value,boolean save){
         AutoGymPreferences copy=value.copy();validateStart(copy);
         if(save)configure(copy);
-        synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Already running.");session=copy.copy();token++;defeated=deployed=0;travelSerial=route=0;motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=controllerTimedOut=false;message="Looking for gyms";}
+        synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Already running.");session=copy.copy();token++;defeated=deployed=0;travelSerial=route=0;motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=controllerTimedOut=completed=false;message="Looking for gyms";}
         Control.event("auto-gym-session","Started; within "+AutoGymPreferences.radiusSummary(value.radiusM)+(value.walk?"; walking":"; teleporting")
             +(value.deploy?"; placing defenders":"")+(value.preferGymTag?" (#Gym -> Lowest CP)":"")
             +"; target "+value.targetDefenders+" defenders; budget "+value.maxRunMinutes+"m");
@@ -140,7 +143,9 @@ public final class AutoGym {
                 message=event.optString("message",message);
                 defeated=Math.max(defeated,event.optInt("defeated",defeated));
                 deployed=Math.max(deployed,event.optInt("deployed",deployed));
-                if("done".equals(phase)||"stopped".equals(phase)||"error".equals(phase)){stopMovement();running=stopping=false;return;}
+                if("done".equals(phase)||"stopped".equals(phase)||"error".equals(phase)){
+                    completed="done".equals(phase);stopMovement();running=stopping=false;return;
+                }
                 // Never keep walking once a gym is opened, whatever the travel state.
                 if("opening".equals(phase)||"battle".equals(phase)||"leaving".equals(phase)||"deploying".equals(phase)){
                     // Our own stop changes the route generation; record it so tick() doesn't read it as manual movement.

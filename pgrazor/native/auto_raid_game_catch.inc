@@ -148,7 +148,7 @@ Root owned_berry_interaction(void* state,void* pokemon) {
     Root gui=find_tick_encounter_gui();
     if(!gui)return {};
     Root owner(call_obj(gui.get(),"bvpx",0));
-    require(owner && owner.get()==state,"Raid berry belongs to another encounter");
+    if (!owner || owner.get()!=state) return {};
     Root interaction(call_obj(gui.get(),"bvpy",0));
     // This is a managed state, not a Unity scene object. The live GUI and its
     // exact EncounterState owner establish liveness; keep the state GC-rooted.
@@ -209,22 +209,28 @@ int real_poll_berry_promise(void* promise,uint64_t tid,int& result) {
         ",\"phase\":\"berry-result\",\"item\":"+std::to_string(session.berry_item)+",\"status\":"+std::to_string(status)+"}");
     if(status==g_berry_no_stock){result=BerryNoStock;return rc;}
     if(status!=g_berry_success && status!=g_berry_active_exists)return rc;
-    Root current=owned_berry_interaction(session.coord_encounter.get(),session.raid_map_pokemon.get());
-    require(current && current.get()==session.berry_interaction.get(),"Raid berry owner changed before result");
-    // Mirror the confirmed-result property updates in EncounterInteractionState.dyo.bswy.
-    // A pre-existing server effect is also sufficient; do not send another berry.
-    int item=read_field_val<int32_t>(value.get(),find_field_by_name_checked(k,"ActiveItem","Holoholo.Rpc.Item"));
-    if(status==g_berry_success)require(item>0,"Accepted raid berry omitted active effect");
-    if(item>0){void* args[]={&item};call_obj(current.get(),"set_ActiveBerry",1,args);}
-    Root probability(read_field_val<void*>(value.get(),find_field_by_name_checked(k,"CaptureProbability","Holoholo.Rpc.CaptureProbabilityProto")));
-    if(probability){void* args[]={probability.get()};call_obj(current.get(),"set_CaptureProbability",1,args);}
-    result=BerryAccepted;return rc;
+    // The promise confirms the server effect for this request even if Unity
+    // rebuilt the interaction. Mirror it only on the original live controls.
+    result=BerryAccepted;
+    try {
+        Root current=owned_berry_interaction(session.coord_encounter.get(),session.raid_map_pokemon.get());
+        if (!current || current.get()!=session.berry_interaction.get()) return rc;
+        int item=read_field_val<int32_t>(value.get(),find_field_by_name_checked(k,"ActiveItem","Holoholo.Rpc.Item"));
+        if (item<=0 && status==g_berry_success) item=session.berry_item;
+        if (item>0) {void* args[]={&item};call_obj(current.get(),"set_ActiveBerry",1,args);}
+        Root probability(read_field_val<void*>(value.get(),find_field_by_name_checked(k,"CaptureProbability","Holoholo.Rpc.CaptureProbabilityProto")));
+        if (probability) {void* args[]={probability.get()};call_obj(current.get(),"set_CaptureProbability",1,args);}
+    } catch (const Failure& unavailable) {
+        emit_raw_event("{\"token\":"+json_quote(std::to_string(session.command.token))+
+            ",\"phase\":\"berry-ui-sync\",\"detail\":"+json_quote(unavailable.where)+"}");
+    }
+    return rc;
 }
 
 void real_clear_raid_berry() {
     if(!session.berry_interaction)return;
     Root current=owned_berry_interaction(session.coord_encounter.get(),session.raid_map_pokemon.get());
-    require(current && current.get()==session.berry_interaction.get(),"Raid berry owner changed after breakout");
+    if (!current || current.get()!=session.berry_interaction.get()) return;
     int32_t none=0;void* args[]={&none};call_obj(current.get(),"set_ActiveBerry",1,args);
 }
 

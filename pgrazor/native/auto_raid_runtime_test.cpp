@@ -129,6 +129,8 @@ int dummy_resolve_ui_obj    = 206;
 int dummy_coord_enc_obj     = 207;
 int dummy_raid_pokemon_obj  = 208;
 int dummy_catch_promise_obj = 209;
+int rebuilt_raid_state_obj = 210;
+int rebuilt_raid_pokemon_obj = 211;
 
 struct FakeWorld {
     bool map_ready = true;
@@ -167,6 +169,8 @@ struct FakeWorld {
     bool resolve_advance = true;
 
     bool encounter_open = false;
+    bool encounter_rebuilt = false;
+    uint64_t encounter_id = 123456789ULL;
     bool encounter_shiny = false;
     int encounter_ball = 5;
     unsigned throws_submitted = 0;
@@ -292,18 +296,20 @@ bool fake_poll_resolve_state(Root& out_resolve_ui, int& out_battle_status, bool&
 bool fake_poll_raid_encounter(Root& out_coord, Root& out_pk, bool& out_shiny, int& out_ball, uint64_t& out_id) {
     ++world.encounter_polls;
     if (!world.encounter_open) return false;
-    out_coord = Root(&dummy_coord_enc_obj);
-    out_pk = Root(&dummy_raid_pokemon_obj);
+    out_coord = Root(world.encounter_rebuilt ? &rebuilt_raid_state_obj : &dummy_coord_enc_obj);
+    out_pk = Root(world.encounter_rebuilt ? &rebuilt_raid_pokemon_obj : &dummy_raid_pokemon_obj);
     out_shiny = world.encounter_shiny;
     out_ball = world.encounter_ball;
-    out_id = 123456789ULL;
+    out_id = world.encounter_id;
     return true;
 }
 
-Root fake_submit_raid_throw(void*, void*, int ball) {
+Root fake_submit_raid_throw(void* state, void* pokemon, int ball) {
     auto value = pgr_raid_throw_value(ball);
     assert(value.item == ball && value.radius == 0.1f && value.bullseye == 1 && value.spinning == 1 && value.missed == 0);
     assert(!session.berry_promise);
+    assert(state == (world.encounter_rebuilt ? &rebuilt_raid_state_obj : &dummy_coord_enc_obj));
+    assert(pokemon == (world.encounter_rebuilt ? &rebuilt_raid_pokemon_obj : &dummy_raid_pokemon_obj));
     ++world.throws_submitted;
     return Root(&dummy_catch_promise_obj);
 }
@@ -932,7 +938,7 @@ int main() {
     assert(t_events.back().find("\"completed\":1")!=std::string::npos && test_roots.empty());
     auto start_berry_encounter=[&](int mode){
         reset_fixture();g_test_adapter=&g_fake_adapter;
-        t_command="R2|1000|1|0|3|1|45|0|1|0|0||0|"+std::to_string(mode);
+        t_command="R4|1000|1|0|3|1|45|0|1|0|0||0|"+std::to_string(mode)+"|0|";
         assert(pgr_auto_raid_tick(tid,&metadata));
         transition_stage(RaidStage::Encounter,test_clock_override_ms);
         world.encounter_open=true;
@@ -975,6 +981,32 @@ int main() {
     world.catch_status=4;assert(tick());
     assert(later() && world.berries.size()==2 && world.throws_submitted==3 && world.berry_clears==1);
     pgr_auto_raid_stop(tid);assert(test_roots.empty());
+    // The result is confirmed while the GUI is gone. On return, the new
+    // controls may lack the old visual effect, but the same raid gets a ball.
+    for (bool same_raid : {true, false}) {
+        start_berry_encounter(706);
+        session.target_gym=Root(&dummy_gym_objs[0]);
+        assert(tick() && world.berries==std::vector<int>{706});
+        world.encounter_open=false;
+        assert(tick() && session.berry_prepared && world.throws_submitted==0);
+        assert(later() && world.throws_submitted==0);
+        test_clock_override_ms+=kMapSettleMs;
+        assert(tick() && world.gym_clicks==1 && world.throws_submitted==0);
+        assert(later() && world.gym_clicks==1);
+        world.encounter_open=true;
+        world.encounter_rebuilt=true;
+        world.active_berry=0;
+        world.berry_ready=false;
+        if (!same_raid) ++world.encounter_id;
+        assert(later()==same_raid);
+        assert(world.berries.size()==1 && world.throws_submitted==(same_raid ? 1u : 0u));
+        if (same_raid) {
+            assert(tick() && session.stage==RaidStage::CatchSummary);
+            assert(t_events.back().find("\"outcome\":\"caught\"")!=std::string::npos);
+        }
+        pgr_auto_raid_stop(tid);
+        assert(test_roots.empty());
+    }
     // Fallback is authorized with Golden alone; regular-only never consumes Golden.
     start_berry_encounter(706);world.golden=0;
     assert(tick() && world.berries==std::vector<int>{701});pgr_auto_raid_stop(tid);

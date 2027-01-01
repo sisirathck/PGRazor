@@ -911,6 +911,13 @@ public final class AutomationManagerMultiAccount {
                             lastMessage = profileLabel(cur) + " · waiting for " + hold;
                             break;
                         }
+                        String failure = compEnabled ? AutomationManager.planFailureReason() : "";
+                        if (!failure.isEmpty()) {
+                            recordEvent(EV_RUN_FAILED, index, order.size(), failure);
+                            stopRun = true;
+                            failVisitLocked(failure, wall, now);
+                            break;
+                        }
                         consecutiveFailures = 0;
                         String doneId = order.get(index);
                         String doneLabel = profileLabel(doneId);
@@ -1182,8 +1189,9 @@ public final class AutomationManagerMultiAccount {
         if (AutoGym.running()) return "Auto Gym";
         if (Control.catchScreenVisible()) return "open encounter";
         if (AutomationManager.pendingRaidReview() != null || AutoRaid.rotationNeedsReview()) return "raid review";
-        if (watchdogPending && (AutoMax.rotationNeedsReview() || AutoRocket.rotationNeedsReview()
-                || AutoGym.rotationNeedsReview())) return "battle review (stop rotation to continue manually)";
+        if (AutomationManager.gymNeedsReview() || watchdogPending && (AutoMax.rotationNeedsReview()
+                || AutoRocket.rotationNeedsReview() || AutoGym.rotationNeedsReview()))
+            return "battle review (stop rotation to continue manually)";
         String boost = Control.activeBoostHoldReason();
         return boost == null ? "" : boost;
     }

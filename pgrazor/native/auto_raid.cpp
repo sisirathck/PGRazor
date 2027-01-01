@@ -577,8 +577,9 @@ bool poll_owned_raid_encounter(bool& shiny, int& ball) {
     require(id != 0 && (!session.encounter_id || id == session.encounter_id),
             "Raid encounter changed during catch");
     if (state.get() != session.coord_encounter.get() || pokemon.get() != session.raid_map_pokemon.get()) {
+        // The exact raid encounter ID was verified above. A replacement view
+        // invalidates its GUI handles, but cannot undo a confirmed server berry.
         session.berry_interaction.reset();
-        session.berry_prepared = false;
         session.berry_wait_started_ms = 0;
     }
     session.encounter_id = id;
@@ -1276,9 +1277,10 @@ void wait_for_raid_encounter(const TransportPermission& perm, int64_t now_ms) {
         emit_status(session.command.token, "catching", "Waiting for raid encounter controls", tracker.completed_raids);
     }
 
-    // After a confirmed nonterminal throw, the same gym can offer the bonus encounter again
+    // After a confirmed berry or nonterminal throw, the same gym can offer the bonus encounter again
     // without re-entering a lobby. Wait for settled map readiness before tapping once.
-    const bool can_reopen = session.encounter_id && session.throws_made && !session.encounter_reopen_attempted &&
+    const bool can_reopen = session.encounter_id && (session.throws_made || session.berry_prepared) &&
+                            !session.encounter_reopen_attempted &&
                             session.target_gym && adapter().is_gym_alive(session.target_gym.get());
     const int64_t timeout = can_reopen ? kApproachTimeoutMs : kEncounterRecoveryMs;
     if (now_ms - session.encounter_missing_ms >= timeout) {

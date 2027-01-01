@@ -323,6 +323,61 @@ public final class AutomationManagerTest {
         Control.stopAutomationManager();
     }
 
+    private static void gymActivityHandoff() throws Exception {
+        AutomationManager.load(new Properties());
+        AutomationManager.setActivities(java.util.Collections.singletonList(
+            AutomationManagerPlan.Step.create(AutomationManagerPlan.Kind.GYM)));
+        ControlIdleWalkingTest.flag("desiredEnabled", true);
+        Control.event("joystick-menu", "0|0");
+        AutoGym.reset();
+        check(Control.startAutomationManager() == null, "The Gym-only plan starts");
+        check(!AutoGym.running() && !AutomationManager.planCompleted()
+            && AutomationManager.currentActivityStatus().contains("waiting for a clear game map")
+            && !Control.vgpAllowed(), "An unsettled map holds this Gym activity on the current visit");
+
+        SystemClock.now += 2000;
+        Control.renewLease();
+        Control.event("joystick-menu", SystemClock.now + "|1");
+        AutomationManager.tickPlan(false);
+        check(!AutoGym.running() && !AutomationManager.planCompleted(), "One map sample is insufficient");
+        SystemClock.now += 700;
+        Control.event("joystick-menu", SystemClock.now + "|1");
+        AutomationManager.tickPlan(false);
+        String[] command = AutoGym.config().split("\\|", -1);
+        check(command[6].equals("0") && command[8].equals("5"), "Managed Gym keeps uncapped P1 and the activity's P2 target");
+        check(AutoGym.running() && !AutomationManager.planCompleted(), "Gym owns the visit while working");
+        AutoGym.publish("{\"token\":" + command[1] + ",\"phase\":\"done\",\"message\":\"Reached defender goal\"}");
+        AutomationManager.tickPlan(false);
+        check(AutomationManager.planCompleted() && AutomationManager.planFailureReason().isEmpty(),
+            "Confirmed Gym completion permits the normal rotation handoff");
+        Control.stopAutomationManager();
+
+        check(Control.startAutomationManager() == null, "A fresh Gym visit starts");
+        command = AutoGym.config().split("\\|", -1);
+        AutoGym.publish("{\"token\":" + command[1] + ",\"phase\":\"error\",\"message\":\"Runtime unavailable\"}");
+        AutomationManager.tickPlan(false);
+        AutomationManager.tickPlan(false);
+        check(AutomationManager.dashboardActivity().allSkipped()
+            && AutomationManager.planFailureReason().contains("Runtime unavailable"),
+            "A controller error is an unsuccessful visit for rotation");
+        Control.stopAutomationManager();
+
+        Control.event("joystick-menu", "0|0");
+        check(Control.startAutomationManager() == null, "A Gym visit can wait for readiness again");
+        SystemClock.now += AutomationManagerMultiAccount.READY_MS;
+        Control.renewLease();
+        AutomationManager.tickPlan(false);
+        check(AutomationManager.planFailureReason().contains("Timed out"), "A blocked start has a bounded failure path");
+        Control.stopAutomationManager();
+
+        AutoGym.publish("{\"phase\":\"today-goal\",\"coins\":50}");
+        check(Control.startAutomationManager() == null, "A profile with a completed coin goal can visit");
+        check(!AutoGym.running() && AutomationManager.dashboardActivity().allSkipped()
+            && AutomationManager.planFailureReason().isEmpty(), "The confirmed coin cap stays an eligible skip");
+        Control.stopAutomationManager();
+        AutoGym.reset();
+    }
+
     public static void main(String[] args) throws Exception {
         catching();
         pokestops();
@@ -332,5 +387,6 @@ public final class AutomationManagerTest {
         pauseAndAutoTag();
         reviewRaid();
         emptyAndSkippedActivities();
+        gymActivityHandoff();
     }
 }

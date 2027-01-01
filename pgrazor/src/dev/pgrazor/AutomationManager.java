@@ -45,6 +45,9 @@ final class AutomationManager {
     private static long stepBoostStartedMs;
     private static long raidIdleSinceMs;
     private static long raidStartRetryUntilMs;
+    private static long gymStartRetryUntilMs;
+    private static String gymFailure = "";
+    private static boolean gymNeedsReview;
     private static long rocketIdleSinceMs;
     private static long maxIdleSinceMs;
     private static String stepStatus = "";
@@ -90,6 +93,9 @@ final class AutomationManager {
             stepCompletedCount = 0;
             stepSkippedCount = 0;
             lastSkipReason = "";
+            gymStartRetryUntilMs = 0;
+            gymFailure = "";
+            gymNeedsReview = false;
             ownedDailies = false;
             ownedGifts = false;
             ownedGym = false;
@@ -242,11 +248,12 @@ final class AutomationManager {
     static synchronized boolean allowsCatching() {
         return active && !paused && !activities.isEmpty()
             && stepCursor >= 0 && stepCursor < activities.size()
-            && raidStartRetryUntilMs == 0;
+            && raidStartRetryUntilMs == 0 && gymStartRetryUntilMs == 0;
     }
 
     static synchronized boolean blocksIdleWalk() {
-        return active && (activities.isEmpty() || stepCursor >= activities.size() || raidStartRetryUntilMs > 0);
+        return active && (activities.isEmpty() || stepCursor >= activities.size()
+            || raidStartRetryUntilMs > 0 || gymStartRetryUntilMs > 0);
     }
 
     static synchronized String currentActivityStatus() {
@@ -292,6 +299,14 @@ final class AutomationManager {
 
     static synchronized boolean planCompleted() {
         return active && !activities.isEmpty() && stepCursor >= activities.size();
+    }
+
+    static synchronized String planFailureReason() {
+        return planCompleted() && stepCompletedCount == 0 ? gymFailure : "";
+    }
+
+    static synchronized boolean gymNeedsReview() {
+        return active && gymNeedsReview;
     }
 
     static synchronized boolean takeOwnedDailies() {
@@ -630,41 +645,47 @@ final class AutomationManager {
             }
             case GYM: {
                 if (!started) {
-                    if (!AutoGym.running()) {
-                        if (AutoGym.coinGoalReached()) {
-                            Control.event("auto-gym-skip", "Daily 50-coin cap reached");
-                            synchronized (AutomationManager.class) {
-                                stepStatus = prefix + " — skipped (Daily 50-coin cap reached)";
-                            }
-                            skipStep("Daily 50-coin cap reached");
-                            break;
-                        }
-                        AutoWalkDynamic.stopManaged();
-                        if (Control.engine.walking && !Control.gameRoutesRunning() && !Control.automationPlanning()) {
-                            Control.engine.stop();
-                            Control.saveState();
-                        }
-                        try {
-                            AutoGymPreferences settings = AutoGym.preferences();
-                            settings.targetDefenders = step.count;
-                            settings.maxGyms = 0; // Leave Priority 1 uncapped up to 20 active defenders.
-                            AutoGym.start(settings, false);
-                            synchronized (AutomationManager.class) {
-                                ownedGym = true;
-                                stepStarted = true;
-                                stepStatus = prefix + " — starting";
-                            }
-                        } catch (IllegalArgumentException | IllegalStateException busy) {
-                            Control.event("auto-gym-skip", busy.getMessage());
-                            synchronized (AutomationManager.class) {
-                                stepStatus = prefix + " — skipped (" + busy.getMessage() + ")";
-                            }
-                            skipStep(busy.getMessage());
-                        }
-                    } else {
+                    if (AutoGym.running()) {
+                        waitForGymStart(prefix, "the current Auto Gym session");
+                        break;
+                    }
+                    if (AutoGym.coinGoalReached()) {
+                        Control.event("auto-gym-skip", "Daily 50-coin cap reached");
                         synchronized (AutomationManager.class) {
+                            stepStatus = prefix + " — skipped (Daily 50-coin cap reached)";
+                        }
+                        skipStep("Daily 50-coin cap reached");
+                        break;
+                    }
+                    if (!Control.desiredEnabled()) {
+                        failGymStep(prefix, Control.NEEDS_SPOOFING);
+                        break;
+                    }
+                    if (!Control.motionAllowed() || !Control.clearAutomationMap()) {
+                        waitForGymStart(prefix, "a clear game map and location");
+                        break;
+                    }
+                    AutoWalkDynamic.stopManaged();
+                    if (Control.engine.walking && !Control.gameRoutesRunning() && !Control.automationPlanning()) {
+                        Control.engine.stop();
+                        Control.saveState();
+                    }
+                    try {
+                        AutoGymPreferences settings = AutoGym.preferences();
+                        settings.targetDefenders = step.count;
+                        settings.maxGyms = 0; // Leave Priority 1 uncapped up to 20 active defenders.
+                        AutoGym.start(settings, false);
+                        synchronized (AutomationManager.class) {
+                            ownedGym = true;
                             stepStarted = true;
-                            stepStatus = prefix + " — waiting";
+                            gymStartRetryUntilMs = 0;
+                            stepStatus = prefix + " — starting";
+                        }
+                    } catch (IllegalArgumentException | IllegalStateException busy) {
+                        if (AutoGym.WAIT_FOR_GAME.equals(busy.getMessage())) {
+                            waitForGymStart(prefix, "the game and location");
+                        } else {
+                            failGymStep(prefix, busy.getMessage());
                         }
                     }
                 } else if (!AutoGym.running()) {
@@ -672,8 +693,10 @@ final class AutomationManager {
                     synchronized (AutomationManager.class) {
                         ownedGym = false;
                         stepStatus = prefix + (finalGym.isEmpty() ? " — done" : " — " + finalGym);
+                        gymNeedsReview |= AutoGym.rotationNeedsReview();
                     }
-                    completeStep();
+                    if (AutoGym.completed()) completeStep();
+                    else failGymStep(prefix, finalGym);
                 } else {
                     synchronized (AutomationManager.class) {
                         stepStatus = prefix + " — " + AutoGym.status();
@@ -1066,6 +1089,28 @@ final class AutomationManager {
         }
     }
 
+    private static void waitForGymStart(String prefix, String reason) {
+        long now = android.os.SystemClock.elapsedRealtime();
+        synchronized (AutomationManager.class) {
+            if (gymStartRetryUntilMs == 0) gymStartRetryUntilMs = now + AutomationManagerMultiAccount.READY_MS;
+            if (now < gymStartRetryUntilMs) {
+                stepStatus = prefix + " — waiting for " + reason;
+                return;
+            }
+        }
+        failGymStep(prefix, "Timed out waiting for " + reason);
+    }
+
+    private static void failGymStep(String prefix, String reason) {
+        String failure = reason == null || reason.isEmpty() ? "Auto Gym ended without completion" : reason;
+        Control.event("auto-gym-skip", failure);
+        synchronized (AutomationManager.class) {
+            gymFailure = failure;
+            stepStatus = prefix + " — skipped (" + failure + ")";
+            skipStep(failure);
+        }
+    }
+
     private static synchronized void completeStep() {
         stepCompletedCount++;
         advanceStep();
@@ -1091,6 +1136,7 @@ final class AutomationManager {
         stepCursor++;
         stepStarted = false;
         raidStartRetryUntilMs = 0;
+        gymStartRetryUntilMs = 0;
     }
 
     static boolean autoTagEnabled() { return autoTag.enabled(); }
