@@ -15,7 +15,9 @@ import android.text.InputType;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.DragEvent;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.Window;
 import android.view.WindowManager;
 import android.widget.Button;
@@ -479,7 +481,7 @@ final class AutomationManagerDialog {
                 handle.setTextSize(18f);
                 handle.setGravity(Gravity.CENTER);
                 handle.setTextColor(AutomationDesign.teal());
-                handle.setContentDescription("Hold to drag " + step.title());
+                handle.setContentDescription("Drag to reorder " + step.title());
                 LinearLayout.LayoutParams handleParams = new LinearLayout.LayoutParams(
                     AutomationDesign.dp(ui, 30), AutomationDesign.dp(ui, 36));
                 handleParams.rightMargin = AutomationDesign.dp(ui, 6);
@@ -534,8 +536,37 @@ final class AutomationManagerDialog {
 
     private static void enableRowDrag(Object list, String id, String label, View item, View handle,
                                       Consumer<String> drop, java.util.function.BooleanSupplier enabled) {
-        handle.setOnLongClickListener(view -> enabled.getAsBoolean() && item.startDragAndDrop(
-            ClipData.newPlainText("Reorder", label), new View.DragShadowBuilder(item), new RowDrag(list, id), 0));
+        java.util.function.BooleanSupplier start = () -> enabled.getAsBoolean() && item.startDragAndDrop(
+            ClipData.newPlainText("Reorder", label), new View.DragShadowBuilder(item), new RowDrag(list, id), 0);
+        handle.setOnLongClickListener(view -> start.getAsBoolean());
+        int slop = ViewConfiguration.get(handle.getContext()).getScaledTouchSlop();
+        handle.setOnTouchListener(new View.OnTouchListener() {
+            private float downX, downY;
+
+            @Override public boolean onTouch(View view, MotionEvent event) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        if (!enabled.getAsBoolean()) return false;
+                        downX = event.getX();
+                        downY = event.getY();
+                        // Grabbing the handle owns this gesture. Touching the rest of the row still scrolls.
+                        view.getParent().requestDisallowInterceptTouchEvent(true);
+                        return false;
+                    case MotionEvent.ACTION_MOVE:
+                        if (Math.abs(event.getX() - downX) <= slop && Math.abs(event.getY() - downY) <= slop)
+                            return false;
+                        view.cancelLongPress();
+                        view.setPressed(false);
+                        return start.getAsBoolean();
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        view.getParent().requestDisallowInterceptTouchEvent(false);
+                        return false;
+                    default:
+                        return false;
+                }
+            }
+        });
         item.setOnDragListener((view, event) -> {
             if (!(event.getLocalState() instanceof RowDrag)) return false;
             RowDrag drag = (RowDrag) event.getLocalState();
@@ -1740,7 +1771,7 @@ final class AutomationManagerDialog {
             signedIn.setBackground(AutomationDesign.tealSoftBackground(ui, 8f));
             container.addView(signedIn);
         }
-        TextView hint = SettingsUi.caption(ui, "Hold a handle to drag accounts into rotation order.");
+        TextView hint = SettingsUi.caption(ui, "Drag the handles to change rotation order.");
         hint.setPadding(0, pad, 0, pad / 2);
         container.addView(hint);
         ScrollView scroll = new ScrollView(ui);
@@ -1774,7 +1805,7 @@ final class AutomationManagerDialog {
                     handle.setTextSize(20f);
                     handle.setGravity(Gravity.CENTER);
                     handle.setTextColor(AutomationDesign.teal());
-                    handle.setContentDescription("Reorder " + label + ". Hold to drag or tap to choose a position.");
+                    handle.setContentDescription("Drag to reorder " + label + ", or tap to choose a position.");
                     int size = AutomationDesign.dp(ui, 44);
                     row.addView(handle, new LinearLayout.LayoutParams(size, size));
                     enableRowDrag(listView, id, label, row, handle, from -> {
