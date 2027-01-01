@@ -94,6 +94,15 @@ public final class EzDailies {
         Control.saveSettings();
     }
     public static boolean running() { synchronized (LOCK) { return running; } }
+    private static int runMask, doneMask, allowedSkipMask;
+    private static boolean runFinished;
+    static boolean managedCompleted() {
+        synchronized (LOCK) { return runFinished && doneMask != 0 && (doneMask | allowedSkipMask) == runMask; }
+    }
+    static boolean managedAllSkipped() {
+        synchronized (LOCK) { return runFinished && doneMask == 0 && allowedSkipMask == runMask; }
+    }
+    static boolean managedMadeProgress() { synchronized (LOCK) { return doneMask != 0; } }
     /** True while EZ Dailies is on the Daily Incense step or the incense walk is still active. */
     public static boolean incenseActive() {
         synchronized (LOCK) { return (running && current == Step.INCENSE.ordinal()) || OneShotAutomation.incenseRunning(); }
@@ -160,6 +169,9 @@ public final class EzDailies {
 
     public static void start(int mask) { start(mask, Control.incenseBirdAuto(), passMeters(), includeMaxMegas()); }
     static void start(int mask, boolean birds, int meters, boolean maxMegas) { start(mask, Double.NaN, true, birds, meters, maxMegas); }
+    static void startManaged(int mask) {
+        start(mask, Double.NaN, false, Control.incenseBirdAuto(), passMeters(), includeMaxMegas());
+    }
     /** The Daily Incense Session: only the incense step, walking {@code heading}; the EZ Dailies choice is kept. */
     public static void startIncense(double heading) { start(Step.INCENSE.bit(), heading, false, Control.incenseBirdAuto(), 0, false); }
     private static void start(int mask, double heading, boolean remember, boolean birds, int meters, boolean maxMegas) {
@@ -175,6 +187,9 @@ public final class EzDailies {
             runMaxMegas = maxMegas;
             runPassMeters = meters;
             queue = mask & ALL; current = -1; started = false; token++; running = true; giftRetried = false; incenseHeading = heading;
+            runMask = queue;
+            doneMask = allowedSkipMask = 0;
+            runFinished = false;
             // Only steps already done today ticked: the user wants them again, so run them anyway.
             int done = progress.mask(AccountProfiles.currentId(), today());
             again = (queue & done) == queue;
@@ -201,7 +216,10 @@ public final class EzDailies {
         if (step == Step.ROUTE) { Control.setGameRoutesPlanning(false); if (Control.gameRoutesRunning()) Control.stopGameRoutes(); }
     }
 
-    public static void reset() { synchronized (LOCK) { passWalk.clear(Control.engine); running = false; current = -1; token++; message = "Not running"; } }
+    public static void reset() { synchronized (LOCK) {
+        passWalk.clear(Control.engine); running = false; current = -1; token++; message = "Not running";
+        runFinished = false; doneMask = allowedSkipMask = 0;
+    }}
     /** A different game account is coming (after a restart): its done record is kept by account id. */
     public static void accountChanged() { synchronized (LOCK) { clearResults(); message = "Not running"; } }
 
@@ -282,7 +300,12 @@ public final class EzDailies {
         if (s == Step.RAID) passWalk.clear(Control.engine);
         String day = today();
         record(s, text.isEmpty() ? (done ? "Done" : "Skipped") : text, day);
-        if (done) progress.mark(AccountProfiles.currentId(), day, s.bit());
+        if (done) {
+            doneMask |= s.bit();
+            progress.mark(AccountProfiles.currentId(), day, s.bit());
+        } else if (text.startsWith("Skipped:")) {
+            allowedSkipMask |= s.bit();
+        }
         current = -1; started = false; token++; incenseUntil = 0; incenseWalkStarted = false;
         Control.event("ez-dailies-step", s.label + ": " + results[s.ordinal()]);
     }
@@ -303,6 +326,7 @@ public final class EzDailies {
                             bad.append(bad.length() == 0 ? "" : ", ").append(s.label);
                     }
                     running = false; statusDay = today(); message = bad.length() == 0 ? "Done" : "Done; didn't finish: " + bad;
+                    runFinished = true;
                     Control.saveSettings(); Control.event("ez-dailies-session", message); return;
                 }
                 queue &= ~(1 << next); current = next; started = false; since = SystemClock.elapsedRealtime();
@@ -310,7 +334,7 @@ public final class EzDailies {
                 message = s.label + ": starting";
                 String day = today();
                 // A buddy cycle spends the game's daily buddy swaps, so a second run waits for tomorrow too.
-                if (!again && (s == Step.GIFTS || s == Step.ROUTE || s == Step.LEADER || (s == Step.BUDDY && buddyCycle)) && progress.isDone(AccountProfiles.currentId(), day, s.bit())) { record(s, "Done earlier today", day); current = -1; return; }
+                if (!again && (s == Step.GIFTS || s == Step.ROUTE || s == Step.LEADER || (s == Step.BUDDY && buddyCycle)) && progress.isDone(AccountProfiles.currentId(), day, s.bit())) { allowedSkipMask |= s.bit(); record(s, "Done earlier today", day); current = -1; return; }
                 if ((s == Step.ROUTE || s == Step.INCENSE) && !Control.desiredEnabled()) { record(s, "Skipped: needs Location spoofing", day); current = -1; return; }
                 incenseUntil = 0; incenseWalkStarted = false;
                 if (s == Step.RAID) passWalk.begin(Control.engine);

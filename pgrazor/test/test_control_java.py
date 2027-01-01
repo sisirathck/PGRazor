@@ -15,13 +15,13 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 STUBS = {
     "dev/pgrazor/LiveShare.java": "package dev.pgrazor; final class LiveShare { static void tick(){} static void recordCatchJson(String json){} static void recordEncounterJson(String json){} static void recordRaidLobby(String json){} static void noteThrow(String encounterClass){} }",
-    "dev/pgrazor/AutoRaid.java": "package dev.pgrazor; public class AutoRaid { public static final int BATTLE_OPTIONS=1; static final String WAIT_FOR_GAME=\"Wait for the game and location to be ready.\"; public static AutoRaidPreferences preferences(){return new AutoRaidPreferences();} static int starts; static boolean safe=true, refuseStart, joinRefused; static String refuseMessage; static long reviewToken(){return starts;} static boolean acknowledgeReview(long token){return token==starts;} public static void suspend(){} static void cancelManagedReturn(){} static void startManaged(AutoRaidPreferences p,boolean rotating){start(p,false);} static boolean joinRefusedForRotation(){return joinRefused;} public static void start(AutoRaidPreferences p,boolean s){if(refuseMessage!=null)throw new IllegalStateException(refuseMessage);if(refuseStart)throw new IllegalStateException(WAIT_FOR_GAME);starts++;} public static void stop(){} public static boolean isScanningNoTarget(){return false;} public static boolean rotationSafe(){return safe;} public static String status(){return \"\";} public static void returnToStart(long s,double a,double b,boolean w){} public static void travel(long s,long t,double a,double b){} public static void reset(){} public static void read(java.util.Properties p){} public static void write(java.util.Properties p){} public static String config(){return null;} public static void tick(boolean b){} static boolean rotationNeedsReview(){return false;} public static boolean running(){return false;} public static void publish(String s){} }",
-    "dev/pgrazor/AutoRocket.java": "package dev.pgrazor; public class AutoRocket { public static AutoRocketPreferences preferences(){return new AutoRocketPreferences();} public static void start(AutoRocketPreferences p,boolean s){} public static void stop(){} public static boolean isScanningNoTarget(){return false;} public static int berryOverride(){return 0;} public static void observeCatch(String s){} public static String status(){return \"\";} public static void travel(long s,long t,double a,double b){} public static void reset(){} public static void read(java.util.Properties p){} public static void write(java.util.Properties p){} public static String config(){return null;} public static void tick(boolean b){} static boolean rotationNeedsReview(){return false;} public static boolean running(){return false;} public static boolean pausesVgp(){return false;} public static void publish(String s){} }",
-    "dev/pgrazor/AutoMax.java": "package dev.pgrazor; public class AutoMax { public static final int BATTLE_OPTIONS=112; public static AutoMaxPreferences preferences(){return new AutoMaxPreferences();} public static void start(AutoMaxPreferences p,boolean s){} public static void stop(){} public static boolean isScanningNoTarget(){return false;} public static int berryOverride(){return 0;} public static void observeMpTotals(String s){} public static String status(){return \"\";} public static void travel(long s,long t,double a,double b){} public static void reset(){} public static void read(java.util.Properties p){} public static void write(java.util.Properties p){} public static String config(){return null;} public static void tick(boolean b){} static boolean rotationNeedsReview(){return false;} public static boolean running(){return false;} public static boolean pausesVgp(){return false;} public static void publish(String s){} }",
-    "dev/pgrazor/EzDailies.java": "package dev.pgrazor; public class EzDailies { public static boolean passActive(){return false;} public static boolean routeActive; public static void reset(){} public static void accountChanged(){} public static void read(java.util.Properties p){} public static void write(java.util.Properties p){} public static String config(){return null;} public static void tick(boolean b){} public static boolean running(){return false;} public static boolean trainingRunning(){return false;} public static boolean routeRunning(){return routeActive;} public static void publish(String s){} public static int steps(){return 0;} public static void start(int mask){} public static void stop(){} public static String status(){return \"\";} }",
+    "dev/pgrazor/AutoRaid.java": "package dev.pgrazor; public class AutoRaid { public static final int BATTLE_OPTIONS=1; static final String WAIT_FOR_GAME=\"Wait for the game and location to be ready.\"; public static AutoRaidPreferences preferences(){return new AutoRaidPreferences();} static int starts; static int completedCount(){return 0;} static boolean managedCompleted(){return false;} static boolean managedOutOfPasses(){return false;} static boolean safe=true, refuseStart, joinRefused; static String refuseMessage; static long reviewToken(){return starts;} static boolean acknowledgeReview(long token){return token==starts;} public static void suspend(){} static void cancelManagedReturn(){} static void startManaged(AutoRaidPreferences p,boolean rotating){start(p,false);} static boolean joinRefusedForRotation(){return joinRefused;} public static void start(AutoRaidPreferences p,boolean s){if(refuseMessage!=null)throw new IllegalStateException(refuseMessage);if(refuseStart)throw new IllegalStateException(WAIT_FOR_GAME);starts++;} public static void stop(){} public static boolean isScanningNoTarget(){return false;} public static boolean rotationSafe(){return safe;} public static String status(){return \"\";} public static void returnToStart(long s,double a,double b,boolean w){} public static void travel(long s,long t,double a,double b){} public static void reset(){} public static void read(java.util.Properties p){} public static void write(java.util.Properties p){} public static String config(){return null;} public static void tick(boolean b){} static boolean rotationNeedsReview(){return false;} public static boolean running(){return false;} public static void publish(String s){} }",
+    "dev/pgrazor/AutoRocket.java": "package dev.pgrazor; public class AutoRocket {static boolean managedNeedsReview(){return false;} static int completedCount(){return 0;} static boolean managedCompleted(){return false;}  public static AutoRocketPreferences preferences(){return new AutoRocketPreferences();} public static void start(AutoRocketPreferences p,boolean s){} public static void stop(){} public static boolean isScanningNoTarget(){return false;} public static int berryOverride(){return 0;} public static void observeCatch(String s){} public static String status(){return \"\";} public static void travel(long s,long t,double a,double b){} public static void reset(){} public static void read(java.util.Properties p){} public static void write(java.util.Properties p){} public static String config(){return null;} public static void tick(boolean b){} static boolean rotationNeedsReview(){return false;} public static boolean running(){return false;} public static boolean pausesVgp(){return false;} public static void publish(String s){} }",
+    "dev/pgrazor/AutoMax.java": "package dev.pgrazor; public class AutoMax {static boolean managedNeedsReview(){return false;} static int completedCount(){return 0;} static boolean managedCompleted(){return false;} static boolean managedLowParticles(){return false;}  public static final int BATTLE_OPTIONS=112; public static AutoMaxPreferences preferences(){return new AutoMaxPreferences();} public static void start(AutoMaxPreferences p,boolean s){} public static void stop(){} public static boolean isScanningNoTarget(){return false;} public static int berryOverride(){return 0;} public static void observeMpTotals(String s){} public static String status(){return \"\";} public static void travel(long s,long t,double a,double b){} public static void reset(){} public static void read(java.util.Properties p){} public static void write(java.util.Properties p){} public static String config(){return null;} public static void tick(boolean b){} static boolean rotationNeedsReview(){return false;} public static boolean running(){return false;} public static boolean pausesVgp(){return false;} public static void publish(String s){} }",
+    "dev/pgrazor/EzDailies.java": "package dev.pgrazor; public class EzDailies {static boolean incenseActive(){return false;} static void startManaged(int mask){} static boolean managedCompleted(){return false;} static boolean managedAllSkipped(){return false;} static boolean managedMadeProgress(){return false;}  public static boolean passActive(){return false;} public static boolean routeActive; public static void reset(){} public static void accountChanged(){} public static void read(java.util.Properties p){} public static void write(java.util.Properties p){} public static String config(){return null;} public static void tick(boolean b){} public static boolean running(){return false;} public static boolean trainingRunning(){return false;} public static boolean routeRunning(){return routeActive;} public static void publish(String s){} public static int steps(){return 0;} public static void start(int mask){} public static void stop(){} public static String status(){return \"\";} }",
     "dev/pgrazor/StampRally.java": "package dev.pgrazor; public class StampRally { public static void travel(long s,long t,double a,double b){} public static void reset(){} public static String config(){return null;} public static void tick(boolean manual){} public static boolean running(){return false;} public static boolean pausesVgp(){return false;} public static boolean catchesRewards(){return false;} public static boolean runsFromRewards(){return false;} public static void publish(String detail){} }",
     "dev/pgrazor/Friends.java": "package dev.pgrazor; public class Friends {public static void reset(){} public static String config(){return null;} public static void publish(String s){} public static boolean running(){return false;}}",
-    "dev/pgrazor/GiftBatchSettings.java": "package dev.pgrazor; public class GiftBatchSettings {public static boolean pinDefault; public static void reset(){} public static void read(java.util.Properties p){} public static void write(java.util.Properties p){} public static boolean fullBagDefault(){return true;} public static boolean pinPostcardsDefault(){return pinDefault;} public static void start(boolean fullBag, boolean pin){} public static void stop(){} public static String config(){return null;} public static void publish(String s){} public static boolean running(){return false;}}",
+    "dev/pgrazor/GiftBatchSettings.java": "package dev.pgrazor; public class GiftBatchSettings {static boolean completed(){return false;} static long completedActions(){return 0;} static String status(){return \"\";} public static boolean pinDefault; public static void reset(){} public static void read(java.util.Properties p){} public static void write(java.util.Properties p){} public static boolean fullBagDefault(){return true;} public static boolean pinPostcardsDefault(){return pinDefault;} public static void start(boolean fullBag, boolean pin){} public static void stop(){} public static String config(){return null;} public static void publish(String s){} public static boolean running(){return false;}}",
     "dev/pgrazor/ControlMateoConfigTest.java": """package dev.pgrazor;
 public final class ControlMateoConfigTest {
  public static void main(String[] args) {
@@ -50,6 +50,7 @@ public class Activity extends android.content.Context {
 }''',
     'android/app/Application.java': '''package android.app;
 public class Application {
+ public Object getContentResolver(){return null;}
  public java.io.File getCacheDir(){throw new UnsupportedOperationException("Cache not exercised");}
  public java.io.File getFilesDir(){throw new UnsupportedOperationException("Files not exercised");}
  public java.io.File getExternalFilesDir(String type){return null;}
@@ -153,6 +154,8 @@ public class AccountProfiles {
  public static boolean allowed(){return true;}
  static String verifiedProfile="first";
  static String currentId(){return verifiedProfile;}
+ static boolean globalLocation(){return true;}
+ static AccountProfileStore store(){return new AccountProfileStore();}
  static boolean matchesAutomationIdentity(String profile){return verifiedProfile.equals(profile);}
  public static void level(int value){}
  public static java.io.File file(android.app.Application app,String name){return new java.io.File(app.getFilesDir(),name);}
@@ -176,11 +179,74 @@ public class Pad {boolean keepsAod(){return false;} boolean stopForPill(){return
     'dev/pgrazor/LogActivity.java': 'package dev.pgrazor; public class LogActivity extends android.app.Activity {}',
     'dev/pgrazor/BatchEvolutionSettings.java': 'package dev.pgrazor; public final class BatchEvolutionSettings { public static String config(){return "1|0|0|Evolve";} public static boolean enabled(){return false;} public static void reset(){} public static void publish(String s){} }',
     'dev/pgrazor/PokemonDumpSettings.java': 'package dev.pgrazor; public final class PokemonDumpSettings { public static String config(){return "";} public static void reset(){} public static void publish(String s){} }',
-    'dev/pgrazor/AccountSwitcher.java': 'package dev.pgrazor; final class AccountSwitcher { static String current(){return "first";} static void reset(){} }',
+    'dev/pgrazor/AccountSwitcher.java': '''package dev.pgrazor;
+final class AccountSwitcher {
+ static String selected = "first", requested, token;
+ static final android.content.SharedPreferences store = new android.content.SharedPreferences();
+ static String current(){return selected;}
+ static void reset(){}
+ static boolean ready(){return true;}
+ static void cancel(String owner){requested=null;}
+ static boolean pending(String owner){return requested!=null;}
+ static void tick(){}
+ static boolean request(String owner,String id){requested=id;return true;}
+ static boolean usable(String id){return true;}
+ static android.content.SharedPreferences runStore(String name){return store;}
+ static AccountProfileStore.Profile profile(String id){
+  for(AccountProfileStore.Profile profile:new AccountProfileStore().list()) if(profile.id.equals(id)) return profile;
+  return null;
+ }
+}''',
+    'dev/pgrazor/AccountProfileStore.java': '''package dev.pgrazor;
+final class AccountProfileStore {
+ static final class Profile {
+  final String id, label, trainer;
+  Profile(String name){id=label=trainer=name;}
+ }
+ java.util.List<Profile> list(){return java.util.Arrays.asList(new Profile("first"),new Profile("second"),new Profile("third"));}
+}''',
+    'dev/pgrazor/AccountRestartActivity.java': '''package dev.pgrazor;
+final class AccountRestartActivity {
+ static boolean launch(android.app.Activity activity, boolean switchSession, String token){
+  AccountSwitcher.token=token;
+  return activity!=null;
+ }
+}''',
+    'dev/pgrazor/AmProfileStatsStore.java': '''package dev.pgrazor;
+final class AmProfileStatsStore {
+ static int completed;
+ static void resetAll(){completed=0;}
+ static void recordCompletedRun(String id,String label){completed++;}
+}''',
+    'android/content/SharedPreferences.java': '''package android.content;
+public final class SharedPreferences {
+ private final java.util.Map<String,Object> data=new java.util.HashMap<>();
+ public String getString(String key,String fallback){return (String)data.getOrDefault(key,fallback);}
+ public boolean getBoolean(String key,boolean fallback){return (Boolean)data.getOrDefault(key,fallback);}
+ public int getInt(String key,int fallback){return (Integer)data.getOrDefault(key,fallback);}
+ public long getLong(String key,long fallback){return (Long)data.getOrDefault(key,fallback);}
+ public boolean contains(String key){return data.containsKey(key);}
+ public Editor edit(){return new Editor();}
+ public final class Editor {
+  private final java.util.Map<String,Object> changes=new java.util.HashMap<>();
+  public Editor putString(String key,String value){changes.put(key,value);return this;}
+  public Editor putBoolean(String key,boolean value){changes.put(key,value);return this;}
+  public Editor putInt(String key,int value){changes.put(key,value);return this;}
+  public Editor putLong(String key,long value){changes.put(key,value);return this;}
+  public Editor remove(String key){changes.put(key,null);return this;}
+  public boolean commit(){changes.forEach((key,value)->{if(value==null)data.remove(key);else data.put(key,value);});return true;}
+ }
+}''',
+    'android/provider/Settings.java': '''package android.provider;
+public final class Settings {
+ public static final class Global {
+  public static final String BOOT_COUNT="boot_count";
+  public static int getInt(Object resolver,String name,int fallback){return 1;}
+ }
+}''',
     'dev/pgrazor/TimeZoneLookup.java': 'package dev.pgrazor; final class TimeZoneLookup { static String zoneId(double lat,double lon){return "UTC";} }',
     'dev/pgrazor/PipMode.java': 'package dev.pgrazor; final class PipMode { static boolean keeps(android.app.Activity activity){return false;} }',
     'dev/pgrazor/MultiAccount.java': 'package dev.pgrazor; public final class MultiAccount { public enum Kind { RAID, GYM } static boolean paused,busy; static boolean blocks(Kind k){return busy;} public static boolean running(Kind k){return paused||busy;} static boolean raidPaused(){return paused;} public static void tick(){} public static boolean running(){return busy||paused;} }',
-    'dev/pgrazor/AutomationManagerMultiAccount.java': 'package dev.pgrazor; public final class AutomationManagerMultiAccount { static final String EXTRA_HANDOFF = "dev.pgrazor.AM_ROTATION_HANDOFF"; static final long READY_MS=240000; static boolean enabled(){return false;} static boolean watchdogPending(){return false;} static boolean running(){return false;} static String start(){return null;} static boolean stop(){return false;} static void onPauseChanged(boolean paused){} static void onProcessLaunch(String handoff){} static boolean pendingReopenAmoled(){return false;} static void tick(){} }',
     'dev/pgrazor/PtcImport.java': 'package dev.pgrazor; public final class PtcImport { public static void tick(){} public static int signInMode(){return 0;} public static void signInMessage(){} public static void signedInWithoutTrainer(boolean now){} public static String setupName(){return \"\";} public static boolean settingUp(){return false;} public static void setupEvent(String d){} public static void caught(){} }',
     'dev/pgrazor/Trade.java': 'package dev.pgrazor; public final class Trade { public static boolean running(){return false;} public static String config(){return null;} public static void reset(){} public static void publish(String s){} }',
     'dev/pgrazor/TrainerTeam.java': 'package dev.pgrazor; class TrainerTeam { static TrainerTeam pending(){return null;} static void reset(){} static String config(){return null;} static void publish(String s){} }',
@@ -188,6 +254,7 @@ public class Pad {boolean keepsAod(){return false;} boolean stopForPill(){return
 public final class OneShotAutomation {
  public static boolean birdHold;
  public static boolean birdPausesWalk(){return birdHold;}
+ static boolean incenseRunning(){return false;}
  public static void birdGameError(){}
  public static void reset(){} public static boolean enabled(){return false;}
  public static String config(){return "1|0|0|0|0|0|0|0";}
@@ -220,6 +287,8 @@ public final class CatchChance {
 public final class SessionStats {
  public static void publish(String detail){}
  static void publishCatchDust(int dust){}
+ static boolean amoledOpen(){return false;}
+ static String amoledCheckpoint(long now){return "";}
 }''',
     'dev/pgrazor/ResearchSettings.java': '''package dev.pgrazor;
 public final class ResearchSettings {
@@ -260,6 +329,8 @@ public final class ShundoSniper {
  static ShundoSniperPreferences snapshotPreferences(){return new ShundoSniperPreferences();}
  static String startFromManager(android.app.Application c,ShundoSniperPreferences p){return null;}
  static void stopFromManager(){}
+ static boolean managedCompleted(){return false;}
+ static boolean managedMadeProgress(){return false;}
  static void observeCatch(String detail){}
  static String statusText(){return "";}
  public static String config(){return "S1|0|0";}
@@ -338,7 +409,7 @@ class ControlJavaTests(unittest.TestCase):
                 source.write_text(text, encoding='utf-8')
                 sources.append(source)
             sources.extend(ROOT / 'src/dev/pgrazor' / name for name in (
-                'Control.java', 'SmartItems.java', 'AutomationManager.java', 'AutomationManagerPlan.java', 'AutomationManagerPreferences.java', 'AutoTagPreferences.java',
+                'Control.java', 'SmartItems.java', 'AutomationManager.java', 'AutomationManagerPlan.java', 'AutomationManagerVisit.java', 'AutomationManagerMultiAccount.java', 'AutomationStepRegistry.java', 'AutomationManagerPreferences.java', 'AutoTagPreferences.java',
                 'AutoWalkDynamic.java', 'AutoWalkPlanner.java',
                 'RocketLineups.java', 'RaidLineup.java', 'AutoRaidPreferences.java', 'AutoRocketPreferences.java', 'AutoMaxPreferences.java', 'ShundoSniperPreferences.java', 'AutoRoutePreferences.java', 'StepBoostPreferences.java',
                 'MapCatchStatus.java', 'MotionEngine.java', 'MotionLoop.java', 'LocationState.java', 'GameRoutesController.java',
@@ -353,7 +424,8 @@ class ControlJavaTests(unittest.TestCase):
             sources.append(ROOT / 'test/ControlMapTapTest.java')
             sources.append(ROOT / 'test/ControlScreenResumeTest.java')
             sources.append(ROOT / 'test/MotionLoopTest.java')
-            sources.append(ROOT / 'test/AutomationManagerTest.java')
+            sources.extend(ROOT / 'test' / name for name in (
+                'AutomationManagerTest.java', 'AutomationManagerPlanTest.java', 'AutomationManagerMultiAccountTest.java'))
             classes = work / 'classes'
             sdk = Path(os.environ.get('ANDROID_HOME', str(Path(os.environ['LOCALAPPDATA']) / 'Android/Sdk')))
             json_sources = sorted((sdk / 'sources').glob('android-*/org/json'), reverse=True)
@@ -376,6 +448,11 @@ class ControlJavaTests(unittest.TestCase):
             manager = subprocess.run([str(runtime), '-cp', str(classes), 'dev.pgrazor.AutomationManagerTest'],
                                      capture_output=True, text=True, timeout=15)
             self.assertEqual(manager.returncode, 0, manager.stdout + manager.stderr)
+            for suite in ('AutomationManagerPlanTest', 'AutomationManagerMultiAccountTest'):
+                with self.subTest(suite=suite):
+                    verified = subprocess.run([str(runtime), '-cp', str(classes), 'dev.pgrazor.' + suite],
+                                              capture_output=True, text=True, timeout=15)
+                    self.assertEqual(verified.returncode, 0, verified.stdout + verified.stderr)
             taps = subprocess.run([str(runtime), '-cp', str(classes), 'dev.pgrazor.ControlMapTapTest'], capture_output=True, text=True, timeout=15)
             self.assertEqual(taps.returncode, 0, taps.stdout + taps.stderr)
             wild = subprocess.run([str(runtime), '-cp', str(classes), 'dev.pgrazor.ControlWildEventTest'], capture_output=True, text=True, timeout=15)

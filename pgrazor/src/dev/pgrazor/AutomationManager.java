@@ -7,6 +7,7 @@ import java.util.Properties;
 import java.util.concurrent.ThreadLocalRandom;
 
 import static dev.pgrazor.AutomationManagerPreferences.Setting.*;
+import static dev.pgrazor.AutomationManagerVisit.Outcome.*;
 
 /** Runtime ownership for the Catching and Auto-walk settings. */
 final class AutomationManager {
@@ -14,6 +15,7 @@ final class AutomationManager {
     private static final int SMART_MODE = 1 << 4;
     private static final int BATCH_MODE = 1 << 5;
     private static final int BATCH_RADIUS_SHIFT = 8;
+    private static final long ACTIVITY_RETRY_DELAY_MS = 5_000L;
     private static final AutomationManagerPreferences prefs = new AutomationManagerPreferences();
     static final AutoTagPreferences autoTag = new AutoTagPreferences();
     private static final List<AutomationManagerPlan.Step> activities = new ArrayList<>();
@@ -23,8 +25,12 @@ final class AutomationManager {
     private static long nextWalkRoll;
     private static int rolledSpeed = -1;
     private static int spunStops;
-    private static int stepCursor = -1;
+    private static volatile int walkSpins;
+    private static AutomationManagerVisit visit;
+    private static long retryNotBefore;
     private static boolean stepStarted;
+    private static boolean activityIdleSkip;
+    private static int routeCompletions;
     private static boolean ownedDailies;
     private static boolean ownedGifts;
     private static boolean ownedGym;
@@ -46,16 +52,14 @@ final class AutomationManager {
     private static long raidIdleSinceMs;
     private static long raidStartRetryUntilMs;
     private static long gymStartRetryUntilMs;
-    private static String gymFailure = "";
     private static boolean gymNeedsReview;
     private static long rocketIdleSinceMs;
     private static long maxIdleSinceMs;
     private static String stepStatus = "";
-    private static int stepCompletedCount;
-    private static int stepSkippedCount;
-    private static String lastSkipReason = "";
     private static String raidStepProfile;
     private static volatile RaidReview raidReview;
+    private static volatile String interruptedActivityProfile;
+    private static String activityProfile;
 
     static final class RaidReview {
         final String profile;
@@ -73,28 +77,26 @@ final class AutomationManager {
     static boolean paused() { return active && paused; }
 
     static synchronized void setActive(boolean enabled) {
+        if (!enabled && active && visit != null) checkpointVisit();
         if (enabled && !active) {
             dashboardRunSequence++;
             spunStops = 0;
-            stepCursor = activities.isEmpty() ? -1 : 0;
+            walkSpins = 0;
+            visit = new AutomationManagerVisit(activities, prefs.get(PLAN_CYCLES));
+            retryNotBefore = 0L;
             stepStarted = false;
-            stepCompletedCount = 0;
-            stepSkippedCount = 0;
-            lastSkipReason = "";
             stepStatus = "";
             Control.clearRouteSessionVisited();
         }
         active = enabled;
-        paused = enabled && raidReview != null;
+        paused = enabled && (raidReview != null || interruptedActivityProfile != null);
         if (!enabled) {
             prefs.resetPrioritizeCatchState();
-            stepCursor = -1;
+            visit = null;
+            retryNotBefore = 0L;
             stepStarted = false;
-            stepCompletedCount = 0;
-            stepSkippedCount = 0;
-            lastSkipReason = "";
+            activityIdleSkip = false;
             gymStartRetryUntilMs = 0;
-            gymFailure = "";
             gymNeedsReview = false;
             ownedDailies = false;
             ownedGifts = false;
@@ -113,6 +115,8 @@ final class AutomationManager {
             raidStartRetryUntilMs = 0;
             raidStepProfile = null;
             raidReview = null;
+            interruptedActivityProfile = null;
+            activityProfile = null;
             rocketIdleSinceMs = 0;
             maxIdleSinceMs = 0;
             stepStatus = "";
@@ -123,28 +127,131 @@ final class AutomationManager {
     /** Resume the same visit without clearing its confirmed spin count. */
     static synchronized void resumeActive() {
         if (dashboardRunSequence == 0) dashboardRunSequence++;
+        if (visit == null) visit = new AutomationManagerVisit(activities, prefs.get(PLAN_CYCLES));
         active = true;
-        paused = raidReview != null;
-        if (stepCursor < 0 && !activities.isEmpty()) stepCursor = 0;
+        paused |= raidReview != null || interruptedActivityProfile != null;
         resetWalkRoll();
     }
 
     static synchronized void setPaused(boolean value) {
         if (!active) { paused = false; return; }
-        paused = value || raidReview != null;
+        paused = value || raidReview != null || interruptedActivityProfile != null;
         if (paused) resetWalkRoll();
     }
 
     static RaidReview pendingRaidReview() { return raidReview; }
+    static boolean interruptedActivityReview() { return interruptedActivityProfile != null; }
 
     static synchronized void suspendActive() {
-        if (raidReview != null) return;
-        if (active && stepStarted && stepCursor >= 0 && stepCursor < activities.size()
-                && activities.get(stepCursor).kind == AutomationManagerPlan.Kind.RAID) {
+        if (!active || raidReview != null || interruptedActivityReview()) return;
+        AutomationManagerPlan.Step step = currentStep();
+        if (stepStarted && step != null && step.kind == AutomationManagerPlan.Kind.RAID) {
             if (!AutoRaid.rotationSafe()) pauseForRaidReview("Paused (check raid): " + AutoRaid.status());
             return;
         }
-        setActive(false);
+        if (AutomationManagerMultiAccount.running() && visit.inFlight && needsInterruptionReview(step)) {
+            pauseForInterruptedActivity();
+        } else if (AutomationManagerMultiAccount.running() || step == null || step.kind == AutomationManagerPlan.Kind.WALK) {
+            active = false;
+            if (stepStarted && step != null && step.kind != AutomationManagerPlan.Kind.WALK) {
+                // Another controller owned the work we were waiting on.
+                stepStarted = false;
+            }
+            resetWalkRoll();
+        } else {
+            setActive(false);
+        }
+        checkpointVisit();
+    }
+
+    private static boolean needsInterruptionReview(AutomationManagerPlan.Step step) {
+        if (step == null) return false;
+        if (step.kind != AutomationManagerPlan.Kind.WALK) return true;
+        StepBoostPreferences boosts = new StepBoostPreferences();
+        boosts.read(step.configProperties());
+        return boosts.any();
+    }
+
+    private static void pauseForInterruptedActivity() {
+        interruptedActivityProfile = activityProfile == null ? "" : activityProfile;
+        paused = true;
+        stepStatus = "Paused · check interrupted " + currentStep().title();
+    }
+
+    static synchronized String acknowledgeInterruptedActivity() {
+        if (!active || !interruptedActivityReview()) return "This activity review has changed.";
+        if (!AccountProfiles.matchesAutomationIdentity(interruptedActivityProfile))
+            return "Return to the activity's verified account.";
+        if (!Control.clearAutomationMap() || Control.gameRoutesRunning() || GiftBatchSettings.running()
+                || EzDailies.running() || ShundoSniper.active() || AutoRaid.running() || AutoGym.running()
+                || AutoMax.running() || AutoRocket.running() || OneShotAutomation.incenseRunning())
+            return "Finish the interrupted activity and return to the game map first.";
+        interruptedActivityProfile = null;
+        gymNeedsReview = false;
+        if (currentStep().kind == AutomationManagerPlan.Kind.GYM && AutoGym.rotationNeedsReview()) AutoGym.reset();
+        if (currentStep().kind == AutomationManagerPlan.Kind.MAX && AutoMax.managedNeedsReview()) AutoMax.reset();
+        if (currentStep().kind == AutomationManagerPlan.Kind.ROCKET && AutoRocket.managedNeedsReview()) AutoRocket.reset();
+        ownedRoutes = ownedGifts = ownedDailies = ownedSniper = ownedRaid = ownedGym = ownedMax = ownedRocket = false;
+        routeGiftOverride = null;
+        routeBoostFallbackWalking = routeReturnToStart = routeHasOrigin = false;
+        clearStepBoostsLocked();
+        AutoWalkDynamic.stopManaged();
+        finishStep(FAILED, "Interrupted activity outcome could not be confirmed", false);
+        return null;
+    }
+
+    private static AutomationManagerPlan.Step currentStep() {
+        return visit == null ? null : visit.step();
+    }
+
+    static synchronized Properties visitCheckpoint() {
+        Properties saved = new Properties();
+        if (visit != null) {
+            visit.write(saved);
+            saved.setProperty("spunStops", Integer.toString(spunStops));
+            saved.setProperty("walkSpins", Integer.toString(walkSpins));
+            saved.setProperty("userPaused", Boolean.toString(paused));
+            saved.setProperty("gymReview", Boolean.toString(gymNeedsReview));
+            saved.setProperty("raidReadyUntil", Long.toString(raidStartRetryUntilMs));
+            saved.setProperty("gymReadyUntil", Long.toString(gymStartRetryUntilMs));
+            saved.setProperty("retryNotBefore", Long.toString(retryNotBefore));
+        }
+        return saved;
+    }
+
+    static synchronized boolean hasVisitProgress() { return visit != null; }
+
+    static synchronized void restoreVisit(Properties saved, String profile) {
+        AutomationManagerVisit restored = AutomationManagerVisit.restore(activities, prefs.get(PLAN_CYCLES), saved);
+        int spun = Integer.parseInt(saved.getProperty("spunStops", "-1"));
+        int walk = Integer.parseInt(saved.getProperty("walkSpins", "-1"));
+        if (spun < 0 || spun > prefs.get(SPIN_LIMIT) || walk < 0 || walk > spun)
+            throw new IllegalArgumentException("Invalid spin checkpoint");
+        visit = restored;
+        spunStops = spun;
+        walkSpins = walk;
+        gymNeedsReview = Boolean.parseBoolean(saved.getProperty("gymReview"));
+        raidStartRetryUntilMs = Long.parseLong(saved.getProperty("raidReadyUntil", "0"));
+        gymStartRetryUntilMs = Long.parseLong(saved.getProperty("gymReadyUntil", "0"));
+        retryNotBefore = Long.parseLong(saved.getProperty("retryNotBefore", "0"));
+        paused = Boolean.parseBoolean(saved.getProperty("userPaused"));
+        activityProfile = profile;
+        if (visit.inFlight && needsInterruptionReview(currentStep())) pauseForInterruptedActivity();
+    }
+
+    private static boolean checkpointVisit() {
+        return AutomationManagerMultiAccount.checkpointVisit(visitCheckpoint());
+    }
+
+    /** Persist the uncertain window before a controller can issue a game action. */
+    private static synchronized boolean armActivity() {
+        activityProfile = AccountSwitcher.current();
+        visit.inFlight = true;
+        if (checkpointVisit()) return true;
+        visit.inFlight = false;
+        paused = true;
+        stepStatus = "Paused · could not save activity progress";
+        return false;
     }
 
     private static synchronized void pauseForRaidReview(String status) {
@@ -206,7 +313,7 @@ final class AutomationManager {
     }
 
     private static void syncLegacyWalkPrefs() {
-        for (AutomationManagerPlan.Step step : activities) {
+        for (AutomationManagerPlan.Step step : runnableSteps()) {
             if (step.kind == AutomationManagerPlan.Kind.WALK) {
                 prefs.set(AUTO_WALK, 1);
                 prefs.set(AUTO_WALK_POIS, step.count);
@@ -221,14 +328,14 @@ final class AutomationManager {
     }
 
     static synchronized boolean hasWalkStep() {
-        for (AutomationManagerPlan.Step step : activities) {
+        for (AutomationManagerPlan.Step step : runnableSteps()) {
             if (step.kind == AutomationManagerPlan.Kind.WALK) return true;
         }
         return false;
     }
 
     static synchronized boolean hasLocationStep() {
-        for (AutomationManagerPlan.Step step : activities) {
+        for (AutomationManagerPlan.Step step : runnableSteps()) {
             switch (step.kind) {
                 case WALK:
                 case ROUTE:
@@ -245,15 +352,30 @@ final class AutomationManager {
         return false;
     }
 
+    private static List<AutomationManagerPlan.Step> runnableSteps() {
+        List<AutomationManagerPlan.Step> rows = new ArrayList<>();
+        for (AutomationManagerPlan.Step step : activities) {
+            if (step.kind == AutomationManagerPlan.Kind.SET) rows.addAll(step.children);
+            else rows.add(step);
+        }
+        return rows;
+    }
+
     static synchronized boolean allowsCatching() {
-        return active && !paused && !activities.isEmpty()
-            && stepCursor >= 0 && stepCursor < activities.size()
-            && raidStartRetryUntilMs == 0 && gymStartRetryUntilMs == 0 && !raidJoinRefusedForRotation();
+        return active && !paused && !activities.isEmpty() && !AutomationManagerMultiAccount.drainingVisit()
+            && AutomationManagerMultiAccount.visitProfileVerified()
+            && currentStep() != null
+            && !retryWaiting() && raidStartRetryUntilMs == 0 && gymStartRetryUntilMs == 0 && !raidJoinRefusedForRotation();
     }
 
     static synchronized boolean blocksIdleWalk() {
-        return active && (activities.isEmpty() || stepCursor >= activities.size()
-            || raidStartRetryUntilMs > 0 || gymStartRetryUntilMs > 0 || raidJoinRefusedForRotation());
+        return active && (currentStep() == null || AutomationManagerMultiAccount.drainingVisit()
+            || !AutomationManagerMultiAccount.visitProfileVerified()
+            || retryWaiting() || raidStartRetryUntilMs > 0 || gymStartRetryUntilMs > 0 || raidJoinRefusedForRotation());
+    }
+
+    private static boolean retryWaiting() {
+        return retryNotBefore > android.os.SystemClock.elapsedRealtime();
     }
 
     static synchronized boolean raidJoinRefusedForRotation() {
@@ -276,9 +398,11 @@ final class AutomationManager {
         final String status;
         final boolean completed;
         final int completedCount, skippedCount;
+        final AutomationManagerVisit.Outcome outcome;
 
         DashboardActivity(AutomationManagerPlan.Step step, int position, int count, String status,
-                          boolean completed, int completedCount, int skippedCount) {
+                          boolean completed, int completedCount, int skippedCount,
+                          AutomationManagerVisit.Outcome outcome) {
             this.step = step;
             this.position = position;
             this.count = count;
@@ -286,27 +410,36 @@ final class AutomationManager {
             this.completed = completed;
             this.completedCount = completedCount;
             this.skippedCount = skippedCount;
+            this.outcome = outcome;
         }
 
         boolean allSkipped() {
-            return completed && completedCount == 0 && skippedCount > 0;
+            return completed && outcome == SKIPPED;
         }
     }
 
     static synchronized DashboardActivity dashboardActivity() {
         int size = activities.size();
-        boolean current = active && stepCursor >= 0 && stepCursor < size;
-        return new DashboardActivity(current ? activities.get(stepCursor) : null,
-                current ? stepCursor + 1 : 0, size, active ? stepStatus : "",
-                active && size > 0 && stepCursor >= size, stepCompletedCount, stepSkippedCount);
+        AutomationManagerPlan.Step step = active ? currentStep() : null;
+        return new DashboardActivity(step, step == null ? 0 : visit.position(), size, active ? stepStatus : "",
+                planFinished(), visit == null ? 0 : visit.completed, visit == null ? 0 : visit.skipped,
+                visit == null ? null : visit.result());
     }
 
     static synchronized boolean planCompleted() {
-        return active && !activities.isEmpty() && stepCursor >= activities.size();
+        return planOutcome() == COMPLETE;
     }
 
-    static synchronized String planFailureReason() {
-        return planCompleted() && stepCompletedCount == 0 ? gymFailure : "";
+    static synchronized AutomationManagerVisit.Outcome planOutcome() {
+        return planFinished() ? visit.result() : null;
+    }
+
+    private static boolean planFinished() {
+        return active && visit != null && !activities.isEmpty() && currentStep() == null;
+    }
+
+    static synchronized String planOutcomeReason() {
+        return visit == null ? "" : visit.failureReason.isEmpty() ? visit.reason : visit.failureReason;
     }
 
     static synchronized boolean gymNeedsReview() {
@@ -445,33 +578,43 @@ final class AutomationManager {
     /** Advance the ordered activity stack on the main thread while AM is running. */
     static void tickPlan(boolean resumeOnFirst) {
         AutomationManagerPlan.Step step;
-        int index;
-        int total;
+        String prefix;
         boolean started;
         synchronized (AutomationManager.class) {
-            if (!active || paused || (!stepStarted && AutomationManagerMultiAccount.watchdogPending())) return;
-            total = activities.size();
+            if (!active || paused || !AutomationManagerMultiAccount.visitProfileVerified()
+                    || (!stepStarted && AutomationManagerMultiAccount.drainingVisit())) return;
+            int total = activities.size();
             if (total == 0) {
-                stepCursor = -1;
                 stepStatus = "No activities added — add an activity first.";
                 return;
             }
-            if (stepCursor < 0) stepCursor = 0;
-            if (stepCursor >= total) {
-                stepStatus = completionSummaryLocked(total);
+            step = currentStep();
+            if (step == null) {
+                stepStatus = completionSummaryLocked();
                 return;
             }
-            index = stepCursor;
-            step = activities.get(index);
+            prefix = visit.position() + "/" + total + " · " + step.title();
+            if (prefs.get(PLAN_CYCLES) != 1) {
+                int cycles = prefs.get(PLAN_CYCLES);
+                prefix = "Plan " + visit.planPass + "/" + (cycles == 0 ? "∞" : cycles) + " · " + prefix;
+            }
+            AutomationManagerPlan.Step group = visit.group();
+            if (group != null) prefix += " · Set " + visit.setPass + "/" + group.count
+                + " · " + visit.childPosition() + "/" + group.children.size();
+            if (visit.retrying()) prefix += " · retry";
+            if (retryWaiting()) {
+                stepStatus = prefix + " — waiting before the second attempt";
+                return;
+            }
             started = stepStarted;
         }
 
-        String prefix = (index + 1) + "/" + total + " · " + step.title();
         switch (step.kind) {
             case WALK: {
                 if (!started) {
                     StepBoostPreferences boosts = new StepBoostPreferences();
-                    if (!step.config.isEmpty()) boosts.read(step.configProperties());
+                    if (step.hasOptions()) boosts.read(step.configProperties());
+                    if (!armActivity()) break;
                     if (!(resumeOnFirst && AutoWalkDynamic.resumeManaged())) {
                         AutoWalkDynamic.startManaged(step.count);
                     }
@@ -490,13 +633,24 @@ final class AutomationManager {
                             ? " · holding for " + boostHoldLabel(activeMask) : "";
                         stepStatus = (walkMsg.isEmpty() ? prefix : prefix + " — " + walkMsg) + suffix;
                     }
-                    if (AutoWalkDynamic.managedFinished()) {
+                    boolean spinCap = spunStops() >= get(SPIN_LIMIT);
+                    if (AutoWalkDynamic.managedFinished() || spinCap && !holding) {
                         if (holding) {
                             // Keep walking different POIs until all selected boost timers end.
                             AutoWalkDynamic.extendManagedLimit(Math.max(20, step.count));
                         } else {
+                            String reason = spinCap ? "Visit spin limit reached" : AutoWalkDynamic.managedFinishReason();
+                            int progress = walkSpins();
+                            if (spinCap && !AutoWalkDynamic.managedFinished()) AutoWalkDynamic.stopManaged();
                             synchronized (AutomationManager.class) { clearStepBoostsLocked(); }
-                            completeStep();
+                            if (progress >= step.count) completeStep();
+                            else if (progress > 0) finishStep(PARTIAL, reason, false);
+                            else if (spinCap) finishStep(SKIPPED, reason, false);
+                            else if ("No more nearby POIs".equals(reason)) {
+                                StepBoostPreferences boosts = new StepBoostPreferences();
+                                boosts.read(step.configProperties());
+                                finishStep(TIMED_OUT, reason, !boosts.any());
+                            } else finishStep(FAILED, reason, false);
                         }
                     }
                 }
@@ -512,7 +666,7 @@ final class AutomationManager {
                         }
                         try {
                             AutoRoutePreferences settings = new AutoRoutePreferences();
-                            if (!step.config.isEmpty()) settings.read(step.configProperties());
+                            if (step.hasOptions()) settings.read(step.configProperties());
                             else settings.maxRoutes = step.count;
                             settings.validate();
                             double lat = Control.engine.latitude, lon = Control.engine.longitude;
@@ -527,6 +681,7 @@ final class AutomationManager {
                                 routeBoostFallbackWalking = false;
                                 initStepBoostsLocked(settings.boosts);
                             }
+                            if (!armActivity()) break;
                             String refused = Control.startGameRoutesForManager(settings);
                             if (refused != null) {
                                 Control.event("auto-route-skip", refused);
@@ -537,10 +692,11 @@ final class AutomationManager {
                                     clearStepBoostsLocked();
                                     stepStatus = prefix + " — skipped (" + refused + ")";
                                 }
-                                skipStep(refused);
+                                retryStep(refused);
                             } else {
                                 synchronized (AutomationManager.class) {
                                     ownedRoutes = true;
+                                    routeCompletions = 0;
                                     stepStarted = true;
                                     stepStatus = prefix + " — " + settings.summary();
                                 }
@@ -554,7 +710,7 @@ final class AutomationManager {
                                 clearStepBoostsLocked();
                                 stepStatus = prefix + " — skipped (" + busy.getMessage() + ")";
                             }
-                            skipStep(busy.getMessage());
+                            retryStep(busy.getMessage());
                         }
                     } else {
                         synchronized (AutomationManager.class) {
@@ -586,7 +742,7 @@ final class AutomationManager {
                                 try { Control.startManagerReturnWalk(retLat, retLon); }
                                 catch (IllegalArgumentException ignored) {}
                             }
-                            completeStep();
+                            finishCounted(routeCompletions, step.count, "Route goal not reached");
                         } else if (AutoWalkDynamic.managedFinished()) {
                             AutoWalkDynamic.extendManagedLimit(20);
                         } else {
@@ -597,10 +753,15 @@ final class AutomationManager {
                         break;
                     }
                     if (!Control.gameRoutesRunning()) {
+                        if (!ownedRoutes) {
+                            retryStep("Another Route run was active");
+                            break;
+                        }
+                        routeCompletions += Control.gameRoutesCompleted();
                         if (holding) {
                             // Try another route first; if none are eligible, fall back to Auto-walk until boosts finish.
                             AutoRoutePreferences extra = new AutoRoutePreferences();
-                            if (!step.config.isEmpty()) extra.read(step.configProperties());
+                            if (step.hasOptions()) extra.read(step.configProperties());
                             extra.maxRoutes = 1;
                             String refused = null;
                             try { refused = Control.startGameRoutesForManager(extra); }
@@ -610,6 +771,7 @@ final class AutomationManager {
                                     stepStatus = prefix + " — next route for " + boostHoldLabel(activeMask);
                                 }
                             } else {
+                                walkSpins = 0;
                                 AutoWalkDynamic.startManaged(150);
                                 synchronized (AutomationManager.class) {
                                     routeBoostFallbackWalking = true;
@@ -636,7 +798,7 @@ final class AutomationManager {
                             try { Control.startManagerReturnWalk(retLat, retLon); }
                             catch (IllegalArgumentException ignored) {}
                         }
-                        completeStep();
+                        finishCounted(routeCompletions, step.count, Control.gameRoutesStatus());
                     } else {
                         synchronized (AutomationManager.class) {
                             String suffix = holding && activeStepBoosts != null
@@ -676,8 +838,10 @@ final class AutomationManager {
                     }
                     try {
                         AutoGymPreferences settings = AutoGym.preferences();
+                        if (step.hasOptions()) settings.read(step.configProperties());
                         settings.targetDefenders = step.count;
                         settings.maxGyms = 0; // Leave Priority 1 uncapped up to 20 active defenders.
+                        if (!armActivity()) break;
                         AutoGym.start(settings, false);
                         synchronized (AutomationManager.class) {
                             ownedGym = true;
@@ -687,6 +851,7 @@ final class AutomationManager {
                         }
                     } catch (IllegalArgumentException | IllegalStateException busy) {
                         if (AutoGym.WAIT_FOR_GAME.equals(busy.getMessage())) {
+                            disarmActivity();
                             waitForGymStart(prefix, "the game and location");
                         } else {
                             failGymStep(prefix, busy.getMessage());
@@ -699,8 +864,13 @@ final class AutomationManager {
                         stepStatus = prefix + (finalGym.isEmpty() ? " — done" : " — " + finalGym);
                         gymNeedsReview |= AutoGym.rotationNeedsReview();
                     }
-                    if (AutoGym.completed()) completeStep();
-                    else failGymStep(prefix, finalGym);
+                    if (AutoGym.rotationNeedsReview()) {
+                        pauseForInterruptedActivity();
+                    } else if (AutoGym.managedTimedOut()) {
+                        finishStep(AutoGym.managedMadeProgress() ? PARTIAL : TIMED_OUT, finalGym, false);
+                    } else if (AutoGym.managedBlocked() && !AutoGym.managedMadeProgress()) skipStep(finalGym);
+                    else if (AutoGym.completed()) completeStep();
+                    else finishStep(AutoGym.managedMadeProgress() ? PARTIAL : FAILED, finalGym, false);
                 } else {
                     synchronized (AutomationManager.class) {
                         stepStatus = prefix + " — " + AutoGym.status();
@@ -715,7 +885,7 @@ final class AutomationManager {
                         if (raidStartRetryUntilMs > 0) {
                             if (now >= raidStartRetryUntilMs) {
                                 Control.event("auto-raid-skip", "Game readiness timed out before starting the raid");
-                                skipStep("Game readiness timed out");
+                                finishStep(TIMED_OUT, "Game readiness timed out before Auto-Raid", true);
                                 break;
                             }
                             if (!Control.clearAutomationMap()) break;
@@ -727,12 +897,13 @@ final class AutomationManager {
                         }
                         try {
                             AutoRaidPreferences settings = AutoRaid.preferences();
-                            boolean fromStep = !step.config.isEmpty();
+                            boolean fromStep = step.hasOptions();
                             if (fromStep) settings.read(step.configProperties());
                             settings.maxRaids = step.count;
                             Control.event("auto-raid-step", "source=" + (fromStep ? "step" : "global")
                                 + " bosses=" + (settings.bosses.isEmpty() ? "any" : settings.bosses)
                                 + " max=" + settings.maxRaids);
+                            if (!armActivity()) break;
                             AutoRaid.startManaged(settings, AutomationManagerMultiAccount.running());
                             synchronized (AutomationManager.class) {
                                 ownedRaid = true;
@@ -744,6 +915,7 @@ final class AutomationManager {
                             }
                         } catch (IllegalArgumentException | IllegalStateException busy) {
                             if (AutoRaid.WAIT_FOR_GAME.equals(busy.getMessage())) {
+                                disarmActivity();
                                 synchronized (AutomationManager.class) {
                                     if (raidStartRetryUntilMs == 0) raidStartRetryUntilMs = now + AutomationManagerMultiAccount.READY_MS;
                                     stepStatus = prefix + " — waiting for the game to be ready";
@@ -754,7 +926,7 @@ final class AutomationManager {
                             synchronized (AutomationManager.class) {
                                 stepStatus = prefix + " — skipped (" + busy.getMessage() + ")";
                             }
-                            skipStep(busy.getMessage());
+                            retryStep(busy.getMessage());
                         }
                     } else {
                         synchronized (AutomationManager.class) {
@@ -765,6 +937,10 @@ final class AutomationManager {
                         }
                     }
                 } else if (!AutoRaid.running()) {
+                    if (!ownedRaid) {
+                        retryStep("Another Auto-Raid run was active");
+                        break;
+                    }
                     String finalRaid = AutoRaid.status();
                     if (raidJoinRefusedForRotation()) {
                         synchronized (AutomationManager.class) { stepStatus = prefix + " — " + finalRaid; }
@@ -781,10 +957,11 @@ final class AutomationManager {
                         raidIdleSinceMs = 0;
                         stepStatus = prefix + (finalRaid.isEmpty() ? " — done" : " — " + finalRaid);
                     }
-                    completeStep();
+                    finishBattle(AutoRaid.completedCount(), finalRaid,
+                        AutoRaid.managedCompleted(), AutoRaid.managedOutOfPasses());
                 } else {
                     AutoRaidPreferences stepPrefs = AutoRaid.preferences();
-                    if (!step.config.isEmpty()) stepPrefs.read(step.configProperties());
+                    if (step.hasOptions()) stepPrefs.read(step.configProperties());
                     long idleLimitMs = stepPrefs.idleSkipSeconds > 0 ? stepPrefs.idleSkipSeconds * 1000L : 0L;
                     if (idleLimitMs > 0 && AutoRaid.isScanningNoTarget()) {
                         long now = System.currentTimeMillis();
@@ -795,6 +972,7 @@ final class AutomationManager {
                         }
                         if (skip) {
                             Control.event("auto-raid-skip", "No matching raids for " + stepPrefs.idleSkipSeconds + "s");
+                            activityIdleSkip = true;
                             AutoRaid.stop();
                             synchronized (AutomationManager.class) {
                                 stepStatus = prefix + " — no raids for " + stepPrefs.idleSkipSeconds + "s; advancing";
@@ -820,8 +998,9 @@ final class AutomationManager {
                         }
                         try {
                             AutoRocketPreferences settings = AutoRocket.preferences();
-                            if (!step.config.isEmpty()) settings.read(step.configProperties());
+                            if (step.hasOptions()) settings.read(step.configProperties());
                             settings.maxBattles = step.count;
+                            if (!armActivity()) break;
                             AutoRocket.start(settings, false);
                             synchronized (AutomationManager.class) {
                                 ownedRocket = true;
@@ -834,7 +1013,7 @@ final class AutomationManager {
                             synchronized (AutomationManager.class) {
                                 stepStatus = prefix + " — skipped (" + busy.getMessage() + ")";
                             }
-                            skipStep(busy.getMessage());
+                            retryStep(busy.getMessage());
                         }
                     } else {
                         synchronized (AutomationManager.class) {
@@ -844,16 +1023,25 @@ final class AutomationManager {
                         }
                     }
                 } else if (!AutoRocket.running()) {
+                    if (!ownedRocket) {
+                        retryStep("Another Auto Rocket run was active");
+                        break;
+                    }
+                    if (AutoRocket.managedNeedsReview()) {
+                        pauseForInterruptedActivity();
+                        break;
+                    }
                     String finalRocket = AutoRocket.status();
                     synchronized (AutomationManager.class) {
                         ownedRocket = false;
                         rocketIdleSinceMs = 0;
                         stepStatus = prefix + (finalRocket.isEmpty() ? " — done" : " — " + finalRocket);
                     }
-                    completeStep();
+                    finishBattle(AutoRocket.completedCount(), finalRocket,
+                        AutoRocket.managedCompleted(), false);
                 } else {
                     AutoRocketPreferences stepPrefs = AutoRocket.preferences();
-                    if (!step.config.isEmpty()) stepPrefs.read(step.configProperties());
+                    if (step.hasOptions()) stepPrefs.read(step.configProperties());
                     long idleLimitMs = stepPrefs.idleSkipSeconds > 0 ? stepPrefs.idleSkipSeconds * 1000L : 0L;
                     if (idleLimitMs > 0 && AutoRocket.isScanningNoTarget()) {
                         long now = System.currentTimeMillis();
@@ -864,6 +1052,7 @@ final class AutomationManager {
                         }
                         if (skip) {
                             Control.event("auto-rocket-skip", "No Rocket stops for " + stepPrefs.idleSkipSeconds + "s");
+                            activityIdleSkip = true;
                             AutoRocket.stop();
                             synchronized (AutomationManager.class) {
                                 stepStatus = prefix + " — no Rocket stops for " + stepPrefs.idleSkipSeconds + "s; advancing";
@@ -889,12 +1078,13 @@ final class AutomationManager {
                         }
                         try {
                             AutoMaxPreferences settings = AutoMax.preferences();
-                            boolean fromStep = !step.config.isEmpty();
+                            boolean fromStep = step.hasOptions();
                             if (fromStep) settings.read(step.configProperties());
                             settings.maxBattles = step.count;
                             Control.event("auto-max-step", "source=" + (fromStep ? "step" : "global")
                                 + " bosses=" + (settings.bosses.isEmpty() ? "any" : settings.bosses)
                                 + " max=" + settings.maxBattles);
+                            if (!armActivity()) break;
                             AutoMax.start(settings, false);
                             synchronized (AutomationManager.class) {
                                 ownedMax = true;
@@ -907,7 +1097,7 @@ final class AutomationManager {
                             synchronized (AutomationManager.class) {
                                 stepStatus = prefix + " — skipped (" + busy.getMessage() + ")";
                             }
-                            skipStep(busy.getMessage());
+                            retryStep(busy.getMessage());
                         }
                     } else {
                         synchronized (AutomationManager.class) {
@@ -917,16 +1107,25 @@ final class AutomationManager {
                         }
                     }
                 } else if (!AutoMax.running()) {
+                    if (!ownedMax) {
+                        retryStep("Another Auto Max run was active");
+                        break;
+                    }
+                    if (AutoMax.managedNeedsReview()) {
+                        pauseForInterruptedActivity();
+                        break;
+                    }
                     String finalMax = AutoMax.status();
                     synchronized (AutomationManager.class) {
                         ownedMax = false;
                         maxIdleSinceMs = 0;
                         stepStatus = prefix + (finalMax.isEmpty() ? " — done" : " — " + finalMax);
                     }
-                    completeStep();
+                    finishBattle(AutoMax.completedCount(), finalMax,
+                        AutoMax.managedCompleted(), AutoMax.managedLowParticles());
                 } else {
                     AutoMaxPreferences stepPrefs = AutoMax.preferences();
-                    if (!step.config.isEmpty()) stepPrefs.read(step.configProperties());
+                    if (step.hasOptions()) stepPrefs.read(step.configProperties());
                     long idleLimitMs = stepPrefs.idleSkipSeconds > 0 ? stepPrefs.idleSkipSeconds * 1000L : 0L;
                     if (idleLimitMs > 0 && AutoMax.isScanningNoTarget()) {
                         long now = System.currentTimeMillis();
@@ -937,6 +1136,7 @@ final class AutomationManager {
                         }
                         if (skip) {
                             Control.event("auto-max-skip", "No Power Spots for " + stepPrefs.idleSkipSeconds + "s");
+                            activityIdleSkip = true;
                             AutoMax.stop();
                             synchronized (AutomationManager.class) {
                                 stepStatus = prefix + " — no Power Spots for " + stepPrefs.idleSkipSeconds + "s; advancing";
@@ -962,15 +1162,16 @@ final class AutomationManager {
                         }
                         try {
                             ShundoSniperPreferences settings = ShundoSniper.snapshotPreferences();
-                            if (!step.config.isEmpty()) settings.read(step.configProperties());
+                            if (step.hasOptions()) settings.read(step.configProperties());
                             else settings.targetShinies = step.count;
+                            if (!armActivity()) break;
                             String refused = ShundoSniper.startFromManager(Control.application(), settings);
                             if (refused != null) {
                                 Control.event("shundo-sniper-skip", refused);
                                 synchronized (AutomationManager.class) {
                                     stepStatus = prefix + " — skipped (" + refused + ")";
                                 }
-                                skipStep(refused);
+                                retryStep(refused);
                             } else {
                                 synchronized (AutomationManager.class) {
                                     ownedSniper = true;
@@ -983,7 +1184,7 @@ final class AutomationManager {
                             synchronized (AutomationManager.class) {
                                 stepStatus = prefix + " — skipped (" + busy.getMessage() + ")";
                             }
-                            skipStep(busy.getMessage());
+                            retryStep(busy.getMessage());
                         }
                     } else {
                         synchronized (AutomationManager.class) {
@@ -992,12 +1193,17 @@ final class AutomationManager {
                         }
                     }
                 } else if (!ShundoSniper.active()) {
+                    if (!ownedSniper) {
+                        retryStep("Another Shiny Sniper run was active");
+                        break;
+                    }
                     String finalSniper = ShundoSniper.statusText();
                     synchronized (AutomationManager.class) {
                         ownedSniper = false;
                         stepStatus = prefix + (finalSniper.isEmpty() ? " — done" : " — " + finalSniper);
                     }
-                    completeStep();
+                    if (ShundoSniper.managedCompleted()) completeStep();
+                    else finishStep(ShundoSniper.managedMadeProgress() ? PARTIAL : FAILED, finalSniper, false);
                 } else {
                     synchronized (AutomationManager.class) {
                         stepStatus = prefix + " — " + ShundoSniper.statusText();
@@ -1028,8 +1234,13 @@ final class AutomationManager {
                             break;
                         }
                         try {
-                            GiftBatchSettings.start(GiftBatchSettings.fullBagDefault(),
-                                GiftBatchSettings.pinPostcardsDefault());
+                            if (!armActivity()) break;
+                            Properties options = step.configProperties();
+                            GiftBatchSettings.start(
+                                Boolean.parseBoolean(options.getProperty("giftBatchFullBag",
+                                    Boolean.toString(GiftBatchSettings.fullBagDefault()))),
+                                Boolean.parseBoolean(options.getProperty("giftBatchPinPostcards",
+                                    Boolean.toString(GiftBatchSettings.pinPostcardsDefault()))));
                             synchronized (AutomationManager.class) {
                                 ownedGifts = true;
                                 stepStarted = true;
@@ -1039,7 +1250,7 @@ final class AutomationManager {
                             synchronized (AutomationManager.class) {
                                 stepStatus = prefix + " — skipped (" + busy.getMessage() + ")";
                             }
-                            skipStep(busy.getMessage());
+                            retryStep(busy.getMessage());
                         }
                     } else {
                         synchronized (AutomationManager.class) {
@@ -1048,10 +1259,18 @@ final class AutomationManager {
                         }
                     }
                 } else if (!GiftBatchSettings.running()) {
+                    if (!ownedGifts) {
+                        retryStep("Another gifts run was active");
+                        break;
+                    }
                     synchronized (AutomationManager.class) {
                         ownedGifts = false;
                     }
-                    completeStep();
+                    long progress = GiftBatchSettings.completedActions();
+                    if (GiftBatchSettings.completed()) {
+                        if (progress > 0) completeStep();
+                        else skipStep("No gifts to send or open");
+                    } else finishStep(progress > 0 ? PARTIAL : FAILED, GiftBatchSettings.status(), false);
                 } else {
                     synchronized (AutomationManager.class) {
                         stepStatus = prefix + " — running";
@@ -1064,17 +1283,18 @@ final class AutomationManager {
                     if (!EzDailies.running()) {
                         try {
                             int mask = step.dailyMask != 0 ? step.dailyMask : EzDailies.steps();
-                            EzDailies.start(mask);
+                            if (!armActivity()) break;
+                            EzDailies.startManaged(mask);
                             synchronized (AutomationManager.class) {
                                 ownedDailies = true;
                                 stepStarted = true;
                                 stepStatus = prefix + " — running";
                             }
-                        } catch (IllegalStateException busy) {
+                        } catch (IllegalArgumentException | IllegalStateException busy) {
                             synchronized (AutomationManager.class) {
                                 stepStatus = prefix + " — skipped (" + busy.getMessage() + ")";
                             }
-                            skipStep(busy.getMessage());
+                            retryStep(busy.getMessage());
                         }
                     } else {
                         synchronized (AutomationManager.class) {
@@ -1083,10 +1303,16 @@ final class AutomationManager {
                         }
                     }
                 } else if (!EzDailies.running()) {
+                    if (!ownedDailies) {
+                        retryStep("Another EZ Dailies run was active");
+                        break;
+                    }
                     synchronized (AutomationManager.class) {
                         ownedDailies = false;
                     }
-                    completeStep();
+                    if (EzDailies.managedCompleted()) completeStep();
+                    else if (EzDailies.managedAllSkipped()) skipStep("No selected dailies ran");
+                    else finishStep(EzDailies.managedMadeProgress() ? PARTIAL : FAILED, EzDailies.status(), false);
                 } else {
                     synchronized (AutomationManager.class) {
                         stepStatus = prefix + " — " + EzDailies.status();
@@ -1094,6 +1320,11 @@ final class AutomationManager {
                 }
                 break;
             }
+            case ARCHIVED:
+                finishStep(FAILED, step.title() + " is unavailable in this version", false);
+                break;
+            case SET:
+                throw new IllegalStateException("Activity Set was not expanded");
         }
     }
 
@@ -1113,38 +1344,66 @@ final class AutomationManager {
         String failure = reason == null || reason.isEmpty() ? "Auto Gym ended without completion" : reason;
         Control.event("auto-gym-skip", failure);
         synchronized (AutomationManager.class) {
-            gymFailure = failure;
             stepStatus = prefix + " — skipped (" + failure + ")";
-            skipStep(failure);
+            retryStep(failure);
         }
     }
 
     private static synchronized void completeStep() {
-        stepCompletedCount++;
-        advanceStep();
+        finishStep(COMPLETE, "", false);
     }
 
     private static synchronized void skipStep(String reason) {
-        stepSkippedCount++;
-        if (reason != null && !reason.isEmpty()) lastSkipReason = reason;
-        advanceStep();
+        finishStep(SKIPPED, reason, false);
     }
 
-    private static String completionSummaryLocked(int total) {
-        if (stepSkippedCount == 0) return "All " + total + " activities completed.";
-        if (stepCompletedCount == 0) {
-            return "No activities ran (" + stepSkippedCount + " skipped"
-                + (lastSkipReason.isEmpty() ? "" : ": " + lastSkipReason) + ").";
-        }
-        return stepCompletedCount + " completed, " + stepSkippedCount + " skipped"
-            + (lastSkipReason.isEmpty() ? "" : " (" + lastSkipReason + ")") + ".";
+    private static void retryStep(String reason) {
+        finishStep(FAILED, reason, true);
     }
 
-    private static synchronized void advanceStep() {
-        stepCursor++;
+    private static void finishCounted(int progress, int goal, String reason) {
+        if (progress >= goal) completeStep();
+        else finishStep(progress > 0 ? PARTIAL : FAILED, reason, false);
+    }
+
+    private static void finishBattle(int progress, String status, boolean completed, boolean resourceLimit) {
+        if (completed) completeStep();
+        else if ((activityIdleSkip || resourceLimit) && progress == 0)
+            skipStep(resourceLimit ? status : "No matching targets before the idle limit");
+        else finishStep(progress > 0 ? PARTIAL : FAILED, status, false);
+    }
+
+    private static synchronized void disarmActivity() {
+        visit.inFlight = false;
+        checkpointVisit();
+    }
+
+    private static synchronized void finishStep(AutomationManagerVisit.Outcome outcome, String reason, boolean retrySafe) {
+        if (currentStep() == null) return;
+        String detail = reason == null || reason.isEmpty() ? currentStep().title() + " ended" : reason;
+        visit.finish(outcome, detail, retrySafe);
+        retryNotBefore = currentStep() != null && visit.retrying()
+            ? android.os.SystemClock.elapsedRealtime() + ACTIVITY_RETRY_DELAY_MS : 0L;
+        Control.event("automation-manager-activity", outcome + " · " + detail);
         stepStarted = false;
+        activityProfile = null;
+        activityIdleSkip = false;
+        if (currentStep() != null) walkSpins = 0;
         raidStartRetryUntilMs = 0;
         gymStartRetryUntilMs = 0;
+        if (currentStep() == null) stepStatus = completionSummaryLocked();
+        if (!checkpointVisit()) {
+            paused = true;
+            stepStatus = "Paused · could not save activity progress";
+        }
+    }
+
+    private static String completionSummaryLocked() {
+        String counts = visit.completed + " completed · " + visit.skipped + " skipped";
+        if (visit.partial > 0) counts += " · " + visit.partial + " partial";
+        if (visit.failed > 0) counts += " · " + visit.failed + " failed";
+        String reason = planOutcomeReason();
+        return counts + (reason.isEmpty() || visit.result() == COMPLETE ? "" : " · " + reason);
     }
 
     static boolean autoTagEnabled() { return autoTag.enabled(); }
@@ -1217,10 +1476,15 @@ final class AutomationManager {
     }
 
     static synchronized void spinResult(boolean success) {
-        if (active && !paused && success && spunStops < prefs.get(SPIN_LIMIT)) spunStops++;
+        if (active && !paused && success && spunStops < prefs.get(SPIN_LIMIT)) {
+            spunStops++;
+            if (stepStarted && (currentStep() != null && currentStep().kind == AutomationManagerPlan.Kind.WALK
+                    || routeBoostFallbackWalking)) walkSpins++;
+        }
     }
 
     static synchronized int spunStops() { return spunStops; }
+    static int walkSpins() { return walkSpins; }
 
     static boolean needsBallCatalog() {
         return active && !paused && prefs.get(PRIORITIZE_CATCH) != 0;

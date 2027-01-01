@@ -73,6 +73,15 @@ public final class AutoGym {
     public static boolean running(){synchronized(LOCK){return running||stopping;}}
     static boolean rotationNeedsReview(){synchronized(LOCK){return session!=null&&controllerTimedOut;}}
     static boolean completed(){synchronized(LOCK){return session!=null&&completed;}}
+    static boolean managedMadeProgress(){synchronized(LOCK){return session!=null&&(defeated>0||deployed>0);}}
+    static boolean managedTimedOut(){synchronized(LOCK){
+        return completed()&&(message.startsWith("Time budget reached")||message.startsWith("Cooldown exceeds")
+            ||message.startsWith("No valid enemy gyms"));
+    }}
+    static boolean managedBlocked(){synchronized(LOCK){
+        return completed()&&(message.startsWith("Daily 50-coin cap reached")||message.startsWith("Max 20 defenders active")
+            ||message.startsWith("P2 skipped:"));
+    }}
     /** Placing defenders for the session; Gym automation's own switches still apply otherwise. */
     public static boolean deploys(){synchronized(LOCK){return (running||stopping)&&session!=null&&session.deploy;}}
     public static boolean feeds(){synchronized(LOCK){return running&&session!=null&&session.feed;}}

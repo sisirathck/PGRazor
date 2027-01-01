@@ -3,6 +3,8 @@ package dev.pgrazor;
 import java.util.Properties;
 
 final class AutomationManagerPreferences {
+    static final int MAX_CYCLES = 999;
+
     // These keys match the manager settings saved by dev.
     enum Setting {
         BATCH_CATCH("BatchCatch", 1, 0, 1, true),
@@ -19,6 +21,7 @@ final class AutomationManagerPreferences {
         WALK_INTERVAL("WalkSpeedIntervalS", 27, 10, 600),
         AUTO_WALK("AutoWalkEnabled", 1, 0, 1, true),
         AUTO_WALK_POIS("AutoWalkPoiCount", 150, 1, AutoWalkPlanner.MAX_STOPS),
+        PLAN_CYCLES("PlanCycles", 1, 0, MAX_CYCLES),
         PRIORITIZE_CATCH("PrioritizeCatchWhenBagFull", 1, 0, 1, true),
         PRIORITIZE_CATCH_BAG_PCT("PrioritizeCatchBagPercent", 80, 50, 100),
         PRIORITIZE_CATCH_RES_POKE("PrioritizeCatchReservePoke", 0, 0, 9999),

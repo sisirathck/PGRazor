@@ -105,6 +105,8 @@ public final class ShundoSniper {
     private static boolean returnToStart;
     private static boolean managedRun;
     private static int managedExitMode, managedTargetShinies, managedMaxMinutes, managedCaught;
+    private static boolean managedCompleted;
+    private static boolean managedMadeProgress;
     private static long managedStartedMs;
     private static boolean hasOrigin;
     private static double originLat, originLon;
@@ -583,6 +585,8 @@ public final class ShundoSniper {
             species.clear(); species.addAll(parseSpecies(draft.species));
             excluded.clear(); excluded.addAll(parseSpecies(draft.excluded));
             managedRun = true;
+            managedCompleted = false;
+            managedMadeProgress = false;
             managedExitMode = draft.exitMode;
             managedTargetShinies = draft.targetShinies;
             managedMaxMinutes = draft.maxMinutes;
@@ -607,6 +611,9 @@ public final class ShundoSniper {
         }
     }
 
+    static boolean managedCompleted() { synchronized (LOCK) { return managedCompleted; } }
+    static boolean managedMadeProgress() { synchronized (LOCK) { return managedMadeProgress; } }
+
     static void observeCatch(String detail) {
         if (detail == null) return;
         boolean shouldStop = false;
@@ -620,6 +627,7 @@ public final class ShundoSniper {
             targetNow = managedTargetShinies;
             if (managedCaught >= managedTargetShinies) {
                 shouldStop = true;
+                managedCompleted = true;
                 stopLocked("Caught " + caughtNow + "/" + targetNow + (catchAll ? " targets." : " shinies."));
             }
         }
@@ -627,6 +635,7 @@ public final class ShundoSniper {
     }
 
     private static void stopLocked(String reason) {
+        if (managedRun) managedMadeProgress = managedCaught > 0 || caught > 0;
         enabled = false;
         resumeAt = 0;
         scheduleReturnLocked();
@@ -660,7 +669,10 @@ public final class ShundoSniper {
             if (on == enabled) return;
             if (on && !LiveShare.ready()) { stopLocked(LiveShare.unavailable()); return; }
             if (on) { app = context.getApplicationContext(); managedRun = false; startLocked(); }
-            else { enabled = false; scheduleReturnLocked(); managedRun = false; restoreGlobalBackupLocked(); resetRunLocked(); status = ""; stopWorker(); }
+            else if (managedRun) {
+                managedCompleted = managedExitMode == ShundoSniperPreferences.EXIT_MANUAL;
+                stopLocked("Stopped by the player.");
+            } else { enabled = false; scheduleReturnLocked(); restoreGlobalBackupLocked(); resetRunLocked(); status = ""; stopWorker(); }
         }
         Control.event("shundo-sniper", on ? "ON" : "OFF");
     }
@@ -837,6 +849,7 @@ public final class ShundoSniper {
                 if (!enabled || session != run) return;
                 if (managedRun && managedExitMode == ShundoSniperPreferences.EXIT_MINUTES
                         && System.currentTimeMillis() - managedStartedMs >= managedMaxMinutes * 60_000L) {
+                    managedCompleted = true;
                     stopLocked("Completed " + managedMaxMinutes + " min sniper step.");
                     return;
                 }

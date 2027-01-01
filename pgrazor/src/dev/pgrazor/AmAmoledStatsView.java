@@ -469,8 +469,11 @@ final class AmAmoledStatsView extends FrameLayout {
             setText(gameTime, "Game time  ·  " + clock);
         }
 
+        String finished = step.allSkipped() ? "Activities skipped"
+                : step.outcome == AutomationManagerVisit.Outcome.COMPLETE ? "Activities complete"
+                : step.outcome == AutomationManagerVisit.Outcome.PARTIAL ? "Activities partially complete" : "Activities failed";
         String title = step.step != null ? step.step.title()
-                : step.completed ? (step.allSkipped() ? "Activities skipped" : "Activities complete")
+                : step.completed ? finished
                 : active ? (step.count == 0 ? "No activities" : "Automation Manager")
                 : AutoGym.running() ? "Auto Gym" : rotating ? "Profile rotation" : "Automation Manager";
         String headline = paused ? "Paused" : state.attention() ? state.label : active ? "Live"
@@ -479,7 +482,7 @@ final class AmAmoledStatsView extends FrameLayout {
         setText(activityState, headline + (step.position > 0 ? "  /  " + step.position + " of " + step.count : ""));
         setText(activityTitle, title);
         diagnostics.activity(wall, step.position > 0 ? "Activity " + step.position + " · " + title
-                : step.completed ? (step.allSkipped() ? "Activities skipped" : "Activities complete") : "");
+                : step.completed ? finished : "");
         String detail = step.status;
         if (detail.isEmpty()) {
             detail = AutoGym.running() ? AutoGym.status()
@@ -528,7 +531,7 @@ final class AmAmoledStatsView extends FrameLayout {
         int goal = walking ? AutoWalkDynamic.dashboardGoal() : 0;
         progressFrame.setVisibility(goal > 0 ? VISIBLE : GONE);
         if (goal <= 0) return;
-        int completed = AutomationManager.spunStops();
+        int completed = AutomationManager.walkSpins();
         progress.setProgress(completed, goal, !expanded);
         int height = dp(expanded ? 26 : 112);
         if (progressFrame.getLayoutParams() == null || progressFrame.getLayoutParams().height != height)

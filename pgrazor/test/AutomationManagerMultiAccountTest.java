@@ -1,14 +1,16 @@
 package dev.pgrazor;
 
+import android.os.SystemClock;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Properties;
 
 /**
  * Pure-Java host unit tests for {@link AutomationManagerMultiAccount.LifecycleStateMachine}.
  * Run standalone with: javac ... && java dev.pgrazor.AutomationManagerMultiAccountTest
  */
 public final class AutomationManagerMultiAccountTest {
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         testTimeOnlyTriggerAndUnlimitedCycles();
         testCompletionOnlyTriggerAndSingleCycleReturnHome();
         testBothTriggerWaitsForCompletionAndGrace();
@@ -21,6 +23,7 @@ public final class AutomationManagerMultiAccountTest {
         testManualStopEndsCleanly();
         testInterruptedAccountHandoff();
         testConfigValidationHelpers();
+        testLiveSchedulerInHostFixture();
         System.out.println("AutomationManagerMultiAccountTest: ALL PASSED");
     }
 
@@ -32,6 +35,160 @@ public final class AutomationManagerMultiAccountTest {
 
     private static void assertTrue(boolean cond, String msg) {
         if (!cond) throw new AssertionError(msg);
+    }
+
+    private static void testLiveSchedulerInHostFixture() throws Exception {
+        ControlIdleWalkingTest.flag("foreground", true);
+        ControlIdleWalkingTest.flag("desiredEnabled", true);
+        Control.connect();
+        Control.engine.position(10, 20);
+        Control.engine.enabled = true;
+        Control.configureQuickSummary(true);
+        Control.setQuickSummaryReady(true, "Ready");
+        Control.setItemReady(true, "Ready");
+        Control.setVgpReady(true, "Ready");
+        var pad = Control.class.getDeclaredField("pad");
+        pad.setAccessible(true);
+        pad.set(null, new Pad(new android.app.Activity()));
+
+        AutomationManagerMultiAccount.setSwitchedOn(true);
+        AutomationManagerMultiAccount.setSelectedIds(Arrays.asList("first", "third", "second"));
+        AutomationManagerMultiAccount.setSwitchTrigger(AutomationManagerMultiAccount.TRIGGER_COMPLETION);
+        AutomationManagerMultiAccount.setRotationCycles(1);
+        AutomationManager.load(new Properties());
+        var walk = AutomationManagerPlan.Step.walk(2);
+        AutomationManager.setActivities(Arrays.asList(walk));
+        assertTrue(AutomationManagerMultiAccount.start() == null, "production rotation starts");
+        readyAndStartRealVisit();
+        for (int attempt = 0; attempt < 2; attempt++) {
+            advanceClock(5_000);
+            AutomationManager.tickPlan(false);
+            Control.leaseMapPoi();
+            Control.setMapPoiSnapshot("");
+            AutoWalkDynamic.tick(false);
+            advanceClock(30_000);
+            AutoWalkDynamic.tick(false);
+            AutomationManager.tickPlan(false);
+        }
+        assertTrue(AutomationManager.planOutcome() == AutomationManagerVisit.Outcome.FAILED,
+            "no-POI production walk never reports success");
+        settledMap();
+        AutomationManagerMultiAccount.tick();
+        var queue = AutomationManagerMultiAccount.dashboardQueue();
+        assertEq(1, queue.slot, "failed visit advances in configured account order");
+        assertEq("third", queue.ids.get(queue.slot), "the second configured account is next");
+        assertEq(0, AmProfileStatsStore.completed, "a no-work visit earns no credit");
+        Control.stopAutomationManager();
+
+        AutomationManager.set(AutomationManagerPreferences.Setting.PLAN_CYCLES, 2);
+        var once = AutomationManagerPlan.Step.walk(1).withRunOnce(true);
+        var set = AutomationManagerPlan.Step.set(2, Arrays.asList(walk.withCount(1), once));
+        AutomationManager.setActivities(Arrays.asList(set, AutomationManagerPlan.Step.walk(1)));
+        assertTrue(AutomationManagerMultiAccount.start() == null, "Set rotation starts");
+        readyAndStartRealVisit();
+        finishOneSpin();
+        finishOneSpin();
+        AutomationManager.tickPlan(false);
+        assertTrue(AutomationManager.currentActivityStatus().contains("Set 2/2"), "second Set pass begins");
+        AutoWalkDynamic.suspendManaged();
+        AutomationManager.suspendActive();
+        Control.setVgpReady(false, "Unavailable");
+        advanceClock(1_000);
+        AutomationManagerMultiAccount.tick();
+        advanceClock(AutomationManagerMultiAccount.READY_MS + 1_000);
+        AutomationManagerMultiAccount.tick();
+        assertTrue(AccountSwitcher.token != null && !AccountSwitcher.token.isEmpty(), "internal relaunch uses a handoff");
+        assertTrue(AutomationManagerMultiAccount.prepareAccountHandoff("third") == null, "wrong profile cannot mint handoff");
+
+        simulateColdProcess();
+        AutomationManagerMultiAccount.onProcessLaunch(AccountSwitcher.token);
+        assertTrue(AutomationManagerMultiAccount.running(), "scoped token authorizes recovery");
+        Control.setVgpReady(true, "Ready");
+        readyAndStartRealVisit();
+        assertTrue(AutomationManager.currentActivityStatus().contains("Set 2/2"), "the same Set pass resumes");
+        assertEq(2, AutomationManager.spunStops(), "visit-wide spins survive the authorized relaunch");
+        assertEq(0, AutomationManager.walkSpins(), "current walk counts its own confirmed spins");
+        finishOneSpin();
+        finishOneSpin();
+        assertTrue(!AutomationManager.planCompleted(), "per-visit cycle count exceeds Set exhaustion");
+        finishOneSpin();
+        assertTrue(AutomationManager.planOutcome() == AutomationManagerVisit.Outcome.COMPLETE,
+            "exhausted Set and run-once child do not replay in the second plan cycle");
+
+        simulateColdProcess();
+        AutomationManagerMultiAccount.onProcessLaunch(null);
+        assertTrue(!AutomationManagerMultiAccount.running() && !AutomationManager.active(),
+            "an ordinary cold launch never starts a stored visit");
+
+        AutomationManager.setActivities(Arrays.asList(AutomationManagerPlan.Step.create(AutomationManagerPlan.Kind.GYM)));
+        assertTrue(AutomationManagerMultiAccount.start() == null, "Gym visit starts after manual Start");
+        readyAndStartRealVisit();
+        assertTrue(AutoGym.running(), "Gym owns an in-flight activity before interruption");
+        Control.suspendForBackground();
+        assertTrue(AutomationManager.interruptedActivityReview() && AutomationManager.paused(),
+            "background reset cannot replay an in-flight Gym activity");
+        ControlIdleWalkingTest.flag("foreground", true);
+        Control.engine.enabled = true;
+        advanceClock(2_000);
+        settledMap();
+        AccountProfiles.verifiedProfile = "third";
+        assertTrue(AutomationManager.acknowledgeInterruptedActivity() != null, "review requires the original verified profile");
+        AccountProfiles.verifiedProfile = "first";
+        Control.event("joystick-menu", "0|0");
+        assertTrue(AutomationManager.acknowledgeInterruptedActivity() != null, "review requires clear-map evidence");
+        settledMap();
+        assertTrue(AutomationManager.acknowledgeInterruptedActivity() == null, "verified, cleared Gym can be reviewed");
+        assertTrue(AutomationManager.planOutcome() == AutomationManagerVisit.Outcome.FAILED,
+            "reviewed unknown work earns no completion");
+        Control.stopAutomationManager();
+
+        ControlIdleWalkingTest.flag("mapShownOnce", false);
+        ControlIdleWalkingTest.flag("mapShownUnknown", false);
+        AccountSwitcher.token = null;
+        assertTrue(AutomationManagerMultiAccount.start() == null, "rotation can wait for a stuck-loading profile");
+        advanceClock(1_000);
+        AutomationManagerMultiAccount.tick();
+        advanceClock(AutomationManagerMultiAccount.LOAD_MS + 1_000);
+        AutomationManagerMultiAccount.tick();
+        assertTrue(AccountSwitcher.token != null && AutomationManagerMultiAccount.running(),
+            "stuck-load restart uses the same scoped handoff");
+        Control.stopAutomationManager();
+    }
+
+    private static void simulateColdProcess() throws Exception {
+        Control.stopAutomationManagerVisit();
+        for (String name : Arrays.asList("loaded", "launchChecked", "startedHere")) {
+            var flag = AutomationManagerMultiAccount.class.getDeclaredField(name);
+            flag.setAccessible(true);
+            flag.setBoolean(null, false);
+        }
+    }
+
+    private static void readyAndStartRealVisit() {
+        advanceClock(1_000);
+        AutomationManagerMultiAccount.tick();
+        advanceClock(AutomationManagerMultiAccount.POST_SWITCH_SETTLE_MS);
+        settledMap();
+        AutomationManagerMultiAccount.tick();
+        assertTrue(AutomationManager.active(), "verified, settled visit starts");
+    }
+
+    private static void finishOneSpin() {
+        AutomationManager.tickPlan(false);
+        AutomationManager.spinResult(true);
+        AutoWalkDynamic.tick(false);
+        AutomationManager.tickPlan(false);
+    }
+
+    private static void advanceClock(long ms) {
+        SystemClock.now += ms;
+        Control.renewLease();
+    }
+
+    private static void settledMap() {
+        Control.event("joystick-menu", SystemClock.now + "|1");
+        advanceClock(700);
+        Control.event("joystick-menu", SystemClock.now + "|1");
     }
 
     private static long readyAndStart(AutomationManagerMultiAccount.LifecycleStateMachine sm, long now, String cur) {

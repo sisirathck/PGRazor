@@ -27,6 +27,7 @@ public final class AutoMax {
     private static int mpTotal = -1, mpCapacity = -1, mpToday = -1, mpLimit = -1;
     private static String message="Not running";
     private static int completed;
+    private static boolean stoppedOnLowParticles;
     public static AutoMaxPreferences preferences(){synchronized(LOCK){return preferences.copy();}}
     public static void configure(AutoMaxPreferences value){
         AutoMaxPreferences copy=value.copy();copy.validate();
@@ -37,6 +38,7 @@ public final class AutoMax {
     public static void write(Properties p){synchronized(LOCK){preferences.write(p);}}
     public static boolean running(){synchronized(LOCK){return running||stopping;}}
     static boolean rotationNeedsReview(){synchronized(LOCK){return session!=null&&controllerTimedOut;}}
+    static boolean managedNeedsReview(){synchronized(LOCK){return session!=null&&(controllerTimedOut||"error".equals(lastPhase));}}
     /** VGP+ stays off for a teleporting session or when specific bosses are selected; a walking unrestricted session lets it run between Power Spots. */
     public static boolean pausesVgp(){synchronized(LOCK){return (running||stopping)&&(session==null||!session.walk||!session.bosses.isEmpty());}}
     static boolean isScanningNoTarget(){synchronized(LOCK){return running&&("scanning".equals(lastPhase)||"waiting".equals(lastPhase));}}
@@ -77,6 +79,13 @@ public final class AutoMax {
         }
     }
     public static String status(){synchronized(LOCK){return message+(session==null?"":" · "+completed+"/"+session.maxBattles+" battles");}}
+    static int completedCount(){synchronized(LOCK){return session==null?0:completed;}}
+    static boolean managedCompleted(){synchronized(LOCK){
+        return session!=null&&"done".equals(lastPhase)&&completed>0;
+    }}
+    static boolean managedLowParticles(){synchronized(LOCK){
+        return session!=null&&session.stopWhenOutOfMp&&"stopped".equals(lastPhase)&&stoppedOnLowParticles;
+    }}
     public static void start(AutoMaxPreferences value){start(value,true);}
     /** save=false: a multi-account run uses its own settings without writing them into this account's. */
     static void start(AutoMaxPreferences value,boolean save){
@@ -87,7 +96,7 @@ public final class AutoMax {
         if(Control.engine.walking||Control.gameRoutesRunning()||Control.automationPlanning())throw new IllegalStateException("Stop the current walk or Route first.");
         AutoMaxPreferences copy=value.copy();copy.validate();
         if(save)configure(copy);
-        synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Already running.");session=copy.copy();token++;completed=0;travelSerial=route=0;lastPhase="";motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=controllerTimedOut=false;message="Looking for Max Battles";}
+        synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Already running.");session=copy.copy();token++;completed=0;travelSerial=route=0;lastPhase="";motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=controllerTimedOut=stoppedOnLowParticles=false;message="Looking for Max Battles";}
         Control.event("auto-max-session","Started; "+AutoMaxPreferences.tierSummary(value.tierMask)+"; bosses "+(value.bosses.isEmpty()?"any":value.bosses)
             +"; min trainers "+value.minPlayers+(value.station?"; stationing":"")+(value.collect?"; collecting Max Particles":""));
     }
@@ -130,7 +139,7 @@ public final class AutoMax {
                 lastPhase=phase;
                 message=event.optString("message",message);
                 if(running&&session!=null&&session.stopWhenOutOfMp&&message!=null&&message.toLowerCase(java.util.Locale.ROOT).contains("not enough max particles")){
-                    running=false;stopping=true;stopMovement();
+                    stoppedOnLowParticles=true;running=false;stopping=true;stopMovement();
                 }
                 completed=Math.min(session.maxBattles,Math.max(completed,event.optInt("completed",completed)));
                 if("done".equals(phase)||"stopped".equals(phase)||"error".equals(phase)){stopMovement();running=stopping=false;return;}

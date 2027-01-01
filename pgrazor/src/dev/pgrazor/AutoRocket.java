@@ -23,6 +23,7 @@ public final class AutoRocket {
     private static String lastPhase="";
     private static String message="Not running";
     private static int completed;
+    private static boolean stoppedOnShiny;
     public static AutoRocketPreferences preferences(){synchronized(LOCK){return preferences.copy();}}
     public static void configure(AutoRocketPreferences value){
         AutoRocketPreferences copy=value.copy();copy.validate();
@@ -33,6 +34,7 @@ public final class AutoRocket {
     public static void write(Properties p){synchronized(LOCK){preferences.write(p);}}
     public static boolean running(){synchronized(LOCK){return running||stopping;}}
     static boolean rotationNeedsReview(){synchronized(LOCK){return session!=null&&controllerTimedOut;}}
+    static boolean managedNeedsReview(){synchronized(LOCK){return session!=null&&(controllerTimedOut||"error".equals(lastPhase));}}
     /** VGP+ stays off for a teleporting session; a walking one lets the native controller run it between stops. */
     public static boolean pausesVgp(){synchronized(LOCK){return (running||stopping)&&(session==null||!session.walk);}}
     static boolean isScanningNoTarget(){synchronized(LOCK){return running&&"scanning".equals(lastPhase);}}
@@ -57,11 +59,16 @@ public final class AutoRocket {
         boolean shouldStop;
         synchronized(LOCK){
             shouldStop=running&&session!=null&&session.stopOnShiny;
-            if(shouldStop){running=false;stopping=true;message="Shiny shadow caught; stopping";stopMovement();}
+            if(shouldStop){stoppedOnShiny=true;running=false;stopping=true;message="Shiny shadow caught; stopping";stopMovement();}
         }
         if(shouldStop)Control.event("auto-rocket-shiny","Shiny shadow caught; stopping session");
     }
     public static String status(){synchronized(LOCK){return message+(session==null?"":" · "+completed+"/"+session.maxBattles+" battles");}}
+    static int completedCount(){synchronized(LOCK){return session==null?0:completed;}}
+    static boolean managedCompleted(){synchronized(LOCK){
+        return session!=null&&("done".equals(lastPhase)&&completed>0
+            ||"stopped".equals(lastPhase)&&stoppedOnShiny);
+    }}
     public static void start(AutoRocketPreferences value){start(value,true);}
     /** save=false: a multi-account run uses its own settings without writing them into this account's. */
     static void start(AutoRocketPreferences value,boolean save){
@@ -72,7 +79,7 @@ public final class AutoRocket {
         if(Control.engine.walking||Control.gameRoutesRunning()||Control.automationPlanning())throw new IllegalStateException("Stop the current walk or Route first.");
         AutoRocketPreferences copy=value.copy();copy.validate();
         if(save)configure(copy);
-        synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Already running.");session=copy.copy();token++;completed=0;travelSerial=route=0;lastPhase="";motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=controllerTimedOut=false;message="Looking for Team GO Rocket stops";}
+        synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Already running.");session=copy.copy();token++;completed=0;travelSerial=route=0;lastPhase="";motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=controllerTimedOut=stoppedOnShiny=false;message="Looking for Team GO Rocket stops";}
         Control.event("auto-rocket-session","Started; "+AutoRocketPreferences.TARGET_LABELS[value.targets]+", "+(value.useTransferRules?"transfer rules":"keep all")+(value.species.isEmpty()?"":", catch only "+value.species));
     }
     public static void stop(){synchronized(LOCK){if(!running&&!stopping)return;running=false;stopping=true;message="Stopping after the current battle";stopMovement();}}

@@ -3,6 +3,7 @@ package dev.pgrazor;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
+import android.content.ClipData;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
@@ -13,6 +14,7 @@ import android.os.SystemClock;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.DragEvent;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
@@ -25,6 +27,12 @@ import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Properties;
+import java.util.UUID;
 
 import static dev.pgrazor.AutomationManagerPreferences.Setting.*;
 
@@ -100,6 +108,7 @@ final class AutomationManagerDialog {
             boolean multiRunning = AutomationManagerMultiAccount.running();
             boolean active = AutomationManager.active() || multiRunning;
             boolean raidReview = AutomationManager.pendingRaidReview() != null;
+            boolean activityReview = AutomationManager.interruptedActivityReview();
             boolean paused = AutomationManager.paused();
             if (!active) {
                 AutomationDesign.stylePill(ui, statePill, AutomationDesign.textMuted(),
@@ -112,7 +121,7 @@ final class AutomationManagerDialog {
                 AutomationDesign.stylePill(ui, statePill, AutomationDesign.amber(),
                     AutomationDesign.amberSoft(), AutomationDesign.amberStroke());
                 statePill.setText("Paused");
-                primaryBtn.setText(raidReview ? "Review raid" : "Resume");
+                primaryBtn.setText(raidReview ? "Review raid" : activityReview ? "Review activity" : "Resume");
                 primaryBtn.setBackground(SettingsUi.ripple(AutomationDesign.primaryButtonBackground(ui, false)));
                 stopBtn.setVisibility(View.VISIBLE);
             } else {
@@ -129,8 +138,8 @@ final class AutomationManagerDialog {
             boolean hasActivities = !AutomationManager.activities().isEmpty();
             String status = !active
                 ? (hasActivities ? "Ready to run your stacked activities." : "Add an activity to start Automation Manager.")
-                : (raidReview ? activityStatus : paused ? "Paused — tap Resume to continue."
-                    : (!multi.isEmpty() ? multi
+                : (raidReview || activityReview ? activityStatus : paused ? "Paused — tap Resume to continue."
+                    : (!multi.isEmpty() ? multi + (activityStatus.isEmpty() ? "" : "\n" + activityStatus)
                         : (!activityStatus.isEmpty() ? activityStatus
                             : (hasActivities ? "Starting activity…" : "Add an activity first."))));
             if (!status.contentEquals(walkStatus.getText())) walkStatus.setText(status);
@@ -145,7 +154,18 @@ final class AutomationManagerDialog {
                 if (error != null) Toast.makeText(ui, error, Toast.LENGTH_SHORT).show();
             } else if (AutomationManager.active() && AutomationManager.paused()) {
                 AutomationManager.RaidReview review = AutomationManager.pendingRaidReview();
-                if (review == null) {
+                if (review == null && AutomationManager.interruptedActivityReview()) {
+                    AlertDialog confirm = Theme.builder(ui).setTitle("Continue after this activity?")
+                        .setMessage("Check its result and return to the map on the same account. Continuing records this activity as interrupted.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Skip and resume", (d, button) -> {
+                            String error = AutomationManager.acknowledgeInterruptedActivity();
+                            if (error == null) Control.resumeAutomationManager();
+                            else Toast.makeText(ui, error, Toast.LENGTH_LONG).show();
+                            updateRun.run();
+                        }).show();
+                    Theme.chrome(confirm);
+                } else if (review == null) {
                     Control.resumeAutomationManager();
                 } else {
                     AlertDialog confirm = Theme.builder(ui).setTitle("Continue after this raid?")
@@ -215,6 +235,18 @@ final class AutomationManagerDialog {
         activitiesHeader.setPadding(0, AutomationDesign.dp(ui, 8), 0, AutomationDesign.dp(ui, 6));
         TextView activitiesLabel = AutomationDesign.eyebrow(ui, "ACTIVITIES");
         activitiesHeader.addView(activitiesLabel, new LinearLayout.LayoutParams(0, -2, 1f));
+        Button planPasses = new Button(ui);
+        planPasses.setAllCaps(false);
+        planPasses.setTextSize(12f);
+        planPasses.setTypeface(Theme.medium());
+        planPasses.setTextColor(AutomationDesign.teal());
+        planPasses.setBackground(SettingsUi.ripple(AutomationDesign.tealSoftBackground(ui, 8f)));
+        planPasses.setPadding(AutomationDesign.dp(ui, 8), 0, AutomationDesign.dp(ui, 8), 0);
+        planPasses.setStateListAnimator(null);
+        planPasses.setContentDescription("Full plan cycles per account visit");
+        LinearLayout.LayoutParams planPassesParams = new LinearLayout.LayoutParams(-2, AutomationDesign.dp(ui, 36));
+        planPassesParams.rightMargin = AutomationDesign.dp(ui, 6);
+        activitiesHeader.addView(planPasses, planPassesParams);
         Button addActivityBtn = new Button(ui);
         addActivityBtn.setAllCaps(false);
         addActivityBtn.setText("+ Add");
@@ -235,8 +267,22 @@ final class AutomationManagerDialog {
         activitiesCard.addView(activitiesList);
         body.addView(activitiesCard, cardMargins(ui));
 
-        activitiesRefresh[0] = buildActivitiesSection(activity, ui, activitiesList, activitiesRefresh);
-        addActivityBtn.setOnClickListener(view -> openAddActivityPicker(activity, ui, activitiesRefresh));
+        ActivityRows planRows = new ActivityRows(null);
+        Runnable redraw = buildActivitiesSection(activity, ui, activitiesList, activitiesRefresh, planRows);
+        activitiesRefresh[0] = () -> {
+            int cycles = AutomationManager.get(PLAN_CYCLES);
+            planPasses.setText(cycles == 0 ? "Plan ∞" : "Plan " + cycles + "×");
+            planPasses.setEnabled(!planLocked());
+            planPasses.setAlpha(planPasses.isEnabled() ? 1f : 0.6f);
+            redraw.run();
+        };
+        planPasses.setOnClickListener(view -> editCycles(activity, "Plan cycles per account visit",
+            "Repeat the full plan on each visit. 0 runs until a rotation trigger or Stop.",
+            AutomationManager.get(PLAN_CYCLES), 0, value -> {
+                if (!planLocked()) AutomationManager.set(PLAN_CYCLES, value);
+                activitiesRefresh[0].run();
+            }));
+        addActivityBtn.setOnClickListener(view -> openAddActivityPicker(activity, ui, planRows, activitiesRefresh[0]));
 
         // ── Multi-account (Tier 1 card with Tier 2 disclosure) ──
         TextView multiLabel = AutomationDesign.eyebrow(ui, "MULTI-ACCOUNT");
@@ -309,7 +355,8 @@ final class AutomationManagerDialog {
                 java.util.List<AutomationManagerPlan.Step> list = AutomationManager.activities();
                 for (int i = 0; i < list.size(); i++) {
                     if (list.get(i).kind == AutomationManagerPlan.Kind.WALK) {
-                        editWalkStep(target, i, () -> { if (refresh[0] != null) refresh[0].run(); });
+                        editWalkStep(target, new ActivityRows(null), list.get(i),
+                            () -> { if (refresh[0] != null) refresh[0].run(); });
                         return;
                     }
                 }
@@ -317,17 +364,91 @@ final class AutomationManagerDialog {
         });
     }
 
-    private static Runnable buildActivitiesSection(Activity activity, Context ui,
-                                                   LinearLayout list, Runnable[] refresh) {
-        installActivityUiBridge(activity, refresh);
+    private static boolean planLocked() {
+        return AutomationManager.active() || AutomationManagerMultiAccount.running();
+    }
+
+    /** Editors operate on the top-level plan or on one Set's owned activities. */
+    private static final class ActivityRows {
+        final String setId;
+        int initialPasses = 1;
+
+        ActivityRows(String setId) { this.setId = setId; }
+
+        List<AutomationManagerPlan.Step> get() {
+            List<AutomationManagerPlan.Step> plan = AutomationManager.activities();
+            if (setId == null) return plan;
+            int index = indexOf(plan, setId);
+            return index < 0 ? Collections.emptyList() : plan.get(index).children;
+        }
+
+        void save(List<AutomationManagerPlan.Step> rows) {
+            if (planLocked()) return;
+            if (setId == null) {
+                AutomationManager.setActivities(rows);
+                return;
+            }
+            // Keep the Set intact if its last child would be removed.
+            if (rows.isEmpty()) return;
+            List<AutomationManagerPlan.Step> plan = new ArrayList<>(AutomationManager.activities());
+            int index = indexOf(plan, setId);
+            if (index >= 0) plan.set(index, plan.get(index).withChildren(rows));
+            else if (plan.size() < AutomationManagerPlan.LIMIT) {
+                plan.add(AutomationManagerPlan.Step.set(setId, initialPasses, rows));
+            }
+            AutomationManager.setActivities(plan);
+        }
+
+        void saveStep(AutomationManagerPlan.Step original, AutomationManagerPlan.Step updated) {
+            List<AutomationManagerPlan.Step> rows = new ArrayList<>(get());
+            if (original == null) {
+                if (rows.size() == AutomationManagerPlan.LIMIT) return;
+                rows.add(updated);
+            } else {
+                int index = indexOf(rows, original.id);
+                if (index < 0) return;
+                rows.set(index, updated);
+            }
+            save(rows);
+        }
+
+        void move(String from, String to) {
+            List<AutomationManagerPlan.Step> rows = new ArrayList<>(get());
+            int source = indexOf(rows, from), target = indexOf(rows, to);
+            if (source < 0 || target < 0 || source == target) return;
+            rows.add(target, rows.remove(source));
+            save(rows);
+        }
+
+        private static int indexOf(List<AutomationManagerPlan.Step> rows, String id) {
+            for (int i = 0; i < rows.size(); i++) {
+                if (rows.get(i).id.equals(id)) return i;
+            }
+            return -1;
+        }
+    }
+
+    private static final class ActivityDrag {
+        final ActivityRows rows;
+        final String id;
+
+        ActivityDrag(ActivityRows rows, String id) {
+            this.rows = rows;
+            this.id = id;
+        }
+    }
+
+    private static Runnable buildActivitiesSection(Activity activity, Context ui, LinearLayout list,
+                                                   Runnable[] refresh, ActivityRows rows) {
+        if (rows.setId == null) installActivityUiBridge(activity, refresh);
         final String[] lastKey = {""};
         return () -> {
-            java.util.List<AutomationManagerPlan.Step> steps = AutomationManager.activities();
-            boolean running = AutomationManager.active() || AutomationManagerMultiAccount.running();
+            List<AutomationManagerPlan.Step> steps = rows.get();
+            boolean running = planLocked();
             StringBuilder key = new StringBuilder();
             key.append(running ? "1" : "0").append('|');
             key.append(ResearchSettings.automating() ? "R1" : "R0").append('|');
-            for (AutomationManagerPlan.Step s : steps) key.append(s.encode()).append(';');
+            for (AutomationManagerPlan.Step step : steps) key.append(step.encode()).append(';');
             String current = key.toString();
             if (current.equals(lastKey[0])) return;
             lastKey[0] = current;
@@ -335,82 +456,238 @@ final class AutomationManagerDialog {
             list.removeAllViews();
             if (steps.isEmpty()) {
                 TextView empty = SettingsUi.caption(ui, "No activities added. Tap + Add to stack one.");
-                empty.setPadding(AutomationDesign.dp(ui, 8), AutomationDesign.dp(ui, 10),
-                    AutomationDesign.dp(ui, 8), AutomationDesign.dp(ui, 10));
+                int inset = AutomationDesign.dp(ui, 8);
+                empty.setPadding(inset, inset, inset, inset);
                 list.addView(empty);
                 return;
             }
             for (int i = 0; i < steps.size(); i++) {
-                final int index = i;
-                final AutomationManagerPlan.Step step = steps.get(i);
-                LinearLayout row = row(ui);
-                row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setBackground(AutomationDesign.tier2Background(ui));
+                AutomationManagerPlan.Step step = steps.get(i);
+                LinearLayout item = row(ui);
+                item.setGravity(Gravity.CENTER_VERTICAL);
+                item.setBackground(AutomationDesign.tier2Background(ui));
                 int pad = AutomationDesign.dp(ui, 10);
-                row.setPadding(pad, pad, AutomationDesign.dp(ui, 6), pad);
-                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
-                if (i > 0) rlp.topMargin = AutomationDesign.dp(ui, 6);
+                item.setPadding(pad, pad, AutomationDesign.dp(ui, 6), pad);
+                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+                if (i > 0) params.topMargin = AutomationDesign.dp(ui, 6);
 
-                TextView badge = new TextView(ui);
-                badge.setText(Integer.toString(i + 1));
-                badge.setTextSize(11f);
-                badge.setTypeface(Theme.medium());
-                badge.setGravity(Gravity.CENTER);
-                badge.setTextColor(AutomationDesign.teal());
-                badge.setBackground(AutomationDesign.tealSoftBackground(ui, 12f));
-                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                    AutomationDesign.dp(ui, 24), AutomationDesign.dp(ui, 24));
-                blp.rightMargin = AutomationDesign.dp(ui, 10);
-                row.addView(badge, blp);
+                TextView handle = new TextView(ui);
+                handle.setText("≡");
+                handle.setTextSize(18f);
+                handle.setGravity(Gravity.CENTER);
+                handle.setTextColor(AutomationDesign.teal());
+                handle.setContentDescription("Hold to drag " + step.title());
+                LinearLayout.LayoutParams handleParams = new LinearLayout.LayoutParams(
+                    AutomationDesign.dp(ui, 30), AutomationDesign.dp(ui, 36));
+                handleParams.rightMargin = AutomationDesign.dp(ui, 6);
+                item.addView(handle, handleParams);
 
                 LinearLayout info = column(ui);
                 TextView title = new TextView(ui);
-                title.setText(step.title());
+                title.setText((i + 1) + ". " + step.title());
                 title.setTextSize(14f);
                 title.setTypeface(Theme.medium());
                 title.setTextColor(AutomationDesign.textPrimary());
                 info.addView(title);
-                TextView subtitle = SettingsUi.caption(ui, stepSummary(step));
+                TextView subtitle = SettingsUi.caption(ui, stepSummary(step) + (step.runOnce ? " · Run once" : ""));
                 subtitle.setTextColor(AutomationDesign.textMuted());
                 info.addView(subtitle);
-                info.setOnClickListener(v -> openStepSettings(activity, index, step, refresh));
-                row.addView(info, new LinearLayout.LayoutParams(0, -2, 1f));
+                info.setOnClickListener(v -> openStepSettings(activity, rows, step, refresh[0]));
+                item.addView(info, new LinearLayout.LayoutParams(0, -2, 1f));
 
+                enableActivityDrag(rows, step, item, handle, refresh, running);
                 if (i > 0) {
-                    row.addView(activityActionBtn(ui, "↑", "Move " + step.title() + " up",
+                    String before = steps.get(i - 1).id;
+                    item.addView(activityActionBtn(ui, "↑", "Move " + step.title() + " up",
                         AutomationDesign.textPrimary(), !running, () -> {
-                            java.util.List<AutomationManagerPlan.Step> next = new java.util.ArrayList<>(AutomationManager.activities());
-                            if (index <= 0 || index >= next.size()) return;
-                            java.util.Collections.swap(next, index, index - 1);
-                            AutomationManager.setActivities(next);
-                            lastKey[0] = "";
-                            if (refresh[0] != null) refresh[0].run();
+                            rows.move(step.id, before);
+                            refresh[0].run();
                         }));
                 }
                 if (i < steps.size() - 1) {
-                    row.addView(activityActionBtn(ui, "↓", "Move " + step.title() + " down",
+                    String after = steps.get(i + 1).id;
+                    item.addView(activityActionBtn(ui, "↓", "Move " + step.title() + " down",
                         AutomationDesign.textPrimary(), !running, () -> {
-                            java.util.List<AutomationManagerPlan.Step> next = new java.util.ArrayList<>(AutomationManager.activities());
-                            if (index < 0 || index >= next.size() - 1) return;
-                            java.util.Collections.swap(next, index, index + 1);
-                            AutomationManager.setActivities(next);
-                            lastKey[0] = "";
-                            if (refresh[0] != null) refresh[0].run();
+                            rows.move(step.id, after);
+                            refresh[0].run();
                         }));
                 }
-                row.addView(activityActionBtn(ui, "✕", "Remove " + step.title(),
-                    AutomationDesign.amber(), !running, () -> {
-                        java.util.List<AutomationManagerPlan.Step> next = new java.util.ArrayList<>(AutomationManager.activities());
-                        if (index < 0 || index >= next.size()) return;
-                        next.remove(index);
-                        AutomationManager.setActivities(next);
-                        lastKey[0] = "";
-                        if (refresh[0] != null) refresh[0].run();
-                    }));
-
-                list.addView(row, rlp);
+                item.addView(activityActionBtn(ui, "⋯", "Options for " + step.title(),
+                    AutomationDesign.textPrimary(), !running, () -> showRowOptions(activity, rows, step, refresh[0])));
+                list.addView(item, params);
             }
         };
+    }
+
+    private static void enableActivityDrag(ActivityRows rows, AutomationManagerPlan.Step step,
+                                           View item, View handle, Runnable[] refresh, boolean running) {
+        handle.setAlpha(running ? 0.35f : 1f);
+        if (running) return;
+        handle.setOnLongClickListener(view -> !planLocked() && item.startDragAndDrop(
+            ClipData.newPlainText("Activity", step.title()), new View.DragShadowBuilder(item),
+            new ActivityDrag(rows, step.id), 0));
+        item.setOnDragListener((view, event) -> {
+            if (!(event.getLocalState() instanceof ActivityDrag)) return false;
+            ActivityDrag drag = (ActivityDrag) event.getLocalState();
+            if (drag.rows != rows) return false;
+            switch (event.getAction()) {
+                case DragEvent.ACTION_DRAG_ENTERED:
+                    view.setAlpha(0.65f);
+                    break;
+                case DragEvent.ACTION_DRAG_EXITED:
+                case DragEvent.ACTION_DRAG_ENDED:
+                    view.setAlpha(1f);
+                    break;
+                case DragEvent.ACTION_DROP:
+                    view.setAlpha(1f);
+                    rows.move(drag.id, step.id);
+                    // Rebuild after Android dispatches drag-ended to the original views.
+                    view.post(refresh[0]);
+                    break;
+                default:
+                    break;
+            }
+            return true;
+        });
+    }
+
+    private static void showRowOptions(Activity activity, ActivityRows rows, AutomationManagerPlan.Step step, Runnable refresh) {
+        if (planLocked()) return;
+        List<String> choices = new ArrayList<>();
+        if (rows.get().size() < AutomationManagerPlan.LIMIT) choices.add("Duplicate");
+        if (step.kind != AutomationManagerPlan.Kind.SET) choices.add(step.runOnce ? "Allow repeats" : "Run once per visit");
+        if (rows.setId == null || rows.get().size() > 1) choices.add("Remove");
+        if (choices.isEmpty()) return;
+        AlertDialog dialog = Theme.builder(Theme.wrap(activity)).setTitle(step.title())
+            .setItems(choices.toArray(new String[0]), (d, which) -> {
+                List<AutomationManagerPlan.Step> updated = new ArrayList<>(rows.get());
+                int index = ActivityRows.indexOf(updated, step.id);
+                if (index < 0 || planLocked()) return;
+                AutomationManagerPlan.Step current = updated.get(index);
+                switch (choices.get(which)) {
+                    case "Duplicate":
+                        if (updated.size() < AutomationManagerPlan.LIMIT) updated.add(index + 1, current.duplicate());
+                        break;
+                    case "Remove": updated.remove(index); break;
+                    default: updated.set(index, current.withRunOnce(!current.runOnce)); break;
+                }
+                rows.save(updated);
+                refresh.run();
+            }).setNegativeButton("Cancel", null).show();
+        Theme.chrome(dialog);
+    }
+
+    private static void editCycles(Activity activity, String title, String description, int current, int minimum,
+                                   java.util.function.IntConsumer save) {
+        Context ui = Theme.wrap(activity);
+        LinearLayout body = column(ui);
+        int padding = AutomationDesign.dp(ui, 16);
+        body.setPadding(padding, 0, padding, padding);
+        body.addView(SettingsUi.caption(ui, description));
+        EditText input = new EditText(ui);
+        input.setInputType(InputType.TYPE_CLASS_NUMBER);
+        input.setSingleLine(true);
+        input.setContentDescription(title);
+        input.setText(Integer.toString(current));
+        body.addView(input);
+        AlertDialog dialog = Theme.builder(ui).setTitle(title).setView(body)
+            .setPositiveButton("Save", null).setNegativeButton("Cancel", null).create();
+        DialogLifecycle.bind(activity, dialog, null);
+        dialog.setOnShowListener(ignored -> {
+            Theme.style(body);
+            Theme.chrome(dialog);
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
+                int value;
+                try { value = Integer.parseInt(input.getText().toString().trim()); }
+                catch (NumberFormatException invalid) { value = minimum - 1; }
+                if (value < minimum || value > AutomationManagerPreferences.MAX_CYCLES) {
+                    input.setError("Enter " + minimum + "–" + AutomationManagerPreferences.MAX_CYCLES);
+                    return;
+                }
+                save.accept(value);
+                dialog.dismiss();
+            });
+        });
+        dialog.show();
+    }
+
+    private static void showActivitySet(Activity activity, AutomationManagerPlan.Step set, Runnable parentRefresh) {
+        Context ui = Theme.wrap(activity);
+        ActivityRows rows = new ActivityRows(set == null ? UUID.randomUUID().toString() : set.id);
+        ActivityRows plan = new ActivityRows(null);
+        LinearLayout body = column(ui);
+        int padding = AutomationDesign.dp(ui, 12);
+        body.setPadding(padding, 0, padding, padding);
+        LinearLayout actions = row(ui);
+        Button passes = new Button(ui);
+        passes.setAllCaps(false);
+        passes.setEnabled(!planLocked());
+        actions.addView(passes, new LinearLayout.LayoutParams(0, -2, 1f));
+        Button add = new Button(ui);
+        add.setText("+ Add");
+        add.setAllCaps(false);
+        add.setEnabled(!planLocked());
+        actions.addView(add, new LinearLayout.LayoutParams(-2, -2));
+        Button copy = new Button(ui);
+        copy.setText("Copy from plan");
+        copy.setAllCaps(false);
+        actions.addView(copy, new LinearLayout.LayoutParams(-2, -2));
+        body.addView(actions);
+        LinearLayout list = column(ui);
+        body.addView(list);
+        Runnable[] refresh = new Runnable[1];
+        Runnable redraw = buildActivitiesSection(activity, ui, list, refresh, rows);
+        refresh[0] = () -> {
+            List<AutomationManagerPlan.Step> top = plan.get();
+            int index = ActivityRows.indexOf(top, rows.setId);
+            int count = index < 0 ? rows.initialPasses : top.get(index).count;
+            passes.setText(count + (count == 1 ? " pass" : " passes"));
+            copy.setEnabled(!planLocked() && top.stream().anyMatch(step -> step.kind != AutomationManagerPlan.Kind.SET));
+            redraw.run();
+            parentRefresh.run();
+        };
+        passes.setOnClickListener(view -> {
+            List<AutomationManagerPlan.Step> top = plan.get();
+            int index = ActivityRows.indexOf(top, rows.setId);
+            int count = index < 0 ? rows.initialPasses : top.get(index).count;
+            editCycles(activity, "Activity Set passes", "Run these activities together before moving to the next activity.",
+                count, 1, value -> {
+                    if (planLocked()) return;
+                    List<AutomationManagerPlan.Step> latest = plan.get();
+                    int current = ActivityRows.indexOf(latest, rows.setId);
+                    if (current < 0) rows.initialPasses = value;
+                    else {
+                        AutomationManagerPlan.Step group = latest.get(current);
+                        plan.saveStep(group, group.withCount(value));
+                    }
+                    refresh[0].run();
+                });
+        });
+        add.setOnClickListener(view -> openAddActivityPicker(activity, ui, rows, refresh[0]));
+        copy.setOnClickListener(view -> {
+            List<AutomationManagerPlan.Step> sources = new ArrayList<>();
+            for (AutomationManagerPlan.Step source : plan.get()) {
+                if (source.kind != AutomationManagerPlan.Kind.SET) sources.add(source);
+            }
+            String[] names = new String[sources.size()];
+            for (int i = 0; i < names.length; i++) {
+                AutomationManagerPlan.Step source = sources.get(i);
+                names[i] = source.title() + " · " + source.summary();
+            }
+            AlertDialog choices = Theme.builder(ui).setTitle("Copy activity into Set").setItems(names, (d, which) -> {
+                rows.saveStep(null, sources.get(which).duplicate());
+                refresh[0].run();
+            }).setNegativeButton("Cancel", null).show();
+            Theme.chrome(choices);
+        });
+        ScrollView scroll = new ScrollView(ui);
+        scroll.addView(body);
+        AlertDialog dialog = Theme.builder(ui).setTitle("Activity Set").setView(scroll)
+            .setPositiveButton("Done", null).create();
+        DialogLifecycle.bind(activity, dialog, null);
+        dialog.setOnShowListener(ignored -> { Theme.style(body); Theme.chrome(dialog); });
+        refresh[0].run();
+        dialog.show();
     }
 
     private static String stepSummary(AutomationManagerPlan.Step step) {
@@ -419,7 +696,8 @@ final class AutomationManagerDialog {
                 ? "Active · tap to edit checkboxes"
                 : "Off · tap to tick checkboxes";
         }
-        return step.summary();
+        return step.summary() + (step.imported && step.kind != AutomationManagerPlan.Kind.ARCHIVED
+            ? " · Imported settings" : "");
     }
 
     private static View activityActionBtn(Context ui, String label, String desc,
@@ -447,38 +725,117 @@ final class AutomationManagerDialog {
         return btn;
     }
 
-    private static void openStepSettings(Activity activity, int index,
-                                         AutomationManagerPlan.Step step, Runnable[] refresh) {
-        if (step.kind == AutomationManagerPlan.Kind.WALK) {
-            editWalkStep(activity, index, () -> { if (refresh[0] != null) refresh[0].run(); });
-        } else if (step.kind == AutomationManagerPlan.Kind.ROUTE) {
-            editRouteStep(activity, index, () -> { if (refresh[0] != null) refresh[0].run(); });
-        } else if (step.kind == AutomationManagerPlan.Kind.GYM) {
-            editGymStep(activity, index, () -> { if (refresh[0] != null) refresh[0].run(); });
-        } else if (step.kind == AutomationManagerPlan.Kind.RAID) {
-            editRaidStep(activity, index, () -> { if (refresh[0] != null) refresh[0].run(); });
-        } else if (step.kind == AutomationManagerPlan.Kind.ROCKET) {
-            editRocketStep(activity, index, () -> { if (refresh[0] != null) refresh[0].run(); });
-        } else if (step.kind == AutomationManagerPlan.Kind.MAX) {
-            editMaxStep(activity, index, () -> { if (refresh[0] != null) refresh[0].run(); });
-        } else if (step.kind == AutomationManagerPlan.Kind.SNIPER) {
-            editSniperStep(activity, index, () -> { if (refresh[0] != null) refresh[0].run(); });
-        } else if (step.kind == AutomationManagerPlan.Kind.RESEARCH) {
-            ResearchSettings.show(activity);
-        } else if (step.kind == AutomationManagerPlan.Kind.GIFTS) {
-            GiftBatchDialog.show(activity);
-        } else if (step.kind == AutomationManagerPlan.Kind.DAILIES) {
-            EzDailiesDialog.show(activity);
+    private static void openStepSettings(Activity activity, ActivityRows rows,
+                                         AutomationManagerPlan.Step step, Runnable refresh) {
+        if (step.kind == AutomationManagerPlan.Kind.SET) {
+            showActivitySet(activity, step, refresh);
+        } else {
+            editStep(activity, rows, step.kind, step, refresh);
         }
     }
 
-    private static void openAddActivityPicker(Activity activity, Context ui, Runnable[] refresh) {
-        if (AutomationManager.active() || AutomationManagerMultiAccount.running()) {
+    private static void editStep(Activity activity, ActivityRows rows, AutomationManagerPlan.Kind kind,
+                                 AutomationManagerPlan.Step step, Runnable saved) {
+        switch (kind) {
+            case WALK: editWalkStep(activity, rows, step, saved); break;
+            case ROUTE: editRouteStep(activity, rows, step, saved); break;
+            case GYM: editGymStep(activity, rows, step, saved); break;
+            case RAID: editRaidStep(activity, rows, step, saved); break;
+            case ROCKET: editRocketStep(activity, rows, step, saved); break;
+            case MAX: editMaxStep(activity, rows, step, saved); break;
+            case SNIPER: editSniperStep(activity, rows, step, saved); break;
+            case GIFTS:
+                if (rows.setId != null) editSetGifts(activity, rows, step, saved);
+                else if (step == null) addSimpleStep(rows, kind, saved);
+                else GiftBatchDialog.show(activity);
+                break;
+            case DAILIES:
+                if (rows.setId != null) editSetDailies(activity, rows, step, saved);
+                else if (step == null) addSimpleStep(rows, kind, saved);
+                else EzDailiesDialog.show(activity);
+                break;
+            case RESEARCH:
+                if (step == null) {
+                    ResearchSettings.enableAllForManager();
+                    addSimpleStep(rows, kind, saved);
+                } else ResearchSettings.show(activity);
+                break;
+            default: break;
+        }
+    }
+
+    private static void addSimpleStep(ActivityRows rows, AutomationManagerPlan.Kind kind, Runnable saved) {
+        rows.saveStep(null, AutomationManagerPlan.Step.create(kind));
+        saved.run();
+    }
+
+    private static void editSetGifts(Activity activity, ActivityRows rows, AutomationManagerPlan.Step step, Runnable saved) {
+        Context ui = Theme.wrap(activity);
+        LinearLayout body = column(ui);
+        Properties options = step == null ? new Properties() : step.configProperties();
+        CheckBox full = new CheckBox(ui);
+        full.setText("Open gifts with a full item bag");
+        full.setChecked(Boolean.parseBoolean(options.getProperty("giftBatchFullBag",
+            Boolean.toString(GiftBatchSettings.fullBagDefault()))));
+        body.addView(full);
+        CheckBox pin = new CheckBox(ui);
+        pin.setText("Pin postcards");
+        pin.setChecked(Boolean.parseBoolean(options.getProperty("giftBatchPinPostcards",
+            Boolean.toString(GiftBatchSettings.pinPostcardsDefault()))));
+        body.addView(pin);
+        AlertDialog dialog = Theme.builder(ui).setTitle("Send & Open Gifts").setView(body)
+            .setPositiveButton(step == null ? "Add" : "Save", (d, button) -> {
+                options.setProperty("giftBatchFullBag", Boolean.toString(full.isChecked()));
+                options.setProperty("giftBatchPinPostcards", Boolean.toString(pin.isChecked()));
+                AutomationManagerPlan.Step row = step == null
+                    ? AutomationManagerPlan.Step.create(AutomationManagerPlan.Kind.GIFTS) : step;
+                rows.saveStep(step, row.withConfig(AutomationManagerPlan.encodeConfig(options)));
+                saved.run();
+            }).setNegativeButton("Cancel", null).create();
+        DialogLifecycle.bind(activity, dialog, null);
+        dialog.setOnShowListener(ignored -> { Theme.style(body); Theme.chrome(dialog); });
+        dialog.show();
+    }
+
+    private static void editSetDailies(Activity activity, ActivityRows rows, AutomationManagerPlan.Step step, Runnable saved) {
+        Context ui = Theme.wrap(activity);
+        EzDailies.Step[] daily = EzDailies.ORDER;
+        String[] labels = new String[daily.length];
+        boolean[] selected = new boolean[daily.length];
+        int mask = step == null || step.dailyMask == 0 ? EzDailies.steps() : step.dailyMask;
+        for (int i = 0; i < daily.length; i++) {
+            labels[i] = daily[i].label;
+            selected[i] = (mask & daily[i].bit()) != 0;
+        }
+        AlertDialog dialog = Theme.builder(ui).setTitle("EZ Button Dailies")
+            .setMultiChoiceItems(labels, selected, (d, which, checked) -> selected[which] = checked)
+            .setPositiveButton(step == null ? "Add" : "Save", null).setNegativeButton("Cancel", null).create();
+        DialogLifecycle.bind(activity, dialog, null);
+        dialog.setOnShowListener(ignored -> {
+            Theme.chrome(dialog);
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
+                int tasks = 0;
+                for (int i = 0; i < daily.length; i++) if (selected[i]) tasks |= daily[i].bit();
+                if (tasks == 0) {
+                    Toast.makeText(ui, "Choose at least one daily task.", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                AutomationManagerPlan.Step row = step == null
+                    ? AutomationManagerPlan.Step.create(AutomationManagerPlan.Kind.DAILIES) : step;
+                rows.saveStep(step, row.withDailyMask(tasks));
+                saved.run();
+                dialog.dismiss();
+            });
+        });
+        dialog.show();
+    }
+
+    private static void openAddActivityPicker(Activity activity, Context ui, ActivityRows rows, Runnable refresh) {
+        if (planLocked()) {
             Toast.makeText(ui, "Stop Automation Manager before adding activities.", Toast.LENGTH_SHORT).show();
             return;
         }
-        java.util.List<AutomationManagerPlan.Step> existing = AutomationManager.activities();
-        if (existing.size() >= AutomationManagerPlan.LIMIT) {
+        if (rows.get().size() >= AutomationManagerPlan.LIMIT) {
             Toast.makeText(ui, "Maximum of " + AutomationManagerPlan.LIMIT + " activities reached.",
                 Toast.LENGTH_SHORT).show();
             return;
@@ -519,45 +876,20 @@ final class AutomationManagerDialog {
             item.setOnClickListener(v -> {
                 AutomationManagerPlan.Kind kind = AutomationManagerPlan.Kind.fromId(adapter.id());
                 if (holder[0] != null) holder[0].dismiss();
-                if (kind == AutomationManagerPlan.Kind.WALK) {
-                    editWalkStep(activity, -1, () -> { if (refresh[0] != null) refresh[0].run(); });
-                    return;
-                }
-                if (kind == AutomationManagerPlan.Kind.ROUTE) {
-                    editRouteStep(activity, -1, () -> { if (refresh[0] != null) refresh[0].run(); });
-                    return;
-                }
-                if (kind == AutomationManagerPlan.Kind.GYM) {
-                    editGymStep(activity, -1, () -> { if (refresh[0] != null) refresh[0].run(); });
-                    return;
-                }
-                if (kind == AutomationManagerPlan.Kind.RAID) {
-                    editRaidStep(activity, -1, () -> { if (refresh[0] != null) refresh[0].run(); });
-                    return;
-                }
-                if (kind == AutomationManagerPlan.Kind.ROCKET) {
-                    editRocketStep(activity, -1, () -> { if (refresh[0] != null) refresh[0].run(); });
-                    return;
-                }
-                if (kind == AutomationManagerPlan.Kind.MAX) {
-                    editMaxStep(activity, -1, () -> { if (refresh[0] != null) refresh[0].run(); });
-                    return;
-                }
-                if (kind == AutomationManagerPlan.Kind.SNIPER) {
-                    editSniperStep(activity, -1, () -> { if (refresh[0] != null) refresh[0].run(); });
-                    return;
-                }
-                if (kind == AutomationManagerPlan.Kind.RESEARCH) {
-                    ResearchSettings.enableAllForManager();
-                }
-                java.util.List<AutomationManagerPlan.Step> next =
-                    new java.util.ArrayList<>(AutomationManager.activities());
-                next.add(AutomationManagerPlan.Step.create(kind));
-                AutomationManager.setActivities(next);
-                if (refresh[0] != null) refresh[0].run();
+                editStep(activity, rows, kind, null, refresh);
             });
             if (body.getChildCount() > 0) body.addView(AutomationDesign.divider(ui));
             body.addView(item, new LinearLayout.LayoutParams(-1, -2));
+        }
+        if (rows.setId == null) {
+            Button set = new Button(ui);
+            set.setAllCaps(false);
+            set.setText("Activity Set");
+            set.setOnClickListener(v -> {
+                if (holder[0] != null) holder[0].dismiss();
+                showActivitySet(activity, null, refresh);
+            });
+            body.addView(set);
         }
         ScrollView choices = new ScrollView(ui);
         choices.setVerticalScrollBarEnabled(true);
@@ -586,47 +918,28 @@ final class AutomationManagerDialog {
         }
     }
 
-    private static void editRouteStep(Activity activity, int index, Runnable saved) {
-        final boolean adding = index < 0;
-        java.util.List<AutomationManagerPlan.Step> steps = AutomationManager.activities();
-        if (!adding && index >= steps.size()) return;
+    private static void editRouteStep(Activity activity, ActivityRows rows, AutomationManagerPlan.Step step, Runnable saved) {
+        boolean adding = step == null;
         AutoRoutePreferences seed = new AutoRoutePreferences();
         if (!adding) {
-            AutomationManagerPlan.Step step = steps.get(index);
-            if (step.kind != AutomationManagerPlan.Kind.ROUTE) return;
-            if (!step.config.isEmpty()) seed.read(step.configProperties());
+            if (step.hasOptions()) seed.read(step.configProperties());
             else seed.maxRoutes = step.count;
         }
         AutoRouteStepDialog.show(activity, seed, updated -> {
             java.util.Properties props = new java.util.Properties();
             updated.write(props);
             String encoded = AutomationManagerPlan.encodeConfig(props);
-            java.util.List<AutomationManagerPlan.Step> next =
-                new java.util.ArrayList<>(AutomationManager.activities());
-            if (adding) {
-                if (next.size() < AutomationManagerPlan.LIMIT) {
-                    next.add(new AutomationManagerPlan.Step(
-                        java.util.UUID.randomUUID().toString(),
-                        AutomationManagerPlan.Kind.ROUTE, updated.maxRoutes, 0, encoded));
-                    AutomationManager.setActivities(next);
-                }
-            } else if (index < next.size()) {
-                next.set(index, next.get(index).withCountAndConfig(updated.maxRoutes, encoded));
-                AutomationManager.setActivities(next);
-            }
+            AutomationManagerPlan.Step row = step == null ? AutomationManagerPlan.Step.create(AutomationManagerPlan.Kind.ROUTE) : step;
+            rows.saveStep(step, row.withCountAndConfig(updated.maxRoutes, encoded));
             saved.run();
         });
     }
 
-    private static void editSniperStep(Activity activity, int index, Runnable saved) {
-        final boolean adding = index < 0;
-        java.util.List<AutomationManagerPlan.Step> steps = AutomationManager.activities();
-        if (!adding && index >= steps.size()) return;
+    private static void editSniperStep(Activity activity, ActivityRows rows, AutomationManagerPlan.Step step, Runnable saved) {
+        boolean adding = step == null;
         ShundoSniperPreferences seed = ShundoSniper.snapshotPreferences();
         if (!adding) {
-            AutomationManagerPlan.Step step = steps.get(index);
-            if (step.kind != AutomationManagerPlan.Kind.SNIPER) return;
-            if (!step.config.isEmpty()) seed.read(step.configProperties());
+            if (step.hasOptions()) seed.read(step.configProperties());
             else seed.targetShinies = step.count;
         }
         ShundoSniperStepDialog.show(activity, seed, updated -> {
@@ -635,32 +948,17 @@ final class AutomationManagerDialog {
             String encoded = AutomationManagerPlan.encodeConfig(props);
             int count = Math.max(ShundoSniperPreferences.TARGET_MIN,
                 Math.min(ShundoSniperPreferences.TARGET_MAX, updated.targetShinies));
-            java.util.List<AutomationManagerPlan.Step> next =
-                new java.util.ArrayList<>(AutomationManager.activities());
-            if (adding) {
-                if (next.size() < AutomationManagerPlan.LIMIT) {
-                    next.add(new AutomationManagerPlan.Step(
-                        java.util.UUID.randomUUID().toString(),
-                        AutomationManagerPlan.Kind.SNIPER, count, 0, encoded));
-                    AutomationManager.setActivities(next);
-                }
-            } else if (index < next.size()) {
-                next.set(index, next.get(index).withCountAndConfig(count, encoded));
-                AutomationManager.setActivities(next);
-            }
+            AutomationManagerPlan.Step row = step == null ? AutomationManagerPlan.Step.create(AutomationManagerPlan.Kind.SNIPER) : step;
+            rows.saveStep(step, row.withCountAndConfig(count, encoded));
             saved.run();
         });
     }
 
-    private static void editMaxStep(Activity activity, int index, Runnable saved) {
-        final boolean adding = index < 0;
-        java.util.List<AutomationManagerPlan.Step> steps = AutomationManager.activities();
-        if (!adding && index >= steps.size()) return;
+    private static void editMaxStep(Activity activity, ActivityRows rows, AutomationManagerPlan.Step step, Runnable saved) {
+        boolean adding = step == null;
         AutoMaxPreferences seed = AutoMax.preferences();
         if (!adding) {
-            AutomationManagerPlan.Step step = steps.get(index);
-            if (step.kind != AutomationManagerPlan.Kind.MAX) return;
-            if (!step.config.isEmpty()) seed.read(step.configProperties());
+            if (step.hasOptions()) seed.read(step.configProperties());
             seed.maxBattles = step.count;
         } else {
             seed.idleSkipSeconds = 60;
@@ -670,32 +968,17 @@ final class AutomationManagerDialog {
             java.util.Properties props = new java.util.Properties();
             updated.write(props);
             String encoded = AutomationManagerPlan.encodeConfig(props);
-            java.util.List<AutomationManagerPlan.Step> next =
-                new java.util.ArrayList<>(AutomationManager.activities());
-            if (adding) {
-                if (next.size() < AutomationManagerPlan.LIMIT) {
-                    next.add(new AutomationManagerPlan.Step(
-                        java.util.UUID.randomUUID().toString(),
-                        AutomationManagerPlan.Kind.MAX, updated.maxBattles, 0, encoded));
-                    AutomationManager.setActivities(next);
-                }
-            } else if (index < next.size()) {
-                next.set(index, next.get(index).withCountAndConfig(updated.maxBattles, encoded));
-                AutomationManager.setActivities(next);
-            }
+            AutomationManagerPlan.Step row = step == null ? AutomationManagerPlan.Step.create(AutomationManagerPlan.Kind.MAX) : step;
+            rows.saveStep(step, row.withCountAndConfig(updated.maxBattles, encoded));
             saved.run();
         });
     }
 
-    private static void editRocketStep(Activity activity, int index, Runnable saved) {
-        final boolean adding = index < 0;
-        java.util.List<AutomationManagerPlan.Step> steps = AutomationManager.activities();
-        if (!adding && index >= steps.size()) return;
+    private static void editRocketStep(Activity activity, ActivityRows rows, AutomationManagerPlan.Step step, Runnable saved) {
+        boolean adding = step == null;
         AutoRocketPreferences seed = AutoRocket.preferences();
         if (!adding) {
-            AutomationManagerPlan.Step step = steps.get(index);
-            if (step.kind != AutomationManagerPlan.Kind.ROCKET) return;
-            if (!step.config.isEmpty()) seed.read(step.configProperties());
+            if (step.hasOptions()) seed.read(step.configProperties());
             seed.maxBattles = step.count;
         } else {
             seed.idleSkipSeconds = 60;
@@ -704,32 +987,17 @@ final class AutomationManagerDialog {
             java.util.Properties props = new java.util.Properties();
             updated.write(props);
             String encoded = AutomationManagerPlan.encodeConfig(props);
-            java.util.List<AutomationManagerPlan.Step> next =
-                new java.util.ArrayList<>(AutomationManager.activities());
-            if (adding) {
-                if (next.size() < AutomationManagerPlan.LIMIT) {
-                    next.add(new AutomationManagerPlan.Step(
-                        java.util.UUID.randomUUID().toString(),
-                        AutomationManagerPlan.Kind.ROCKET, updated.maxBattles, 0, encoded));
-                    AutomationManager.setActivities(next);
-                }
-            } else if (index < next.size()) {
-                next.set(index, next.get(index).withCountAndConfig(updated.maxBattles, encoded));
-                AutomationManager.setActivities(next);
-            }
+            AutomationManagerPlan.Step row = step == null ? AutomationManagerPlan.Step.create(AutomationManagerPlan.Kind.ROCKET) : step;
+            rows.saveStep(step, row.withCountAndConfig(updated.maxBattles, encoded));
             saved.run();
         });
     }
 
-    private static void editRaidStep(Activity activity, int index, Runnable saved) {
-        final boolean adding = index < 0;
-        java.util.List<AutomationManagerPlan.Step> steps = AutomationManager.activities();
-        if (!adding && index >= steps.size()) return;
+    private static void editRaidStep(Activity activity, ActivityRows rows, AutomationManagerPlan.Step step, Runnable saved) {
+        boolean adding = step == null;
         AutoRaidPreferences seed = AutoRaid.preferences();
         if (!adding) {
-            AutomationManagerPlan.Step step = steps.get(index);
-            if (step.kind != AutomationManagerPlan.Kind.RAID) return;
-            if (!step.config.isEmpty()) seed.read(step.configProperties());
+            if (step.hasOptions()) seed.read(step.configProperties());
             seed.maxRaids = step.count;
         } else {
             seed.idleSkipSeconds = 60;
@@ -739,31 +1007,16 @@ final class AutomationManagerDialog {
             java.util.Properties props = new java.util.Properties();
             updated.write(props);
             String encoded = AutomationManagerPlan.encodeConfig(props);
-            java.util.List<AutomationManagerPlan.Step> next =
-                new java.util.ArrayList<>(AutomationManager.activities());
-            if (adding) {
-                if (next.size() < AutomationManagerPlan.LIMIT) {
-                    next.add(new AutomationManagerPlan.Step(
-                        java.util.UUID.randomUUID().toString(),
-                        AutomationManagerPlan.Kind.RAID, updated.maxRaids, 0, encoded));
-                    AutomationManager.setActivities(next);
-                }
-            } else if (index < next.size()) {
-                next.set(index, next.get(index).withCountAndConfig(updated.maxRaids, encoded));
-                AutomationManager.setActivities(next);
-            }
+            AutomationManagerPlan.Step row = step == null ? AutomationManagerPlan.Step.create(AutomationManagerPlan.Kind.RAID) : step;
+            rows.saveStep(step, row.withCountAndConfig(updated.maxRaids, encoded));
             saved.run();
         });
     }
 
-    private static void editGymStep(Activity activity, int index, Runnable saved) {
-        boolean adding = index < 0;
-        java.util.List<AutomationManagerPlan.Step> steps = AutomationManager.activities();
-        if (!adding && index >= steps.size()) return;
+    private static void editGymStep(Activity activity, ActivityRows rows, AutomationManagerPlan.Step step, Runnable saved) {
+        boolean adding = step == null;
         int initialCount = AutoGymPreferences.TARGET_DEFENDERS_DEFAULT;
         if (!adding) {
-            AutomationManagerPlan.Step step = steps.get(index);
-            if (step.kind != AutomationManagerPlan.Kind.GYM) return;
             initialCount = step.count;
         }
 
@@ -805,19 +1058,8 @@ final class AutomationManagerDialog {
                         + AutoGymPreferences.TARGET_DEFENDERS_MAX + " defenders.");
                     return;
                 }
-                java.util.List<AutomationManagerPlan.Step> next =
-                    new java.util.ArrayList<>(AutomationManager.activities());
-                if (adding) {
-                    if (next.size() < AutomationManagerPlan.LIMIT) {
-                        next.add(new AutomationManagerPlan.Step(
-                            java.util.UUID.randomUUID().toString(),
-                            AutomationManagerPlan.Kind.GYM, requested, 0));
-                        AutomationManager.setActivities(next);
-                    }
-                } else if (index < next.size()) {
-                    next.set(index, next.get(index).withCount(requested));
-                    AutomationManager.setActivities(next);
-                }
+                AutomationManagerPlan.Step row = step == null ? AutomationManagerPlan.Step.create(AutomationManagerPlan.Kind.GYM) : step;
+                rows.saveStep(step, row.withCountAndConfig(requested, row.config));
                 saved.run();
                 dialog.dismiss();
             });
@@ -864,17 +1106,13 @@ final class AutomationManagerDialog {
         body.addView(note);
     }
 
-    private static void editWalkStep(Activity activity, int index, Runnable saved) {
-        boolean adding = index < 0;
-        java.util.List<AutomationManagerPlan.Step> steps = AutomationManager.activities();
-        if (!adding && index >= steps.size()) return;
+    private static void editWalkStep(Activity activity, ActivityRows rows, AutomationManagerPlan.Step step, Runnable saved) {
+        boolean adding = step == null;
         int initialCount = 150;
         StepBoostPreferences boosts = new StepBoostPreferences();
         if (!adding) {
-            AutomationManagerPlan.Step step = steps.get(index);
-            if (step.kind != AutomationManagerPlan.Kind.WALK) return;
             initialCount = step.count;
-            if (!step.config.isEmpty()) boosts.read(step.configProperties());
+            if (step.hasOptions()) boosts.read(step.configProperties());
         }
 
         int liveMax = liveNearbyPoiMax();
@@ -926,19 +1164,8 @@ final class AutomationManagerDialog {
                     boosts.write(props);
                     encoded = AutomationManagerPlan.encodeConfig(props);
                 }
-                java.util.List<AutomationManagerPlan.Step> next =
-                    new java.util.ArrayList<>(AutomationManager.activities());
-                if (adding) {
-                    if (next.size() < AutomationManagerPlan.LIMIT) {
-                        next.add(new AutomationManagerPlan.Step(
-                            java.util.UUID.randomUUID().toString(),
-                            AutomationManagerPlan.Kind.WALK, requested, 0, encoded));
-                        AutomationManager.setActivities(next);
-                    }
-                } else if (index < next.size()) {
-                    next.set(index, next.get(index).withCountAndConfig(requested, encoded));
-                    AutomationManager.setActivities(next);
-                }
+                AutomationManagerPlan.Step row = step == null ? AutomationManagerPlan.Step.create(AutomationManagerPlan.Kind.WALK) : step;
+                rows.saveStep(step, row.withCountAndConfig(requested, encoded));
                 saved.run();
                 dialog.dismiss();
             });

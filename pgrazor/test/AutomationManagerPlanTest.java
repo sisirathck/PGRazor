@@ -10,6 +10,8 @@ public final class AutomationManagerPlanTest {
         testRegistry();
         testRoundTrip();
         testDefaultsAndValidation();
+        testSetAndArchivedRoundTrip();
+        testVisitPassesAndRetries();
         System.out.println("AutomationManagerPlanTest: PASS");
     }
 
@@ -105,6 +107,8 @@ public final class AutomationManagerPlanTest {
     }
 
     private static void testDefaultsAndValidation() {
+        assertEqual(1, new AutomationManagerPreferences().get(AutomationManagerPreferences.Setting.PLAN_CYCLES),
+            "current flat plans run once if no repeat is saved");
         List<AutomationManagerPlan.Step> defaults = AutomationManagerPlan.defaultPlan(150);
         assertEqual(1, defaults.size(), "default size");
         assertEqual(150, defaults.get(0).count, "default count");
@@ -116,6 +120,90 @@ public final class AutomationManagerPlanTest {
         assertThrows(() -> AutomationManagerPlan.Step.walk(AutoWalkPlanner.MAX_STOPS + 1), "over-max walk rejected");
         assertThrows(() -> new AutomationManagerPlan.Step("bad id", AutomationManagerPlan.Kind.GIFTS, 1, 0), "bad id rejected");
         assertThrows(() -> new AutomationManagerPlan.Step("ok-id", AutomationManagerPlan.Kind.GIFTS, 1, 1), "non-daily mask rejected");
+    }
+
+    private static void testSetAndArchivedRoundTrip() {
+        Properties saved = new Properties();
+        String current = "current,auto_raid,2,0,autoRaidBossLimits=150:1%2C249:2";
+        String oldWalk = "0,4,0,-1,-1,-1,old-walk,-1,-1,-1,auto_walk,0,1";
+        String oldDaily = "1,150,0,-1,-1,-1,old-daily,-1,-1,-1,ez_dailies,0,1!1";
+        saved.setProperty(AutomationManagerPlan.KEY, current + ";" + oldWalk + ";" + oldDaily
+            + ";S:old-set:2:" + oldDaily + "/" + oldWalk + ";I:old-boost:1");
+        saved.setProperty("automationManagerPlanCycles", "3");
+        List<AutomationManagerPlan.Step> rows = AutomationManagerPlan.read(saved);
+        assertEqual(5, rows.size(), "all old and current rows are retained");
+        assertEqual(current, rows.get(0).encode(), "current serialized controller options are unchanged");
+        assertEqual(4, rows.get(1).count, "archived walk count");
+        assertTrue(rows.get(2).runOnce && rows.get(2).dailyMask == 1, "archived daily flags");
+        AutomationManagerPlan.Step original = rows.get(3);
+        assertEqual(2, original.count, "archived Set passes");
+        assertEqual("old-daily", original.children.get(0).id, "archived child order");
+        assertEqual(AutomationManagerPlan.Kind.ARCHIVED, rows.get(4).kind, "unsupported row stays visible");
+        AutomationManagerPlan.Step copy = original.duplicate();
+        assertTrue(!original.id.equals(copy.id) && !original.children.get(0).id.equals(copy.children.get(0).id),
+            "duplicate Set owns new row IDs");
+        copy = copy.withChildren(Arrays.asList(copy.children.get(1).withCount(7), copy.children.get(0)));
+        AutomationManagerPlan.write(saved, Arrays.asList(copy, rows.get(0), original));
+        List<AutomationManagerPlan.Step> reordered = AutomationManagerPlan.read(saved);
+        assertEqual(copy.id, reordered.get(0).id, "top-level order survives save");
+        assertEqual(7, reordered.get(0).children.get(0).count, "child order and settings survive save");
+        assertEqual(4, reordered.get(2).children.get(1).count, "edits to copy leave original intact");
+        AutomationManagerPreferences prefs = new AutomationManagerPreferences();
+        prefs.load(saved);
+        assertEqual(3, prefs.get(AutomationManagerPreferences.Setting.PLAN_CYCLES), "archived cycle key preserved");
+    }
+
+    private static void testVisitPassesAndRetries() {
+        AutomationManagerPlan.Step a = new AutomationManagerPlan.Step("a", AutomationManagerPlan.Kind.WALK, 4, 0);
+        AutomationManagerPlan.Step b = new AutomationManagerPlan.Step("b", AutomationManagerPlan.Kind.WALK, 4, 0);
+        AutomationManagerPlan.Step once = new AutomationManagerPlan.Step("once", AutomationManagerPlan.Kind.DAILIES, 1, 1)
+            .withRunOnce(true);
+        AutomationManagerPlan.Step set = AutomationManagerPlan.Step.set(2, Arrays.asList(a, b, once));
+        AutomationManagerPlan.Step outside = AutomationManagerPlan.Step.walk(5);
+        List<AutomationManagerPlan.Step> plan = Arrays.asList(set, outside);
+        var visit = new AutomationManagerVisit(plan, 3);
+        visit.finish(AutomationManagerVisit.Outcome.TIMED_OUT, "a timed out", true);
+        visit.finish(AutomationManagerVisit.Outcome.TIMED_OUT, "b timed out", true);
+        assertEqual(once, visit.step(), "deferred retries let siblings run");
+        complete(visit);
+        assertTrue(visit.step() == a && visit.retrying(), "first failed occurrence kept its retry");
+        Properties checkpoint = new Properties();
+        visit.write(checkpoint);
+        visit = AutomationManagerVisit.restore(plan, 3, checkpoint);
+        assertTrue(visit.step() == a && visit.retrying(), "restore preserves current retry");
+        complete(visit);
+        assertTrue(visit.step() == b && visit.retrying(), "second failed occurrence also gets a retry");
+        complete(visit);
+        assertTrue(visit.setPass == 2 && visit.step() == a && !visit.retrying(), "retry scope resets for next Set pass");
+        visit.inFlight = true;
+        visit.write(checkpoint);
+        visit = AutomationManagerVisit.restore(plan, 3, checkpoint);
+        assertTrue(visit.setPass == 2 && visit.step() == a && visit.inFlight, "restore keeps exact Set pass and in-flight work");
+        complete(visit);
+        complete(visit);
+        assertEqual(outside, visit.step(), "skipping final run-once child finishes and exhausts the Set");
+        complete(visit);
+        assertTrue(visit.planPass == 2 && visit.step() == outside, "second plan cycle skips exhausted Set");
+        complete(visit);
+        assertTrue(visit.planPass == 3 && visit.step() == outside, "third plan cycle also skips Set");
+        complete(visit);
+        assertTrue(visit.step() == null && visit.completed == 8, "per-visit cycle cap terminates after eight activities");
+        assertEqual(a, new AutomationManagerVisit(plan, 3).step(), "a new visit resets Set exhaustion");
+
+        visit = new AutomationManagerVisit(Arrays.asList(a), 0);
+        visit.finish(AutomationManagerVisit.Outcome.TIMED_OUT, "no POIs", true);
+        assertTrue(visit.retrying() && visit.step() == a, "a timeout retries once");
+        visit.finish(AutomationManagerVisit.Outcome.TIMED_OUT, "no POIs", true);
+        assertTrue(visit.step() == null && visit.result() == AutomationManagerVisit.Outcome.FAILED,
+            "zero-work timeout cannot complete or loop forever");
+        visit = new AutomationManagerVisit(Arrays.asList(a), 3);
+        visit.finish(AutomationManagerVisit.Outcome.PARTIAL, "1 of 4 spins", false);
+        assertTrue(visit.step() == null && visit.result() == AutomationManagerVisit.Outcome.PARTIAL,
+            "partial work does not retry or report completion");
+    }
+
+    private static void complete(AutomationManagerVisit visit) {
+        visit.finish(AutomationManagerVisit.Outcome.COMPLETE, "", false);
     }
 
     private static void assertEqual(Object expected, Object actual, String label) {

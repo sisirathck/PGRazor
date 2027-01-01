@@ -85,12 +85,11 @@ final class AutoWalkDynamic {
                 startManaged(Math.max(1, Math.min(AutoWalkPlanner.MAX_STOPS, extraStops)));
                 return;
             }
-            int nextLimit = Math.min(AutoWalkPlanner.MAX_STOPS, Math.max(done, limit) + Math.max(1, extraStops));
-            if (nextLimit <= done) {
-                // Reached hard cap; clear visited so walking can continue smoothly for the remaining boost timer.
+            int progress = AutomationManager.walkSpins();
+            int nextLimit = Math.max(progress, limit) + Math.max(1, extraStops);
+            if (lap.size() >= AutoWalkPlanner.MAX_STOPS) {
                 visited.clear();
                 lap.clear();
-                nextLimit = Math.min(AutoWalkPlanner.MAX_STOPS, done + Math.max(1, extraStops));
             }
             limit = nextLimit;
             running = true;
@@ -133,7 +132,7 @@ final class AutoWalkDynamic {
     static String managedStatus() {
         synchronized (LOCK) {
             if (!managed) return "";
-            int count = AutomationManager.spunStops();
+            int count = AutomationManager.walkSpins();
             String progress = count + "/" + limit + " POIs";
             if (running && AutomationManager.prioritizeCatchHoldingSpin()) progress += " · Catch-only";
             if (running) return (route == 0 ? "Looking for nearby POIs" : "Auto-walking") + " · " + progress;
@@ -192,7 +191,9 @@ final class AutoWalkDynamic {
     }
 
     private static void end(String reason) {
-        running = false; waiting = false; route = 0; visited.clear(); lap.clear();
+        running = false; waiting = false; route = 0;
+        // A managed boost hold can extend this walk. A new walk clears both lists.
+        if (!managed) { visited.clear(); lap.clear(); }
         finishReason = reason;
         Control.event("autowalk-dynamic", reason + " after " + done + " stops");
     }
@@ -232,12 +233,17 @@ final class AutoWalkDynamic {
             if (managed && !AutomationManager.active()) { stopOwnedRoute(); return; }
             if (managed && AutomationManager.paused()) return;
             if (manual || !Control.canEnable() || Control.engine.routeGeneration() != generation) { end("Movement changed"); return; }
+            if (managed && limit > 0 && AutomationManager.walkSpins() >= limit) {
+                if (Control.engine.stopRoute(route)) Control.saveState();
+                finish();
+                return;
+            }
             Control.leaseMapPoi();
             if (route != 0 && Control.engine.activeRouteToken() == route) return; // still walking there
             long now = SystemClock.elapsedRealtime();
             if (route != 0) {
                 reached(now);
-                int count = managed ? AutomationManager.spunStops() : done;
+                int count = managed ? AutomationManager.walkSpins() : done;
                 if (limit > 0 && count >= limit) { finish(); return; }
             }
             if (now - pickedAt < PICK_EVERY_MS) return;
@@ -272,7 +278,7 @@ final class AutoWalkDynamic {
             if (route == 0) { // already standing on it, or the walk could not start
                 if (!Control.canEnable() || Control.engine.routeGeneration() != generation) { end("Movement changed"); return; }
                 reached(now);
-                int count = managed ? AutomationManager.spunStops() : done;
+                int count = managed ? AutomationManager.walkSpins() : done;
                 if (limit > 0 && count >= limit) finish();
             }
         }

@@ -35,6 +35,7 @@ Paths below are relative to `pgrazor/`.
 | Settings persistence | `SettingsWriter.java`: ordered, coalesced snapshot writes and explicit flush/failure reporting |
 | Accounts | `AccountProfileStore.java`: identity index and storage namespaces; `AccountProfiles.java`: identity verification and switching; `AccountsDialog.java`: chooser; `AccountRestartActivity.java`: process restart; `AccountSessionTransaction.java`: replay journal; `AccountSessionVault.java`: Android Keystore vault; native `account_host.cpp`: game identity/flush bridge |
 | Runtime policy and outcomes | `VgpController.java`, `CatchOutcomeController.java`: VGP guards/markers/notifications and queued catch toasts |
+| Automation Manager | `AutomationManagerPlan.java`: persisted activity order and Set children. `AutomationManagerVisit.java`: per-visit plan and Set passes, Run once, occurrence retries and outcomes. `AutomationManagerMultiAccount.java`: profile order, rotation cycles and scoped relaunch checkpoints. |
 | Menu and overlays | `Pad.java`: attachment, lifecycle, launcher, joystick and overlays; `SettingsPanel.java`: named settings section builders/binders and dialogs; `SettingsUi.java`: shared palette/styling |
 | Map UI and movement | `WorldMapDialog.java`, `MapProjection.java`, `AutoWalkPlanner.java`, `MotionEngine.java`: viewport, gestures, selection, routes and movement |
 | Map tiles and nearby points | `MapTileSource.java`, `MapTileCache.java`, `MapPoiLayer.java`: bounded tile fetching/cache, POI drawing, hit testing and details |
@@ -103,7 +104,7 @@ The map view owns projection, gestures, routes and selection. `MapTileSource` ow
 | --- | --- |
 | Motion, routes, ABI, projection, location state, camera steering/heading | `build.py --test-only` |
 | Dialog lifecycle, species picker drafts and search selection | `test/test_dialog_inputs_java.py` |
-| Control policy, catch outcomes, settings export/import/reload, cooldown | `test/test_control_java.py` |
+| Control policy, catch outcomes, settings export/import/reload, cooldown, Automation Manager plans and verified rotation recovery | `test/test_control_java.py` |
 | Ordered settings writer, coalescing and failure recovery | `test/test_settings_writer_java.py` |
 | Feed parsing/filtering, iPlateau encounter IDs and navigation links (`IPlateauDataTest`), settings backup rules, raid and Rocket lineups, and possible Rocket catches | `test/test_live_feed_java.py` |
 | GPX parsing, validation, round-trips and saved route storage | `test/test_gpx_java.py` |

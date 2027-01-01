@@ -102,6 +102,7 @@ public final class Control {
     public static boolean gameRoutesReady() { return gameRoutes.ready(); }
     public static boolean gameRoutesRunning() { return gameRoutes.running(); }
     public static String gameRoutesStatus() { return gameRoutes.ready()?gameRoutes.status():gameRoutesReadiness; }
+    static int gameRoutesCompleted() { return gameRoutes.completions(); }
     public static String gameRoutesSnapshot() { return gameRoutes.snapshot(); }
     public static String gameRoutesLastReward() { return gameRoutes.lastReward(); }
     public static String takeGameRoutesRewardNotice() { return gameRoutes.takeRewardNotice(); }
@@ -136,6 +137,12 @@ public final class Control {
         return gameRoutes.running() ? null : gameRoutes.status();
     }
     static void clearRouteSessionVisited() { gameRoutes.clearSessionVisited(); }
+    static String routeSessionVisited() { return String.join("\n", gameRoutes.sessionVisited()); }
+    static void restoreRouteSessionVisited(String routeIds) {
+        java.util.Set<String> restored = new java.util.HashSet<>(java.util.Arrays.asList(routeIds.split("\n")));
+        restored.remove("");
+        gameRoutes.restoreSessionVisited(restored);
+    }
     public static void stopGameRoutes() { gameRoutes.stop("Stopped"); saveState(); }
     public static void tickGameRoutes() {
         gameRoutes.tick(hostLive()&&canEnable());
@@ -341,7 +348,7 @@ public final class Control {
         if(!locationKnown())return false;
         guardVgpCooldown();
         boolean catching=AutomationManager.active()
-            ? AutomationManager.allowsCatching()&&!AutomationManagerMultiAccount.watchdogPending()&&(vgpOptions()&3)!=0&&!ShinyScanner.enabled()&&(!vgpStopOnCooldown||Cooldown.remaining()<=0)
+            ? AutomationManager.allowsCatching()&&(vgpOptions()&3)!=0&&!ShinyScanner.enabled()&&(!vgpStopOnCooldown||Cooldown.remaining()<=0)
             : vgpEnabled&&!vgpTriggerHoldsAll();
         return catching&&vgpReady&&itemAccessAllowed()&&!ShundoSniper.active()&&!AutoRaid.running()
             &&!AutoRocket.pausesVgp()&&!AutoMax.pausesVgp()&&!AutoGym.pausesVgp()&&!StampRally.pausesVgp();
@@ -367,7 +374,10 @@ public final class Control {
         if(needsLocation&&!motionAllowed())return "Wait for the location adapter to be ready.";
         vgp.setEnabled(false);
         if(!walk) AutoWalkDynamic.stopManaged();
-        if(resume) AutomationManager.resumeActive();
+        if(resume) {
+            AutomationManager.resumeActive();
+            if(walk && !AutomationManager.paused()) AutoWalkDynamic.resumeManaged();
+        }
         else AutomationManager.setActive(true);
         AutomationManager.tickPlan(resume);
         return null;
@@ -412,6 +422,7 @@ public final class Control {
     static String resumeAutomationManager(){
         if(!AutomationManager.active()||!AutomationManager.paused())return null;
         if(AutomationManager.pendingRaidReview()!=null)return "Open Automation Manager and choose Review raid.";
+        if(AutomationManager.interruptedActivityReview())return "Open Automation Manager and choose Review activity.";
         AutomationManager.setPaused(false);
         AutoWalkDynamic.resumeManaged();
         AutomationManagerMultiAccount.onPauseChanged(false);
@@ -1771,11 +1782,13 @@ public final class Control {
     }
     public static void suspendForBackground() {
         TrainerTeam.reset();
+        AutoWalkDynamic.suspendManaged();
+        AutoRaid.suspend();
+        AutomationManager.suspendActive();
         gameRoutes.stop("App left foreground; check the active in-game Route before restarting");
         gameRoutesPlanning=false;gameRoutes.setPlanning(false);
         requestInteractionStop();
         OneShotAutomation.reset();
-        AutoRaid.suspend();
         AutoRocket.reset();
         AutoMax.reset();
         AutoGym.reset();
@@ -1784,9 +1797,6 @@ public final class Control {
         activeBoostLabel=""; activeBoostMask=0;
         EzDailies.reset();
         foreground = false; autoWalkPlanning=false;mapPoiOpen=false;mapPoiLeaseAt=0;mapPoiSnapshot="";mapPoiAt=0; mapTapEpoch++; invalidateQuickBallOutcome(); cameraSampleRequest.set(false); invalidateCameraHeading("App backgrounded");
-        // Preserve managed progress for a transient multi-account resume.
-        AutoWalkDynamic.suspendManaged();
-        AutomationManager.suspendActive();
         vgp.suspend();
         engine.pause(); saveState();
         // Best effort: give any queued settings a bounded window to reach disk before a possible kill.

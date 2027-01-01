@@ -44,6 +44,9 @@ public final class GiftBatchSettings {
         synchronized (LOCK) { tick(); return stopping; }
     }
 
+    static boolean completed() { synchronized (LOCK) { return "done".equals(phase); } }
+    static long completedActions() { synchronized (LOCK) { return sent + opened; } }
+
     /** The current full-bag choice; used as the dialog checkbox's initial state (default on). */
     public static boolean fullBagDefault() {
         synchronized (LOCK) { return fullBag; }

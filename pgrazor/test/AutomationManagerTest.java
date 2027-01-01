@@ -146,7 +146,7 @@ public final class AutomationManagerTest {
         tickWithPois(points, 1600);
         check(Control.engine.walking && Control.ownsAutoWalk(), "The activity takes the next distinct POI");
         AutoWalkDynamic.suspendManaged();
-        AutomationManager.setActive(false);
+        AutomationManager.suspendActive();
         Control.engine.pause();
         Control.engine.enabled = true;
         check(Control.resumeAutomationManagerSingle() == null, "Resume the same managed visit");
@@ -174,6 +174,15 @@ public final class AutomationManagerTest {
         tickWithPois("", 30000);
         check(AutoWalkDynamic.managedStatus().equals("No more nearby POIs · 0/2 POIs"),
             "A run without loaded POIs ends its wait and reports the actual count");
+        Control.stopAutomationManager();
+
+        check(Control.startAutomationManager() == null, "Partial walk starts from a new row");
+        AutomationManager.spinResult(true);
+        tickWithPois("", 500);
+        tickWithPois("", 30_000);
+        check(AutomationManager.planOutcome() == AutomationManagerVisit.Outcome.PARTIAL
+            && !AutomationManager.planCompleted() && AutomationManager.spunStops() == 1,
+            "A no-more-POIs timeout preserves partial spins without completion or replay");
         Control.stopAutomationManager();
     }
 
@@ -304,20 +313,23 @@ public final class AutomationManagerTest {
             "AM with only RAID steps refuses to start while location spoofing is off");
         Control.engine.enabled = prevEnabled;
 
-        AutomationManager.setActive(true);
         AutomationManager.setActivities(java.util.Arrays.asList(
             AutomationManagerPlan.Step.create(AutomationManagerPlan.Kind.RAID),
             AutomationManagerPlan.Step.create(AutomationManagerPlan.Kind.RAID),
             AutomationManagerPlan.Step.create(AutomationManagerPlan.Kind.RAID)));
-        // Force non-transient skips (e.g. spoofing turned off or busy automation) after start.
+        AutomationManager.setActive(true);
+        // Refusals are failures, with one bounded retry for each row.
         AutoRaid.refuseMessage = Control.NEEDS_SPOOFING;
-        for (int i = 0; i < 4; i++) AutomationManager.tickPlan(false);
+        for (int i = 0; i < 7; i++) {
+            SystemClock.now += 5_000;
+            Control.renewLease();
+            AutomationManager.tickPlan(false);
+        }
         AutoRaid.refuseMessage = null;
         AutomationManager.DashboardActivity done = AutomationManager.dashboardActivity();
-        check(done.allSkipped() && done.skippedCount == 3 && done.completedCount == 0,
-            "Three skipped raids are recorded as skipped rather than completed");
-        check(done.status.startsWith("No activities ran (3 skipped") && !done.status.contains("completed"),
-            "Skipped raids never report All 3 activities completed: " + done.status);
+        check(done.completed && done.outcome == AutomationManagerVisit.Outcome.FAILED && done.completedCount == 0,
+            "Refused raids cannot earn a completion");
+        check(done.status.contains("3 failed"), "Each failed raid is accounted for: " + done.status);
         check(!Control.vgpAllowed() && AutomationManager.blocksIdleWalk(),
             "Skipped plan stops catching and idle walking");
         Control.stopAutomationManager();
@@ -348,7 +360,7 @@ public final class AutomationManagerTest {
         check(AutoGym.running() && !AutomationManager.planCompleted(), "Gym owns the visit while working");
         AutoGym.publish("{\"token\":" + command[1] + ",\"phase\":\"done\",\"message\":\"Reached defender goal\"}");
         AutomationManager.tickPlan(false);
-        check(AutomationManager.planCompleted() && AutomationManager.planFailureReason().isEmpty(),
+        check(AutomationManager.planOutcome() == AutomationManagerVisit.Outcome.COMPLETE,
             "Confirmed Gym completion permits the normal rotation handoff");
         Control.stopAutomationManager();
 
@@ -357,8 +369,8 @@ public final class AutomationManagerTest {
         AutoGym.publish("{\"token\":" + command[1] + ",\"phase\":\"error\",\"message\":\"Runtime unavailable\"}");
         AutomationManager.tickPlan(false);
         AutomationManager.tickPlan(false);
-        check(AutomationManager.dashboardActivity().allSkipped()
-            && AutomationManager.planFailureReason().contains("Runtime unavailable"),
+        check(AutomationManager.planOutcome() == AutomationManagerVisit.Outcome.FAILED
+            && AutomationManager.planOutcomeReason().contains("Runtime unavailable"),
             "A controller error is an unsuccessful visit for rotation");
         Control.stopAutomationManager();
 
@@ -367,13 +379,21 @@ public final class AutomationManagerTest {
         SystemClock.now += AutomationManagerMultiAccount.READY_MS;
         Control.renewLease();
         AutomationManager.tickPlan(false);
-        check(AutomationManager.planFailureReason().contains("Timed out"), "A blocked start has a bounded failure path");
+        check(!AutomationManager.planCompleted(), "Gym readiness gets one deferred retry");
+        SystemClock.now += 5_000;
+        Control.renewLease();
+        AutomationManager.tickPlan(false);
+        SystemClock.now += AutomationManagerMultiAccount.READY_MS;
+        Control.renewLease();
+        AutomationManager.tickPlan(false);
+        check(AutomationManager.planOutcomeReason().contains("Timed out"), "A blocked start has a bounded failure path");
         Control.stopAutomationManager();
 
         AutoGym.publish("{\"phase\":\"today-goal\",\"coins\":50}");
         check(Control.startAutomationManager() == null, "A profile with a completed coin goal can visit");
         check(!AutoGym.running() && AutomationManager.dashboardActivity().allSkipped()
-            && AutomationManager.planFailureReason().isEmpty(), "The confirmed coin cap stays an eligible skip");
+            && AutomationManager.planOutcome() == AutomationManagerVisit.Outcome.SKIPPED,
+            "The confirmed coin cap stays an eligible skip");
         Control.stopAutomationManager();
         AutoGym.reset();
     }

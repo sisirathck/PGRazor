@@ -50,6 +50,11 @@ public final class AutoRaid {
     public static void write(Properties p){synchronized(LOCK){preferences.write(p);}}
     public static boolean running(){synchronized(LOCK){return running||stopping;}}
     public static String status(){synchronized(LOCK){return message+(session==null?"":" · "+completed+"/"+session.maxRaids+" raids");}}
+    static int completedCount(){synchronized(LOCK){return session==null?0:completed;}}
+    static boolean managedCompleted(){synchronized(LOCK){return rotationSafe()&&"done".equals(lastPhase)&&completed>0;}}
+    static boolean managedOutOfPasses(){synchronized(LOCK){
+        return rotationSafe()&&"stopped".equals(lastPhase)&&message.startsWith("Out of allowed raid passes");
+    }}
     public static void start(AutoRaidPreferences value){start(value,true);}
     static void validateStart(AutoRaidPreferences value){
         if(!Control.desiredEnabled())throw new IllegalStateException(Control.NEEDS_SPOOFING);

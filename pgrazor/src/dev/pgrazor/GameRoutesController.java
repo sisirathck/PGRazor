@@ -124,6 +124,7 @@ final class GameRoutesController {
     boolean ready() { return ready; }
     boolean running() { synchronized (lock) { return running; } }
     String status() { synchronized (lock) { return status; } }
+    int completions() { synchronized (lock) { return completions; } }
     String lastReward() { synchronized(lock) { return lastReward; } }
     String takeRewardNotice() { synchronized(lock) { String value=pendingReward; pendingReward=""; return value; } }
     String snapshot() { synchronized (lock) { return rawSnapshot; } }
@@ -282,6 +283,13 @@ final class GameRoutesController {
     }
 
     void clearSessionVisited() { synchronized (lock) { sessionVisited.clear(); } }
+    Set<String> sessionVisited() { synchronized (lock) { return new HashSet<>(sessionVisited); } }
+    void restoreSessionVisited(Set<String> routeIds) {
+        synchronized (lock) {
+            sessionVisited.clear();
+            sessionVisited.addAll(routeIds);
+        }
+    }
 
     /** Begin automation; refuses if support is not ready or a game Route is already active. */
     void start(int max) {
