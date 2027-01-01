@@ -97,6 +97,19 @@ field("restarting",true);require(!AccountProfiles.allowed());field("restarting",
 support.invoke(null,true);require(!AccountProfiles.allowed()); // supported: wait for the verified identity as before
 field("verified",true);require(AccountProfiles.allowed());
 require(AccountProfiles.verifiedTrainerLevel()==0);
+// The game identity and the saved profile ID are in different namespaces.
+Field startupId=AccountProfiles.class.getDeclaredField("startupId");startupId.setAccessible(true);
+Field observed=AccountProfiles.class.getDeclaredField("observed");observed.setAccessible(true);
+String profileId="4a3b0dcc-8b97-46ab-9f9c-bddad7d4e41f";
+startupId.set(null,profileId);observed.set(null,"game-trainer-identity");
+require(AccountProfiles.matchesAutomationIdentity(profileId));
+require(!AccountProfiles.matchesAutomationIdentity("game-trainer-identity"));
+require(!AccountProfiles.matchesAutomationIdentity("default"));
+field("switching",true);require(!AccountProfiles.matchesAutomationIdentity(profileId));
+field("switching",false);field("restarting",true);require(!AccountProfiles.matchesAutomationIdentity(profileId));
+field("restarting",false);field("verified",false);require(!AccountProfiles.matchesAutomationIdentity(profileId));
+field("verified",true);startupId.set(null,"default");
+require(AccountProfiles.matchesAutomationIdentity("default"));
 Field store=AccountProfiles.class.getDeclaredField("store");store.setAccessible(true);
 AccountProfileStore profiles=new AccountProfileStore(null);store.set(null,profiles);
 require(AccountProfiles.verifiedTrainerLevel()==0);

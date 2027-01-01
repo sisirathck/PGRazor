@@ -73,7 +73,10 @@ final class AccountProfiles {
         AccountProfileStore.Profile profile=store.get(startupId);
         return profile==null?0:profile.level;
     }
-    static boolean matchesAutomationIdentity(String id){return verified&&!switching&&!restarting&&id!=null&&id.equals(observed);}
+    static boolean matchesAutomationIdentity(String profileId) {
+        // Identity verification succeeds only after the game trainer maps to the startup profile.
+        return verified && !switching && !restarting && startupId.equals(profileId);
+    }
     static AccountProfileStore store(){return store;}
     static boolean canSwitch(){return store!=null&&available&&verified&&!switching&&!restarting&&!deleting;}
     static boolean canDelete(String id){return canSwitch()&&!startupId.equals(id)&&store.get(id)!=null;}
