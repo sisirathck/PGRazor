@@ -208,6 +208,10 @@ final class DefenderGoal {
     synchronized int needed(String accountDay,int goal,long now){
         return needed(accountDay,goal,now,true);
     }
+    /** True only when actual earned coins today have reached the 50-coin cap (ignores expected coins). */
+    synchronized boolean earnedCapReached(String accountDay){
+        return !accountDay.isEmpty()&&key.equals(accountDay)&&earned>=CAP;
+    }
     // Missing or stale estimates cannot establish that today's goal is covered.
     synchronized boolean coinGoalReached(String accountDay,long now){
         if(accountDay.isEmpty()||!key.equals(accountDay))return false;

@@ -815,7 +815,12 @@ final class AutomationManager {
                         waitForGymStart(prefix, "the current Auto Gym session");
                         break;
                     }
-                    if (AutoGym.coinGoalReached()) {
+                    AutoGymPreferences settings = AutoGym.preferences();
+                    if (step.hasOptions()) settings.read(step.configProperties());
+                    settings.targetDefenders = step.count;
+                    if (settings.freeNeutralOnly) settings.deploy = true;
+                    settings.maxGyms = 0;
+                    if (settings.skipOnCoinCap && AutoGym.earnedCoinCapReached()) {
                         Control.event("auto-gym-skip", "Daily 50-coin cap reached");
                         synchronized (AutomationManager.class) {
                             stepStatus = prefix + " — skipped (Daily 50-coin cap reached)";
@@ -837,10 +842,6 @@ final class AutomationManager {
                         Control.saveState();
                     }
                     try {
-                        AutoGymPreferences settings = AutoGym.preferences();
-                        if (step.hasOptions()) settings.read(step.configProperties());
-                        settings.targetDefenders = step.count;
-                        settings.maxGyms = 0; // Leave Priority 1 uncapped up to 20 active defenders.
                         if (!armActivity()) break;
                         AutoGym.start(settings, false);
                         synchronized (AutomationManager.class) {

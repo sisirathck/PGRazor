@@ -272,16 +272,14 @@ int active_defender_count(){
  return defenders.done_ms>0?bag:std::max(bag,session.today_active_count);
 }
 int p1_defender_cap(){
- return session.today_degraded?std::min(kMaxActiveDefenders,session.command.target_defenders):kMaxActiveDefenders;
-}
-int current_today_expected(int64_t now){
- if(!session.today_ages_sec.empty()&&session.today_at_ms>0&&now>=session.today_at_ms){
-  return expected_coins_at(session.today_ages_sec,now-session.today_at_ms);
- }
- return session.today_expected;
+ const int limit=std::max(1,std::min(kMaxActiveDefenders,session.command.max_place_defenders));
+ return session.today_degraded&&session.command.skip_on_coin_cap
+  ?std::min(limit,session.command.target_defenders):limit;
 }
 bool session_coin_cap_reached(int64_t now){
- return session.today_ready&&!session.today_degraded&&coin_cap_reached(session.today_earned,current_today_expected(now));
+ (void)now;
+ return session.command.skip_on_coin_cap&&session.today_ready&&!session.today_degraded&&
+        earned_coin_cap_reached(session.today_earned);
 }
 void skip(const std::string &fort,int64_t until){
  if(fort.empty())return;
@@ -322,7 +320,10 @@ void complete_session(const std::string &message,int64_t now){
 void next(int64_t now,const std::string &why){
  if(session_coin_cap_reached(now)){complete_session("Daily 50-coin cap reached",now);return;}
  if(active_defender_count()>=kMaxActiveDefenders){complete_session("Max 20 defenders active",now);return;}
- if(session.today_degraded&&active_defender_count()>=session.command.target_defenders){
+ if(session.command.free_neutral_only&&active_defender_count()>=p1_defender_cap()){
+  complete_session("Reached "+std::to_string(p1_defender_cap())+" defenders (free/neutral only)",now);return;
+ }
+ if(session.today_degraded&&session.command.skip_on_coin_cap&&active_defender_count()>=session.command.target_defenders){
   complete_session("Reached "+std::to_string(session.command.target_defenders)+" defenders (coin telemetry unavailable)",now);return;
  }
  if(remaining_budget_ms(now)<=0){
@@ -856,7 +857,7 @@ void finish_sweep(int64_t now){
  session.sweep_sent=false;
  session.sweep_arrived_ms=0;
  session.free_found_total=int(session.seen_free_ids.size());
- const bool need_p2=active_defender_count()<session.command.target_defenders;
+ const bool need_p2=!session.command.free_neutral_only&&active_defender_count()<session.command.target_defenders;
  const std::string msg="P1: Sweep done · "+std::to_string(session.free_found_total)+" free found in "+radius_label()+
   ", "+std::to_string(session.tally.deployed)+" placed"+(need_p2?" · moving to P2":"");
  diag("p1-sweep-done","found="+std::to_string(session.free_found_total)+
@@ -876,7 +877,7 @@ void record_discovered(const std::vector<Gym> &found,int64_t wall){
    session.discovered_free[g.fort_id]=g;
    session.seen_free_ids.insert(g.fort_id);
    session.free_found_total=int(session.seen_free_ids.size());
-  }else if(classify(g,wall,false)==Kind::Battle){
+  }else if(!session.command.free_neutral_only&&classify(g,wall,false)==Kind::Battle){
    session.discovered_enemy[g.fort_id]=g;
   }
  }
@@ -911,6 +912,12 @@ void step_sweep(const Permission &p,int64_t now){
  if(session.stop_requested){finish("stopped","Stopped after "+gyms_text(session.tally.defeated));return;}
  if(session_coin_cap_reached(now)){complete_session("Daily 50-coin cap reached",now);return;}
  if(active_defender_count()>=kMaxActiveDefenders){complete_session("Max 20 defenders active",now);return;}
+ if(active_defender_count()>=p1_defender_cap()){
+  if(session.command.free_neutral_only){
+   complete_session("Reached "+std::to_string(p1_defender_cap())+" defenders (free/neutral only)",now);return;
+  }
+  finish_sweep(now);return;
+ }
  if(session.sweep_index>=session.sweep_waypoints.size()||remaining_budget_ms(now)<=kSweepDeployReserveMs){
   finish_sweep(now);return;
  }
@@ -976,7 +983,10 @@ void step_scan(const Permission &p,int64_t now){
  }
  const int active_now=active_defender_count();
  if(active_now>=kMaxActiveDefenders){complete_session("Max 20 defenders active",now);return;}
- if(session.today_degraded&&active_now>=session.command.target_defenders){
+ if(session.command.free_neutral_only&&active_now>=p1_defender_cap()){
+  complete_session("Reached "+std::to_string(p1_defender_cap())+" defenders (free/neutral only)",now);return;
+ }
+ if(session.today_degraded&&session.command.skip_on_coin_cap&&active_now>=session.command.target_defenders){
   complete_session("Reached "+std::to_string(session.command.target_defenders)+" defenders (coin telemetry unavailable)",now);return;
  }
  // Deploy-as-you-go P1 sweep: deploy queued free gyms immediately before resuming outward waypoints.
@@ -1033,27 +1043,36 @@ void step_scan(const Permission &p,int64_t now){
 
  // Priority 2: Maintain target_defenders (5) via easiest enemy gyms (live + discovered during sweep).
  if(pick<0){
-  if(active_now>=session.command.target_defenders){
-   complete_session("P1 complete: "+std::to_string(session.free_found_total)+" free found, "+
-          std::to_string(session.tally.deployed)+" placed ("+std::to_string(active_now)+" defending)",now);
-   return;
+  if(session.command.free_neutral_only){
+   if(!session.command.walk&&session.sweep_done){
+    complete_session("Free/neutral only complete: "+std::to_string(session.free_found_total)+" free found, "+
+           std::to_string(session.tally.deployed)+" placed ("+std::to_string(active_now)+" defending)",now);
+    return;
+   }
+   session.priority=1;
+  }else{
+   if(active_now>=session.command.target_defenders){
+    complete_session("P1 complete: "+std::to_string(session.free_found_total)+" free found, "+
+           std::to_string(session.tally.deployed)+" placed ("+std::to_string(active_now)+" defending)",now);
+    return;
+   }
+   const int health=party_healthy_for_p2();
+   if(health==0){
+    complete_session("P2 skipped: No healthy attackers",now);
+    return;
+   }
+   session.priority=2;
+   if(start_scout(found,p.lat,p.lon,now,wall)){
+    if(session.message!="P2: Scouting easiest enemy gyms")status("scanning","P2: Scouting easiest enemy gyms");
+    return;
+   }
+   std::map<std::string,Gym> enemy_map=session.discovered_enemy;
+   for(const Gym &g:found)if(classify(g,wall,false)==Kind::Battle)enemy_map[g.fort_id]=g;
+   std::vector<Gym> enemy_pool;
+   for(const auto &kv:enemy_map)enemy_pool.push_back(kv.second);
+   const int p2=select_p2_enemy(enemy_pool,ref_lat,ref_lon,session.command,blocked,now,wall,session.anchor_lat,session.anchor_lon,&session.enemy_scores,budget);
+   if(p2>=0){kind=Kind::Battle;chosen=enemy_pool[size_t(p2)];pick=p2;}
   }
-  const int health=party_healthy_for_p2();
-  if(health==0){
-   complete_session("P2 skipped: No healthy attackers",now);
-   return;
-  }
-  session.priority=2;
-  if(start_scout(found,p.lat,p.lon,now,wall)){
-   if(session.message!="P2: Scouting easiest enemy gyms")status("scanning","P2: Scouting easiest enemy gyms");
-   return;
-  }
-  std::map<std::string,Gym> enemy_map=session.discovered_enemy;
-  for(const Gym &g:found)if(classify(g,wall,false)==Kind::Battle)enemy_map[g.fort_id]=g;
-  std::vector<Gym> enemy_pool;
-  for(const auto &kv:enemy_map)enemy_pool.push_back(kv.second);
-  const int p2=select_p2_enemy(enemy_pool,ref_lat,ref_lon,session.command,blocked,now,wall,session.anchor_lat,session.anchor_lon,&session.enemy_scores,budget);
-  if(p2>=0){kind=Kind::Battle;chosen=enemy_pool[size_t(p2)];pick=p2;}
  }
 
  if(pick<0){
@@ -1065,9 +1084,11 @@ void step_scan(const Permission &p,int64_t now){
   }
   if(!session.no_target_since)session.no_target_since=now;
   if(now-session.no_target_since>=kNoTargetTimeoutMs){
-   complete_session(active_now>=session.command.target_defenders
-          ?("P1 complete: "+std::to_string(session.free_found_total)+" free found, "+std::to_string(session.tally.deployed)+" placed")
-          :"No valid enemy gyms ("+std::to_string(session.free_found_total)+" free found in "+radius_label()+")",now);
+   complete_session(session.command.free_neutral_only
+          ?("Free/neutral only complete: "+std::to_string(session.free_found_total)+" free found, "+std::to_string(session.tally.deployed)+" placed")
+          :(active_now>=session.command.target_defenders
+           ?("P1 complete: "+std::to_string(session.free_found_total)+" free found, "+std::to_string(session.tally.deployed)+" placed")
+           :"No valid enemy gyms ("+std::to_string(session.free_found_total)+" free found in "+radius_label()+")"),now);
    return;
   }
   const std::string msg=session.priority==1?"P1: Free Slots · scanning":"P2: Battling · no valid enemy gyms";
@@ -1148,7 +1169,7 @@ void step_travel(const Permission &p,int64_t now){
   if(session.command.cooldown_ms>remaining_budget_ms(now)){
    complete_session("Cooldown exceeds remaining time budget",now);return;
   }
-  const std::string wait_msg=std::string(session.priority==1?"P1: Free Slots":"P2: Battling")+" · cooldown "+
+  const std::string wait_msg=std::string(session.command.free_neutral_only?"P1: Free/Neutral Only":session.priority==1?"P1: Free Slots":"P2: Battling")+" · cooldown "+
    std::to_string((session.command.cooldown_ms+999)/1000)+" s";
   if(now-session.last_heartbeat>=kHeartbeatMs||session.message!=wait_msg)status("waiting",wait_msg);
   return;
@@ -1414,6 +1435,9 @@ void step_deploy(const Permission &p,int64_t now){
    today_next_bag=0;today_next_read=0;
    session.won=false;pgr_gym_battle_won("");
    if(active_defender_count()>=kMaxActiveDefenders){complete_session("Max 20 defenders active",now);return;}
+   if(session.command.free_neutral_only&&active_defender_count()>=p1_defender_cap()){
+    complete_session("Reached "+std::to_string(p1_defender_cap())+" defenders (free/neutral only)",now);return;
+   }
    if(session_coin_cap_reached(now)){complete_session("Daily 50-coin cap reached",now);return;}
    next(now,std::string(session.priority==1?"P1: Free Slots":"P2: Battling")+" · defender placed ("+std::to_string(session.tally.deployed)+
         (session.free_found_total>0?"/"+std::to_string(session.free_found_total)+" found":"")+")");

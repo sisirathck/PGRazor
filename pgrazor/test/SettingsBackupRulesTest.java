@@ -73,7 +73,9 @@ public class SettingsBackupRulesTest {
             {"autoMaxBossLimits","6:301"},{"autoMaxBossLimits","6:1,"},{"autoMaxWaitSeconds","14"},{"autoMaxBerryMode","703"},
             {"autoMaxStopWhenOutOfMp","yes"},{"autoMaxIdleSkipSeconds","-1"},
             {"autoRocketBerryMode","707"},{"autoRocketStopOnShiny","1"},{"autoRocketIdleSkipSeconds","601"},
-            {"autoGymTargetDefenders","21"},{"autoGymMaxRunMinutes","0"},{"autoGymPreferGymTag","no"}
+            {"autoGymMaxPlaceDefenders","21"},{"autoGymMaxPlaceDefenders","0"},
+            {"autoGymTargetDefenders","21"},{"autoGymMaxRunMinutes","0"},{"autoGymPreferGymTag","no"},
+            {"autoGymSkipOnCoinCap","yes"},{"autoGymFreeNeutralOnly","1"}
         };
         for(String[] entry:invalid){
             JSONObject bad=valid();bad.getJSONObject("settings").put(entry[0],entry[1]);rejects(bad);

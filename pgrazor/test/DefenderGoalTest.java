@@ -24,7 +24,11 @@ public class DefenderGoalTest {
         d.observe("today","1",49,"0:09:59",1000,true);
         assert !d.coinGoalReached("today",1000);
         assert d.coinGoalReached("today",2000);
+        assert !d.earnedCapReached("today");
         assert !d.coinGoalReached("tomorrow",2000);
+        d.observe("today","1",50,"0:10:00",3000,true);
+        assert d.earnedCapReached("today");
+        assert !d.earnedCapReached("tomorrow");
         d.clear();
         assert DefenderGoal.projected(25,new long[]{18000},0)==50;
         assert DefenderGoal.projected(0,new long[]{599,599},0)==0;

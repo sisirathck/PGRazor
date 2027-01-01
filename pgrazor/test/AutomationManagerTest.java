@@ -389,11 +389,42 @@ public final class AutomationManagerTest {
         check(AutomationManager.planOutcomeReason().contains("Timed out"), "A blocked start has a bounded failure path");
         Control.stopAutomationManager();
 
+        // Restore settled map readiness after the blocked-start check above.
+        Control.renewLease();
+        Control.event("joystick-menu", SystemClock.now + "|1");
+        SystemClock.now += 700;
+        Control.event("joystick-menu", SystemClock.now + "|1");
+
+        // Default skipOnCoinCap=false keeps placing even when 50 coins are already earned.
         AutoGym.publish("{\"phase\":\"today-goal\",\"coins\":50}");
+        check(Control.startAutomationManager() == null, "A profile with 50 earned coins can visit when skipOnCoinCap is off");
+        check(AutoGym.running(), "Default Gym tile ignores 50 earned coins when skipOnCoinCap is off");
+        command = AutoGym.config().split("\\|", -1);
+        check(command.length == 13 && command[10].equals("20") && command[11].equals("0") && command[12].equals("0"),
+            "Default Gym config sends p1Max=20, skipOnCoinCap=0, freeNeutralOnly=0");
+        Control.stopAutomationManager();
+        AutoGym.reset();
+
+        // With per-tile skipOnCoinCap=true, actual earned 50 skips cleanly.
+        Properties coinCapCfg = new Properties();
+        coinCapCfg.setProperty("autoGymSkipOnCoinCap", "true");
+        AutomationManager.setActivities(java.util.Collections.singletonList(
+            AutomationManagerPlan.Step.create(AutomationManagerPlan.Kind.GYM)
+                .withCountAndConfig(5, AutomationManagerPlan.encodeConfig(coinCapCfg))));
         check(Control.startAutomationManager() == null, "A profile with a completed coin goal can visit");
         check(!AutoGym.running() && AutomationManager.dashboardActivity().allSkipped()
             && AutomationManager.planOutcome() == AutomationManagerVisit.Outcome.SKIPPED,
-            "The confirmed coin cap stays an eligible skip");
+            "The confirmed coin cap stays an eligible skip when skipOnCoinCap is enabled");
+        Control.stopAutomationManager();
+        AutoGym.reset();
+
+        // With per-tile skipOnCoinCap=true, expected coins alone (0 earned, stuck defenders) must NOT skip.
+        AutoGym.read(new Properties());
+        AutoGym.publish("{\"phase\":\"today-goal\",\"bagRead\":1,\"ids\":\"g1\",\"coins\":0,\"timers\":\"100:00:00\",\"direct\":1}");
+        check(Control.startAutomationManager() == null, "Stuck defenders with 0 earned coins can visit");
+        check(AutoGym.running(), "Expected coins alone never trigger skipOnCoinCap");
+        command = AutoGym.config().split("\\|", -1);
+        check(command.length == 13 && command[11].equals("1"), "Per-tile skipOnCoinCap=true reaches native config");
         Control.stopAutomationManager();
         AutoGym.reset();
     }

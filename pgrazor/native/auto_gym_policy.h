@@ -13,11 +13,12 @@
 
 namespace pgr_auto_gym {
 
-// "A1|token|enabled|walk|radiusM|cooldownMs|maxGyms|deploy[|targetDefenders|maxRunMinutes]"
+// "A1|token|enabled|walk|radiusM|cooldownMs|maxGyms|deploy[|targetDefenders|maxRunMinutes[|maxPlaceDefenders|skipOnCoinCap|freeNeutralOnly]]"
 //  enabled 0 stops after the current action; walk 0 teleports; radiusM is the locked area around the
 //  anchor (the player's position when the session started); maxGyms 0 runs uncapped in Priority 1 (up to
-//  20 active defenders); deploy 1 places defenders (through gym_runtime.cpp's Gym automation, which Java
-//  turns on for the session). Optional trailing fields default to targetDefenders=5, maxRunMinutes=12.
+//  maxPlaceDefenders); deploy 1 places defenders (through gym_runtime.cpp's Gym automation, which Java
+//  turns on for the session). Optional trailing fields default to targetDefenders=5, maxRunMinutes=12,
+//  maxPlaceDefenders=20, skipOnCoinCap=0, freeNeutralOnly=0.
 struct Command {
     uint64_t token = 0;
     bool running = false;
@@ -28,12 +29,16 @@ struct Command {
     bool deploy = true;
     int target_defenders = 5;
     int max_run_minutes = 12;
+    int max_place_defenders = 20;
+    bool skip_on_coin_cap = false;
+    bool free_neutral_only = false;
 };
 
 constexpr int kDailyCoinCap = 50;
 constexpr int kMaxActiveDefenders = 20;
 constexpr int kDefaultTargetDefenders = 5;
 constexpr int kDefaultMaxRunMinutes = 12;
+constexpr int kDefaultMaxPlaceDefenders = 20;
 
 inline bool parse_u64(const char* s, size_t n, uint64_t limit, uint64_t& out) {
     if (n == 0 || n > 19) return false;
@@ -48,20 +53,21 @@ inline bool parse_u64(const char* s, size_t n, uint64_t limit, uint64_t& out) {
 }
 
 inline bool parse_command(const char* data, size_t size, Command& out) {
-    if (!data || size < 18 || size > 160 || data[0] != 'A' || data[1] != '1' || data[2] != '|') return false;
-    static const uint64_t limits[9] = {
-        static_cast<uint64_t>(INT64_MAX), 1, 1, 10000, 7200000, 1000, 1, 20, 60
+    if (!data || size < 18 || size > 180 || data[0] != 'A' || data[1] != '1' || data[2] != '|') return false;
+    static const uint64_t limits[12] = {
+        static_cast<uint64_t>(INT64_MAX), 1, 1, 10000, 7200000, 1000, 1, 20, 60, 20, 1, 1
     };
-    uint64_t v[9]{};
+    uint64_t v[12]{};
     size_t field = 0, start = 3;
     for (size_t i = 3; i <= size; ++i) {
         if (i < size && data[i] != '|') continue;
-        if (field >= 9 || !parse_u64(data + start, i - start, limits[field], v[field])) return false;
+        if (field >= 12 || !parse_u64(data + start, i - start, limits[field], v[field])) return false;
         ++field;
         start = i + 1;
     }
-    if ((field != 7 && field != 9) || v[0] == 0 || v[3] < 100) return false;
-    if (field == 9 && (v[7] < 1 || v[8] < 1)) return false;
+    if ((field != 7 && field != 9 && field != 12) || v[0] == 0 || v[3] < 100) return false;
+    if (field >= 9 && (v[7] < 1 || v[8] < 1)) return false;
+    if (field == 12 && v[9] < 1) return false;
     Command c;
     c.token = v[0];
     c.running = v[1] == 1;
@@ -70,8 +76,12 @@ inline bool parse_command(const char* data, size_t size, Command& out) {
     c.cooldown_ms = static_cast<int64_t>(v[4]);
     c.max_gyms = static_cast<int>(v[5]);
     c.deploy = v[6] == 1;
-    c.target_defenders = field == 9 ? static_cast<int>(v[7]) : kDefaultTargetDefenders;
-    c.max_run_minutes = field == 9 ? static_cast<int>(v[8]) : kDefaultMaxRunMinutes;
+    c.target_defenders = field >= 9 ? static_cast<int>(v[7]) : kDefaultTargetDefenders;
+    c.max_run_minutes = field >= 9 ? static_cast<int>(v[8]) : kDefaultMaxRunMinutes;
+    c.max_place_defenders = field == 12 ? static_cast<int>(v[9]) : kDefaultMaxPlaceDefenders;
+    c.skip_on_coin_cap = field == 12 && v[10] == 1;
+    c.free_neutral_only = field == 12 && v[11] == 1;
+    if (c.free_neutral_only) c.deploy = true;
     out = c;
     return true;
 }
@@ -111,6 +121,10 @@ inline bool coin_cap_reached(int earned_coins_today, int expected_coins) {
     if (earned_coins_today < 0) return false;
     const int exp = expected_coins > 0 ? expected_coins : 0;
     return (earned_coins_today + exp) >= kDailyCoinCap;
+}
+
+inline bool earned_coin_cap_reached(int earned_coins_today) {
+    return earned_coins_today >= kDailyCoinCap;
 }
 
 // Conservative Pokemon GO distance-based teleport cooldown estimate (milliseconds).

@@ -138,7 +138,16 @@ int main() {
     assert(parse("A1|99|1|0|10000|0|0|1|5|12", c));
     assert(c.token == 99 && !c.walk && c.radius_m == 10000 && c.max_gyms == 0 && c.deploy &&
            c.target_defenders == 5 && c.max_run_minutes == 12);
-    assert(parse("A1|99|1|0|10000|0|0|1|8|15", c) && c.target_defenders == 8 && c.max_run_minutes == 15);
+    assert(parse("A1|99|1|0|10000|0|0|1|8|15", c) && c.target_defenders == 8 && c.max_run_minutes == 15 &&
+           c.max_place_defenders == 20 && !c.skip_on_coin_cap && !c.free_neutral_only);
+    assert(parse("A1|99|1|0|10000|0|0|0|8|15|12|1|1", c) && c.max_place_defenders == 12 &&
+           c.skip_on_coin_cap && c.free_neutral_only && c.deploy);
+    assert(parse("A1|99|1|0|10000|0|0|0|5|12|6|0|0", c) && c.max_place_defenders == 6 &&
+           !c.skip_on_coin_cap && !c.free_neutral_only && !c.deploy);
+    assert(!parse("A1|99|1|0|10000|0|0|1|5|12|0|0|0", c));
+    assert(!parse("A1|99|1|0|10000|0|0|1|5|12|21|0|0", c));
+    assert(!parse("A1|99|1|0|10000|0|0|1|5|12|10|2|0", c));
+    assert(!parse("A1|99|1|0|10000|0|0|1|5|12|10|0|2", c));
     assert(!parse("A1|99|1|0|10000|0|0|1|0|12", c));
     assert(!parse("A1|99|1|0|10000|0|0|1|21|12", c));
     assert(!parse("A1|99|1|0|10000|0|0|1|5|61", c));
@@ -155,6 +164,9 @@ int main() {
     assert(coin_cap_reached(47, 3));
     assert(!coin_cap_reached(47, 2));
     assert(!coin_cap_reached(-1, 50));
+    assert(!earned_coin_cap_reached(49));
+    assert(!earned_coin_cap_reached(-1));
+    assert(earned_coin_cap_reached(50));
 
     // Priority 1: nearest free slot (neutral or friendly vacant), respecting cooldown budget.
     {

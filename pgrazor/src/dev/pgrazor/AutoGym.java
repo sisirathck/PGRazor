@@ -45,6 +45,9 @@ public final class AutoGym {
     static boolean coinGoalReached() {
         return goal.coinGoalReached(day(), SystemClock.elapsedRealtime());
     }
+    static boolean earnedCoinCapReached() {
+        return goal.earnedCapReached(day());
+    }
     static int targetDefenders() {
         synchronized (LOCK) { return session != null ? session.targetDefenders : preferences.targetDefenders; }
     }
@@ -106,10 +109,11 @@ public final class AutoGym {
     static void start(AutoGymPreferences value,boolean save){
         AutoGymPreferences copy=value.copy();validateStart(copy);
         if(save)configure(copy);
-        synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Already running.");session=copy.copy();token++;defeated=deployed=0;travelSerial=route=0;motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=controllerTimedOut=completed=false;message="Looking for gyms";}
-        Control.event("auto-gym-session","Started; within "+AutoGymPreferences.radiusSummary(value.radiusM)+(value.walk?"; walking":"; teleporting")
-            +(value.deploy?"; placing defenders":"")+(value.preferGymTag?" (#Gym -> Lowest CP)":"")
-            +"; target "+value.targetDefenders+" defenders; budget "+value.maxRunMinutes+"m");
+        synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Already running.");session=copy.copy();if(session.freeNeutralOnly)session.deploy=true;token++;defeated=deployed=0;travelSerial=route=0;motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=controllerTimedOut=completed=false;message="Looking for gyms";}
+        Control.event("auto-gym-session","Started; within "+AutoGymPreferences.radiusSummary(copy.radiusM)+(copy.walk?"; walking":"; teleporting")
+            +((copy.deploy||copy.freeNeutralOnly)?"; placing defenders":"")+(copy.preferGymTag?" (#Gym -> Lowest CP)":"")
+            +"; p1Max "+copy.maxPlaceDefenders+"; target "+copy.targetDefenders+" defenders; budget "+copy.maxRunMinutes+"m"
+            +(copy.skipOnCoinCap?"; skip >=50 earned":"")+(copy.freeNeutralOnly?"; free/neutral only":""));
     }
     public static void stop(){synchronized(LOCK){if(!running&&!stopping)return;running=false;stopping=true;message="Stopping after the current gym";stopMovement();}}
     private static void stopMovement(){if(route!=0){Control.engine.stopRoute(route);route=0;}}
@@ -128,8 +132,8 @@ public final class AutoGym {
         synchronized(LOCK){
             if((!running&&!stopping)||session==null)return null;
             AutoGymPreferences p=session;
-            return "A1|"+token+"|"+(running?1:0)+"|"+(p.walk?1:0)+"|"+p.radiusM+"|"+cooldown+"|"+p.maxGyms+"|"+(p.deploy?1:0)
-                +"|"+p.targetDefenders+"|"+p.maxRunMinutes;
+            return "A1|"+token+"|"+(running?1:0)+"|"+(p.walk?1:0)+"|"+p.radiusM+"|"+cooldown+"|"+p.maxGyms+"|"+((p.deploy||p.freeNeutralOnly)?1:0)
+                +"|"+p.targetDefenders+"|"+p.maxRunMinutes+"|"+p.maxPlaceDefenders+"|"+(p.skipOnCoinCap?1:0)+"|"+(p.freeNeutralOnly?1:0);
         }
     }
     public static void publish(String detail){

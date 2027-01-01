@@ -191,8 +191,14 @@ final class AutomationManagerPlan {
                     else p.maxRoutes = count;
                     return p.summary();
                 }
-                case GYM:
-                    return "P1: free slots · P2: keep " + count + (count == 1 ? " defender" : " defenders");
+                case GYM: {
+                    AutoGymPreferences p = new AutoGymPreferences();
+                    if (hasOptions()) p.read(configProperties());
+                    String p1 = "P1: max " + p.maxPlaceDefenders;
+                    String coin = p.skipOnCoinCap ? " · skip ≥50 coins" : "";
+                    if (p.freeNeutralOnly) return p1 + " · free/neutral only" + coin;
+                    return p1 + " · P2: keep " + count + (count == 1 ? " defender" : " defenders") + coin;
+                }
                 case RAID: {
                     AutoRaidPreferences p = new AutoRaidPreferences();
                     if (hasOptions()) p.read(configProperties());

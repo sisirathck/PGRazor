@@ -1055,9 +1055,11 @@ final class AutomationManagerDialog {
 
     private static void editGymStep(Activity activity, ActivityRows rows, AutomationManagerPlan.Step step, Runnable saved) {
         boolean adding = step == null;
+        AutoGymPreferences draft = AutoGym.preferences();
         int initialCount = AutoGymPreferences.TARGET_DEFENDERS_DEFAULT;
         if (!adding) {
             initialCount = step.count;
+            if (step.hasOptions()) draft.read(step.configProperties());
         }
 
         Context ui = Theme.wrap(activity);
@@ -1065,8 +1067,29 @@ final class AutomationManagerDialog {
         int pad = AutomationDesign.dp(ui, 16);
         body.setPadding(pad, 0, pad, pad);
 
+        CheckBox skipCoinCap = new CheckBox(ui);
+        skipCoinCap.setText("Skip when earned coins ≥ 50");
+        skipCoinCap.setChecked(draft.skipOnCoinCap);
+        body.addView(skipCoinCap);
+
+        CheckBox freeNeutralOnly = new CheckBox(ui);
+        freeNeutralOnly.setText("Only place free spots and neutral gyms");
+        freeNeutralOnly.setChecked(draft.freeNeutralOnly);
+        body.addView(freeNeutralOnly);
+
+        TextView p1Label = new TextView(ui);
+        p1Label.setText("Free/neutral defender limit (P1, total active, 1–20; default 20):");
+        body.addView(p1Label);
+
+        EditText p1Count = new EditText(ui);
+        p1Count.setContentDescription("Free/neutral defender limit");
+        p1Count.setInputType(InputType.TYPE_CLASS_NUMBER);
+        p1Count.setSingleLine(true);
+        p1Count.setText(Integer.toString(draft.maxPlaceDefenders));
+        body.addView(p1Count);
+
         TextView label = new TextView(ui);
-        label.setText("P1 grabs all free slots (up to 20, coins < 50). P2 keeps this many defenders (1–20; default 5):");
+        label.setText("Maintain defenders via battling (P2, total active, 1–20; default 5):");
         body.addView(label);
 
         EditText count = new EditText(ui);
@@ -1075,6 +1098,15 @@ final class AutomationManagerDialog {
         count.setSingleLine(true);
         count.setText(Integer.toString(initialCount));
         body.addView(count);
+
+        Runnable syncEnabled = () -> {
+            boolean onlyFree = freeNeutralOnly.isChecked();
+            label.setAlpha(onlyFree ? 0.45f : 1f);
+            count.setEnabled(!onlyFree);
+            count.setAlpha(onlyFree ? 0.45f : 1f);
+        };
+        freeNeutralOnly.setOnCheckedChangeListener((v, on) -> syncEnabled.run());
+        syncEnabled.run();
 
         Button more = new Button(ui);
         more.setAllCaps(false);
@@ -1088,7 +1120,17 @@ final class AutomationManagerDialog {
         dialog.setOnShowListener(view -> {
             Theme.style(body);
             Theme.chrome(dialog);
+            syncEnabled.run();
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
+                int requestedP1;
+                try { requestedP1 = Integer.parseInt(p1Count.getText().toString().trim()); }
+                catch (NumberFormatException invalid) { requestedP1 = 0; }
+                if (requestedP1 < AutoGymPreferences.MAX_PLACE_DEFENDERS_MIN
+                        || requestedP1 > AutoGymPreferences.MAX_PLACE_DEFENDERS_MAX) {
+                    p1Count.setError("Enter " + AutoGymPreferences.MAX_PLACE_DEFENDERS_MIN + "–"
+                        + AutoGymPreferences.MAX_PLACE_DEFENDERS_MAX + " defenders.");
+                    return;
+                }
                 int requested;
                 try { requested = Integer.parseInt(count.getText().toString().trim()); }
                 catch (NumberFormatException invalid) { requested = 0; }
@@ -1099,7 +1141,11 @@ final class AutomationManagerDialog {
                     return;
                 }
                 AutomationManagerPlan.Step row = step == null ? AutomationManagerPlan.Step.create(AutomationManagerPlan.Kind.GYM) : step;
-                rows.saveStep(step, row.withCountAndConfig(requested, row.config));
+                java.util.Properties cfg = row.configProperties();
+                cfg.setProperty("autoGymMaxPlaceDefenders", String.valueOf(requestedP1));
+                cfg.setProperty("autoGymSkipOnCoinCap", String.valueOf(skipCoinCap.isChecked()));
+                cfg.setProperty("autoGymFreeNeutralOnly", String.valueOf(freeNeutralOnly.isChecked()));
+                rows.saveStep(step, row.withCountAndConfig(requested, AutomationManagerPlan.encodeConfig(cfg)));
                 saved.run();
                 dialog.dismiss();
             });

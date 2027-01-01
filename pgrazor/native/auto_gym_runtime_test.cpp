@@ -107,17 +107,42 @@ int main(){
 
  session.command.deploy=false;assert(!deploy_possible());
 
- // Live Today projection advances with elapsed seconds between refreshes (49 -> 50 stops Auto Gym).
+ // Coin cap respects skip_on_coin_cap and checks actual earned coins only (ignores expected coins).
  session=Session{};session.active=true;session.today_ready=true;session.today_degraded=false;
- session.today_earned=49;session.today_expected=0;
- session.today_ages_sec={599};session.today_at_ms=10000;
- assert(!session_coin_cap_reached(10000));
+ session.today_earned=49;session.today_expected=50;
+ session.today_ages_sec={600};session.today_at_ms=10000;
+ session.command.skip_on_coin_cap=false;
+ assert(!session_coin_cap_reached(11000));
+ session.command.skip_on_coin_cap=true;
+ assert(!session_coin_cap_reached(11000));
+ session.today_earned=50;
  assert(session_coin_cap_reached(11000));
+ session.command.skip_on_coin_cap=false;
+ assert(!session_coin_cap_reached(11000));
  assert(expected_coins_at({599,599},0)==0);
  assert(expected_coins_at({599,599},1000)==2);
  assert(expected_coins_at({30000,600},0)==50);
 
- std::puts("PASS Auto Gym: P1/P2 outcomes, max-20, empty-bag, lockout skip, no-match isolation, post-battle deployment, coin cap tick, and return to start");
+ // P1 placement cap honors max_place_defenders; free_neutral_only skips enemy discovery and stops at cap.
+ session=Session{};session.active=true;defenders.done_ms=1;defenders.forts.clear();
+ session.command.deploy=true;session.command.max_place_defenders=4;session.command.target_defenders=5;
+ session.command.free_neutral_only=true;session.command.radius_m=10000;
+ session.anchor_lat=37.0;session.anchor_lon=-122.0;
+ assert(p1_defender_cap()==4);
+ Gym enemy_g;enemy_g.fort_id="E";enemy_g.enabled=true;enemy_g.friendly=false;enemy_g.neutral=false;
+ enemy_g.slots=2;enemy_g.lat=37.001;enemy_g.lon=-122.0;
+ record_discovered({enemy_g},1000000);
+ assert(session.discovered_enemy.empty());
+ defenders.forts={"X1","X2","X3","X4"};
+ assert(pick_discovered_free(perm,now,1000000,&picked)<0);
+
+ // Degraded Today telemetry does not clamp max_place_defenders when skip_on_coin_cap is false.
+ session.today_degraded=true;session.command.skip_on_coin_cap=false;session.command.max_place_defenders=12;
+ assert(p1_defender_cap()==12);
+ session.command.skip_on_coin_cap=true;
+ assert(p1_defender_cap()==5);
+
+ std::puts("PASS Auto Gym: P1/P2 outcomes, max-20, empty-bag, lockout skip, no-match isolation, post-battle deployment, earned-only coin cap, free/neutral only, and return to start");
 }
 
 // Isolated fixture runs without the optional live service.

@@ -103,7 +103,19 @@ public final class AutomationManagerPlanTest {
         StepBoostPreferences decodedBoosts = new StepBoostPreferences();
         decodedBoosts.read(loaded.get(0).configProperties());
         assertTrue(decodedBoosts.dailyIncense && decodedBoosts.incense && decodedBoosts.starPiece && decodedBoosts.luckyEgg, "walk boosts round-trip");
-        assertEqual("P1: free slots · P2: keep 5 defenders", loaded.get(1).summary(), "gym summary");
+        assertEqual("P1: max 20 · P2: keep 5 defenders", loaded.get(1).summary(), "gym summary");
+
+        Properties gymCfg = new Properties();
+        gymCfg.setProperty("autoGymMaxPlaceDefenders", "8");
+        gymCfg.setProperty("autoGymSkipOnCoinCap", "true");
+        gymCfg.setProperty("autoGymFreeNeutralOnly", "true");
+        AutomationManagerPlan.Step customGym = loaded.get(1).withCountAndConfig(4, AutomationManagerPlan.encodeConfig(gymCfg));
+        assertEqual("P1: max 8 · free/neutral only · skip ≥50 coins", customGym.summary(), "custom gym summary");
+        AutoGymPreferences decodedGym = new AutoGymPreferences();
+        decodedGym.read(customGym.configProperties());
+        assertEqual(8, decodedGym.maxPlaceDefenders, "gym maxPlaceDefenders round-trip");
+        assertTrue(decodedGym.skipOnCoinCap, "gym skipOnCoinCap round-trip");
+        assertTrue(decodedGym.freeNeutralOnly, "gym freeNeutralOnly round-trip");
     }
 
     private static void testDefaultsAndValidation() {
