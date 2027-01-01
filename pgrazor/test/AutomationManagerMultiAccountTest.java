@@ -19,6 +19,7 @@ public final class AutomationManagerMultiAccountTest {
         testWatchdogAdvances();
         testCircuitBreakerAndResetOnSuccess();
         testManualStopEndsCleanly();
+        testInterruptedAccountHandoff();
         testConfigValidationHelpers();
         System.out.println("AutomationManagerMultiAccountTest: ALL PASSED");
     }
@@ -285,6 +286,23 @@ public final class AutomationManagerMultiAccountTest {
         sm.stop();
         assertEq(AutomationManagerMultiAccount.PHASE_IDLE, sm.phase, "stop enters idle");
         assertTrue(sm.log.contains(AutomationManagerMultiAccount.EV_STOP), "EV_STOP logged");
+    }
+
+    private static void testInterruptedAccountHandoff() {
+        long acceptedAt = 1_000L;
+        long reopenedAt = acceptedAt + 70_000L;
+        assertTrue(AutomationManagerMultiAccount.canRecoverAccountHandoff("a2", "a2", "a2",
+                acceptedAt, reopenedAt, 4, 4), "the authorized target can recover its interrupted launch");
+        assertTrue(!AutomationManagerMultiAccount.canRecoverAccountHandoff("a1", "a2", "a2",
+                acceptedAt, reopenedAt, 4, 4), "a different startup profile cannot recover");
+        assertTrue(!AutomationManagerMultiAccount.canRecoverAccountHandoff("a2", "a2", "",
+                -1L, reopenedAt, -1, 4), "an ordinary launch with no checkpoint cannot recover");
+        assertTrue(!AutomationManagerMultiAccount.canRecoverAccountHandoff("a2", "", "a2",
+                acceptedAt, reopenedAt, 4, 4), "a visit that already began has no handoff destination");
+        assertTrue(!AutomationManagerMultiAccount.canRecoverAccountHandoff("a2", "a2", "a2",
+                acceptedAt, acceptedAt + AutomationManagerMultiAccount.READY_MS, 4, 4), "expired checkpoints are refused");
+        assertTrue(!AutomationManagerMultiAccount.canRecoverAccountHandoff("a2", "a2", "a2",
+                acceptedAt, reopenedAt, 4, 5), "a reboot invalidates the checkpoint");
     }
 
     private static void testConfigValidationHelpers() {

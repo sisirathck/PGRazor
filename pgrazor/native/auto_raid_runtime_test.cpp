@@ -155,6 +155,9 @@ struct FakeWorld {
     unsigned modal_cycles = 0;
     unsigned modal_confirms = 0;
     unsigned modal_dismisses = 0;
+    bool lobby_on_confirm = true;
+    bool explicit_join_refusal = false;
+    std::string join_error;
 
     bool lobby_open = false;
     bool lobby_battle_started = false;
@@ -249,7 +252,13 @@ void fake_cycle_modal_currency(void*) {
 
 void fake_confirm_modal_ticket(void*) {
     ++world.modal_confirms;
-    world.lobby_open = true;
+    world.lobby_open = world.lobby_on_confirm;
+}
+
+bool fake_settle_join_refusal(std::string* other_error) {
+    if (!other_error) return false;
+    *other_error = world.join_error;
+    return world.explicit_join_refusal;
 }
 
 void fake_dismiss_modal_ticket(void*) { ++world.modal_dismisses; }
@@ -371,7 +380,7 @@ RuntimeAdapter g_fake_adapter = {
     fake_poll_berry,
     fake_clear_berry,
     fake_press_dialogue,
-    nullptr,
+    fake_settle_join_refusal,
 };
 
 pgr_auto_raid::RaidCandidate make_active_raid(const std::string& fort_id,
@@ -696,7 +705,40 @@ int main() {
     assert(test_roots.empty());
 
     // ------------------------------------------------------------------------
-    // 4. Lobby Bailout Under minPlayers & Two Consecutive Losses Stop
+    // 4. A confirmed free-pass press is not proof of lobby entry.
+    for (int scenario = 0; scenario < 3; ++scenario) {
+        reset_fixture();
+        g_test_adapter = &g_fake_adapter;
+        world.gyms = {make_active_raid("rejected", 558, t_lat, t_lon)};
+        world.entry_costs = {free_opt};
+        world.modal_cost = free_opt;
+        world.lobby_on_confirm = false;
+        t_command = "R1|303|1|0|1|1|45|0|1|0|0||0";
+        for (int tick = 0; tick < 5; ++tick) {
+            test_clock_override_ms += 600;
+            assert(pgr_auto_raid_tick(tid, &metadata));
+        }
+        assert(session.stage == RaidStage::Lobby && !world.lobby_open);
+        assert(world.join_presses == 1 && world.modal_confirms == 1);
+        if (scenario == 0) world.explicit_join_refusal = true;
+        if (scenario == 1) world.join_error = "Game reported a network error";
+        test_clock_override_ms += scenario == 2 ? kApproachTimeoutMs : kActionStepMs;
+        if (scenario == 0) {
+            assert(pgr_auto_raid_tick(tid, &metadata));
+            assert(session.stage == RaidStage::Leave && !session.target_key.empty());
+            assert(tracker.is_raid_excluded(session.target_key, test_clock_override_ms));
+            assert(session.outcome == std::string("none"));
+            pgr_auto_raid_stop(tid);
+        } else {
+            assert(!pgr_auto_raid_tick(tid, &metadata));
+            assert(t_events.back().find(scenario == 1 ? "Game reported a network error" : "entry outcome is unknown") != std::string::npos);
+            assert(t_events.back().find("\"outcome\":\"unresolved\"") != std::string::npos);
+            assert(!pgr_auto_raid_tick(tid, &metadata));
+        }
+        assert(world.join_presses == 1 && world.modal_confirms == 1 && test_roots.empty());
+    }
+
+    // Lobby Bailout Under minPlayers & Two Consecutive Losses Stop
     // ------------------------------------------------------------------------
     reset_fixture();
     g_test_adapter = &g_fake_adapter;

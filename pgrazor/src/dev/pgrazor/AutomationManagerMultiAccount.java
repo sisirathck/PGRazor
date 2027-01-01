@@ -63,6 +63,9 @@ public final class AutomationManagerMultiAccount {
     static final String OWNER = "am-multi";
     static final String EXTRA_HANDOFF = "dev.pgrazor.AM_ROTATION_HANDOFF";
     private static final String KEY_HANDOFF = "accountHandoff";
+    private static final String KEY_RECOVERY_PROFILE = "accountHandoffRecoveryProfile";
+    private static final String KEY_RECOVERY_AT = "accountHandoffRecoveryAt";
+    private static final String KEY_RECOVERY_BOOT = "accountHandoffRecoveryBoot";
     private static final String KEY_REOPEN_AMOLED = "reopenAmoled";
     private static final String KEY_AMOLED_CHECKPOINT = "amoledCheckpoint";
 
@@ -511,7 +514,7 @@ public final class AutomationManagerMultiAccount {
 
     // --- Cold-launch handoff guard ---
 
-    /** Called by {@link Control#attach} on activity startup. Only a verified handoff token resumes a switch. */
+    /** A valid managed launch can be recovered once if Android removes it before the visit starts. */
     static void onProcessLaunch(String handoff) {
         synchronized (LOCK) {
             if (launchChecked) return;
@@ -520,19 +523,34 @@ public final class AutomationManagerMultiAccount {
             load();
             launchChecked = true;
             String expected = p.getString(KEY_HANDOFF, "");
-            boolean consumed = expected.isEmpty() || p.edit().remove(KEY_HANDOFF).commit();
             boolean savedOpen = p.getBoolean(KEY_REOPEN_AMOLED, false);
+            String current = AccountSwitcher.current();
+            String destination = switchDestination();
+            long now = SystemClock.elapsedRealtime();
+            boolean managedLaunch = running && !destination.isEmpty() && destination.equals(current)
+                    && !expected.isEmpty() && expected.equals(handoff);
+            boolean recovering = running && expected.isEmpty() && (handoff == null || handoff.isEmpty())
+                    && canRecoverAccountHandoff(current, destination, p.getString(KEY_RECOVERY_PROFILE, ""),
+                            p.getLong(KEY_RECOVERY_AT, -1L), now, p.getInt(KEY_RECOVERY_BOOT, -1), bootCount);
+            SharedPreferences.Editor launch = removeHandoff(p.edit());
+            if (managedLaunch && bootCount >= 0) {
+                launch.putString(KEY_RECOVERY_PROFILE, current).putLong(KEY_RECOVERY_AT, now)
+                        .putInt(KEY_RECOVERY_BOOT, bootCount);
+            }
+            boolean consumed = launch.commit();
             if (!running) {
                 pendingAmoledFlag = false;
                 if (savedOpen) p.edit().remove(KEY_REOPEN_AMOLED).remove(KEY_AMOLED_CHECKPOINT).commit();
                 return;
             }
-            String current = AccountSwitcher.current();
-            if (consumed && !order.isEmpty() && !expected.isEmpty() && expected.equals(handoff)
-                    && current.equals(switchDestination())) {
+            if (consumed && (managedLaunch || recovering)) {
                 // Keep running; normal tick will wait for verified sign-in and map readiness.
                 busyFlag = true;
                 pendingAmoledFlag = savedOpen;
+                if (recovering) {
+                    recordEvent(EV_SETTLE_WAIT, index, order.size(), "Recovered interrupted account relaunch");
+                    save();
+                }
                 return;
             }
             running = false;
@@ -545,6 +563,22 @@ public final class AutomationManagerMultiAccount {
         }
     }
 
+    static boolean canRecoverAccountHandoff(String current, String destination, String recoveryProfile,
+                                            long savedAt, long now, int savedBoot, int boot) {
+        return !destination.isEmpty() && destination.equals(current) && destination.equals(recoveryProfile)
+                && boot >= 0 && savedBoot == boot && savedAt >= 0L && now >= savedAt && now - savedAt < READY_MS;
+    }
+
+    private static SharedPreferences.Editor removeHandoff(SharedPreferences.Editor editor) {
+        return editor.remove(KEY_HANDOFF).remove(KEY_RECOVERY_PROFILE).remove(KEY_RECOVERY_AT).remove(KEY_RECOVERY_BOOT);
+    }
+
+    private static boolean clearHandoff() {
+        SharedPreferences p = prefs();
+        return p == null || !p.contains(KEY_RECOVERY_PROFILE) && !p.contains(KEY_HANDOFF)
+                || removeHandoff(p.edit()).commit();
+    }
+
     /** Called right before {@link AccountRestartActivity#launch} to issue a one-use handoff token. */
     static String prepareAccountHandoff(String target) {
         synchronized (LOCK) {
@@ -552,13 +586,14 @@ public final class AutomationManagerMultiAccount {
             SharedPreferences p = prefs();
             if (p == null) return null;
             String token = UUID.randomUUID().toString();
-            return p.edit().putString(KEY_HANDOFF, token).commit() ? token : null;
+            return removeHandoff(p.edit()).putString(KEY_HANDOFF, token).commit() ? token : null;
         }
     }
 
     private static String switchDestination() {
         if (PHASE_RETURNING.equals(phase)) return homeId;
-        return PHASE_SWITCHING.equals(phase) && index >= 0 && index < order.size() ? order.get(index) : "";
+        return (PHASE_SWITCHING.equals(phase) || PHASE_WAITING_READY.equals(phase))
+                && index >= 0 && index < order.size() ? order.get(index) : "";
     }
 
     // --- Lifecycle control ---
@@ -659,7 +694,7 @@ public final class AutomationManagerMultiAccount {
                 AccountSwitcher.cancel(OWNER);
                 pendingAmoledFlag = false;
                 SharedPreferences p = prefs();
-                if (p != null) p.edit().remove(KEY_HANDOFF).remove(KEY_REOPEN_AMOLED).remove(KEY_AMOLED_CHECKPOINT).commit();
+                if (p != null) removeHandoff(p.edit()).remove(KEY_REOPEN_AMOLED).remove(KEY_AMOLED_CHECKPOINT).commit();
                 recordEvent(EV_STOP, index, order.size(), "Stopped by user");
                 save();
             }
@@ -720,7 +755,7 @@ public final class AutomationManagerMultiAccount {
             switch (phase) {
                 case PHASE_SWITCHING: {
                     String target = order.get(index);
-                    if (cur.equals(target)) {
+                    if (AccountProfiles.matchesAutomationIdentity(target)) {
                         recordEvent(EV_SWITCH_SUCCESS, index, order.size(), "verified=" + profileLabel(target));
                         enter(PHASE_WAITING_READY, "Waiting for " + profileLabel(target));
                         save();
@@ -729,6 +764,10 @@ public final class AutomationManagerMultiAccount {
                     if (inPhase > SWITCH_MS) {
                         recordEvent(EV_SWITCH_TIMEOUT, index, order.size(), "target=" + profileLabel(target));
                         failVisitLocked("switch timeout", wall, now);
+                        return;
+                    }
+                    if (cur.equals(target)) {
+                        lastMessage = "Verifying " + profileLabel(target);
                         return;
                     }
                     switchTarget = target;
@@ -797,6 +836,11 @@ public final class AutomationManagerMultiAccount {
                             save();
                         }
                         lastMessage = "Cooldown " + formatClock(cooldown) + " on " + profileLabel(target);
+                        return;
+                    }
+                    // A later ordinary launch must never replay work from a visit that may have started.
+                    if (!clearHandoff()) {
+                        failVisitLocked("could not clear account handoff", wall, now);
                         return;
                     }
                     startRun = true;
@@ -940,7 +984,7 @@ public final class AutomationManagerMultiAccount {
                     return;
                 }
                 case PHASE_RETURNING: {
-                    if (cur.equals(homeId)) {
+                    if (AccountProfiles.matchesAutomationIdentity(homeId)) {
                         recordEvent(EV_SWITCH_SUCCESS, -1, order.size(), "home=" + profileLabel(homeId));
                         recordEvent(EV_COMPLETE, -1, order.size(), "Rotation complete");
                         finishStoppedLocked("Done: returned to " + profileLabel(homeId), null);
@@ -948,6 +992,10 @@ public final class AutomationManagerMultiAccount {
                     }
                     if (inPhase > SWITCH_MS) {
                         finishStoppedLocked("Couldn't return to " + profileLabel(homeId), EV_FATAL);
+                        return;
+                    }
+                    if (cur.equals(homeId)) {
+                        lastMessage = "Verifying " + profileLabel(homeId);
                         return;
                     }
                     switchTarget = homeId;
@@ -964,7 +1012,8 @@ public final class AutomationManagerMultiAccount {
             return;
         }
         if (doRestart) {
-            if (!AccountRestartActivity.launch(Control.accountActivity(), false)) {
+            String handoff = prepareAccountHandoff(AccountSwitcher.current());
+            if (handoff == null || !AccountRestartActivity.launch(Control.accountActivity(), false, handoff)) {
                 synchronized (LOCK) {
                     if (running) failVisitLocked("restart failed", System.currentTimeMillis(), SystemClock.elapsedRealtime());
                 }
@@ -1081,6 +1130,7 @@ public final class AutomationManagerMultiAccount {
     }
 
     private static void advanceLocked(String currentId) {
+        clearHandoff();
         index++;
         savedPlayElapsed = 0L;
         activePlayStartedAt = -1L;
@@ -1125,8 +1175,7 @@ public final class AutomationManagerMultiAccount {
         pendingActivityDone = false;
         pendingActivityReason = "";
         AccountSwitcher.cancel(OWNER);
-        SharedPreferences p = prefs();
-        if (p != null) p.edit().remove(KEY_HANDOFF).commit();
+        clearHandoff();
         if (eventStage != null) recordEvent(eventStage, index, order.size(), message);
         save();
     }

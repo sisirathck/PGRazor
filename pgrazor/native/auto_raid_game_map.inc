@@ -775,17 +775,28 @@ bool is_raid_group_join_refusal(std::string text) {
         || normalized == "could not join the raid group. (36)";
 }
 
-bool is_raid_join_refusal_label(void* label) {
-    if (!label || !unity_obj_alive(label)) return false;
+std::string raid_dialog_text(void* label) {
+    if (!label || !unity_obj_alive(label)) return {};
     Root value(call_obj(label, "get_text", 0));
-    return value && is_raid_group_join_refusal(read_managed_string(value.get()));
+    return read_managed_string(value.get());
+}
+
+std::string raid_global_error_text(void* ui) {
+    Root label(read_field_val<void*>(ui, require_map_field(obj_klass(ui), "errorMessage", "UnityEngine.UI.Text")));
+    return raid_dialog_text(label.get());
+}
+
+bool is_open_raid_lobby(void* ui) {
+    if (!unbox_val<bool>(call_obj(ui, "get_IsOpen", 0))
+        && !unbox_val<bool>(call_obj(ui, "get_BattleStarted", 0))) return false;
+    Root ctrl(read_field_val<void*>(ui, require_map_field(obj_klass(ui), "emzd", "Niantic.Holoholo.Gym.IGymRootController", 0x328)));
+    return ctrl && gym_ctrl_matches_target(ctrl.get());
 }
 
 bool is_raid_join_refusal_notice(void* ui) {
     if (unbox_val<bool>(call_obj(ui, "get_IsFullyDismissed", 0))) return false;
     if (obj_class_name(ui) == "GlobalErrorController") {
-        Root label(read_field_val<void*>(ui, require_map_field(obj_klass(ui), "errorMessage", "UnityEngine.UI.Text")));
-        return is_raid_join_refusal_label(label.get());
+        return is_raid_group_join_refusal(raid_global_error_text(ui));
     }
     if (!unbox_val<bool>(call_obj(ui, "get_IsTopGui", 0))) return false;
     Root type(type_object_of(resolve_class("UnityEngine.UI", "Text")));
@@ -798,15 +809,17 @@ bool is_raid_join_refusal_notice(void* ui) {
     const size_t count = std::min<size_t>(32, fn<size_t(*)(void*)>(exp_sym("array_length"))(labels.get()));
     auto* elements = reinterpret_cast<void**>(static_cast<char*>(labels.get()) + 32);
     for (size_t i = 0; i < count; ++i) {
-        if (is_raid_join_refusal_label(elements[i])) return true;
+        if (is_raid_group_join_refusal(raid_dialog_text(elements[i]))) return true;
     }
     return false;
 }
 
-bool real_settle_join_refusal(bool allow_capture) {
+bool real_settle_join_refusal(std::string* other_entry_error) {
     try {
-        if (!session.raid_join_error && allow_capture) {
-            if (session.lobby_ui && unity_obj_alive(session.lobby_ui.get())
+        if (!session.raid_join_error && other_entry_error) {
+            const bool lobby_open = session.lobby_ui && unity_obj_alive(session.lobby_ui.get())
+                && is_open_raid_lobby(session.lobby_ui.get());
+            if (lobby_open
                 && unbox_val<bool>(call_obj(session.lobby_ui.get(), "get_IsTopGui", 0))) return false;
             for (const char* name : {"GlobalErrorController", "ModalDialog", "WarningModalDialog"}) {
                 void* k = resolve_class_optional("Niantic.Holoholo.UI", name);
@@ -814,6 +827,17 @@ bool real_settle_join_refusal(bool allow_capture) {
                 if (notice) {
                     session.raid_join_error = std::move(notice);
                     break;
+                }
+            }
+            if (!session.raid_join_error && !lobby_open) {
+                void* k = resolve_class_optional("Niantic.Holoholo.UI", "GlobalErrorController");
+                Root notice = find_live_unity_object(k, [](void* ui) {
+                    return unbox_val<bool>(call_obj(ui, "get_IsOpen", 0))
+                        && unbox_val<bool>(call_obj(ui, "get_IsTopGui", 0));
+                });
+                if (notice) {
+                    *other_entry_error = raid_global_error_text(notice.get());
+                    if (other_entry_error->empty()) *other_entry_error = "The game opened an error screen";
                 }
             }
         }
@@ -866,6 +890,7 @@ bool real_cancel_lobby_entry_dialog() {
                 if (Root value = Root(call_obj(text.get(), "get_text", 0))) title = read_managed_string(value.get());
             }
         }
+        if (title != "Allow Friend Requests from raid members?") return false;
         int32_t cancel = read_enum_literal(resolve_class("Niantic.Holoholo.UI", "ModalEvent"), "Cancel");
         void* args[] = {&cancel};
         call_obj(modal.get(), "ButtonPressed", 1, args);
@@ -886,20 +911,19 @@ bool real_poll_lobby_state(Root& out_lobby_ui,
                            int& out_player_count,
                            bool& out_has_countdown,
                            int64_t& out_countdown_ms) {
-    if (!out_lobby_ui || !unity_obj_alive(out_lobby_ui.get())) {
-        out_lobby_ui = find_live_unity_object(resolve_class("Niantic.Holoholo.Raid", "RaidLobbyGuiController"));
+    // The game can retain closed lobbies across attempts. Only cache a lobby
+    // that is open for this gym and raid, and replace it when that changes.
+    if (!out_lobby_ui || !unity_obj_alive(out_lobby_ui.get()) || !is_open_raid_lobby(out_lobby_ui.get())) {
+        out_lobby_ui = find_live_unity_object(resolve_class("Niantic.Holoholo.Raid", "RaidLobbyGuiController"), is_open_raid_lobby);
     }
-    if (!out_lobby_ui || !unity_obj_alive(out_lobby_ui.get())) {
+    if (!out_lobby_ui) {
         if (session.stage == RaidStage::Lobby) real_cancel_lobby_entry_dialog();
         return false;
     }
 
     void* ui = out_lobby_ui.get();
     void* ui_k = obj_klass(ui);
-    Root ctrl(read_field_val<void*>(ui,require_map_field(ui_k,"emzd","Niantic.Holoholo.Gym.IGymRootController",0x328)));
-    if(!ctrl || !gym_ctrl_matches_target(ctrl.get()))return false;
     out_battle_started = unbox_val<bool>(call_obj(ui, "get_BattleStarted", 0));
-    if(!out_battle_started && !unbox_val<bool>(call_obj(ui,"get_IsOpen",0)))return false;
 
     out_player_count  = 0;
     out_has_countdown = false;

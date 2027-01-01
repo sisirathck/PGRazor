@@ -469,7 +469,7 @@ struct RuntimeAdapter {
     // true when it tapped. Optional: a null entry does nothing.
     bool (*press_invasion_dialogue)() = nullptr;
     // True while the matching join-refusal notice (error 36) is open or closing.
-    bool (*settle_join_refusal)(bool allow_capture) = nullptr;
+    bool (*settle_join_refusal)(std::string* other_entry_error) = nullptr;
 };
 
 RuntimeAdapter* g_test_adapter = nullptr;
@@ -657,7 +657,7 @@ void step_leave(const TransportPermission& perm, int64_t now_ms) {
     }
     session.last_step_ms = now_ms;
     const bool notice_open = session.recovering_refused_join && adapter().settle_join_refusal
-        && adapter().settle_join_refusal(false);
+        && adapter().settle_join_refusal(nullptr);
     if (!notice_open && perm.item_access && adapter().map_ready()) {
         session.recovering_refused_join = false;
         const std::string message = session.leave_message;
@@ -698,11 +698,17 @@ void quarantine_and_rescan(const std::string& reason, int64_t now_ms,
     begin_leave(reason, now_ms);
 }
 
-bool recover_refused_join(int64_t now_ms) {
-    if (!session.join_invoked || !adapter().settle_join_refusal || !adapter().settle_join_refusal(true)) return false;
-    session.recovering_refused_join = true;
-    session.outcome = "none";
-    quarantine_and_rescan("Couldn't join the raid group (36); skipping this raid", now_ms, kTransientRetryMs);
+bool handle_raid_join_error(int64_t now_ms) {
+    if (!session.join_invoked || !adapter().settle_join_refusal) return false;
+    std::string other_error;
+    if (adapter().settle_join_refusal(&other_error)) {
+        session.recovering_refused_join = true;
+        session.outcome = "none";
+        quarantine_and_rescan("Couldn't join the raid group (36); skipping this raid", now_ms, kTransientRetryMs);
+        return true;
+    }
+    if (other_error.empty()) return false;
+    finish_session("error", "Raid entry error: " + other_error + " · check the game before retrying");
     return true;
 }
 
@@ -999,7 +1005,7 @@ void step_confirm_modal_pass(int64_t now_ms) {
         return;
     }
     session.last_step_ms = now_ms;
-    if (recover_refused_join(now_ms)) return;
+    if (handle_raid_join_error(now_ms)) return;
     if (session.stop_requested) {
         adapter().dismiss_modal_ticket(session.ticket_modal.get());
         adapter().exit_raid_or_gym(session.approach_ui.get(), session.raid_state.get(), session.gym_root_state.get());
@@ -1073,7 +1079,7 @@ void step_lobby(int64_t now_ms) {
         transition_stage(RaidStage::Battle, now_ms, "battle", "Raid battle in progress");
         return;
     }
-    if (recover_refused_join(now_ms)) return;
+    if (handle_raid_join_error(now_ms)) return;
 
     bool battle_started = false;
     int current_players = 0;
