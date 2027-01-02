@@ -6,6 +6,7 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
+import android.graphics.drawable.Drawable;
 import android.media.Image;
 import android.media.ImageReader;
 import android.os.Handler;
@@ -183,6 +184,8 @@ final class AodPill {
         private final WindowManager.LayoutParams params;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path mark = Pad.razorMark();
+        private final Path iconClip = new Path();
+        private final Drawable gameIcon;
         private static final int RUNNING = 0xff54dfad, WAITING = 0xffffbf57, STOPPED = 0xffa1a8b2;
         private final int slop, maxX, maxY;
         private int x, y, color;
@@ -191,6 +194,16 @@ final class AodPill {
 
         Logo(Context context, DisplayMetrics metrics) {
             super(context);
+            Drawable icon = null;
+            try {
+                if (host.getApplicationInfo().icon != 0) {
+                    icon = host.getPackageManager().getApplicationIcon(host.getApplicationInfo());
+                }
+            } catch (RuntimeException unavailable) {
+                // Keep the existing mark if the game icon cannot be loaded.
+            }
+            gameIcon = icon;
+            iconClip.addCircle(24, 24, 20, Path.Direction.CW);
             int size = Math.round(52 * metrics.density);
             maxX = Math.max(0, metrics.widthPixels - size);
             maxY = Math.max(0, metrics.heightPixels - size);
@@ -221,8 +234,16 @@ final class AodPill {
             canvas.drawCircle(24, 24, 23, paint);
             paint.setColor(0xff10171f);
             canvas.drawCircle(24, 24, 21, paint);
-            paint.setColor(0xffedf5ff);
-            canvas.drawPath(mark, paint);
+            if (gameIcon != null) {
+                canvas.save();
+                canvas.clipPath(iconClip);
+                gameIcon.setBounds(4, 4, 44, 44);
+                gameIcon.draw(canvas);
+                canvas.restore();
+            } else {
+                paint.setColor(0xffedf5ff);
+                canvas.drawPath(mark, paint);
+            }
             paint.setColor(color);
             canvas.drawCircle(39, 39, 6, paint);
             paint.setColor(0xff10171f);
