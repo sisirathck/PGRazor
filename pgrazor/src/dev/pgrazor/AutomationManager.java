@@ -1082,6 +1082,14 @@ final class AutomationManager {
                             boolean fromStep = step.hasOptions();
                             if (fromStep) settings.read(step.configProperties());
                             settings.maxBattles = step.count;
+                            if (settings.skipOutsideBattleHours && AutoMaxPreferences.isOutsideBattleHoursNow()) {
+                                Control.event("auto-max-skip", "Outside Max Battle hours (9 PM–6 AM)");
+                                synchronized (AutomationManager.class) {
+                                    stepStatus = prefix + " — skipped (outside 9 PM–6 AM)";
+                                }
+                                skipStep("Outside Max Battle hours (9 PM–6 AM)");
+                                break;
+                            }
                             Control.event("auto-max-step", "source=" + (fromStep ? "step" : "global")
                                 + " bosses=" + (settings.bosses.isEmpty() ? "any" : settings.bosses)
                                 + " max=" + settings.maxBattles);

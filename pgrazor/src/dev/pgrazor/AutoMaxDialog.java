@@ -86,6 +86,8 @@ public final class AutoMaxDialog {
         collect.setText("Collect Max Particles"); body.addView(collect);
         final CheckBox stopLowMp = new CheckBox(ui);
         stopLowMp.setText("Stop / advance when out of Max Particles"); body.addView(stopLowMp);
+        final CheckBox skipOutsideHours = new CheckBox(ui);
+        skipOutsideHours.setText("Skip outside Max Battle hours (9 PM–6 AM)"); body.addView(skipOutsideHours);
 
         final MultiAccountUi multi = stepMode ? null : MultiAccountUi.add(activity, body, MultiAccount.Kind.MAX);
         final Button start = new Button(ui); start.setAllCaps(false); start.setText("Start");
@@ -93,7 +95,7 @@ public final class AutoMaxDialog {
         if (!stepMode) { body.addView(start); body.addView(stop); }
 
         final boolean[] refreshing = {false};
-        final View[] config = {tiers, bosses, bossLimits, maxBattles, minPlayers, waitSeconds, travel, distance, berry, idleSkip, station, collect, stopLowMp};
+        final View[] config = {tiers, bosses, bossLimits, maxBattles, minPlayers, waitSeconds, travel, distance, berry, idleSkip, station, collect, stopLowMp, skipOutsideHours};
         final Runnable[] saveRef = new Runnable[1];
         final Runnable update = () -> {
             refreshing[0] = true;
@@ -119,6 +121,7 @@ public final class AutoMaxDialog {
             station.setChecked(draft.station);
             collect.setChecked(draft.collect);
             stopLowMp.setChecked(draft.stopWhenOutOfMp);
+            skipOutsideHours.setChecked(draft.skipOutsideBattleHours);
             for (View v : config) SettingsUi.enabled(v, !running);
             if (!stepMode) {
                 start.setEnabled(!running);
@@ -173,6 +176,7 @@ public final class AutoMaxDialog {
         station.setOnCheckedChangeListener((v, on) -> { if (!refreshing[0]) { draft.station = on; saveRef[0].run(); } });
         collect.setOnCheckedChangeListener((v, on) -> { if (!refreshing[0]) { draft.collect = on; saveRef[0].run(); } });
         stopLowMp.setOnCheckedChangeListener((v, on) -> { if (!refreshing[0]) { draft.stopWhenOutOfMp = on; saveRef[0].run(); } });
+        skipOutsideHours.setOnCheckedChangeListener((v, on) -> { if (!refreshing[0]) { draft.skipOutsideBattleHours = on; saveRef[0].run(); } });
 
         if (!stepMode && multi != null) {
             start.setOnClickListener(v -> {

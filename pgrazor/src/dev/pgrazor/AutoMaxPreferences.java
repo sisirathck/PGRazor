@@ -45,8 +45,20 @@ public final class AutoMaxPreferences {
     public int berryMode = AutoRaidPreferences.BERRY_NONE;
     /** Stop session when not enough Max Particles are available for a battle. */
     public boolean stopWhenOutOfMp = false;
+    /** Skip Max Battles between 9:00 PM and 6:00 AM local time (checked by default). */
+    public boolean skipOutsideBattleHours = true;
     /** In Automation Manager plans, skip to the next step if no Power Spot is found for this many seconds (0 = wait). */
     public int idleSkipSeconds = IDLE_SKIP_DEFAULT;
+
+    /** True when local hourOfDay (0-23) is outside the 6:00 AM–9:00 PM Max Battle window. */
+    public static boolean isOutsideBattleHours(int hourOfDay) {
+        return hourOfDay < 6 || hourOfDay >= 21;
+    }
+
+    /** True when the current local device time is outside 6:00 AM–9:00 PM. */
+    public static boolean isOutsideBattleHoursNow() {
+        return isOutsideBattleHours(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY));
+    }
 
     public static boolean validBerry(int id) {
         return id == AutoRaidPreferences.BERRY_NONE
@@ -84,6 +96,7 @@ public final class AutoMaxPreferences {
         c.collect = collect;
         c.berryMode = berryMode;
         c.stopWhenOutOfMp = stopWhenOutOfMp;
+        c.skipOutsideBattleHours = skipOutsideBattleHours;
         c.idleSkipSeconds = idleSkipSeconds;
         return c;
     }
@@ -136,6 +149,7 @@ public final class AutoMaxPreferences {
         berryMode = number(p, "BerryMode", AutoRaidPreferences.BERRY_NONE, 0, AutoRaidPreferences.BERRY_SILVER_PINAP);
         if (!validBerry(berryMode)) berryMode = AutoRaidPreferences.BERRY_NONE;
         stopWhenOutOfMp = flag(p, "StopWhenOutOfMp", false);
+        skipOutsideBattleHours = flag(p, "SkipOutsideBattleHours", true);
         idleSkipSeconds = number(p, "IdleSkipSeconds", IDLE_SKIP_DEFAULT, IDLE_SKIP_MIN, IDLE_SKIP_MAX);
     }
 
@@ -152,6 +166,7 @@ public final class AutoMaxPreferences {
         p.setProperty("autoMaxCollect", String.valueOf(collect));
         p.setProperty("autoMaxBerryMode", String.valueOf(berryMode));
         p.setProperty("autoMaxStopWhenOutOfMp", String.valueOf(stopWhenOutOfMp));
+        p.setProperty("autoMaxSkipOutsideBattleHours", String.valueOf(skipOutsideBattleHours));
         p.setProperty("autoMaxIdleSkipSeconds", String.valueOf(idleSkipSeconds));
     }
 }

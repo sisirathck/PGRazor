@@ -95,6 +95,8 @@ public final class AutoMax {
             throw new IllegalStateException("Stop the current automation before starting Auto Max.");
         if(Control.engine.walking||Control.gameRoutesRunning()||Control.automationPlanning())throw new IllegalStateException("Stop the current walk or Route first.");
         AutoMaxPreferences copy=value.copy();copy.validate();
+        if(copy.skipOutsideBattleHours&&AutoMaxPreferences.isOutsideBattleHoursNow())
+            throw new IllegalStateException("Max Battles are unavailable between 9 PM and 6 AM local time.");
         if(save)configure(copy);
         synchronized(LOCK){if(running||stopping)throw new IllegalStateException("Already running.");session=copy.copy();token++;completed=0;travelSerial=route=0;lastPhase="";motionGeneration=Control.engine.routeGeneration();lastEvent=SystemClock.elapsedRealtime();running=true;stopping=controllerTimedOut=stoppedOnLowParticles=false;message="Looking for Max Battles";}
         Control.event("auto-max-session","Started; "+AutoMaxPreferences.tierSummary(value.tierMask)+"; bosses "+(value.bosses.isEmpty()?"any":value.bosses)

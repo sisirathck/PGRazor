@@ -50,7 +50,7 @@ public class SettingsBackupRulesTest {
         raid.pinapBerry=raid.silverPinapBerry=raid.returnToStart=true;raid.idleSkipSeconds=300;
         AutoMaxPreferences max=new AutoMaxPreferences();
         max.bosses="6,25";max.bossLimits="6:2,25:1";max.waitSeconds=90;
-        max.berryMode=AutoRaidPreferences.BERRY_PINAP;max.stopWhenOutOfMp=true;max.idleSkipSeconds=180;
+        max.berryMode=AutoRaidPreferences.BERRY_PINAP;max.stopWhenOutOfMp=true;max.skipOutsideBattleHours=false;max.idleSkipSeconds=180;
         AutoRocketPreferences rocket=new AutoRocketPreferences();
         rocket.berryMode=AutoRocketPreferences.BERRY_SILVER_PINAP;rocket.stopOnShiny=true;rocket.idleSkipSeconds=120;
         AutoGymPreferences gym=new AutoGymPreferences();
@@ -71,7 +71,7 @@ public class SettingsBackupRulesTest {
         String[][] invalid={
             {"autoRaidPinapBerry","1"},{"autoRaidSilverPinapBerry","yes"},{"autoRaidReturnToStart","TRUE"},{"autoRaidIdleSkipSeconds","601"},
             {"autoMaxBossLimits","6:301"},{"autoMaxBossLimits","6:1,"},{"autoMaxWaitSeconds","14"},{"autoMaxBerryMode","703"},
-            {"autoMaxStopWhenOutOfMp","yes"},{"autoMaxIdleSkipSeconds","-1"},
+            {"autoMaxStopWhenOutOfMp","yes"},{"autoMaxSkipOutsideBattleHours","1"},{"autoMaxIdleSkipSeconds","-1"},
             {"autoRocketBerryMode","707"},{"autoRocketStopOnShiny","1"},{"autoRocketIdleSkipSeconds","601"},
             {"autoGymMaxPlaceDefenders","21"},{"autoGymMaxPlaceDefenders","0"},
             {"autoGymTargetDefenders","21"},{"autoGymMaxRunMinutes","0"},{"autoGymPreferGymTag","no"},
