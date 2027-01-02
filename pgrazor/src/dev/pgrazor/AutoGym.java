@@ -83,7 +83,7 @@ public final class AutoGym {
     }}
     static boolean managedBlocked(){synchronized(LOCK){
         return completed()&&(message.startsWith("Daily 50-coin cap reached")||message.startsWith("Max 20 defenders active")
-            ||message.startsWith("P2 skipped:"));
+            ||message.startsWith("P2 skipped:")||"No defender placed for 45 seconds".equals(message));
     }}
     /** Placing defenders for the session; Gym automation's own switches still apply otherwise. */
     public static boolean deploys(){synchronized(LOCK){return (running||stopping)&&session!=null&&session.deploy;}}

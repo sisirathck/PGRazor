@@ -427,6 +427,24 @@ public final class AutomationManagerTest {
         check(command.length == 13 && command[11].equals("1"), "Per-tile skipOnCoinCap=true reaches native config");
         Control.stopAutomationManager();
         AutoGym.reset();
+
+        Properties freeOnly = new Properties();
+        freeOnly.setProperty("autoGymFreeNeutralOnly", "true");
+        AutomationManagerPlan.Step gym = AutomationManagerPlan.Step.create(AutomationManagerPlan.Kind.GYM);
+        AutomationManager.setActivities(java.util.Arrays.asList(
+            gym.withCountAndConfig(5, AutomationManagerPlan.encodeConfig(freeOnly)), gym));
+        check(Control.startAutomationManager() == null && AutoGym.running(), "Free/neutral-only Gym starts");
+        command = AutoGym.config().split("\\|", -1);
+        check(command[12].equals("1"), "Free/neutral-only mode reaches native");
+        AutoGym.publish("{\"token\":" + command[1] + ",\"phase\":\"done\",\"message\":\"No defender placed for 45 seconds\"}");
+        AutomationManager.tickPlan(false);
+        check(!AutoGym.running() && AutomationManager.dashboardActivity().skippedCount == 1,
+            "Placement inactivity is an eligible skip when nothing was placed");
+        AutomationManager.tickPlan(false);
+        check(AutoGym.running() && AutoGym.config().split("\\|", -1)[12].equals("0"),
+            "The next activity starts without retrying the free/neutral-only Gym");
+        Control.stopAutomationManager();
+        AutoGym.reset();
     }
 
     private static void raidRefusalHandoff() {

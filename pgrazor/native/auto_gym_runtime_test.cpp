@@ -142,7 +142,49 @@ int main(){
  session.command.skip_on_coin_cap=true;
  assert(p1_defender_cap()==5);
 
- std::puts("PASS Auto Gym: P1/P2 outcomes, max-20, empty-bag, lockout skip, no-match isolation, post-battle deployment, earned-only coin cap, free/neutral only, and return to start");
+ auto start_free_only=[&](bool walk){
+  session=Session{};session.active=true;session.command.token=finished_token+1;
+  session.command.deploy=true;session.command.free_neutral_only=true;session.command.walk=walk;
+  session.session_started_ms=now;
+  session.anchor_lat=a.lat;session.anchor_lon=a.lon;
+  session.cur_lat=a.lat+0.001;session.cur_lon=a.lon;
+ };
+ for(bool walk:{false,true}){
+  start_free_only(walk);
+  const int64_t deadline=now+45000;
+  enter(walk?Stage::Travel:Stage::Sweep,now);
+  assert(!finish_if_placement_idle(now+30000));
+  next(now+35000,"That gym changed; looking again");
+  enter(Stage::Travel,now+40000);
+  next(now+44000,"That gym changed; looking again");
+  enter(Stage::Travel,deadline-1);
+  assert(!finish_if_placement_idle(deadline-1));
+  const uint64_t token=session.command.token;
+  assert(finish_if_placement_idle(deadline));
+  assert(!session.active&&finished_token==token&&!pgr_auto_gym_deploy_window());
+ }
+
+ // The response timestamp, including a confirmation at the deadline, starts the next window.
+ start_free_only(true);
+ const int64_t confirmed=now+45000;
+ session.target=a;session.stage=Stage::Deploy;session.deploy_from=session.deploy_started=confirmed-5000;
+ reported={"A",1,confirmed};
+ assert(finish_if_placement_idle(confirmed+100));
+ assert(session.active&&session.tally.deployed==1&&session.last_placement_ms==confirmed);
+ session.target=b;session.stage=Stage::Deploy;session.deploy_from=session.deploy_started=confirmed+10000;
+ reported={"B",-1,confirmed+12000};
+ step_deploy(Permission{},confirmed+12000);
+ assert(session.stage==Stage::Settle&&session.last_placement_ms==confirmed);
+ session.target=b;session.stage=Stage::Deploy;session.deploy_from=session.deploy_started=confirmed+40000;
+ reported={"A",1,confirmed+43000};
+ assert(!finish_if_placement_idle(confirmed+44999));
+ assert(finish_if_placement_idle(confirmed+45000)&&!session.active);
+
+ start_free_only(false);
+ session.command.free_neutral_only=false;
+ assert(!finish_if_placement_idle(now+45000)&&session.active);
+
+ std::puts("PASS Auto Gym: placement, caps, retries, returns, and free/neutral placement timeout");
 }
 
 // Isolated fixture runs without the optional live service.
