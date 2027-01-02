@@ -47,6 +47,27 @@ public class Activity extends android.content.Context {
  public boolean finishing, destroyed;
  public boolean isFinishing(){return finishing;} public boolean isDestroyed(){return destroyed;}
  public android.content.Intent getIntent(){return null;}
+ public android.view.Window getWindow(){return null;}
+}''',
+    'android/view/Window.java': '''package android.view;
+public class Window {
+ public interface Callback {
+  default boolean dispatchTouchEvent(MotionEvent e){return false;}
+  default boolean dispatchGenericMotionEvent(MotionEvent e){return false;}
+  default void onWindowFocusChanged(boolean focused){}
+ }
+ private Callback callback=new Callback(){};
+ public Callback getCallback(){return callback;}
+ public void setCallback(Callback value){callback=value;}
+}''',
+    'android/view/MotionEvent.java': '''package android.view;
+public class MotionEvent {
+ public static final int ACTION_DOWN=0,ACTION_UP=1,ACTION_MOVE=2,ACTION_CANCEL=3,ACTION_POINTER_UP=6,
+  ACTION_SCROLL=8,ACTION_BUTTON_PRESS=11,ACTION_BUTTON_RELEASE=12;
+ private final int action;
+ public MotionEvent(int action){this.action=action;}
+ public int getActionMasked(){return action;}
+ public int getButtonState(){return action==ACTION_BUTTON_PRESS?1:0;}
 }''',
     'android/app/Application.java': '''package android.app;
 public class Application {
@@ -414,7 +435,7 @@ class ControlJavaTests(unittest.TestCase):
                 'RocketLineups.java', 'RaidLineup.java', 'AutoRaidPreferences.java', 'AutoRocketPreferences.java', 'AutoMaxPreferences.java', 'ShundoSniperPreferences.java', 'AutoRoutePreferences.java', 'StepBoostPreferences.java',
                 'MapCatchStatus.java', 'MotionEngine.java', 'MotionLoop.java', 'LocationState.java', 'GameRoutesController.java',
                 'CameraHeadingState.java', 'CameraSteering.java', 'JoystickVisibilityState.java',
-                'BerryPriority.java', 'MapTapSequence.java', 'CooldownState.java', 'BattleFeed.java',
+                'BerryPriority.java', 'MapTapSequence.java', 'CooldownState.java', 'BattleFeed.java', 'GameInputIdle.java',
                 'VgpController.java', 'CatchOutcomeController.java', 'OverlayLayerState.java', 'SettingsWriter.java', 'SmartCatchPreferences.java', 'VgpTriggerPreferences.java', 'SessionStatsHistory.java', 'AutoGym.java', 'AutoGymPreferences.java', 'DefenderGoal.java', 'LocalTimeClock.java', 'GymAutomationPreferences.java', 'BuddyEmotionPreferences.java', 'ResearchPreferences.java',
                 'NearbyController.java', 'NearbyData.java', 'NearbyMerger.java', 'NearbyItem.java', 'NearbyCombiner.java', 'PokemonTypes.java'))
             sources.extend([ROOT / 'test/ControlWildEventTest.java', ROOT / 'test/ControlEggInventoryTest.java', ROOT / 'test/ControlAdventureSyncTest.java', ROOT / 'test/ControlLogRetentionTest.java', ROOT / 'test/ControlQuickSummaryTest.java',ROOT / 'test/ControlQuickBallTest.java',

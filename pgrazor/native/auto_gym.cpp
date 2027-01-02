@@ -209,6 +209,7 @@ struct Session {
  int64_t today_at_ms=0;
  int64_t session_started_ms=0,no_target_since=0;
  int64_t last_placement_ms=0;
+ int64_t cooldown_started_ms=0,cooldown_elapsed_ms=0,cooldown_cleared_ms=0;
  int64_t stage_ms=0,last_step=0,last_scan=0,last_check=0,last_heartbeat=0,last_tap=0,travel_deadline=0,gone_ms=0;
  uint64_t travel_seq=0;
  double anchor_lat=0,anchor_lon=0;bool returned_to_anchor=false;
@@ -267,7 +268,8 @@ void heartbeat(int64_t now){
 std::string gyms_text(int n){return std::to_string(n)+(n==1?" gym":" gyms");}
 int64_t remaining_budget_ms(int64_t now){
  if(session.command.max_run_minutes<=0||session.session_started_ms<=0)return 720000;
- return int64_t(session.command.max_run_minutes)*60000LL-(now-session.session_started_ms);
+ const int64_t work_until=session.cooldown_started_ms?session.cooldown_started_ms:now;
+ return int64_t(session.command.max_run_minutes)*60000LL-(work_until-session.session_started_ms-session.cooldown_elapsed_ms);
 }
 int active_defender_count(){
  const int bag=int(defenders.forts.size());
@@ -1161,7 +1163,7 @@ void step_travel(const Permission &p,int64_t now){
   session.vgp_closed=true;
  }
  if(session.command.cooldown_ms>0){
-  if(session.command.cooldown_ms>remaining_budget_ms(now)){
+  if(!session.command.free_neutral_only&&session.command.cooldown_ms>remaining_budget_ms(now)){
    complete_session("Cooldown exceeds remaining time budget",now);return;
   }
   const std::string wait_msg=std::string(session.command.free_neutral_only?"P1: Free/Neutral Only":session.priority==1?"P1: Free Slots":"P2: Battling")+" · cooldown "+
@@ -1405,7 +1407,16 @@ void placed_defender(const PgrGymDeployNote &note,int64_t now){
 }
 bool finish_if_placement_idle(int64_t now){
  if(!session.command.free_neutral_only||session.returning_to_start||session.stop_requested)return false;
- const int64_t deadline=std::max(session.session_started_ms,session.last_placement_ms)+kPlacementIdleMs;
+ if(session.command.cooldown_ms>0){
+  if(!session.cooldown_started_ms)session.cooldown_started_ms=now;
+  return false;
+ }
+ if(session.cooldown_started_ms){
+  session.cooldown_elapsed_ms+=now-session.cooldown_started_ms;
+  session.cooldown_started_ms=0;
+  session.cooldown_cleared_ms=now;
+ }
+ const int64_t deadline=std::max({session.session_started_ms,session.last_placement_ms,session.cooldown_cleared_ms})+kPlacementIdleMs;
  if(now<deadline)return false;
  // The Gym runtime may have confirmed the placement on the preceding pulse.
  if(session.stage==Stage::Deploy){

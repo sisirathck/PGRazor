@@ -164,6 +164,26 @@ int main(){
   assert(!session.active&&finished_token==token&&!pgr_auto_gym_deploy_window());
  }
 
+ // An extended cooldown can span stages and the original deadline. Its first clear pulse
+ // starts a fresh window and the cooldown also leaves the activity's run budget intact.
+ for(bool walk:{false,true}){
+  start_free_only(walk);
+  session.command.max_run_minutes=1;
+  enter(walk?Stage::Travel:Stage::Sweep,now);
+  session.command.cooldown_ms=90000;
+  assert(!finish_if_placement_idle(now+2000));
+  enter(Stage::Deploy,now+5000);
+  assert(!finish_if_placement_idle(now+91000));
+  assert(remaining_budget_ms(now+91000)==58000);
+  session.command.cooldown_ms=0;
+  const int64_t cleared=now+92000;
+  assert(!finish_if_placement_idle(cleared));
+  assert(remaining_budget_ms(cleared)==58000);
+  enter(Stage::Travel,cleared+10000);
+  assert(!finish_if_placement_idle(cleared+44999));
+  assert(finish_if_placement_idle(cleared+45000)&&!session.active);
+ }
+
  // The response timestamp, including a confirmation at the deadline, starts the next window.
  start_free_only(true);
  const int64_t confirmed=now+45000;

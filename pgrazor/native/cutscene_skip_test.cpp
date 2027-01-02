@@ -367,7 +367,7 @@ int main(){
   assert(std::string(kind.ns)=="Niantic.Holoholo.UI"&&std::string(kind.name)=="NewStampCollectionGuiController");
   assert(std::string(kind.event)=="stamp-rally-intro"&&!kind.button&&!kind.step);
   int rally_class=0;kind.klass=&rally_class;
-  for(const char *config:{"K3|1|0|0","K6|0|0|0|0|1","K6|1|0|0|0|1"}){
+  for(const char *config:{"K3|1|0|0","K7|0|0|0|0|1|1","K7|1|0|0|0|1|1"}){
    wire_gym();
    Obj intro,layer;intro.cls=&rally_class;intro.base=&layer;
    top_prompt=&intro;session_tick("K3|0|0|0");
@@ -416,7 +416,10 @@ int main(){
   Obj prompt,screen,group;prompt.cls=&prompt_class;screen.cls=&other_class;
   top_prompt=&prompt;hook_gui_open(&prompt,nullptr);
   uint64_t now=clock_ms();next_prompt_check=0;
-  auto tick=[&](bool run,bool gym=true){SkipPolicy policy;policy.automation=run;check_open_prompt(policy,now,gym);advance_popups();now+=250;};
+  auto tick=[&](bool run,bool gym=true,bool idle=true){
+   SkipPolicy policy;policy.automation=run;policy.input_idle=idle;
+   check_open_prompt(policy,now,gym);advance_popups();now+=250;
+  };
   session_tick("K3|1|0|0");assert(!pending_popup_count&&!prompt.taps);
   tick(false);assert(!pending_popup_count&&!prompt.taps);
   enabled.store(false);top_prompt=&screen;
@@ -424,6 +427,10 @@ int main(){
   top_prompt=&prompt;prompt.state=1;
   tick(true);assert(!pending_popup_count&&!prompt.taps);
   prompt.state=2;
+  const bool courtesy=std::string(kind.event)=="raid-courtesy";
+  tick(true,false,false);assert(!pending_popup_count&&!prompt.taps);
+  if(!courtesy){tick(true,true,false);assert(!pending_popup_count&&!prompt.taps);}
+  else {tick(true,true,false);assert(pending_popup_count==1&&prompt.taps==1);}
   if(kind.button){
    ++weekly_actions;
    tick(true);assert(!pending_popup_count&&!prompt.taps); // missing callback never falls back to Dismiss
@@ -442,9 +449,11 @@ int main(){
    tick(false);tick(true,false);assert(!pending_popup_count&&!prompt.taps);
    // Reproduce an already-open screen when the current account starts Auto-Raid.
    session_tick("K3|1|0|0",true);
-   session_tick("K6|1|0|0|0|1",false);
+   session_tick("K7|1|0|0|0|1|1",false);
    assert(!pending_popup_count&&!prompt.taps);
-   session_tick("K6|1|0|0|0|1",true);
+   session_tick("K7|1|0|0|0|1|0",true);
+   assert(!pending_popup_count&&!prompt.taps);
+   session_tick("K7|1|0|0|0|1|1",true);
    assert(pending_popup_count==1&&prompt.taps==1);
   }
   tick(true);tick(true);
@@ -609,15 +618,16 @@ int main(){
  release_inventory();cleared();
  // AM idle-return guard: off leaves manual inventory open; active AM closes after idle window without spamming.
  wire_inventory(false);top_prompt=&inv;
- automation_enabled.store(false);advance_am_inventory();am_inventory_since=clock_ms()-kAmInventoryIdleMs-1;advance_am_inventory();
+ automation_enabled.store(false);advance_am_inventory(true);am_inventory_since=clock_ms()-kAmInventorySettleMs-1;advance_am_inventory(true);
  assert(!am_inventory&&inv.taps==0);
- automation_enabled.store(true);advance_am_inventory();assert(am_inventory&&inv.taps==0);
- am_inventory_since=clock_ms()-kAmInventoryIdleMs-1;tab.dragging=true;advance_am_inventory();assert(inv.taps==0);
- tab.dragging=false;am_inventory_since=clock_ms()-kAmInventoryIdleMs-1;tab.index=1;advance_am_inventory();assert(inv.taps==0);
- am_inventory_since=clock_ms()-kAmInventoryIdleMs-1;advance_am_inventory();assert(inv.taps==1&&contains("am-idle-inventory-close"));
- am_inventory_clicked_at=clock_ms()-3001;advance_am_inventory();assert(am_inventory_given_up&&inv.taps==1);
- advance_am_inventory();assert(inv.taps==1); // never retries the same stuck controller
- top_prompt=nullptr;advance_am_inventory();assert(!am_inventory);
+ automation_enabled.store(true);advance_am_inventory(true);assert(am_inventory&&inv.taps==0);
+ am_inventory_since=clock_ms()-kAmInventorySettleMs-1;tab.dragging=true;advance_am_inventory(true);assert(inv.taps==0);
+ tab.dragging=false;am_inventory_since=clock_ms()-kAmInventorySettleMs-1;tab.index=1;advance_am_inventory(true);assert(inv.taps==0);
+ am_inventory_since=clock_ms()-kAmInventorySettleMs-1;advance_am_inventory(false);assert(inv.taps==0);
+ advance_am_inventory(true);assert(inv.taps==1&&contains("am-idle-inventory-close"));
+ am_inventory_clicked_at=clock_ms()-3001;advance_am_inventory(true);assert(am_inventory_given_up&&inv.taps==1);
+ advance_am_inventory(true);assert(inv.taps==1); // never retries the same stuck controller
+ top_prompt=nullptr;advance_am_inventory(true);assert(!am_inventory);
  automation_enabled.store(false);cleared();
  wire_inventory();tab.dragging=true;settle_inventory();assert(!pending_inventory&&inv.taps==0);cleared();
  wire_inventory();tab.distance=0.5f;settle_inventory();assert(inv.taps==0);

@@ -1199,6 +1199,7 @@ public final class Control {
     // Skip cutscenes (off by default): the native module bypasses the Pokemon cutscenes and the Team GO
     // Rocket dialogue so they are never drawn. cutsceneSkipStatus is the module's last error, if any.
     private static volatile boolean skipCutscenes;
+    private static final GameInputIdle gameInputIdle = new GameInputIdle();
     private static volatile String cutsceneSkipStatus="";
     public static boolean skipCutscenes(){return skipCutscenes;}
     public static void setSkipCutscenes(boolean on){skipCutscenes=on;saveSettings();event("skip-cutscenes",on?"ON":"OFF");}
@@ -1228,11 +1229,11 @@ public final class Control {
     public static String cutsceneSkipConfig(){
         boolean battle = AutoRocket.running() || AutoRaid.running() || AutoMax.running();
         String base=(skipCutscenes||battle?1:0)+"|"+(autoIncubate?1:0)+"|"+(friendLevelUpLuckyEgg?1:0);
-        // K5 keeps the onboarding name in its existing slot. K6 enables automation prompt
-        // dismissals and preserves the sign-in mode and all three independent settings.
+        // K5 keeps the onboarding name in its existing slot. K7 adds the game-input idle flag
+        // to the automation prompt policy, preserving sign-in and the three independent settings.
         int signIn=PtcImport.signInMode();String setup=PtcImport.setupName();
         if(!setup.isEmpty())return "K5|"+base+"|"+signIn+"|"+setup;
-        if(signIn>0||automationPrompts(battle))return "K6|"+base+"|"+signIn+"|1";
+        if(signIn>0||automationPrompts(battle))return "K7|"+base+"|"+signIn+"|1|"+(gameInputIdle.idle()?1:0);
         return "K3|"+base;}
     private static volatile boolean routeGiftExchange = true;
     public static boolean routeGiftExchange(){return routeGiftExchange;}
@@ -1638,6 +1639,7 @@ public final class Control {
                 if (PipMode.keeps(activity)) return;
                 // The logo owns its own render target only during an explicit AOD minimize.
                 if (pad != null && pad.activity == activity && pad.keepsAod()) return;
+                gameInputIdle.detach(activity.getWindow());
                 if (pad != null && pad.activity == activity) {
                     foreground = false; // Stop the independent movement clock before saving any windows.
                     try {
@@ -1648,6 +1650,7 @@ public final class Control {
                 }
             }
             public void onActivityDestroyed(Activity activity) {
+                gameInputIdle.detach(activity.getWindow());
                 screens.remove(activity);
                 if (pad != null && pad.activity == activity) { pad.close(); pad = null; }
             }
@@ -1658,6 +1661,7 @@ public final class Control {
             // A closed mini window stops the activity without another pause.
             public void onActivityStopped(Activity activity) {
                 if (pad != null && pad.activity == activity && pad.stopForPill()) return;
+                gameInputIdle.detach(activity.getWindow());
                 if (pad != null && pad.activity == activity) { pad.close(); pad = null; }
             }
             public void onActivitySaveInstanceState(Activity a, Bundle b) {}
@@ -1674,6 +1678,8 @@ public final class Control {
     public static void attach(Activity activity) {
         if (activity instanceof LogActivity || activity instanceof GoogleAuthActivity) return;
         if (activity.isFinishing() || activity.isDestroyed()) return;
+        try { gameInputIdle.attach(activity.getWindow()); }
+        catch(RuntimeException error) { event("game-input-observer",error.getClass().getSimpleName()); }
         if (pad != null && pad.activity == activity) return;
         if (pad != null) pad.close();
         android.content.Intent launch = activity.getIntent();

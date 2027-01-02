@@ -253,7 +253,7 @@ int32_t inventory_default_context=-1;
 uintptr_t pending_inventory=0;uint64_t inventory_settled=0,inventory_clicked_at=0;
 uint64_t inventory_since=0;bool inventory_opened=false;
 const char *inventory_wait="not-sampled";
-constexpr uint64_t kAmInventoryIdleMs=8000;
+constexpr uint64_t kAmInventorySettleMs=8000;
 uintptr_t am_inventory=0;uint64_t am_inventory_since=0,am_inventory_clicked_at=0;
 int32_t am_inventory_tab=-1;bool am_inventory_given_up=false;
 constexpr uint64_t kPopupWatchMs=15000;
@@ -283,7 +283,7 @@ void skipped(Kind k){event(std::string("{\"phase\":\"skipped\",\"kind\":\"")+kNa
 
 // Either setting skips egg presentation; only Skip cutscenes skips unrelated presentation.
 // Stale snapshots mean off.
-struct SkipPolicy {bool cutscenes=false,inventory=false,friend_egg=false;int login=0;bool automation=false;};
+struct SkipPolicy {bool cutscenes=false,inventory=false,friend_egg=false;int login=0;bool automation=false;bool input_idle=false;};
 SkipPolicy parse_policy(const char *s,uint32_t n){
  auto bit=[](char c){return c=='0'||c=='1';};
  if(n==4&&std::memcmp(s,"K1|",3)==0&&bit(s[3]))return {s[3]=='1',s[3]=='1',false};
@@ -292,12 +292,15 @@ SkipPolicy parse_policy(const char *s,uint32_t n){
  // K3 adds "use a Lucky Egg on Ultra and Best Friends level-ups".
  if(n==8&&std::memcmp(s,"K3|",3)==0&&bit(s[3])&&s[4]=='|'&&bit(s[5])&&s[6]=='|'&&bit(s[7]))
   return {s[3]=='1',s[3]=='1'||s[5]=='1',s[7]=='1'};
- // K4 adds PTC sign-in. K5 carries an onboarding name, K6 a separate automation flag.
+ // K4 adds PTC sign-in. K5 carries an onboarding name, K6 adds automation, K7 adds input idle.
  if(n>=10&&bit(s[3])&&s[4]=='|'&&bit(s[5])&&s[6]=='|'&&bit(s[7])&&s[8]=='|'&&s[9]>='0'&&s[9]<='2'){
   SkipPolicy policy{s[3]=='1',s[3]=='1'||s[5]=='1',s[7]=='1',s[9]-'0'};
   if(n==10&&!std::memcmp(s,"K4|",3))return policy;
   if(n>=11&&n<=26&&!std::memcmp(s,"K5|",3)&&s[10]=='|')policy.automation=n>11;
   else if(n==12&&!std::memcmp(s,"K6|",3)&&s[10]=='|'&&bit(s[11]))policy.automation=s[11]=='1';
+  else if(n==14&&!std::memcmp(s,"K7|",3)&&s[10]=='|'&&bit(s[11])&&s[12]=='|'&&bit(s[13])){
+   policy.automation=s[11]=='1';policy.input_idle=s[13]=='1';
+  }
   else return {};
   return policy;
  }
@@ -739,7 +742,7 @@ void release_am_inventory(){
  if(am_inventory)fn<void(*)(uintptr_t)>(boot.runtime.gchandle_free)(am_inventory);
  am_inventory=0;am_inventory_since=am_inventory_clicked_at=0;am_inventory_tab=-1;am_inventory_given_up=false;
 }
-void advance_am_inventory(){
+void advance_am_inventory(bool input_idle){
  if(!automation_enabled.load(std::memory_order_acquire)||!live_tick()||!inventory_class||!inventory_close||!gui_state){
   if(am_inventory)release_am_inventory();
   return;
@@ -773,7 +776,7 @@ void advance_am_inventory(){
      am_inventory_tab=index;am_inventory_since=now;return;
     }
    }
-   if(now-am_inventory_since<kAmInventoryIdleMs)return;
+   if(!input_idle||now-am_inventory_since<kAmInventorySettleMs)return;
    am_inventory_clicked_at=now;
    invoke(inventory_close,tracked);
    event("{\"phase\":\"skipped\",\"kind\":\"egg-inventory\",\"reason\":\"am-idle-inventory-close\"}");
@@ -1041,6 +1044,9 @@ void check_open_prompt(const SkipPolicy &policy,uint64_t now,bool gym_or_raid){
    if(kind.scope==PopupScope::Cutscenes||!kind.klass||kind.klass!=type)continue;
    if(!policy.automation&&kind.scope!=PopupScope::CutscenesOrAutomation)return;
    if(kind.scope==PopupScope::GymOrRaid&&!gym_or_raid)return;
+   const bool explicit_cutscene=policy.cutscenes&&kind.scope==PopupScope::CutscenesOrAutomation;
+   const bool raid_lobby=gym_or_raid&&!std::strcmp(kind.event,"raid-courtesy");
+   if(!policy.input_idle&&!explicit_cutscene&&!raid_lobby)return;
    for(int j=0;j<pending_popup_count;++j)
     if(pending_popups[j].kind==i&&fn<void*(*)(uintptr_t)>(boot.runtime.gchandle_get_target)(pending_popups[j].handle)==gui)return;
    if(int_field(gui,gui_state)!=2)return;
@@ -1712,7 +1718,7 @@ void pgr_cutscene_skip_tick(uint64_t tid,const PgrSharedMetadataOutput *,bool gy
  if(pending_friend){if(on||policy.friend_egg)advance_friend();else release_friend();}
  if(pending_xp_award){if(on)advance_xp_award();else release_xp_award();}
  if(pending_inventory){advance_inventory();if(am_inventory)release_am_inventory();}
- else advance_am_inventory();
+ else advance_am_inventory(policy.input_idle);
  if(on&&ready&&!faulted.load(std::memory_order_acquire))mark_safety_seen();
  if((!on&&!policy.inventory&&!policy.friend_egg&&!policy.login&&!policy.automation)||tried||faulted.load(std::memory_order_acquire))return;
  tried=true;
